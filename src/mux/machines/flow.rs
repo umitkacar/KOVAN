@@ -1011,7 +1011,8 @@ mod tests {
         let mut job = accepted();
         job.advance("started", "reader", "1", &[], 5).unwrap();
         let cancel_at = 5 + LEASE;
-        job.advance("cancel", "author", "1", &[], cancel_at).unwrap();
+        job.advance("cancel", "author", "1", &[], cancel_at)
+            .unwrap();
 
         job.tick(cancel_at + LEASE - 1);
         assert_eq!(job.state, Cancelling);

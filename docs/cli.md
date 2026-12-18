@@ -386,6 +386,12 @@ Copies the task of an accepted or restored handoff into a new record (with `pare
 
 Example: `kovan -t studio restore h1797375551939000001 %3 --json`
 
+If a restore is interrupted, run `kovan history --json`. Find the child whose
+`parent` matches the original ID and check its destination. If it is still
+`assigning`, run `kovan -t studio accept CHILD_ID` to finish that same write.
+Use `cancel CHILD_ID` to abandon the request. Cancellation leaves any title
+already written in place. A second restore cannot replace an open request.
+
 ### `history`
 
 ```text

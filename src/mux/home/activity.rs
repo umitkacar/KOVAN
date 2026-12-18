@@ -359,8 +359,8 @@ mod tests {
 
         let row = |window: &str, pane: &str| {
             [
-                "$1", window, pane, "1", "0:80:24", "0", "0", "0", "0", "1", "0",
-                "T1-agent", "claude", "", "0", "0", "", "", "", "", "", "alpha", "s",
+                "$1", window, pane, "1", "0:80:24", "0", "0", "0", "0", "1", "0", "T1-agent",
+                "claude", "", "0", "0", "", "", "", "", "", "alpha", "s",
             ]
             .join("\x1f")
         };
@@ -372,7 +372,10 @@ mod tests {
             parse_inventory(raw)
                 .unwrap()
                 .iter()
-                .map(|e| mux.classify_entry(e, 0, std::time::Duration::ZERO, feed).activity)
+                .map(|e| {
+                    mux.classify_entry(e, 0, std::time::Duration::ZERO, feed)
+                        .activity
+                })
                 .collect::<Vec<_>>()
         };
         let split = [row("@1", "%1"), row("@1", "%2")].join("\n");
