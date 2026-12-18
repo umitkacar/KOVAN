@@ -308,7 +308,7 @@ pub(super) fn run(
                     cursor[2] = 0;
                     next = Instant::now();
                 }
-                Esc if detail => {
+                Esc if detail || job.is_some() => {
                     job = None;
                     next = Instant::now();
                 }
