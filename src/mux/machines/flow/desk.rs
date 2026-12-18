@@ -192,8 +192,8 @@ pub(super) fn run(
                 Err(e) if data.is_null() => return Err(e),
                 Err(e) => {
                     failures = failures.saturating_add(1);
+                    // Keep asking for the view the user chose; the screen keeps the last good one.
                     stale = Some(clean(&e.to_string()));
-                    job.clone_from(&shown);
                 }
             }
             next = Instant::now() + refresh_delay(failures);
@@ -206,10 +206,11 @@ pub(super) fn run(
         let mut jobs: &[Value] = &[];
         let limit;
         let mut heading = format!(" KOVAN / {project}");
-        let detail = job.is_some();
+        // Draw what the data holds (`shown`); `job` is the view requested from the next read.
+        let detail = shown.is_some();
         let focus = if detail { 2 } else { column };
         let mut pos = cursor[focus];
-        if let Some(id) = &job {
+        if let Some(id) = &shown {
             let lines = thread(&data, width)?;
             limit = lines.len().saturating_sub(page.max(1));
             pos = pos.min(limit);
@@ -264,7 +265,8 @@ pub(super) fn run(
             }
         }
         if let Some(error) = &stale {
-            heading.push_str(&format!("    STALE: {error}; retrying, r now"));
+            // First, so a narrow terminal cannot clip the warning away.
+            heading = format!(" STALE, retrying (r now): {error}   ·{heading}");
         }
         queue!(frame, MoveTo(0, 0))?;
         cell(&mut frame, &heading, width, GOLD, false)?;
