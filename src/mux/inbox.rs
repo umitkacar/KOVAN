@@ -102,6 +102,8 @@ enum Source {
 struct Report {
     captured_ms: u64,
     scope: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filter: Option<&'static str>,
     sessions: Vec<Session>,
     items: Vec<Item>,
     errors: Vec<String>,
@@ -200,15 +202,30 @@ impl Report {
         self.complete = self.errors.is_empty();
     }
 
+    fn retain_stale(&mut self) {
+        self.filter = Some("stale");
+        self.items.retain(|i| {
+            matches!(
+                &i.source,
+                Source::Handoff {
+                    needs_review: true,
+                    ..
+                }
+            )
+        });
+    }
+
     fn render(&self, out: &mut impl Write) -> io::Result<()> {
         let scope = match self.sessions.as_slice() {
             [session] if self.scope == "session" => session.name.clone(),
             [session] => format!("1 session ({})", session.name),
             rows => format!("{} sessions", rows.len()),
         };
+        let stale = self.filter == Some("stale");
         writeln!(
             out,
-            "KOVAN  INBOX   ·   {scope}   ·   {} item{}{}",
+            "KOVAN  INBOX{}   ·   {scope}   ·   {} item{}{}",
+            if stale { " (stale only)" } else { "" },
             self.items.len(),
             if self.items.len() == 1 { "" } else { "s" },
             if self.complete {
@@ -221,10 +238,12 @@ impl Report {
             writeln!(out, "! {error}")?;
         }
         if self.complete && self.items.is_empty() {
-            writeln!(
-                out,
+            let message = if stale {
+                "No overdue handoffs."
+            } else {
                 "No blocked, down or completed panes and no pending handoffs."
-            )?;
+            };
+            writeln!(out, "{message}")?;
         }
         for item in &self.items {
             write!(
@@ -363,15 +382,7 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
     }
     let mut report = collect(mux, all);
     if stale {
-        report.items.retain(|i| {
-            matches!(
-                &i.source,
-                Source::Handoff {
-                    needs_review: true,
-                    ..
-                }
-            )
-        });
+        report.retain_stale();
     }
     let mut out = io::stdout().lock();
     if json {
@@ -408,6 +419,21 @@ mod tests {
     }
 
     #[test]
+    fn empty_stale_view_does_not_rule_out_blocked_panes() {
+        let mut report = Report::default();
+        report.add_pane("east", pane("%1", "blocked"));
+        report.finish();
+        report.retain_stale();
+
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.lines().next().unwrap().contains("(stale only)"));
+        assert!(text.lines().any(|line| line == "No overdue handoffs."));
+        assert!(!text.contains("No blocked"));
+    }
+
+    #[test]
     fn overdue_at_four_hours_does_not_cancel() {
         let mut report = Report {
             captured_ms: 14_400_001,
@@ -434,6 +460,15 @@ mod tests {
         assert_eq!(data[0]["needs_review"], true);
         assert_eq!(data[1]["needs_review"], false);
         assert!(data[0].get("reason").is_none());
+
+        report.finish();
+        let full = serde_json::to_value(&report).unwrap();
+        assert!(full.get("filter").is_none());
+        report.retain_stale();
+        let stale = serde_json::to_value(&report).unwrap();
+        assert_eq!(stale["filter"], "stale");
+        assert_eq!(stale["complete"], true);
+        assert_eq!(stale["items"], serde_json::json!([data[0]]));
     }
     #[test]
     fn expired_and_orphaned_handoffs_are_listed_not_dropped() {

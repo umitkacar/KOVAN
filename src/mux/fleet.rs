@@ -12,11 +12,20 @@ use std::{
 struct Snapshot {
     captured_ms: u64,
     complete: bool,
+    #[serde(default, rename = "filter", deserialize_with = "reject_filter")]
+    _filter: (),
     working: usize,
     idle: usize,
     unknown: usize,
     items: Vec<Attention>,
 }
+
+fn reject_filter<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(serde::de::Error::custom(
+        "fleet cannot use a filtered inbox snapshot; export without --stale",
+    ))
+}
+
 #[derive(Deserialize)]
 struct Attention {
     session: String,
@@ -147,6 +156,20 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejects_filtered_snapshots_even_when_complete() {
+        let mut data = serde_json::json!({
+            "captured_ms": 1, "complete": true, "items": [],
+            "working": 0, "idle": 0, "unknown": 0
+        });
+        assert!(serde_json::from_value::<super::Snapshot>(data.clone()).is_ok());
+        for filter in ["stale", "other"] {
+            data["filter"] = filter.into();
+            assert!(serde_json::from_value::<super::Snapshot>(data.clone())
+                .is_err_and(|e| e.to_string().contains("filtered inbox")));
+        }
+    }
+
     #[test]
     fn headings_and_titles_are_plain_text() {
         assert_eq!(super::escape("one & <two>\x1b"), "one &amp; &lt;two&gt;�");
