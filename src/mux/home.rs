@@ -1082,6 +1082,60 @@ mod tests {
         assert_eq!(view.filtered().len(), 1);
         assert_eq!(fit("a\x1b\n北x", 3), "a北");
     }
+
+    /// A groups file in the temp directory, removed when the test ends (also on failure).
+    struct TempGroups(std::path::PathBuf);
+    impl TempGroups {
+        fn new(tag: &str, data: &[u8]) -> io::Result<Self> {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = env::temp_dir().join(format!(
+                "kovan-groups-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::File::create_new(&path)?.write_all(data)?;
+            Ok(Self(path))
+        }
+        fn load(&self) -> io::Result<Groups> {
+            Groups::load(self.0.to_str().unwrap())
+        }
+    }
+    impl Drop for TempGroups {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    fn groups_load_enforces_byte_limit_before_utf8_validation() -> io::Result<()> {
+        let mut data = b"[[group]]\nname = 'work'\nsession = 'dev'\n".to_vec();
+        data.resize(256 * 1024, b' ');
+        let at_limit = TempGroups::new("at", &data)?;
+        assert_eq!(at_limit.load()?.group[0].name, "work");
+        // One byte over the limit.
+        let mut over = data.clone();
+        over.push(b' ');
+        let over = TempGroups::new("over", &over)?;
+        // A multibyte character whose first byte is the one extra byte read: the bounded read
+        // ends inside it, and the size error must win over the UTF-8 error.
+        let mut split = data.clone();
+        split.extend("é".as_bytes());
+        let split = TempGroups::new("split", &split)?;
+        for file in [over, split] {
+            let err = file.load().err().unwrap();
+            assert_eq!(err.to_string(), "workspace file is too large");
+        }
+        Ok(())
+    }
+
+    // Skip the FIFO fixture: neither libc nor nix is a direct dependency.
+    #[test]
+    fn groups_reject_devices_before_parsing() {
+        let err = Groups::load("/dev/null").err().unwrap();
+        assert_eq!(err.to_string(), "workspace file must be a regular file");
+    }
 }
 #[derive(Default, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1098,10 +1152,24 @@ struct Group {
 }
 impl Groups {
     fn load(path: &str) -> io::Result<Self> {
-        let text = std::fs::read_to_string(path)?;
-        if text.len() > 256 * 1024 {
+        use rustix::fs::{open, Mode, OFlags};
+        use std::io::Read;
+
+        let file = std::fs::File::from(open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            Mode::empty(),
+        )?);
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("workspace file must be a regular file"));
+        }
+        let mut input = file.take(256 * 1024 + 1);
+        let text = io::read_to_string(&mut input);
+        // Check the limit first in case the extra byte splits a UTF-8 character.
+        if input.limit() == 0 {
             return Err(io::Error::other("workspace file is too large"));
         }
+        let text = text?;
         let config: Self = toml::from_str(&text).map_err(|_| {
             io::Error::other("expected [[group]] entries with name, session and optional windows")
         })?;
