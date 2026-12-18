@@ -1083,25 +1083,48 @@ mod tests {
         assert_eq!(fit("a\x1b\n北x", 3), "a北");
     }
 
+    /// A groups file in the temp directory, removed when the test ends (also on failure).
+    struct TempGroups(std::path::PathBuf);
+    impl TempGroups {
+        fn new(tag: &str, data: &[u8]) -> io::Result<Self> {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let path = env::temp_dir().join(format!(
+                "kovan-groups-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::File::create_new(&path)?.write_all(data)?;
+            Ok(Self(path))
+        }
+        fn load(&self) -> io::Result<Groups> {
+            Groups::load(self.0.to_str().unwrap())
+        }
+    }
+    impl Drop for TempGroups {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     #[test]
     fn groups_load_enforces_byte_limit_before_utf8_validation() -> io::Result<()> {
-        let path = env::temp_dir().join(format!("kovan-groups-{}", std::process::id()));
-        let mut file = std::fs::File::create_new(&path)?;
-        let path = path.to_str().unwrap();
         let mut data = b"[[group]]\nname = 'work'\nsession = 'dev'\n".to_vec();
         data.resize(256 * 1024, b' ');
-        file.write_all(&data)?;
-        let at_limit = Groups::load(path);
-        file.write_all(b" ")?;
-        let over_limit = Groups::load(path);
-        // An unbounded read encounters invalid UTF-8 beyond the permitted read.
-        file.write_all(&[0xff])?;
-        let invalid_tail = Groups::load(path);
-        std::fs::remove_file(path)?;
-
-        assert_eq!(at_limit?.group[0].name, "work");
-        for result in [over_limit, invalid_tail] {
-            let err = result.err().unwrap();
+        let at_limit = TempGroups::new("at", &data)?;
+        assert_eq!(at_limit.load()?.group[0].name, "work");
+        // One byte over the limit.
+        let mut over = data.clone();
+        over.push(b' ');
+        let over = TempGroups::new("over", &over)?;
+        // A multibyte character whose first byte is the one extra byte read: the bounded read
+        // ends inside it, and the size error must win over the UTF-8 error.
+        let mut split = data.clone();
+        split.extend("é".as_bytes());
+        let split = TempGroups::new("split", &split)?;
+        for file in [over, split] {
+            let err = file.load().err().unwrap();
             assert_eq!(err.to_string(), "workspace file is too large");
         }
         Ok(())
