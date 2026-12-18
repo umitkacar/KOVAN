@@ -386,7 +386,7 @@ impl Rail {
                     } else if tr && self.read_only {
                         " / Ara   q Çık   Salt okunur"
                     } else if tr && w >= 34 {
-                        " F9 Menü  F10 Terminal  / Ara  ↵ Aç"
+                        " F9 Liste  F10 Yaz  / Ara  ↵ Seç"
                     } else if tr {
                         " / Ara   ↵ Aç   F10 Dön"
                     } else if self.read_only {

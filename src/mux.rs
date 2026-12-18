@@ -28,6 +28,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan                                Home outside tmux, sidebar inside tmux
   kovan desk [--groups FILE]           Monitor without attaching a client
   kovan desk --interactive [--groups FILE]  Type on an unmanaged personal server
+  kovan -S PATH desk --operator --groups FILE  Use an authorized keyboard on a managed server
   kovan -S PATH desk --groups FILE --monitor   Read-only worker visibility
   kovan machines FILE [--json]         Live inventory from explicitly configured hosts
   kovan roster [--local] [--json]                Optional read-only mesh-list roster
@@ -871,15 +872,22 @@ pub fn run() -> io::Result<()> {
         | "machine-inventory" | "machine-receive" | "machine-join" | "internal-machines"), rest @ ..] => {
             machines::run(&mux, op, rest)?
         }
-        ["desk"] => home::desk::open(mux, None, false)?,
-        ["desk", "--interactive"] => home::desk::open(mux, None, true)?,
-        ["desk", "--interactive", "--groups", path] => home::desk::open(mux, Some(path), true)?,
+        ["desk"] => home::desk::open(mux, None, home::desk::Mode::Monitor)?,
+        ["desk", "--interactive"] => home::desk::open(mux, None, home::desk::Mode::Personal)?,
+        ["desk", "--interactive", "--groups", path] => {
+            home::desk::open(mux, Some(path), home::desk::Mode::Personal)?
+        }
+        ["desk", "--operator", "--groups", path]
+            if mux.socket.first().is_some_and(|s| s == "-S") =>
+        {
+            home::desk::open(mux, Some(path), home::desk::Mode::Operator)?
+        }
         ["desk", "--groups", path, "--monitor"]
             if mux.socket.first().is_some_and(|s| s == "-S") =>
         {
             home::desk::monitor(mux, path)?
         }
-        ["desk", "--groups", path] => home::desk::open(mux, Some(path), false)?,
+        ["desk", "--groups", path] => home::desk::open(mux, Some(path), home::desk::Mode::Monitor)?,
         ["internal-rail", source, file] => home::desk::rail(mux, source, file)?,
         ["home", "--groups", path] => home::grouped(mux, path, false)?,
         ["home", "--groups", path, "--json"] => home::grouped(mux, path, true)?,

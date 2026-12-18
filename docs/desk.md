@@ -65,6 +65,19 @@ The interactive desk starts a temporary tmux server. Its source client requests 
 
 ## Use the desk
 
+### Local operator keyboard
+
+For a dedicated operator installation, the owner can grant keyboard access to one exact managed socket. Save an owner-only regular file at `PREFIX/lib/kovan/operator.toml` with mode `0600`. Use the socket path from the activity configuration. A group list or activity report cannot grant input.
+
+```toml
+socket = "/absolute/path/to/your/socket"
+keyboard = true
+```
+
+Run `kovan -S /absolute/path/to/your/socket desk --operator --groups teams.toml` outside tmux. The initial focus is on the list to protect existing drafts. Click a pane or press **Enter** to type on the right. **F9** returns to the list. **F10** focuses the current terminal. Other clients sharing that session can see focus changes.
+
+Only use this on a trusted local account. The grant applies to the whole socket and is checked at launch. End the desk before revoking the grant. Ordinary `desk`, `--monitor`, `--interactive` and SSH machine policies stay unchanged.
+
 | Key | Where | Action |
 | --- | --- | --- |
 | **F9** | Anywhere | Focus the rail |
