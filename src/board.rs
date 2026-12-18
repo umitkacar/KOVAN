@@ -69,11 +69,22 @@ fn clean(text: &str) -> String {
                 c
             }
         })
-        // Keep combining marks and joiners (#53); drop bidi overrides, isolates and marks.
+        // Keep combining marks and joiners (#53). Drop bidi overrides, isolates and marks, and
+        // invisible format characters that change presentation width (variation selectors,
+        // tags, word joiners, zero-width space, BOM): the line fitter could not count them.
         .filter(|c| {
             !matches!(
                 *c,
-                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                '\u{061c}'
+                    | '\u{200b}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{fe00}'..='\u{fe0f}'
+                    | '\u{feff}'
+                    | '\u{e0000}'..='\u{e007f}'
+                    | '\u{e0100}'..='\u{e01ef}'
             )
         })
         .collect()
@@ -356,6 +367,10 @@ impl Line {
         let mut chars = safe.chars();
         while let Some(c) = chars.next() {
             let n = c.width().unwrap_or(0);
+            // A mark with no base in this field would attach to the previous cell.
+            if n == 0 && s.is_empty() {
+                continue;
+            }
             if n > left || (n == left && n > 0 && chars.clone().any(|c| c.width().unwrap_or(0) > 0))
             {
                 if left > 0 {
@@ -652,9 +667,25 @@ mod tests {
 
     #[test]
     fn board_and_summary_preserve_combining_marks_and_joiners() {
-        for bidi in ["\u{200e}", "\u{200f}", "\u{061c}", "\u{202e}", "\u{2067}"] {
-            assert_eq!(clean(&format!("a{bidi}b")), "ab");
+        for hidden in [
+            "\u{200e}",
+            "\u{200f}",
+            "\u{061c}",
+            "\u{202e}",
+            "\u{2067}",
+            "\u{200b}",
+            "\u{2060}",
+            "\u{feff}",
+            "\u{fe0f}",
+            "\u{e0041}",
+            "\u{e0100}",
+        ] {
+            assert_eq!(clean(&format!("a{hidden}b")), "ab", "{hidden:?}");
         }
+        // A leading mark has no base in its field and is not drawn.
+        let mut line = Line(Vec::new());
+        line.add("\u{301}ab", 4, MUTED, NIGHT, false);
+        assert_eq!(line.0[0].0, "ab  ");
         for title in [
             "e\u{301}",
             "I\u{307}stanbul",
