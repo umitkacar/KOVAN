@@ -133,6 +133,12 @@ def main():
         parser.error("Rebuild KOVAN from this checkout")
     if output(out / "core/tmux", "-V") != "tmux 3.8a":
         parser.error("Expected the bundled tmux 3.8a")
+    paths = [ROOT, Path.home(), Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))]
+    for exe in (out / "release/kovan", out / "core/tmux"):
+        data = regular(exe)
+        for source in paths:
+            if source.is_absolute() and source != Path("/") and os.fsencode(source) + b"/" in data:
+                parser.error(f"{exe.name} includes a local build path. Rebuild with make rust.")
     machine = f"{system}-{platform.machine()}"
     credits = notices()
     dest = out / "dist"
