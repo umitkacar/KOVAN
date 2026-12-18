@@ -189,6 +189,21 @@ pub(super) fn stage(s: &str) -> bool {
     matches!(s, "discover" | "build" | "verify" | "decide")
 }
 
+/// Whether a scoped cancel may close this record: it belongs to this server and session, its
+/// session is gone from this server, or its whole server is gone.
+fn may_cancel(
+    target: &Target,
+    here: &Scope,
+    gone: impl Fn(&str) -> bool,
+    live_session: impl Fn(&str) -> bool,
+) -> bool {
+    if target.server == here.server {
+        target.session_id == here.sid || !live_session(&target.session_id)
+    } else {
+        gone(&target.server)
+    }
+}
+
 struct Scope {
     server: String,
     sid: String,
@@ -606,13 +621,29 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                     ));
                 }
                 if action == "cancel" {
-                    // A bare, explicit cancellation also works after server exit.
-                    if !mux.socket.is_empty()
-                        || mux.anchor.as_deref().is_some_and(|a| a.starts_with('$'))
-                    {
+                    // A bare, explicit cancellation also works after server exit. An explicit
+                    // socket or session ($sid) keeps the strict check. A pane anchor (%N inside
+                    // tmux) or -t NAME is scoped too (#28), except for records whose session is
+                    // gone from this server or whose server is gone (orphans, #24).
+                    let strict = !mux.socket.is_empty()
+                        || mux.anchor.as_deref().is_some_and(|a| a.starts_with('$'));
+                    if strict || mux.anchor.is_some() {
                         let s = scope(mux)?;
-                        if r.target.server != s.server || r.target.session_id != s.sid {
+                        let mine = r.target.server == s.server && r.target.session_id == s.sid;
+                        if strict && !mine {
                             return Err(io::Error::other("wrong server or session"));
+                        }
+                        if !mine {
+                            // Fail closed: a failed lookup never makes a session look gone.
+                            let raw = mux
+                                .query(&["-N", "list-sessions", "-F", "#{session_id}"])
+                                .map_err(|_| {
+                                    io::Error::other("cannot list sessions to check the handoff")
+                                })?;
+                            let live = |sid: &str| raw.lines().any(|l| l == sid);
+                            if !may_cancel(&r.target, &s, server_gone, live) {
+                                return Err(io::Error::other("wrong server or session"));
+                            }
                         }
                     }
                     r.state = State::Cancelled;
@@ -806,6 +837,25 @@ mod tests {
         let one = select(rows, &s, false, 1_000, 500, gone);
         let ids: Vec<_> = one.iter().map(|h| h.item.id.as_str()).collect();
         assert_eq!(ids, ["live", "old"]);
+    }
+
+    #[test]
+    fn a_scoped_cancel_stays_in_its_server_and_session_except_for_orphans() {
+        let here = Scope {
+            server: "100:1".into(),
+            sid: "$1".into(),
+            name: "lab".into(),
+        };
+        let target = |server: &str, sid: &str| record("h", server, sid, State::Pending, 0).target;
+        let gone = |server: &str| server == "200:1";
+        let live = |sid: &str| sid == "$1" || sid == "$2";
+        assert!(may_cancel(&target("100:1", "$1"), &here, gone, live));
+        // Another live session of this server, or another live server: refused (#28).
+        assert!(!may_cancel(&target("100:1", "$2"), &here, gone, live));
+        assert!(!may_cancel(&target("300:1", "$1"), &here, gone, live));
+        // Orphans stay cancellable (#24): session gone, or server gone.
+        assert!(may_cancel(&target("100:1", "$9"), &here, gone, live));
+        assert!(may_cancel(&target("200:1", "$2"), &here, gone, live));
     }
 
     #[test]
