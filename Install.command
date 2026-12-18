@@ -21,7 +21,7 @@ if [[ -f PLATFORM ]]; then
         shasum -a 256 -c SHA256SUMS >/dev/null
     fi
     if [[ $platform == Darwin-* ]] && ! "$PWD/core/tmux" -V >/dev/null; then
-        echo "The Mac core cannot start. Check the Homebrew prefix and install libevent ncurses utf8proc jemalloc." >&2
+        echo "The Mac core cannot start. Check the package architecture and macOS version." >&2
         exit 1
     fi
     bash scripts/install.sh "$PWD/release/kovan" "$prefix"
@@ -35,7 +35,7 @@ else
     fi
     case "$(uname -s)" in
         Darwin)
-            hint='Install Xcode Command Line Tools and run: brew install rust pkgconf bison libevent ncurses utf8proc jemalloc'
+            hint='Install Xcode Command Line Tools and run: brew install rust pkgconf bison libevent'
             if ! command -v brew >/dev/null; then
                 for tools in /opt/homebrew/bin /usr/local/bin; do
                     if [[ -x $tools/brew ]]; then export PATH="$PATH:$tools"; break; fi
@@ -44,9 +44,7 @@ else
             if command -v brew >/dev/null; then
                 brew_root=$(brew --prefix)
                 export PATH="$brew_root/opt/bison/bin:$PATH"
-                for lib in libevent ncurses utf8proc jemalloc; do
-                    export PKG_CONFIG_PATH="$brew_root/opt/$lib/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-                done
+                export PKG_CONFIG_PATH="$brew_root/opt/libevent/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
             fi ;;
         Linux) hint='On Ubuntu install build-essential pkg-config bison libevent-dev libncurses-dev and Rust 1.89+ with Cargo.' ;;
         *) echo "Source installer supports Linux and macOS" >&2; exit 1 ;;
@@ -54,11 +52,7 @@ else
     for tool in cargo rustc make cc pkg-config bison; do
         command -v "$tool" >/dev/null || { echo "Missing $tool. $hint" >&2; exit 1; }
     done
-    if [[ $(uname -s) == Darwin ]]; then
-        for lib in libutf8proc jemalloc; do
-            pkg-config --exists "$lib" || { echo "Missing $lib. $hint" >&2; exit 1; }
-        done
-    fi
+    if [[ $(uname -s) == Darwin ]] && ! command -v brew >/dev/null; then echo "$hint" >&2; exit 1; fi
     if ! pkg-config --exists libevent; then echo "Missing libevent. $hint" >&2; exit 1; fi
     make check-vendor
     if [[ ${CARGO_NET_OFFLINE:-false} != true ]]; then
@@ -67,4 +61,5 @@ else
     make rust
     bash scripts/install.sh "${CARGO_TARGET_DIR:-$PWD/target}/release/kovan" "$prefix"
 fi
+"$prefix/bin/kovan" doctor
 printf '\nTry the offline demo with %q demo\n' "$prefix/bin/kovan"

@@ -60,6 +60,7 @@ def archive(out, work, version, machine, credits):
     data["PLATFORM"] = f"{machine}\n".encode()
     data["release/kovan"] = regular(out / "release/kovan")
     data["core/tmux"] = regular(out / "core/tmux")
+    data["core/libevent-COPYING"] = regular(out / "core/libevent-COPYING")
     data["SHA256SUMS"] = "".join(f"{digest(blob)}  {key}\n"
                                  for key, blob in data.items()).encode()
     result = work / f"{name}.tar.gz"
@@ -90,7 +91,7 @@ def deb(out, work, version, credits):
         target.chmod(0o755)
     (doc / "copyright").write_bytes(b"\n".join([
         regular(ROOT / "NOTICE"), regular(ROOT / "LICENSE"),
-        regular(ROOT / "vendor/tmux/COPYING"), credits]))
+        regular(ROOT / "vendor/tmux/COPYING"), regular(out / "core/libevent-COPYING"), credits]))
     (root / "DEBIAN").mkdir()
     (work / "debian/control").write_text(
         "Source: kovan\n\nPackage: kovan\nArchitecture: any\n")
