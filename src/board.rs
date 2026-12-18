@@ -69,9 +69,12 @@ fn clean(text: &str) -> String {
                 c
             }
         })
+        // Keep combining marks and joiners (#53); drop bidi overrides, isolates and marks.
         .filter(|c| {
-            c.width().unwrap_or(0) > 0
-                && !matches!(*c,'\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            !matches!(
+                *c,
+                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            )
         })
         .collect()
 }
@@ -350,10 +353,11 @@ impl Line {
         let mut left = width;
         let mut s = String::new();
         let safe = clean(text);
-        let mut chars = safe.chars().peekable();
+        let mut chars = safe.chars();
         while let Some(c) = chars.next() {
             let n = c.width().unwrap_or(0);
-            if n > left || (n == left && chars.peek().is_some()) {
+            if n > left || (n == left && n > 0 && chars.clone().any(|c| c.width().unwrap_or(0) > 0))
+            {
                 if left > 0 {
                     s.push('…');
                     left -= 1;
@@ -643,6 +647,29 @@ mod tests {
             "Design",
         ] {
             assert!(screen.contains(marker), "{marker} in {screen}");
+        }
+    }
+
+    #[test]
+    fn board_and_summary_preserve_combining_marks_and_joiners() {
+        for bidi in ["\u{200e}", "\u{200f}", "\u{061c}", "\u{202e}", "\u{2067}"] {
+            assert_eq!(clean(&format!("a{bidi}b")), "ab");
+        }
+        for title in [
+            "e\u{301}",
+            "I\u{307}stanbul",
+            "Ca\u{300} phe\u{302}",
+            "a\u{200d}b",
+        ] {
+            let mut example = card("%1", "todo");
+            example.task = title.into();
+            let cards = vec![example];
+            assert!(summary(&cards).contains(title));
+
+            let mut b = Board::default();
+            b.refresh(Ok(cards));
+            let width = title.width() as u16 + 2;
+            assert_eq!(visible(&b, width, 1)[0], format!("▌ {title}"));
         }
     }
 
