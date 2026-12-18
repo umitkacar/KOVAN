@@ -303,7 +303,7 @@ if('IntersectionObserver' in window){
 const film=$('tour'),chapters=Array.from(document.querySelectorAll('[data-at]'));
 const timedText=[[0,3,"Three panes. One sidebar. Follow the offline KOVAN demo.","Üç panel, tek kenar çubuğu. KOVAN demosunu çevrimdışı izleyin."],[3,7,"In the design pane, Claude is waiting for a decision about labels.","Tasarım panelinde Claude, etiketlerle ilgili kararınızı bekliyor."],[7,10,"Press Enter in this example to change its state to working.","Örnek panelde Enter tuşuna basınca durum ÇALIŞIYOR olarak değişir."],[10,14,"Press Tab to enter the sidebar. Type slash, then api.","Tab ile kenar çubuğuna geçin. Önce / sonra api yazın."],[14,18,"Press Enter once. The active marker moves to api-tests.","Enter tuşuna bir kez basın. Odak api-tests paneline geçer."],[18,22,"Press Enter to finish the example run. The sample shows 12 tests passed.","Enter ile örneği tamamlayın. Demo verisinde 12 test geçti."],[22,27,"The task board shows one task in progress and two done. Read it from a second shell.","Görev panosunu ikinci bir terminalden açın. Bir görev sürüyor, ikisi tamamlandı."],[27,31,"Run kovan demo after building KOVAN. No model account is required.","KOVAN’ı derledikten sonra kovan demo komutunu çalıştırın. Model hesabı gerekmez."]];
 if(window.VTTCue){
- for(const [idx,lang,label] of [[2,'en','English'],[3,'tr','Türkçe']]){
+ for(const [idx,lang,label] of [[2,'en','English']]){
     const track=film.addTextTrack('captions', label,lang);
     track.mode='hidden';
     for(const line of timedText){

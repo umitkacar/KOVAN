@@ -4,7 +4,7 @@
 
 **Start with the 31-second [video](media/kovan-tour.mp4)** or open the [interactive walkthrough](index.html#film) from a checkout. All three panes in the recording come from KOVAN’s own offline demo. No model account, real customer session or remote workstation appears.
 
-[English captions](media/kovan-en.vtt) · [Türkçe altyazı](media/kovan-tr.vtt) · [Animated preview](media/sidebar.gif)
+[English captions](media/kovan-en.vtt) · [Animated preview](media/sidebar.gif)
 
 ## Take the tour offline
 

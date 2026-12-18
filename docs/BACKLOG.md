@@ -1,10 +1,10 @@
 [Roadmap](ROADMAP.md) / [Master guide](MASTER-GUIDE.md) / [Testing](testing.md)
 
-# Agent coordination backlog · Ajan iş listesi
+# Agent coordination backlog
 
 **Goal** · A person should know who received a task, whether work began, what needs a decision and where to find the result.
 
-**Örnek** · Birine not bırakmak, o kişinin notu okuduğunu ya da işe başladığını göstermez. KOVAN her adımı ayrı kanıtla göstermeli. Bir ajan yalnızca boşta göründüğü için kendisine görev gönderilmemeli.
+**Example** · Leaving someone a note does not show that they read it or started the work. KOVAN should show each step with separate evidence. An agent should not be sent a task merely because it appears idle.
 
 ## What exists now
 
@@ -47,23 +47,23 @@ P0 protects identity and delivery. P1 closes the work loop. P2 adds automation a
 
 | Event | Operator label | Evidence |
 | --- | --- | --- |
-| Proposed | Teklif hazır | Local proposal with destination and scope |
-| Recorded | Gelen kutusuna ulaştı | Destination returned the matching record ID |
-| Seen | Görüldü | Explicit recipient acknowledgement |
-| Accepted | İş üstlenildi | Named worker accepted this attempt |
-| Started | İş başladı | Worker start event tied to the same attempt |
-| Needs input | Karar bekliyor | Task-specific question or approval prompt |
-| Progress uncertain | İlerleme doğrulanamadı | Heartbeat deadline passed, with last known time |
-| Result available | Sonuç geldi | Worker outcome and evidence reference reached the origin |
-| Verified | Kontrol edildi | Review recorded by a distinct label on the immutable result. Identity is not independently attested |
+| Proposed | Proposal ready | Local proposal with destination and scope |
+| Recorded | Reached the inbox | Destination returned the matching record ID |
+| Seen | Seen | Explicit recipient acknowledgement |
+| Accepted | Work accepted | Named worker accepted this attempt |
+| Started | Work started | Worker start event tied to the same attempt |
+| Needs input | Awaiting decision | Task-specific question or approval prompt |
+| Progress uncertain | Progress unconfirmed | Heartbeat deadline passed, with last known time |
+| Result available | Result arrived | Worker outcome and evidence reference reached the origin |
+| Verified | Checked | Review recorded by a distinct label on the immutable result. Identity is not independently attested |
 
 Declined, cancelled and failed are distinct outcomes. Cancellation after a start is a request until the worker confirms it. Timing out does not imply cancellation. If a result arrives after cancellation, preserve it against its original attempt without reopening or assigning another task.
 
 ## Release order
 
-1. **Observe / İzle** — A01–A03. Compare independent labels and state transitions in a disposable session before recommending a worker.
-2. **Deliver / Ulaştır** — A04–A06. Demonstrate a recorded request with no response, then a separate acknowledgement and start. Include a rejected duplicate.
-3. **Close the loop / Sonucu izle** — A07–A10 and U01. Exercise failure, disconnect, a human answer and a delivered result across two hosts.
-4. **Automate / Otomatikleştir** — A11 after operator opt-in. A12 follows desktop validation.
+1. **Observe** — A01–A03. Compare independent labels and state transitions in a disposable session before recommending a worker.
+2. **Deliver** — A04–A06. Demonstrate a recorded request with no response, then a separate acknowledgement and start. Include a rejected duplicate.
+3. **Close the loop** — A07–A10 and U01. Exercise failure, disconnect, a human answer and a delivered result across two hosts.
+4. **Automate** — A11 after operator opt-in. A12 follows desktop validation.
 
 Track provider recognition and state correctness separately. Report confusion counts by provider, unknown rate, event latency (median and p95), duplicate starts, wrong destinations, jobs without acknowledged results and reconnect time. Every figure needs the sample size and a reference observation. Never use API consumption or number of running agents as a success metric.

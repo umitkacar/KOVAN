@@ -606,4 +606,4 @@ An observation counts only if its socket matches the pane's server and it is at 
 
 ### In the rail
 
-A row with background work shows a `N JOB` or `N JOBS` badge (`N◆` when the rail is narrow). For a recognized agent, `◇` before the label marks a window missing from a valid feed (unmapped), `?` before the label marks an unavailable feed, and `?` after the label marks an idle title without a confirmed empty composer. The bottom line explains the selected marker. Set `KOVAN_LANGUAGE=tr` for Turkish rail labels. <!-- src/mux/home/desk.rs:318-350, src/rail.rs:270-520 -->
+A row with background work shows a `N JOB` or `N JOBS` badge (`N◆` when the rail is narrow). For a recognized agent, `◇` before the label marks a window missing from a valid feed (unmapped), `?` before the label marks an unavailable feed, and `?` after the label marks an idle title without a confirmed empty composer. The bottom line explains the selected marker. <!-- src/mux/home/desk.rs:318-350, src/rail.rs:270-520 -->

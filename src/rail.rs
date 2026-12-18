@@ -270,7 +270,6 @@ impl Rail {
 
     fn draw(&mut self, out: &mut Vec<u8>, l: Layout) -> io::Result<()> {
         self.scroll_to_selected(l.page);
-        let tr = std::env::var("KOVAN_LANGUAGE").as_deref() == Ok("tr");
         let mut counts = std::collections::HashMap::new();
         for &i in &self.visible {
             let index = counts.len();
@@ -315,22 +314,13 @@ impl Rail {
                         self.lines.len()
                     )
                 } else if available >= 19 {
-                    format!(
-                        "  {} {}",
-                        self.visible.len(),
-                        if tr { "panel" } else { "panes" }
-                    )
+                    format!("  {} panes", self.visible.len())
                 } else {
                     String::new()
                 };
                 put(&extra, available.saturating_sub(9), INK, SLATE, true)?;
                 if l.zoom_at.is_some() {
-                    let buttons = if tr {
-                        " [−] Reset  [+] "
-                    } else {
-                        zoom::BUTTONS
-                    };
-                    put(buttons, w, HONEY, SLATE, true)?;
+                    put(zoom::BUTTONS, w, HONEY, SLATE, true)?;
                 }
             } else if y >= l.first + l.page {
                 if let Some(error) = &self.error {
@@ -338,15 +328,7 @@ impl Rail {
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
-                    let hint = if w >= 22 {
-                        if tr {
-                            "  Esc sil"
-                        } else {
-                            "  Esc clear"
-                        }
-                    } else {
-                        ""
-                    };
+                    let hint = if w >= 22 { "  Esc clear" } else { "" };
                     let mut start = self.query.len();
                     let mut used = 0;
                     for (i, c) in self.query.char_indices().rev() {
@@ -366,29 +348,11 @@ impl Rail {
                     )?;
                 } else {
                     let hint = if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
-                        if tr {
-                            " ◇ Yerel · kayıt dışı"
-                        } else {
-                            " ◇ Local · unregistered"
-                        }
+                        " ◇ Local · unregistered"
                     } else if self.current().is_some_and(|i| i.label.ends_with(" ?")) {
-                        if tr {
-                            " ? Giriş alanı doğrulanamadı"
-                        } else {
-                            " ? Composer unconfirmed"
-                        }
+                        " ? Composer unconfirmed"
                     } else if !self.read_only && std::env::var_os("KOVAN_OBSERVER").is_some() {
-                        if tr {
-                            " Salt okunur · F9 Menü · / Ara"
-                        } else {
-                            " Read only · F9 Menu · / Find"
-                        }
-                    } else if tr && self.read_only {
-                        " / Ara   q Çık   Salt okunur"
-                    } else if tr && w >= 34 {
-                        " F9 Liste  F10 Yaz  / Ara  ↵ Seç"
-                    } else if tr {
-                        " / Ara   ↵ Aç   F10 Dön"
+                        " Read only · F9 Menu · / Find"
                     } else if self.read_only {
                         " / Find   q Exit   Read only"
                     } else if w >= 32 {
@@ -419,34 +383,14 @@ impl Rail {
                         } else {
                             NIGHT
                         };
-                        let label = if tr {
-                            match item.state.as_str() {
-                                "working" => "ÇALIŞIYOR",
-                                "idle" => "BOŞTA",
-                                "blocked" => "BEKLİYOR",
-                                "done" => "BİTTİ",
-                                "down" => "KAPALI",
-                                "unknown" => "BELİRSİZ",
-                                "shell" => "TERM",
-                                _ => &item.state,
-                            }
-                            .to_string()
-                        } else {
-                            item.state.to_uppercase()
-                        };
+                        let label = item.state.to_uppercase();
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
                         let badge = match item.jobs {
                             Some(j) if j > 0 && w >= 26 => format!(
                                 " {j} {} ",
-                                if tr {
-                                    "İŞ"
-                                } else if j == 1 {
-                                    "JOB"
-                                } else {
-                                    "JOBS"
-                                }
+                                if j == 1 { "JOB" } else { "JOBS" }
                             ),
                             Some(j) if j > 0 => format!("{j}◆"),
                             _ => String::new(),
@@ -480,60 +424,13 @@ impl Rail {
                             )?;
                         }
                     }
-                    None if tr
-                        && w >= 34
-                        && self.top == 0
-                        && !self.items.is_empty()
-                        && self.query.is_empty()
-                        && y + 2 == l.first + l.page
-                        && self.lines.len() + 2 < l.page =>
-                    {
-                        let num =
-                            |state: &str| self.items.iter().filter(|it| it.state == state).count();
-                        let jobs: usize = self.items.iter().filter_map(|it| it.jobs).sum();
-                        for (label, number, fg) in [
-                            ("Aktif", num("working"), 81),
-                            ("Boş", num("idle"), 121),
-                            ("Bekleyen", num("blocked"), 222),
-                            ("İş", jobs, 183),
-                        ] {
-                            let span = format!(" {number} {label} ");
-                            put(&span, span.chars().count(), fg, SLATE, true)?;
-                        }
-                        put("", w, MUTED, SLATE, false)?;
-                    }
-                    None if tr
-                        && w >= 34
-                        && self.top == 0
-                        && !self.items.is_empty()
-                        && self.query.is_empty()
-                        && y + 1 == l.first + l.page
-                        && self.lines.len() + 2 < l.page =>
-                    {
-                        put(" İŞ ", 4, 232, HONEY, true)?;
-                        put("  Arka plandaki görev sayısı", w, INK, NIGHT, false)?;
-                    }
                     None if y == l.first => {
                         let msg = if !self.loaded {
-                            if tr {
-                                " Paneller yükleniyor…"
-                            } else {
-                                " Loading terminals…"
-                            }
+                            " Loading terminals…"
                         } else if self.error.is_some() {
-                            if tr {
-                                " Erişilemiyor"
-                            } else {
-                                " Unavailable"
-                            }
+                            " Unavailable"
                         } else if self.query.is_empty() {
-                            if tr {
-                                " Terminal yok"
-                            } else {
-                                " No terminals"
-                            }
-                        } else if tr {
-                            " Eşleşme yok"
+                            " No terminals"
                         } else {
                             " No matches"
                         };
@@ -755,7 +652,7 @@ mod tests {
         frame.clear();
         rail.draw(&mut frame, Layout::new(38, 20, false)).unwrap();
         let visible = String::from_utf8_lossy(&frame);
-        assert!(visible.contains("No terminals") || visible.contains("Terminal yok"));
+        assert!(visible.contains("No terminals"));
     }
     #[test]
     fn clicks_skip_headings_and_target_opaque_keys_after_grouping() {
