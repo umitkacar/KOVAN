@@ -24,10 +24,14 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def regular(path):
+    require(stat.S_ISREG(path.lstat().st_mode), f"Regular file required: {path.name}")
+    return path.read_bytes()
+
+
 def read_asset(folder, name):
     archive = folder / name
-    require(stat.S_ISREG(archive.lstat().st_mode), f"Regular file required: {name}")
-    actual = checksum(archive.read_bytes())
+    actual = checksum(regular(archive))
     expected = (folder / (name + ".sha256")).read_text().split()
     require(expected == [actual, name], f"Checksum mismatch: {name}")
     return actual
@@ -125,8 +129,7 @@ def main():
         digests[target], targets[target] = payload(args.archives, target)
     names = [f"kovan-{VERSION}-{t}.tar.gz" for t in TARGETS]
     names += [f"kovan-{VERSION}-Darwin-arm64.dmg", f"kovan_{VERSION.replace('-', '~', 1)}-1_amd64.deb"]
-    for name in names:
-        read_asset(args.archives, name)
+    pins = {name: read_asset(args.archives, name) for name in names}
     require(regular(args.archives / names[2])[-512:-508] == b"koly", "Expected a UDIF disk image")
     require(regular(args.archives / names[3]).startswith(b"!<arch>\n"), "Expected a Debian archive")
     dest = args.destination
@@ -138,8 +141,10 @@ def main():
     (dest / "install.sh").write_text(shell)
     (dest / "install.sh").chmod(0o755)
     for name in names:
-        (dest / name).write_bytes((args.archives / name).read_bytes())
-        (dest / (name + ".sha256")).write_bytes((args.archives / (name + ".sha256")).read_bytes())
+        data = regular(args.archives / name)
+        require(checksum(data) == pins[name], f"Source changed during packaging: {name}")
+        (dest / name).write_bytes(data)
+        (dest / (name + ".sha256")).write_text(f"{pins[name]}  {name}\n")
     manifest = "".join(f"{checksum(path.read_bytes())}  {path.name}\n" for path in sorted(dest.iterdir()))
     (dest / "SHA256SUMS").write_text(manifest)
     print(f"KOVAN {VERSION} unsigned candidates in {dest}")

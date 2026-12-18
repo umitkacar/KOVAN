@@ -1,5 +1,7 @@
 # Third-party source inventory
 
+The alpha.3 native core links libevent_core statically. Native builds copy the build platform’s libevent notice into the installation under `licenses/libevent-COPYING`. Debian includes the notice in its copyright file. See [libevent](https://github.com/libevent/libevent).
+
 KOVAN's own code uses the [Apache License 2.0](LICENSE). Included upstream files retain their original terms.
 
 | Component | Source and scope | Terms |

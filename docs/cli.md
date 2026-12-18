@@ -2,7 +2,7 @@
 
 # CLI reference
 
-This page covers every verb that `kovan --help` lists for 0.9.0-alpha.2, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
+This page covers every verb that `kovan --help` lists for 0.9.0-alpha.3, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
 
 Notation: brackets mark optional parts and `A | B` means one of the two. Uppercase words are placeholders. `%ID` is a tmux pane ID such as `%5`.
 
@@ -542,10 +542,21 @@ Runs `ssh -t -- HOST kovan start NAME` (default `main`). `HOST` must be an alias
 
 Example: `kovan remote --print build-box studio`
 
+## Doctor and check-up
+
+```text
+kovan doctor [--json] [--smoke]
+kovan check-up [--json] [--smoke]
+```
+
+Both names run the same offline check. The default report checks the bundled tmux version, shell lookup, interactive terminal and availability of optional tools. The human report shows the executable paths. The JSON form omits them. Add `--smoke` to start, inspect and close one isolated tmux session. It never attaches to a user session.
+
+JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each item has `id`, `status`, `message` and `fix`. Only a `fail` status makes `ready` false and returns exit code 1. Informational and optional notices allow exit code 0. A detected program on PATH may still require authentication. [Distribution guide](distribution.md)
+
 ## Version and help
 
 ```text
-kovan --version | -V      # prints "kovan 0.9.0-alpha.2", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+kovan --version | -V      # prints "kovan 0.9.0-alpha.3", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
 kovan --help | -h | help  # prints the overview to stdout, exit 0
 ```
 

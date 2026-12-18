@@ -12,7 +12,18 @@ Use a regular terminal outside tmux. You can try the demo without a model accoun
 
 The source installer is available in this repository. The package targets below build local artifacts. Check [GitHub Releases](https://github.com/umitkacar/KOVAN/releases) for published files before relying on a downloadable binary.
 
+[Native package availability](distribution.md) · [Run a check-up](cli.md#doctor-and-check-up)
+
 ## Install from source
+
+After installing the prerequisites below, use the [source bootstrap](../install.sh) to download the pinned alpha.3 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
+"$HOME/.local/bin/kovan" doctor --smoke
+```
+
+To keep an existing version, set `KOVAN_PREFIX` for `sh` on the right side of the pipe. If the archive checksum changes, the installer stops. Use the checkout instructions below and verify the revision before building.
 
 **Ubuntu 24.04.** Install Git, Rust 1.89+ with Cargo, and the build dependencies. The [Rust installer](https://rustup.rs/) is one way to get a recent toolchain.
 
@@ -23,12 +34,12 @@ sudo apt install git build-essential pkg-config bison libevent-dev libncurses-de
 **macOS.** Use Xcode Command Line Tools and a native toolchain. With Homebrew, install the dependencies below. Skip `rust` if a compatible toolchain is already installed.
 
 ```sh
-brew install rust pkgconf bison libevent ncurses utf8proc jemalloc
+brew install rust pkgconf bison libevent
 ```
 
 **Both platforms.** From a clean directory, run the following commands. For an existing checkout, start with the installer.
 
-If the shell cannot find Cargo or rustc, the installer checks `$CARGO_HOME/bin` (by default `~/.cargo/bin`). This adjustment lasts only for the installer. On macOS the bundled tmux build requires utf8proc and jemalloc. Keep those libraries, ncurses and libevent available under the Homebrew prefix used to build the package.
+If the shell cannot find Cargo or rustc, the installer checks `$CARGO_HOME/bin` (by default `~/.cargo/bin`). This adjustment lasts only for the installer. On macOS the source build uses the static libevent archive supplied by Homebrew. The packaged core uses system libraries at runtime.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
@@ -46,20 +57,20 @@ To keep another version intact, specify a fresh absolute prefix, for example `ba
 Match the OS, processor and runtime libraries. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
 
 ```sh
-name="kovan-0.9.0-alpha.2-$(uname -s)-$(uname -m)"
+name="kovan-0.9.0-alpha.3-$(uname -s)-$(uname -m)"
 shasum -a 256 -c "$name.tar.gz.sha256" &&
   tar -xzf "$name.tar.gz" &&
   bash "$name/Install.command"
 ```
 
-On Linux, `sha256sum -c` also works. The archive installer verifies the platform and file hashes before installing. It requires no compiler, Rust, Cargo or network. The binaries dynamically link to system libraries. On macOS keep the matching Homebrew runtime libraries installed. On Ubuntu install the runtime packages matching the build host, or use the Debian package to resolve dependencies automatically. To run in place, keep the extracted folder together and use `"$name/release/kovan" demo`.
+On Linux, `sha256sum -c` also works. The archive installer verifies the platform and file hashes before installing. It requires no compiler, Rust, Cargo or network. The binaries dynamically link to system libraries. On macOS use the Apple Silicon archive. On Ubuntu install the runtime packages matching the build host, or use the Debian package to resolve dependencies automatically. To run in place, keep the extracted folder together and use `"$name/release/kovan" demo`.
 
 ## Install a local Ubuntu package
 
 For the amd64 alpha build on Ubuntu 24.04, run these commands in the package directory. Use the actual filenames for other builds.
 
 ```sh
-file=kovan_0.9.0~alpha.2-1_amd64.deb
+file=kovan_0.9.0~alpha.3-1_amd64.deb
 sha256sum -c "$file.sha256" &&
   sudo apt install "./$file"
 /usr/bin/kovan --version
@@ -80,4 +91,4 @@ make check-deb        # Ubuntu only, also build and test the Debian package
 
 Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
 
-The Linux packages have been exercised on Ubuntu 24.04 x86-64. The arm64 macOS 26.6.2 build at `67a8291` passed a fresh-prefix install and archive tests on the build host. A Mac without the build host's Homebrew libraries, Intel Mac, signing and notarization remain unverified. This project has no native Windows package.
+Ubuntu 24.04 x86-64 and macOS 26.6.2 arm64 were used for native package tests. The Mac test included a read-only DMG installation. A separate Mac without developer tools, Intel Mac, Developer ID signing and notarization remain unverified. See [distribution and health checks](distribution.md).
