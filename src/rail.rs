@@ -32,6 +32,19 @@ pub struct Item {
     pub active: bool,
 }
 
+fn navigation_hint(width: usize) -> &'static str {
+    [
+        " Enter Open F9 Menu F10 Type / Find q Quit",
+        " Enter Open F9/F10 / Find q Quit",
+        " ↵ Open / Find q Quit",
+        " ↵ Open q Quit",
+        " ↵ Open",
+    ]
+    .into_iter()
+    .find(|s| s.chars().count() <= width)
+    .unwrap_or("")
+}
+
 fn tint(state: &str) -> u8 {
     match state {
         "idle" => 121,
@@ -256,7 +269,11 @@ impl Rail {
             Char(c) if self.editing => self.edit(&c.to_string()),
             Char('q') => return Action::Quit,
             Char('r') => return Action::Refresh,
-            Char('/') => self.editing = true,
+            Char('/') => {
+                self.query.clear();
+                self.edit("");
+                self.editing = true;
+            }
             Char('j') | Down => self.selected = (self.selected + 1).min(last),
             Char('k') | Up => self.selected = self.selected.saturating_sub(1),
             PageUp => self.selected = self.selected.saturating_sub(page.max(1) / 2 + 1),
@@ -355,10 +372,8 @@ impl Rail {
                         " Read only · F9 Menu · / Find"
                     } else if self.read_only {
                         " / Find   q Exit   Read only"
-                    } else if w >= 32 {
-                        " F9 Menu  F10 Type  / Find  q Quit"
                     } else {
-                        " F9/F10  / Find  q Quit"
+                        navigation_hint(w)
                     };
                     put(hint, w, MUTED, SLATE, false)?;
                 }
@@ -388,10 +403,9 @@ impl Rail {
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
                         let badge = match item.jobs {
-                            Some(j) if j > 0 && w >= 26 => format!(
-                                " {j} {} ",
-                                if j == 1 { "JOB" } else { "JOBS" }
-                            ),
+                            Some(j) if j > 0 && w >= 26 => {
+                                format!(" {j} {} ", if j == 1 { "JOB" } else { "JOBS" })
+                            }
                             Some(j) if j > 0 => format!("{j}◆"),
                             _ => String::new(),
                         };
@@ -420,6 +434,35 @@ impl Rail {
                                 status - 2,
                                 accent,
                                 bg,
+                                false,
+                            )?;
+                        }
+                    }
+                    None if w >= 34
+                        && self.top == 0
+                        && !self.items.is_empty()
+                        && self.query.is_empty()
+                        && self.lines.len() + 2 < l.page
+                        && y + 2 >= l.first + l.page =>
+                    {
+                        if y + 2 == l.first + l.page {
+                            let count = |state: &str| {
+                                self.items.iter().filter(|it| it.state == state).count()
+                            };
+                            let summary = format!(
+                                " {} working  {} idle  {} need help",
+                                count("working"),
+                                count("idle"),
+                                count("blocked") + count("waiting")
+                            );
+                            put(&summary, w, INK, SLATE, true)?;
+                        } else {
+                            let jobs: usize = self.items.iter().filter_map(|it| it.jobs).sum();
+                            put(
+                                &format!(" JOB  Background tasks: {jobs}"),
+                                w,
+                                HONEY,
+                                NIGHT,
                                 false,
                             )?;
                         }
@@ -640,6 +683,40 @@ mod tests {
     }
     fn key(r: &mut Rail, c: KeyCode) -> Action {
         r.key(KeyEvent::from(c), 10)
+    }
+
+    #[test]
+    fn navigation_does_not_clip_the_exit_key() {
+        for width in 21..=80 {
+            let hint = navigation_hint(width);
+            assert!(hint.contains("Open") && hint.ends_with("q Quit"));
+            assert!(hint.chars().count() <= width);
+            if width >= 32 {
+                assert!(hint.contains("Enter") && hint.contains("F10"));
+            }
+        }
+    }
+
+    #[test]
+    fn roomy_rail_preserves_totals_and_new_search_resets_the_filter() {
+        let mut r = Rail::default();
+        let mut second = item("A", "two", false);
+        second.jobs = Some(3);
+        second.state = "blocked".into();
+        r.replace(Ok(vec![item("A", "one", true), second]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(34, 12, false)).unwrap();
+        let text = String::from_utf8_lossy(&frame);
+        assert!(text.contains("1 working  0 idle  1 need help"));
+        assert!(text.contains("JOB  Background tasks: 3"));
+        r.read_only = true;
+        key(&mut r, KeyCode::Char('/'));
+        key(&mut r, KeyCode::Char('x'));
+        key(&mut r, KeyCode::Enter);
+        assert!(r.visible.is_empty());
+        key(&mut r, KeyCode::Char('/'));
+        assert!(r.query.is_empty());
+        assert_eq!(r.visible.len(), 2);
     }
 
     #[test]

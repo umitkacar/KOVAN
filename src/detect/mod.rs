@@ -697,18 +697,34 @@ mod tests {
     fn claude_background_counts_override_idle_only_in_the_footer() {
         for (footer, expected) in [
             ("1 background task", "working"),
-            ("⏵⏵ accept edits on · 2 background tasks · ↓ to view", "working"),
+            (
+                "⏵⏵ accept edits on · 2 background tasks · ↓ to view",
+                "working",
+            ),
             ("1 background agent (22m)", "working"),
             ("12 background agents", "working"),
             // Footers captured from live HPZ Claude Code panes (2026-12-18).
-            ("⏵⏵ bypass permissions on · 2 background tasks · ← 5 agents · ↓ to manage", "working"),
-            ("⏵⏵ bypass permissions on · 1 shell · ← 5 agents · ↓ to manage", "idle"),
+            (
+                "⏵⏵ bypass permissions on · 2 background tasks · ← 5 agents · ↓ to manage",
+                "working",
+            ),
+            (
+                "⏵⏵ bypass permissions on · 1 shell · ← 5 agents · ↓ to manage",
+                "idle",
+            ),
             ("0 background tasks", "idle"),
             ("I started 2 background agents", "idle"),
-            ("Enter to confirm · Esc to cancel · 1 background task", "blocked"),
+            (
+                "Enter to confirm · Esc to cancel · 1 background task",
+                "blocked",
+            ),
         ] {
             let screen = format!("2 background tasks\n──────\n❯\n──────\n  {footer}\n");
-            assert_eq!(classify("claude", &screen, "✳ waiting").0, expected, "{footer}");
+            assert_eq!(
+                classify("claude", &screen, "✳ waiting").0,
+                expected,
+                "{footer}"
+            );
         }
     }
 

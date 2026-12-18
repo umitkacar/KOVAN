@@ -64,7 +64,9 @@ wait_text() {
 }
 input() { tmux -S "$display" send-keys -t '=display:' "$@"; }
 wait_text KOVAN
-wait_text third
+# The right terminal's status line already shows "third" before discovery.
+# Only the rail can show the window in the other session.
+wait_text second
 client=$(tmux -S "$source_socket" list-clients -F '#{client_pid}')
 [[ -n "$client" ]]
 flags=$(tmux -S "$source_socket" list-clients -F '#{client_flags}')
