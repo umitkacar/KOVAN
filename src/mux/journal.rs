@@ -338,14 +338,28 @@ fn apply(mux: &Mux, s: &Scope, id: &str, target: &Target, task: &str) -> io::Res
     Ok(())
 }
 
-fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
-    let mut out = io::stdout().lock();
+enum View {
+    Single,
+    History { notes: bool },
+}
+
+fn show(rows: &[Record], json: bool, mode: View, mut out: impl Write) -> io::Result<()> {
+    let (single, notes) = match mode {
+        View::Single => (true, true),
+        View::History { notes } => (false, notes),
+    };
     if json {
         // The stored record, with the state a reader should see ("expired" past the limit).
         let (now, limit) = (lifecycle::now(), expire_after_ms());
         let view = |r: &Record| -> io::Result<serde_json::Value> {
             let mut v = serde_json::to_value(r)?;
             v["state"] = shown_state(r, now, limit).into();
+            if !notes {
+                v.as_object_mut().unwrap().remove("note");
+                if let Some(transfer) = v.get_mut("transfer").and_then(|t| t.as_object_mut()) {
+                    transfer.remove("note");
+                }
+            }
             Ok(v)
         };
         if single {
@@ -369,9 +383,12 @@ fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
 
             writeln!(
                 out,
-                "{}  {}  {}  {}  {} → {}  {}\n    {}",
-                p.id, state, r.stage, p.session, p.from, p.to, p.task, p.note
+                "{}  {}  {}  {}  {} → {}  {}",
+                p.id, state, r.stage, p.session, p.from, p.to, p.task
             )?;
+            if notes {
+                writeln!(out, "    {}", p.note)?;
+            }
         }
         if rows.is_empty() {
             writeln!(out, "No recorded handoffs.")?;
@@ -492,12 +509,18 @@ pub(super) fn propose(
 }
 
 pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
-    let json = args.last() == Some(&"--json");
-    let args = args.strip_suffix(&["--json"]).unwrap_or(args);
+    let (args, json, notes) = match (action, args) {
+        ("history", [rest @ .., "--notes", "--json"] | [rest @ .., "--json", "--notes"]) => {
+            (rest, true, true)
+        }
+        ("history", [rest @ .., "--notes"]) => (rest, false, true),
+        (_, [rest @ .., "--json"]) => (rest, true, false),
+        _ => (args, false, false),
+    };
     let dir = directory()?;
     if action == "history" {
         if args.len() > 1 {
-            return Err(io::Error::other("history [ID] [--json]"));
+            return Err(io::Error::other("history [ID] [--notes] [--json]"));
         }
         let name = mux
             .anchor
@@ -514,7 +537,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         if !args.is_empty() && rows.is_empty() {
             return Err(io::Error::other("handoff not found"));
         }
-        return show(&rows, json, false);
+        return show(&rows, json, View::History { notes }, io::stdout().lock());
     }
     let (lock, snapshot) = locked(&dir)?;
     drop(lock);
@@ -677,7 +700,12 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
             let lock = unchanged(&dir, &snapshot)?;
             save(&dir, &lock, &rows)?;
             drop(lock);
-            return show(&rows[index..=index], json, true);
+            return show(
+                &rows[index..=index],
+                json,
+                View::Single,
+                io::stdout().lock(),
+            );
         }
         let s = scope(mux)?;
         let r = &rows[index];
@@ -723,7 +751,12 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         save(&dir, &lock, &rows)?;
         drop(lock);
         drop(claim);
-        return show(&rows[index..=index], json, true);
+        return show(
+            &rows[index..=index],
+            json,
+            View::Single,
+            io::stdout().lock(),
+        );
     }
     let lock = unchanged(&dir, &snapshot)?;
     save(&dir, &lock, &rows).map_err(|e| {
@@ -732,7 +765,12 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         ))
     })?;
     drop(lock);
-    show(&rows[index..=index], json, true)
+    show(
+        &rows[index..=index],
+        json,
+        View::Single,
+        io::stdout().lock(),
+    )
 }
 
 #[cfg(test)]
@@ -773,6 +811,22 @@ mod tests {
             parent: None,
             transfer: None,
         }
+    }
+
+    #[test]
+    fn history_notes_are_opt_in_for_text_and_json() {
+        let rows = [record("h1", "1:1", "$1", State::Accepted, 0)];
+        let render = |json, notes| {
+            let mut out = Vec::new();
+            show(&rows, json, View::History { notes }, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let summary = "h1  accepted  build  lab  %0 → %1  test\n";
+        assert_eq!(render(false, false), summary);
+        assert_eq!(render(false, true), format!("{summary}    private\n"));
+        let json = |notes| serde_json::from_str::<serde_json::Value>(&render(true, notes)).unwrap();
+        assert!(json(false)[0].get("note").is_none());
+        assert_eq!(json(true)[0]["note"], "private");
     }
 
     #[test]
