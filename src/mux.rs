@@ -434,6 +434,21 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
     Ok(entries)
 }
 
+/// -t SESSION names an EXISTING session, which may have been made outside KOVAN ("studio room").
+/// Lookup accepts any name tmux can hold (no control or bidi characters, no ':' or '.', which
+/// tmux reserves for targets); the stricter session_name rule stays for names KOVAN creates (#51).
+fn lookup_name(name: &str) -> io::Result<()> {
+    if name.is_empty()
+        || name.chars().count() > 256
+        || name.starts_with('-')
+        || name.contains([':', '.'])
+        || inbox::clean(name) != name
+    {
+        return Err(io::Error::other("invalid target session name"));
+    }
+    Ok(())
+}
+
 pub(crate) fn session_name(name: &str) -> io::Result<()> {
     if !(1..=48).contains(&name.len())
         || name.starts_with('-')
@@ -860,7 +875,7 @@ pub fn run() -> io::Result<()> {
         ) {
             return Err(io::Error::other("this command does not take -t SESSION"));
         }
-        session_name(&name)?;
+        lookup_name(&name)?;
         if args.peek().is_some_and(|v| v == "wait" || v == "history") {
             mux.anchor = Some(format!("={name}:"));
         } else {
@@ -1043,6 +1058,17 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lookup_accepts_existing_names_that_creation_refuses() {
+        for name in ["studio room", "Ünlü", "a+b", "dev_2", &"x".repeat(200)] {
+            assert!(lookup_name(name).is_ok(), "{name}");
+        }
+        assert!(session_name("studio room").is_err());
+        assert!(session_name("dev_2").is_ok());
+        for bad in ["", "-x", "a:b", "a.b", "a\tb", "a\u{1b}b", "a\u{202e}b", &"x".repeat(257)] {
+            assert!(lookup_name(bad).is_err(), "{bad:?}");
+        }
+    }
     #[test]
     fn only_numeric_tmux_ids() {
         assert!(valid_id("%15", '%'));
