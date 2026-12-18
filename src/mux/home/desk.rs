@@ -359,7 +359,9 @@ const REFRESH: Duration = Duration::from_secs(2);
 fn monitor_sessions(source: Mux, groups: Groups, sid: String, pane: String) -> io::Result<()> {
     let mut scan = Scan::default();
     rail::run_inner(
-        move |end, force| scan.snapshot(&source, &groups, &sid, &pane, end, force),
+        move |end, force| {
+            scan.snapshot(&source, &groups, end, force, || Ok((sid.clone(), pane.clone())))
+        },
         |_| Ok(()),
         true,
         Some(FRAME),
@@ -379,6 +381,13 @@ struct Observation {
 struct Scan {
     sessions: HashMap<String, Observation>,
     pending: VecDeque<String>,
+    // FIFO candidate from the last complete probe, not yet dequeued.
+    reserved: Option<(String, String)>,
+}
+
+struct Turn {
+    at: Instant,
+    panes: Option<Vec<super::Pane>>,
 }
 
 struct ScanOptions<'a> {
@@ -440,30 +449,68 @@ impl Scan {
         &mut self,
         source: &Mux,
         groups: &Groups,
-        sid: &str,
-        pane: &str,
         end: Instant,
         force: bool,
+        preflight: impl FnOnce() -> io::Result<(String, String)> + Send,
     ) -> io::Result<rail::Frame> {
-        let left = end.saturating_duration_since(Instant::now());
-        let pulse = source.query_with_timeout(PROBE, left)?;
         let options = ScanOptions {
             end,
             force,
             now: &Instant::now,
         };
-        self.update(source, groups, &pulse, (sid, pane), options, |mux, limit| {
-            mux.list_before(Some(limit))
-        })
+        self.snapshot_with(
+            source,
+            groups,
+            options,
+            || {
+                let (sid, pane) = preflight()?;
+                let left = end.saturating_duration_since(Instant::now());
+                let pulse = source.query_with_timeout(PROBE, left)?;
+                Ok((pulse, sid, pane))
+            },
+            |mux, limit| mux.list_before(Some(limit)),
+        )
+    }
+
+    fn snapshot_with(
+        &mut self,
+        source: &Mux,
+        groups: &Groups,
+        options: ScanOptions<'_>,
+        discover: impl FnOnce() -> io::Result<(String, String, String)> + Send,
+        mut list: impl FnMut(&Mux, Instant) -> io::Result<Vec<super::Pane>>,
+    ) -> io::Result<rail::Frame> {
+        // Start known FIFO work alongside preflight and discovery. Join before
+        // publication; never commit this read against unvalidated membership.
+        let mut early = None;
+        let (pulse, sid, pane) = if let Some((id, _)) = &self.reserved {
+            let mut mux = source.clone();
+            mux.anchor = Some(format!("{id}:"));
+            std::thread::scope(|scope| {
+                let probe = scope.spawn(discover);
+                let at = (options.now)();
+                let limit = at + SESSION;
+                if limit <= options.end {
+                    let panes = list(&mux, limit)
+                        .ok()
+                        .filter(|p| !p.is_empty() && (options.now)() <= limit);
+                    early = Some(Turn { at, panes });
+                }
+                probe.join().expect("desk discovery panicked")
+            })?
+        } else {
+            discover()?
+        };
+        self.update(source, groups, (&pulse, &sid, &pane), options, early, list)
     }
 
     fn update(
         &mut self,
         source: &Mux,
         groups: &Groups,
-        pulse: &str,
-        (sid, pane): (&str, &str),
+        (pulse, sid, pane): (&str, &str, &str),
         ScanOptions { end, force, now }: ScanOptions<'_>,
+        early: Option<Turn>,
         mut list: impl FnMut(&Mux, Instant) -> io::Result<Vec<super::Pane>>,
     ) -> io::Result<rail::Frame> {
         let invalid = || io::Error::other("incomplete desk probe");
@@ -518,12 +565,33 @@ impl Scan {
                 self.pending.push_back(s.sid.clone());
             }
         }
-        // A short tail is not a turn. Leave its owner at the front next frame.
-        // Failed turns go to the back and cannot run twice in one frame.
-        for _ in 0..self.pending.len() {
+        // Reconcile the overlapping turn only after validating the entire
+        // probe. A changed signal cannot be certified by an earlier read.
+        let mut remaining = self.pending.len();
+        let mut attempted = early.is_some();
+        if let Some(((id, previous), turn)) = self.reserved.take().zip(early) {
+            self.pending.retain(|queued| queued != &id);
+            if let Some(obs) = self.sessions.get_mut(&id) {
+                remaining -= 1;
+                let signal = &signals[id.as_str()];
+                if let Some(panes) = turn.panes.filter(|_| signal.usable()) {
+                    obs.panes = panes;
+                    obs.observed = Some(turn.at);
+                    obs.stale = previous != signal.text;
+                    obs.signal = previous;
+                }
+                if obs.stale {
+                    self.pending.push_back(id);
+                }
+            }
+        }
+        // Cold start or newly due work can use a short first attempt. It
+        // never forfeits FIFO position on failure: the next frame overlaps
+        // its full turn with discovery. Never spend a short tail on a second ID.
+        for _ in 0..remaining {
             let start = now();
-            let limit = start + SESSION;
-            if limit > end {
+            let full = start + SESSION;
+            if start >= end || (attempted && full > end) {
                 break;
             }
             let id = self.pending.pop_front().unwrap();
@@ -532,6 +600,8 @@ impl Scan {
                 self.pending.push_back(id);
                 continue;
             }
+            attempted = true;
+            let limit = full.min(end);
             match list(&spaces[signal.index].mux, limit) {
                 Ok(panes) if !panes.is_empty() && now() <= limit => {
                     let obs = self.sessions.get_mut(&id).unwrap();
@@ -540,9 +610,17 @@ impl Scan {
                     obs.observed = Some(start);
                     obs.stale = false;
                 }
+                _ if full > end => {
+                    self.pending.push_front(id);
+                    break;
+                }
                 _ => self.pending.push_back(id),
             }
         }
+        self.reserved = self.pending.iter().find_map(|id| {
+            let signal = &signals[id.as_str()];
+            signal.usable().then(|| (id.clone(), signal.text.clone()))
+        });
         // Lend cached panes to the existing grouping code, then take them back.
         for s in &mut spaces {
             let obs = self.sessions.get_mut(&s.sid).unwrap();
@@ -665,9 +743,10 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
     let mut scan = Scan::default();
     // A newly maximized terminal can report the pre-maximize width at launch.
     // Resize only our own display pane, once per change of the outer window.
-    let mut previous_width = 0;
-    let result = rail::run_inner(
-        move |end, force| {
+    let source = worker.inside.clone();
+    let mut preflight = {
+        let mut previous_width = 0;
+        move |end: Instant| {
             let left = || end.saturating_duration_since(Instant::now());
             let pane = worker
                 .outside
@@ -698,9 +777,11 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
                     }
                 }
             }
-            let (sid, active) = worker.check_with(left)?;
-            scan.snapshot(&worker.inside, &config, &sid, &active, end, force)
-        },
+            worker.check_with(left)
+        }
+    };
+    let result = rail::run_inner(
+        move |end, force| scan.snapshot(&source, &config, end, force, || preflight(end)),
         |key| conn.activate(key),
         false,
         Some(FRAME),
@@ -766,7 +847,107 @@ mod tests {
             force: false,
             now: &|| clock.get(),
         };
-        scan.update(&source, &Groups::default(), pulse, ("$1", "%1"), options, list)
+        scan.update(
+            &source,
+            &Groups::default(),
+            (pulse, "$1", "%1"),
+            options,
+            None,
+            list,
+        )
+    }
+
+    #[test]
+    fn slow_preflight_and_discovery_still_refresh_a_session() {
+        let start = Instant::now();
+        let clock = std::sync::Mutex::new(start);
+        let now = || *clock.lock().unwrap();
+        let source = Mux {
+            socket: vec!["-L".into(), "test".into()],
+            anchor: None,
+        };
+        let mut scan = Scan::default();
+        let options = ScanOptions {
+            end: start + FRAME,
+            force: false,
+            now: &now,
+        };
+        let frame = scan
+            .snapshot_with(
+                &source,
+                &Groups::default(),
+                options,
+                || {
+                    *clock.lock().unwrap() += Duration::from_millis(200); // preflight
+                    *clock.lock().unwrap() += Duration::from_millis(160); // probe
+                    Ok((pulse(2, "1", "a"), "$1".into(), "%1".into()))
+                },
+                |mux, limit| {
+                    assert_eq!(mux.anchor.as_deref(), Some("$1:"));
+                    assert_eq!(limit, start + FRAME);
+                    *clock.lock().unwrap() += Duration::from_millis(10);
+                    Ok(panes(mux))
+                },
+            )
+            .unwrap();
+        assert_eq!(now(), start + Duration::from_millis(370));
+        assert_eq!(frame.items[0].key, "$1/%1");
+        assert_eq!(frame.deadlines["$1/%1"], start + Duration::from_millis(360) + REFRESH);
+        assert!(frame.items[1].key.is_empty());
+        assert!(frame.deadlines[""] <= now());
+    }
+
+    #[test]
+    fn short_first_attempt_preserves_a_full_turn_before_the_next_probe_finishes() {
+        let start = Instant::now();
+        let clock = Cell::new(start + Duration::from_millis(360));
+        let source = Mux {
+            socket: vec!["-L".into(), "test".into()],
+            anchor: None,
+        };
+        let mut scan = Scan::default();
+        let now = || clock.get();
+        let options = |end| ScanOptions {
+            end,
+            force: false,
+            now: &now,
+        };
+        let probe = || Ok((pulse(1, "1", "a"), "$1".into(), "%1".into()));
+        let first = scan
+            .snapshot_with(
+                &source,
+                &Groups::default(),
+                options(start + FRAME),
+                probe,
+                |_, limit| {
+                    assert_eq!(limit, start + FRAME);
+                    clock.set(limit);
+                    Err(io::ErrorKind::TimedOut.into())
+                },
+            )
+            .unwrap();
+        assert!(first.items[0].key.is_empty());
+        assert_eq!(scan.pending.front().unwrap(), "$1");
+
+        let caller = std::thread::current().id();
+        let second = scan
+            .snapshot_with(
+                &source,
+                &Groups::default(),
+                options(start + FRAME * 2),
+                || {
+                    assert_ne!(std::thread::current().id(), caller);
+                    probe()
+                },
+                |mux, limit| {
+                    assert_eq!(limit, start + FRAME + SESSION);
+                    clock.set(limit);
+                    Ok(panes(mux))
+                },
+            )
+            .unwrap();
+        assert_eq!(second.items[0].key, "$1/%1");
+        assert_eq!(second.deadlines["$1/%1"], start + FRAME + REFRESH);
     }
 
     #[test]
