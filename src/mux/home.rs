@@ -1022,6 +1022,18 @@ mod tests {
     }
 
     #[test]
+    fn stale_observation_keeps_its_pane_without_masking_fresh_sessions() {
+        let mut slow = space("default", "$1", "studio");
+        slow.unavailable = true;
+        let rows = desk::items(vec![slow, space("default", "$2", "docs")], "$1", "%1");
+        assert!(rows[0].label.contains("project"));
+        assert_eq!(rows[0].state, "stale");
+        assert!(!rows[0].active);
+        assert_eq!(rows[1].state, "idle");
+        assert_eq!(rows[1].key, "$2/%1");
+    }
+
+    #[test]
     fn shared_home_never_promises_input_and_keeps_quit_visible() {
         let mut home = Home::default();
         home.replace(vec![space("default", "$1", "studio")]);

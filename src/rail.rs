@@ -32,12 +32,20 @@ pub struct Item {
     pub active: bool,
 }
 
+impl Item {
+    pub(crate) fn mark_stale(&mut self) {
+        self.state = "stale".into();
+        self.jobs = None;
+        self.active = false;
+    }
+}
+
 fn tint(state: &str) -> u8 {
     match state {
         "idle" => 121,
         "working" => 81,
         "blocked" | "waiting" => HONEY,
-        "down" | "error" => CORAL,
+        "down" | "error" | "stale" => CORAL,
         "done" | "unread" => 183,
         _ => MUTED,
     }
@@ -412,7 +420,7 @@ impl Rail {
                         )?;
                         put(&badge, jobs, 232, 222, true)?;
                         if status == 2 {
-                            put(" ●", 2, accent, bg, true)?;
+                            put(if item.state == "stale" { " !" } else { " ●" }, 2, accent, bg, true)?;
                         } else {
                             put(" ●", 2, accent, bg, true)?;
                             put(
@@ -460,20 +468,21 @@ impl Drop for Screen {
 }
 
 pub fn run(
-    snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
+    mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
     activate: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
-    run_inner(snapshot, activate, false)
+    run_inner(move |_, _| snapshot(), activate, false, None)
 }
 
-pub fn monitor(snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
-    run_inner(snapshot, |_| Ok(()), true)
+pub fn monitor(mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
+    run_inner(move |_, _| snapshot(), |_| Ok(()), true, None)
 }
 
-fn run_inner(
-    mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
+pub(crate) fn run_inner(
+    mut snapshot: impl FnMut(Instant, bool) -> io::Result<Vec<Item>> + Send + 'static,
     mut activate: impl FnMut(&str) -> io::Result<()>,
     read_only: bool,
+    period: Option<Duration>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -487,17 +496,21 @@ fn run_inner(
     )?;
     let (tx, rx) = mpsc::sync_channel(1);
     let (wake, requests) = mpsc::sync_channel(1);
+    let mut force = true;
     std::thread::spawn(move || loop {
         let started = Instant::now();
-        if tx.send((started, snapshot())).is_err() {
+        let deadline = started + period.unwrap_or_default();
+        if tx.send((started, snapshot(deadline, force))).is_err() {
             break;
         }
-        if matches!(
-            requests.recv_timeout(Duration::from_secs(2)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        ) {
-            break;
-        }
+        let delay = period.map_or(Duration::from_secs(2), |tick| {
+            tick.saturating_sub(started.elapsed())
+        });
+        force = match requests.recv_timeout(delay) {
+            Ok(()) => true,
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
     });
     let mut rail = Rail {
         read_only,
@@ -507,6 +520,7 @@ fn run_inner(
     let mut last = Vec::new();
     let mut dirty = true;
     let mut activated = None;
+    let mut expires = None;
     let (cols, rows) = terminal::size()?;
     let mut layout = Layout::new(cols, rows, zoom::available());
     loop {
@@ -514,7 +528,15 @@ fn run_inner(
             Ok((started, items)) if activated.is_none_or(|when| started >= when) => {
                 match items {
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(()),
-                    result => rail.replace(result),
+                    Err(e) if period.is_some() && e.kind() == io::ErrorKind::TimedOut => {
+                        rail.loaded = true;
+                        rail.error = Some("Read: scan timed out".into());
+                        expires = Some(Instant::now());
+                    }
+                    result => {
+                        rail.replace(result);
+                        expires = period.map(|tick| started + tick * 2);
+                    }
                 }
                 dirty = true;
             }
@@ -522,6 +544,15 @@ fn run_inner(
                 return Err(io::Error::other("Snapshot worker stopped"))
             }
             _ => {}
+        }
+        if expires.is_some_and(|when| Instant::now() >= when) {
+            expires = None;
+            rail.remember();
+            for item in &mut rail.items {
+                item.mark_stale();
+            }
+            rail.rebuild();
+            dirty = true;
         }
         if dirty {
             frame.clear();
@@ -598,7 +629,7 @@ fn run_inner(
             }
             Action::Open if !read_only && layout.page > 0 && layout.width >= 4 => {
                 if let Some(item) = rail.current() {
-                    if item.key.is_empty() {
+                    if item.key.is_empty() || item.state == "stale" {
                         rail.error = Some("Workspace unavailable".into());
                         continue;
                     }

@@ -20,7 +20,7 @@ use std::{
     io::{self, Read},
     process::{Command, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wait_timeout::ChildExt;
 
@@ -442,12 +442,27 @@ impl Mux {
     }
 
     fn list(&self) -> io::Result<Vec<Pane>> {
-        let raw = self.session_rows()?;
+        self.list_before(None)
+    }
+    fn list_before(&self, deadline: Option<Instant>) -> io::Result<Vec<Pane>> {
+        let remaining = || {
+            deadline.map_or(Duration::from_secs(3), |end| {
+                end.saturating_duration_since(Instant::now())
+            })
+        };
+        let raw = self.session_rows_with_timeout(remaining())?;
         let mut rows = Vec::new();
         let sampled_at = lifecycle::now();
         let feed = home::activity::Feed::load();
         for entry in parse_inventory(&raw)? {
-            rows.push(self.classify_entry(&entry, sampled_at, Duration::from_secs(3), &feed));
+            if remaining().is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let (pane, failed) = self.classify_timed(&entry, sampled_at, &remaining, &feed);
+            if deadline.is_some() && failed {
+                return Err(io::Error::other("pane capture failed"));
+            }
+            rows.push(pane);
         }
         Ok(rows)
     }
@@ -458,6 +473,16 @@ impl Mux {
         timeout: Duration,
         feed: &home::activity::Feed,
     ) -> Pane {
+        self.classify_timed(entry, sampled_at, || timeout, feed).0
+    }
+    fn classify_timed(
+        &self,
+        entry: &Entry<'_>,
+        sampled_at: u64,
+        timeout: impl Fn() -> Duration,
+        feed: &home::activity::Feed,
+    ) -> (Pane, bool) {
+        let failed = std::cell::Cell::new(false);
         let event = lifecycle::fresh(entry.report, sampled_at);
         let agent = event
             .map(|(kind, _)| kind)
@@ -495,15 +520,16 @@ impl Mux {
         } else if let Some(kind) = agent {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
             cache::detect(self, entry, kind, || {
-                self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
-                    .ok()
+                let result = self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout());
+                failed.set(result.is_err());
+                result.ok()
             })
         } else {
             ("unknown".into(), "unrecognized process".into())
         };
         let activity = feed.reading_for(entry, &state, &detail);
         let state = activity.effective().to_owned();
-        Pane {
+        let pane = Pane {
             activity,
             id: entry.id.to_owned(),
             task: entry.task.to_owned(),
@@ -514,7 +540,8 @@ impl Mux {
             detail,
             active: entry.active,
             window: format!("{} {}", entry.index, entry.window_name),
-        }
+        };
+        (pane, failed.get())
     }
 
     fn focus(&self, id: &str) -> io::Result<()> {

@@ -1,12 +1,13 @@
 //! A private tmux layout keeps the rail stationary. The real source client
 //! owns its own PTY. No agent is reparented and no keys are replayed.
-use super::{pretty, read, valid_id, Groups, Mux};
+use super::{pretty, valid_id, Groups, Mux};
 use crate::rail::{self, Item};
 use std::{
+    collections::HashMap,
     env,
     io::{self, IsTerminal},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 fn path(mux: &Mux, sid: &str, id: &str) -> io::Result<String> {
@@ -161,7 +162,7 @@ pub(super) fn launch(
             anchor: None,
         };
         let (sid, id) = (sid.to_owned(), id.to_owned());
-        return rail::monitor(move || snapshot(&standalone, &config, &sid, &id));
+        return monitor_sessions(standalone, config, sid, id);
     }
     let exe = env::current_exe()?;
     let bin = exe
@@ -287,21 +288,25 @@ struct Connection {
 }
 impl Connection {
     fn check(&self) -> io::Result<(String, String)> {
-        let state =
-            self.outside
-                .query(&["list-panes", "-F", "#{pane_id} #{pane_tty} #{pane_pid}"])?;
+        self.check_with(|| Duration::from_secs(3))
+    }
+    fn check_with(&self, left: impl Fn() -> Duration) -> io::Result<(String, String)> {
+        let state = self.outside.query_with_timeout(
+            &["list-panes", "-F", "#{pane_id} #{pane_tty} #{pane_pid}"],
+            left(),
+        )?;
         if !state
             .lines()
             .any(|row| row == format!("{} {} {}", self.right, self.tty, self.pid))
         {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let clients = self.inside.query(&[
+        let clients = self.inside.query_with_timeout(&[
             "-N",
             "list-clients",
             "-F",
             "#{client_tty} #{client_pid} #{session_id} #{pane_id}",
-        ])?;
+        ], left())?;
         let mut matches = clients.lines().filter_map(|l| {
             let fields: Vec<_> = l.split_whitespace().collect();
             match fields.as_slice() {
@@ -340,28 +345,165 @@ impl Connection {
         self.outside.query(&["select-pane", "-t", &self.right])?;
         Ok(())
     }
-    fn snapshot(&self, groups: &Groups) -> io::Result<Vec<Item>> {
-        let (sid, pane) = self.check()?;
-        snapshot(&self.inside, groups, &sid, &pane)
-    }
 }
 
 pub(crate) fn monitor(mux: Mux, file: &str) -> io::Result<()> {
     let config = Groups::load(file)?;
-    rail::monitor(move || snapshot(&mux, &config, "", ""))
+    monitor_sessions(mux, config, String::new(), String::new())
 }
 
-fn snapshot(source: &Mux, groups: &Groups, sid: &str, pane: &str) -> io::Result<Vec<Item>> {
-    Ok(items(groups.arrange(read(&source.socket)?), sid, pane))
+const FRAME: Duration = Duration::from_millis(500);
+const SESSION: Duration = Duration::from_millis(150);
+const REFRESH: Duration = Duration::from_secs(2);
+
+fn monitor_sessions(source: Mux, groups: Groups, sid: String, pane: String) -> io::Result<()> {
+    let mut scan = Scan::default();
+    rail::run_inner(
+        move |end, force| scan.snapshot(&source, &groups, &sid, &pane, end, force),
+        |_| Ok(()),
+        true,
+        Some(FRAME),
+    )
 }
 
-pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item> {
+#[derive(Default)]
+struct Observation {
+    signal: String,
+    observed: Option<Instant>,
+    attempted: Option<Instant>,
+    panes: Vec<super::Pane>,
+    stale: bool,
+}
+
+// A desk is bound to one socket; session IDs are unique within it.
+#[derive(Default)]
+struct Scan {
+    sessions: HashMap<String, Observation>,
+}
+
+impl Scan {
+    fn snapshot(
+        &mut self,
+        source: &Mux,
+        groups: &Groups,
+        sid: &str,
+        pane: &str,
+        end: Instant,
+        force: bool,
+    ) -> io::Result<Vec<Item>> {
+        // One cheap, read-only change probe also discovers sessions.
+        let pulse = source.query_with_timeout(
+            &[
+                "-N",
+                "list-panes",
+                "-a",
+                "-F",
+                concat!(
+                    "#{session_id}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f",
+                    "#{pane_id} #{pane_output_generation} #{s/[\x01-\x1f\x7f]/ /:pane_title}"
+                ),
+            ],
+            end.saturating_duration_since(Instant::now()),
+        )?;
+        Ok(self.update(source, groups, &pulse, (sid, pane), end, force, |mux, limit| {
+            mux.list_before(Some(limit))
+        }))
+    }
+
+    fn update(
+        &mut self,
+        source: &Mux,
+        groups: &Groups,
+        pulse: &str,
+        (sid, pane): (&str, &str),
+        end: Instant,
+        force: bool,
+        mut list: impl FnMut(&Mux, Instant) -> io::Result<Vec<super::Pane>>,
+    ) -> Vec<Item> {
+        let mut spaces = Vec::new();
+        let mut signals = HashMap::<&str, String>::new();
+        for line in pulse.lines() {
+            let Some((id, rest)) = line.split_once('\x1f') else {
+                continue;
+            };
+            let Some((name, _)) = rest.split_once('\x1f').filter(|_| valid_id(id, '$')) else {
+                continue;
+            };
+            let signal = signals.entry(id).or_insert_with(|| {
+                let mut mux = source.clone();
+                mux.anchor = Some(format!("{id}:"));
+                spaces.push(super::Space {
+                    session: name.into(),
+                    name: name.into(),
+                    sid: id.into(),
+                    socket: source.socket[1].clone(),
+                    mux,
+                    panes: Vec::new(),
+                    unavailable: false,
+                });
+                String::new()
+            });
+            signal.push_str(rest);
+            signal.push('\n');
+        }
+        self.sessions.retain(|id, _| signals.contains_key(id.as_str()));
+        let mut pending = Vec::new();
+        for s in &spaces {
+            let obs = self.sessions.entry(s.sid.clone()).or_default();
+            if force
+                || obs.stale
+                || obs.signal != signals[s.sid.as_str()]
+                || obs.observed.is_none_or(|at| at.elapsed() >= REFRESH)
+            {
+                obs.stale = true;
+                pending.push((obs.attempted, s));
+            }
+        }
+        // Rotate past slow sessions without changing display order.
+        pending.sort_by_key(|(attempted, _)| *attempted);
+        for (_, s) in pending {
+            let start = Instant::now();
+            if start >= end {
+                break;
+            }
+            let obs = self.sessions.get_mut(&s.sid).unwrap();
+            obs.attempted = Some(start);
+            let limit = end.min(start + SESSION);
+            if let Ok(panes) = list(&s.mux, limit) {
+                if Instant::now() <= limit {
+                    obs.panes = panes;
+                    obs.signal = signals.remove(s.sid.as_str()).unwrap();
+                    obs.observed = Some(start);
+                    obs.stale = false;
+                }
+            }
+        }
+        // Lend cached panes to the existing grouping code, then take them back.
+        for s in &mut spaces {
+            let obs = self.sessions.get_mut(&s.sid).unwrap();
+            s.panes = std::mem::take(&mut obs.panes);
+            s.unavailable = obs.observed.is_none();
+        }
+        let mut ordered = groups.arrange(spaces);
+        for s in &mut ordered {
+            s.unavailable = self.sessions[&s.sid].stale;
+        }
+        let rows = items(&ordered, sid, pane);
+        for mut s in ordered {
+            let obs = self.sessions.get_mut(&s.sid).unwrap();
+            obs.panes.append(&mut s.panes);
+        }
+        rows
+    }
+}
+
+pub(super) fn items(spaces: impl AsRef<[super::Space]>, sid: &str, pane: &str) -> Vec<Item> {
     let mut out = Vec::new();
-    for s in spaces {
-        if s.unavailable {
+    for s in spaces.as_ref() {
+        if s.unavailable && s.panes.is_empty() {
             out.push(Item {
                 jobs: None,
-                label: "Unavailable".into(),
+                label: "Stale: unavailable".into(),
                 active: false,
                 state: "error".into(),
                 key: String::new(),
@@ -369,13 +511,13 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
             });
             continue;
         }
-        for p in s.panes {
-            let label = pretty(&p);
+        for p in &s.panes {
+            let label = pretty(p);
             let active = s.sid == sid && p.id == pane;
             let state = if p.agent.is_none() && p.state == "unknown" {
                 "shell".into()
             } else {
-                p.state
+                p.state.clone()
             };
             let mut item = Item {
                 jobs: None,
@@ -394,6 +536,9 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
                 } else if item.state == "unknown" && p.detail == "osc_title_idle" {
                     item.label = format!("{} ?", item.label);
                 }
+            }
+            if s.unavailable {
+                item.mark_stale();
             }
             out.push(item);
         }
@@ -450,46 +595,85 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         pid: fields[2].into(),
     };
     let worker = conn.clone();
+    let mut scan = Scan::default();
     // A newly maximized terminal can report the pre-maximize width at launch.
     // Resize only our own display pane, once per change of the outer window.
     let mut previous_width = 0;
-    let result = rail::run(
-        move || {
+    let result = rail::run_inner(
+        move |end, force| {
+            let left = || end.saturating_duration_since(Instant::now());
             let pane = worker
                 .outside
                 .anchor
                 .as_deref()
                 .ok_or_else(|| io::Error::other("Missing rail"))?;
-            let dimensions = worker.outside.query(&[
+            let dimensions = worker.outside.query_with_timeout(&[
                 "display-message",
                 "-p",
                 "-t",
                 pane,
                 "#{window_width} #{pane_width}",
-            ])?;
+            ], left())?;
             if let Some((full, current)) = dimensions.split_once(' ') {
                 if let (Ok(full), Ok(current)) = (full.parse::<usize>(), current.parse::<usize>()) {
                     if full >= 60 && full != previous_width {
                         let target = (full / 3).clamp(21, 38);
                         if current != target {
-                            worker.outside.query(&[
+                            worker.outside.query_with_timeout(&[
                                 "resize-pane",
                                 "-t",
                                 pane,
                                 "-x",
                                 &target.to_string(),
-                            ])?;
+                            ], left())?;
                         }
                         previous_width = full;
                     }
                 }
             }
-            worker.snapshot(&config)
+            let (sid, active) = worker.check_with(left)?;
+            scan.snapshot(&worker.inside, &config, &sid, &active, end, force)
         },
         |key| conn.activate(key),
+        false,
+        Some(FRAME),
     );
     if conn.check().is_ok() {
         let _ = conn.outside.query(&["detach-client", "-s", "desk"]);
     }
     result
+}
+
+#[cfg(test)]
+#[test]
+fn scan_budget_and_changes_are_per_session() {
+    let source = Mux {
+        socket: vec!["-L".into(), "test".into()],
+        anchor: None,
+    };
+    let groups = Groups::default();
+    let mut scan = Scan::default();
+    let pulse = "$1\x1fslow\x1f%1 1 a\n$2\x1ffast\x1f%2 1 b";
+    let mut fail_first = true;
+    let mut tick = |raw: &str, end: Instant| {
+        let mut calls = Vec::new();
+        scan.update(&source, &groups, raw, ("", ""), end, false, |mux, limit| {
+            assert!(limit <= end);
+            calls.push(mux.anchor.clone().unwrap());
+            if mux.anchor.as_deref() == Some("$1:") && std::mem::take(&mut fail_first) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Ok(Vec::new())
+        });
+        calls
+    };
+    assert!(tick(pulse, Instant::now()).is_empty());
+    let live = || Instant::now() + FRAME;
+    assert_eq!(tick(pulse, live()), ["$1:", "$2:"]);
+    assert_eq!(tick(pulse, live()), ["$1:"]);
+    assert!(tick(pulse, live()).is_empty());
+    let title = pulse.replace("1 b", "1 c");
+    assert_eq!(tick(&title, live()), ["$2:"]);
+    let output = title.replace("1 a", "2 a");
+    assert_eq!(tick(&output, live()), ["$1:"]);
 }
