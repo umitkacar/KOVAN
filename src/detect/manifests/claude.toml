@@ -51,6 +51,14 @@ not = [
 ]
 
 [[rules]]
+id = "background_footer_working"
+state = "working"
+priority = 960
+region = "after_last_horizontal_rule"
+visible_working = true
+regex = ['(?m)(?:^|[·•⏵⏸↓])[ \t]*[1-9]\d*[ \t]+background[ \t]+(?:task|agent)s?(?:[ \t]*[·•(].*)?\s*\z']
+
+[[rules]]
 id = "btw_overlay_working"
 state = "working"
 priority = 975

@@ -694,6 +694,22 @@ mod tests {
     }
 
     #[test]
+    fn claude_background_counts_override_idle_only_in_the_footer() {
+        for (footer, expected) in [
+            ("1 background task", "working"),
+            ("⏵⏵ accept edits on · 2 background tasks · ↓ to view", "working"),
+            ("1 background agent (22m)", "working"),
+            ("12 background agents", "working"),
+            ("0 background tasks", "idle"),
+            ("I started 2 background agents", "idle"),
+            ("Enter to confirm · Esc to cancel · 1 background task", "blocked"),
+        ] {
+            let screen = format!("2 background tasks\n──────\n❯\n──────\n  {footer}\n");
+            assert_eq!(classify("claude", &screen, "✳ waiting").0, expected, "{footer}");
+        }
+    }
+
+    #[test]
     fn claude_busy_title_conflicts_only_with_a_ready_composer() {
         let ready = "──────\r\n❯\r\n──────\r\n";
         assert_eq!(
