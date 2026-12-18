@@ -785,7 +785,15 @@ fn validate_socket(raw: &str) -> io::Result<()> {
 }
 
 pub fn run() -> io::Result<()> {
-    let mut args = env::args().skip(1).peekable();
+    let mut args = Vec::new();
+    for arg in env::args_os().skip(1) {
+        let Some(arg) = arg.to_str() else {
+            eprintln!("kovan: arguments must be UTF-8");
+            std::process::exit(2);
+        };
+        args.push(arg.to_owned());
+    }
+    let mut args = args.into_iter().peekable();
     let mut mux = Mux {
         socket: Vec::new(),
         anchor: None,
