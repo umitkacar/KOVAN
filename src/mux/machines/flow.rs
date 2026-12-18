@@ -207,6 +207,9 @@ impl Job {
         if self.state != Cancelling {
             self.tick(at);
         }
+        // A stalled job recovers by the step it missed: "started" if it never started (it then
+        // gets the first-start check), "heartbeat" only if it had started.
+        let started_before = self.events.iter().any(|e| e.kind == "started");
         match (op, &self.state, args) {
             ("seen", Recorded, []) if worker => {
                 self.read.insert(actor.into(), self.events.len());
@@ -219,6 +222,13 @@ impl Job {
             }
             ("decline", Recorded | Seen, []) if worker => self.state = Declined,
             ("started", Accepted, []) if worker => {
+                self.state = Running;
+                self.heartbeat_ms = at;
+            }
+            ("started", Uncertain, []) | ("heartbeat", Uncertain, [])
+                if worker && (op == "started") != started_before =>
+            {
+                body = "Recovered from stall";
                 self.state = Running;
                 self.heartbeat_ms = at;
             }
@@ -994,12 +1004,73 @@ mod tests {
         assert!(!empty_composer("unknown", screen));
     }
     #[test]
+    fn late_start_recovers_an_expired_acceptance() {
+        let mut job = accepted();
+        let at = 4 + LEASE;
+        job.advance("started", "reader", "1", &[], at).unwrap();
+        assert_eq!(job.state, Running);
+        assert_eq!(job.heartbeat_ms, at);
+        let event = job.events.last().unwrap();
+        assert_eq!(event.kind, "started");
+        assert_eq!(event.body, "Recovered from stall");
+    }
+    #[test]
+    fn heartbeat_recovers_a_stalled_job_only_once() {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.tick(5 + LEASE);
+        assert_eq!(job.state, Uncertain);
+        let at = 6 + LEASE;
+        job.advance("heartbeat", "reader", "1", &[], at).unwrap();
+        assert_eq!(job.state, Running);
+        assert_eq!(job.heartbeat_ms, at);
+        let event = job.events.last().unwrap();
+        assert_eq!(event.kind, "heartbeat");
+        assert_eq!(event.body, "Recovered from stall");
+        let count = job.events.len();
+        job.advance("heartbeat", "reader", "1", &[], at + 1)
+            .unwrap();
+        assert_eq!(job.events.len(), count);
+        job.advance("result", "reader", "1", &["ok", "done", "ref"], at + 2)
+            .unwrap();
+        assert_eq!(job.state, Result);
+    }
+    #[test]
+    fn a_stalled_job_recovers_only_by_the_step_it_missed() {
+        // Never started: heartbeat cannot skip the start, and its later start can deliver.
+        let mut never = accepted();
+        never.tick(4 + LEASE);
+        assert!(never
+            .advance("heartbeat", "reader", "1", &[], 5 + LEASE)
+            .is_err());
+        assert_eq!(never.state, Uncertain);
+        never
+            .advance("started", "reader", "1", &[], 6 + LEASE)
+            .unwrap();
+        never
+            .advance("result", "reader", "1", &["ok", "done", "ref"], 7 + LEASE)
+            .unwrap();
+        assert_eq!(never.state, Result);
+        // Started before: a second start is refused; only its heartbeat recovers.
+        let mut ran = accepted();
+        ran.advance("started", "reader", "1", &[], 5).unwrap();
+        ran.tick(5 + LEASE);
+        assert!(ran
+            .advance("started", "reader", "1", &[], 6 + LEASE)
+            .is_err());
+        // Only the worker recovers a job.
+        assert!(ran
+            .advance("heartbeat", "author", "1", &[], 6 + LEASE)
+            .is_err());
+        assert_eq!(ran.state, Uncertain);
+    }
+    #[test]
     fn accepted_is_not_a_start() {
         let mut job = accepted();
         job.tick(4 + LEASE);
         assert_eq!(job.state, Uncertain);
         assert!(job
-            .advance("started", "reader", "1", &[], 5 + LEASE)
+            .advance("accept", "reader", "1", &[], 5 + LEASE)
             .is_err());
         job.advance("cancel", "author", "1", &[], 6 + LEASE)
             .unwrap();
