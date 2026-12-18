@@ -32,11 +32,16 @@ pub struct Item {
     pub active: bool,
 }
 
-impl Item {
-    pub(crate) fn mark_stale(&mut self) {
-        self.state = "stale".into();
-        self.jobs = None;
-        self.active = false;
+#[derive(Default)]
+pub(crate) struct Frame {
+    pub items: Vec<Item>,
+    // Freshness is presentation metadata, not activation or filter state.
+    pub deadlines: std::collections::HashMap<String, Instant>,
+}
+
+impl Frame {
+    fn untimed(items: Vec<Item>) -> Self {
+        Self { items, ..Self::default() }
     }
 }
 
@@ -114,6 +119,8 @@ struct Rail {
     loaded: bool,
     read_only: bool,
     items: Vec<Item>,
+    deadlines: std::collections::HashMap<String, Instant>,
+    next_expiry: Option<Instant>,
     visible: Vec<usize>,
     lines: Vec<Line>,
     selected: usize,
@@ -140,6 +147,23 @@ impl Rail {
     fn remember(&mut self) {
         if let Some(item) = self.current() {
             self.resume = Some(item.key.clone());
+        }
+    }
+
+    fn install(&mut self, result: io::Result<Frame>, timed: bool, now: Instant) {
+        match result {
+            Ok(frame) => {
+                self.deadlines = frame.deadlines;
+                self.replace(Ok(frame.items));
+            }
+            Err(e) if timed => {
+                self.loaded = true;
+                self.error = Some(format!("Read: {e}"));
+                for item in &self.items {
+                    self.deadlines.insert(item.key.clone(), now);
+                }
+            }
+            Err(e) => self.replace(Err(e)),
         }
     }
 
@@ -277,6 +301,16 @@ impl Rail {
     }
 
     fn draw(&mut self, out: &mut Vec<u8>, l: Layout) -> io::Result<()> {
+        self.draw_at(out, l, Instant::now())
+    }
+
+    fn draw_at(&mut self, out: &mut Vec<u8>, l: Layout, now: Instant) -> io::Result<()> {
+        self.next_expiry = self
+            .deadlines
+            .values()
+            .copied()
+            .filter(|&at| at > now)
+            .min();
         self.scroll_to_selected(l.page);
         let mut counts = std::collections::HashMap::new();
         for &i in &self.visible {
@@ -391,11 +425,17 @@ impl Rail {
                         } else {
                             NIGHT
                         };
-                        let label = item.state.to_uppercase();
-                        let accent = tint(&item.state);
+                        let stale = self.deadlines.get(&item.key).is_some_and(|&at| at <= now);
+                        let state = if stale { "stale" } else { item.state.as_str() };
+                        if stale && w < 5 {
+                            put("!", w, CORAL, bg, true)?;
+                            continue;
+                        }
+                        let label = state.to_uppercase();
+                        let accent = tint(state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
-                        let badge = match item.jobs {
+                        let badge = match item.jobs.filter(|_| !stale) {
                             Some(j) if j > 0 && w >= 26 => format!(
                                 " {j} {} ",
                                 if j == 1 { "JOB" } else { "JOBS" }
@@ -420,7 +460,7 @@ impl Rail {
                         )?;
                         put(&badge, jobs, 232, 222, true)?;
                         if status == 2 {
-                            put(if item.state == "stale" { " !" } else { " ●" }, 2, accent, bg, true)?;
+                            put(if stale { " !" } else { " ●" }, 2, accent, bg, true)?;
                         } else {
                             put(" ●", 2, accent, bg, true)?;
                             put(
@@ -471,15 +511,15 @@ pub fn run(
     mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
     activate: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
-    run_inner(move |_, _| snapshot(), activate, false, None)
+    run_inner(move |_, _| snapshot().map(Frame::untimed), activate, false, None)
 }
 
 pub fn monitor(mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
-    run_inner(move |_, _| snapshot(), |_| Ok(()), true, None)
+    run_inner(move |_, _| snapshot().map(Frame::untimed), |_| Ok(()), true, None)
 }
 
 pub(crate) fn run_inner(
-    mut snapshot: impl FnMut(Instant, bool) -> io::Result<Vec<Item>> + Send + 'static,
+    mut snapshot: impl FnMut(Instant, bool) -> io::Result<Frame> + Send + 'static,
     mut activate: impl FnMut(&str) -> io::Result<()>,
     read_only: bool,
     period: Option<Duration>,
@@ -520,7 +560,6 @@ pub(crate) fn run_inner(
     let mut last = Vec::new();
     let mut dirty = true;
     let mut activated = None;
-    let mut expires = None;
     let (cols, rows) = terminal::size()?;
     let mut layout = Layout::new(cols, rows, zoom::available());
     loop {
@@ -528,15 +567,7 @@ pub(crate) fn run_inner(
             Ok((started, items)) if activated.is_none_or(|when| started >= when) => {
                 match items {
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(()),
-                    Err(e) if period.is_some() && e.kind() == io::ErrorKind::TimedOut => {
-                        rail.loaded = true;
-                        rail.error = Some("Read: scan timed out".into());
-                        expires = Some(Instant::now());
-                    }
-                    result => {
-                        rail.replace(result);
-                        expires = period.map(|tick| started + tick * 2);
-                    }
+                    result => rail.install(result, period.is_some(), Instant::now()),
                 }
                 dirty = true;
             }
@@ -545,18 +576,13 @@ pub(crate) fn run_inner(
             }
             _ => {}
         }
-        if expires.is_some_and(|when| Instant::now() >= when) {
-            expires = None;
-            rail.remember();
-            for item in &mut rail.items {
-                item.mark_stale();
-            }
-            rail.rebuild();
-            dirty = true;
-        }
+        dirty |= rail.next_expiry.is_some_and(|at| at <= Instant::now());
         if dirty {
             frame.clear();
             rail.draw(&mut frame, layout)?;
+            if rail.next_expiry.is_some_and(|at| at <= Instant::now()) {
+                continue;
+            }
             if frame != last {
                 out.write_all(&frame)?;
                 out.flush()?;
@@ -564,7 +590,11 @@ pub(crate) fn run_inner(
             }
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(30))? {
+        let poll = Duration::from_millis(30);
+        let wait = rail.next_expiry.map_or(poll, |at| {
+            poll.min(at.saturating_duration_since(Instant::now()))
+        });
+        if !event::poll(wait)? {
             continue;
         }
         let event = event::read()?;
@@ -629,7 +659,7 @@ pub(crate) fn run_inner(
             }
             Action::Open if !read_only && layout.page > 0 && layout.width >= 4 => {
                 if let Some(item) = rail.current() {
-                    if item.key.is_empty() || item.state == "stale" {
+                    if item.key.is_empty() {
                         rail.error = Some("Workspace unavailable".into());
                         continue;
                     }
@@ -671,6 +701,42 @@ mod tests {
     }
     fn key(r: &mut Rail, c: KeyCode) -> Action {
         r.key(KeyEvent::from(c), 10)
+    }
+
+    #[test]
+    fn expiry_is_per_observation_and_does_not_change_selection_or_filters() {
+        let now = Instant::now();
+        let due = now + Duration::from_secs(2);
+        let frame = || Frame {
+            items: vec![item("A", "one", true), item("A", "two", false)],
+            deadlines: [("one".into(), due + Duration::from_secs(1)), ("two".into(), due)].into(),
+        };
+        let mut rail = Rail::default();
+        rail.install(Ok(frame()), true, now);
+        rail.edit("working");
+        key(&mut rail, KeyCode::Down);
+        rail.install(Ok(frame()), true, due - Duration::from_millis(1));
+        let mut buf = Vec::new();
+        let layout = Layout::new(38, 10, false);
+        rail.draw_at(&mut buf, layout, due - Duration::from_millis(1)).unwrap();
+        assert_eq!(rail.next_expiry, Some(due));
+        assert!(!String::from_utf8_lossy(&buf).contains("STALE"));
+        buf.clear();
+        rail.draw_at(&mut buf, layout, due).unwrap();
+        let screen = String::from_utf8_lossy(&buf);
+        assert!(screen.contains("STALE") && screen.contains("WORKING"));
+        assert_eq!(rail.current().unwrap().key, "two");
+        assert!(rail.items[0].active);
+        assert!(matches!(key(&mut rail, KeyCode::Enter), Action::Open));
+        buf.clear();
+        rail.draw_at(&mut buf, Layout::new(12, 10, false), due).unwrap();
+        assert!(String::from_utf8_lossy(&buf).contains(" !"));
+        rail.install(Err(io::Error::other("failed discovery")), true, due);
+        buf.clear();
+        rail.draw_at(&mut buf, layout, due).unwrap();
+        assert_eq!(String::from_utf8_lossy(&buf).matches("STALE").count(), 2);
+        assert_eq!(rail.current().unwrap().key, "two");
+        assert!(rail.items[0].active);
     }
 
     #[test]

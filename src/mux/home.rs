@@ -942,7 +942,7 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn space(socket: &str, sid: &str, name: &str) -> Space {
+    pub(super) fn space(socket: &str, sid: &str, name: &str) -> Space {
         let pane = Pane {
             activity: Default::default(),
             id: "%1".into(),
@@ -1022,13 +1022,14 @@ mod tests {
     }
 
     #[test]
-    fn stale_observation_keeps_its_pane_without_masking_fresh_sessions() {
+    fn cached_observation_preserves_selection_and_filter_fields() {
         let mut slow = space("default", "$1", "studio");
         slow.unavailable = true;
         let rows = desk::items(vec![slow, space("default", "$2", "docs")], "$1", "%1");
         assert!(rows[0].label.contains("project"));
-        assert_eq!(rows[0].state, "stale");
-        assert!(!rows[0].active);
+        assert_eq!(rows[0].state, "idle");
+        assert_eq!(rows[0].key, "$1/%1");
+        assert!(rows[0].active);
         assert_eq!(rows[1].state, "idle");
         assert_eq!(rows[1].key, "$2/%1");
     }
