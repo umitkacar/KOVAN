@@ -39,6 +39,70 @@ struct Machine {
     server: Option<String>,
     #[serde(default)]
     input: bool,
+    #[serde(default)]
+    operator: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Operator {
+    socket: String,
+    keyboard: bool,
+    sessions: Vec<String>,
+    #[serde(default)]
+    group: Vec<Team>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Team {
+    session: String,
+    name: String,
+    #[serde(default)]
+    windows: Vec<String>,
+}
+
+impl Operator {
+    fn load() -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let exe = env::current_exe()?;
+        let prefix = exe
+            .parent()
+            .filter(|d| d.ends_with("bin"))
+            .and_then(Path::parent)
+            .ok_or_else(|| io::Error::other("Install the operator endpoint first"))?;
+        let file = prefix.join("lib/kovan/machine-operator.toml");
+        let m = fs::symlink_metadata(&file)?;
+        if !m.is_file()
+            || m.mode() & 0o077 != 0
+            || m.uid() != rustix::process::geteuid().as_raw()
+            || m.len() > 65536
+        {
+            return Err(io::Error::other("Expected a private operator file"));
+        }
+        let grant: Self = toml::from_str(&fs::read_to_string(file)?)
+            .map_err(|_| io::Error::other("Invalid machine operator configuration"))?;
+        super::validate_socket(&grant.socket)?;
+        if !grant.keyboard || grant.sessions.is_empty() {
+            return Err(io::Error::other("Machine keyboard disabled"));
+        }
+        for session in &grant.sessions {
+            session_name(session)?;
+        }
+        Ok(grant)
+    }
+    fn permits(&self, socket: &str, session: &str) -> bool {
+        self.keyboard && self.socket == socket && self.sessions.iter().any(|s| s == session)
+    }
+    fn team(&self, session: &str, window: &str) -> Option<String> {
+        self.group
+            .iter()
+            .find(|g| {
+                g.session == session
+                    && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+            })
+            .map(|g| clean(&g.name))
+    }
 }
 
 fn load(file: &str) -> io::Result<Vec<Machine>> {
@@ -63,6 +127,7 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
         session_name(&m.name)?;
         session_name(m.server())?;
         if !names.insert(m.name.to_ascii_lowercase())
+            || (m.operator && !m.input)
             || !routes.insert((&m.ssh, &m.socket, m.server()))
             || m.ssh
                 .as_ref()
@@ -138,6 +203,10 @@ impl Pin {
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    team: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jobs: Option<usize>,
     session: String,
     name: String,
     state: String,
@@ -166,6 +235,14 @@ fn inventory(mux: &Mux) -> io::Result<Inventory> {
 }
 
 fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory> {
+    read_rows(mux, selected, None)
+}
+
+fn read_rows(
+    mux: &Mux,
+    selected: Option<&[&Pin]>,
+    operator: Option<&Operator>,
+) -> io::Result<Inventory> {
     let format = format!(
         "#{{pid}} #{{start_time}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
         super::PANE_FORMAT
@@ -185,6 +262,9 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
         let Some(e) = parse_inventory(body)?.pop() else {
             continue;
         };
+        if operator.is_some_and(|o| !o.permits(e.socket_path, e.session_name)) {
+            continue;
+        }
         let pin = Pin {
             server,
             started,
@@ -197,6 +277,11 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
             continue;
         }
         let p = mux.classify_entry(&e, now, Duration::from_secs(2), &feed);
+        let display_label = if operator.is_some() && e.label.is_empty() {
+            super::home::pretty(&p)
+        } else {
+            p.name.clone()
+        };
         let state = if p.agent.is_none() && p.state == "unknown" {
             "shell".to_owned()
         } else {
@@ -215,11 +300,13 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
+            jobs: operator.and(p.activity.job_count),
             source: p.activity.state_source.to_owned(),
             safe_idle,
             window: e.window_name.to_owned(),
             session,
-            name: clean(&p.name),
+            name: clean(&display_label),
             state,
             task: p.task,
             pin,
@@ -299,7 +386,11 @@ impl Machine {
                     "monitor only: explicit input required for this machine",
                 ));
             }
-            cmd.arg("--interactive");
+            cmd.arg(if self.operator {
+                "--operator"
+            } else {
+                "--interactive"
+            });
         }
         Ok(cmd)
     }
@@ -312,7 +403,15 @@ impl Machine {
         exchange(self.command(verb, pin, false)?, input)
     }
     fn snapshot(&self) -> io::Result<Vec<Row>> {
-        let data = self.request("machine-inventory", None, None)?;
+        let data = self.request(
+            if self.operator {
+                "operator-inventory"
+            } else {
+                "machine-inventory"
+            },
+            None,
+            None,
+        )?;
         let mut snap: Inventory =
             serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
@@ -333,6 +432,7 @@ impl Machine {
             row.target = format!("{}/{}", self.name, row.pin.encode());
             row.session = clean(&row.session);
             row.name = clean(&row.name);
+            row.team = row.team.as_deref().map(clean);
             row.task = clean(&row.task);
         }
         Ok(snap.panes)
@@ -420,14 +520,33 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             serde_json::to_writer(io::stdout().lock(), &inventory(mux)?)?;
             Ok(())
         }
+        ("operator-inventory", []) => {
+            let grant = Operator::load()?;
+            serde_json::to_writer(io::stdout().lock(), &read_rows(mux, None, Some(&grant))?)?;
+            Ok(())
+        }
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
-        ("machine-join", [encoded, "--interactive"]) => {
+        ("machine-join", [encoded, mode @ ("--interactive" | "--operator")]) => {
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
             let socket =
                 mux.query(&["display-message", "-p", "-t", &p.dest(), "#{socket_path}"])?;
-            if super::home::desk::managed(&socket) {
+            if *mode == "--operator" {
+                let grant = Operator::load()?;
+                let session = mux.query(&[
+                    "-N",
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &p.dest(),
+                    "#{session_name}",
+                ])?;
+                if !grant.permits(&socket, &session) {
+                    return Err(io::Error::other("Operator session not authorized"));
+                }
+                check_target(mux, &p)?;
+            } else if super::home::desk::managed(&socket) {
                 return Err(io::Error::other("managed machine is monitor only"));
             }
             Err(Command::new(crate::core_path())
@@ -656,6 +775,7 @@ mod tests {
             socket: None,
             server: None,
             input: false,
+            operator: false,
         };
         assert!(validate(std::slice::from_ref(&host)).is_ok());
         assert!(validate(&[host.clone(), host.clone()]).is_err());

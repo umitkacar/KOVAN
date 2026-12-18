@@ -97,6 +97,25 @@ for try in {1..100}; do
     sleep .05
 done
 echo 'PASS  default machine inventory attaches no clients'
+bash scripts/install.sh "$bin" "$root/endpoint" >/dev/null
+bin="$root/endpoint/bin/kovan"
+grant="$root/endpoint/lib/kovan/machine-operator.toml"
+reject "$bin" -S "$east" operator-inventory
+printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
+chmod 600 "$grant"
+tmux -S "$east" new-session -d -s hidden -n hidden /bin/cat -u
+"$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
+hidden=$("$bin" -S "$east" machine-inventory |jq -r '.panes[] |select(.session=="hidden") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")')
+reject "$bin" -S "$east" machine-join "$hidden" --operator
+tmux -S "$east" kill-session -t '=hidden'
+chmod 644 "$grant"
+reject "$bin" -S "$east" operator-inventory
+chmod 600 "$grant"
+sed '/name = "east"/a\
+operator = true
+' "$file" > "$root/scoped.toml"
+file="$root/scoped.toml"
+echo 'PASS  scoped operator inventory, group, wrong-session and file-mode checks'
 start_desk "$file"
 wait_text Alpha
 wait_text Beta
