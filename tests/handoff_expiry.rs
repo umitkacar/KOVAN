@@ -36,6 +36,7 @@ fn kovan(state: &StateDir, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_kovan"))
         .env("XDG_STATE_HOME", &state.0)
         .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
         .env_remove("KOVAN_HANDOFF_EXPIRE_HOURS")
         .args(args)
         .output()
