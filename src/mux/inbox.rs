@@ -369,7 +369,7 @@ mod tests {
         Pane {
             activity: Default::default(),
             id: id.into(),
-            name: "Tasarım\x1b]2;bad\u{7}".into(),
+            name: "Café-design\x1b]2;bad\u{7}".into(),
             window: "0 work\narea".into(),
             agent: Some("claude".into()),
             state: state.into(),
@@ -442,7 +442,7 @@ mod tests {
         let mut text = Vec::new();
         report.render(&mut text).unwrap();
         for s in [String::from_utf8(text).unwrap(), json.to_string()] {
-            assert!(s.contains("Tasarım"));
+            assert!(s.contains("Café-design"));
             assert!(!s.contains("private-body"));
             assert!(!s.contains("hidden-detail"));
             assert!(!s.contains(['\x1b', '\u{9b}', '\u{202e}']));

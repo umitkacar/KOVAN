@@ -27,8 +27,7 @@
 <p align="center">
   <a href="docs/media/cover.png">Still frame</a> ·
   <a href="docs/examples.md">Transcript</a> ·
-  <a href="docs/media/kovan-en.vtt">English captions</a> ·
-  <a href="docs/media/kovan-tr.vtt">Türkçe altyazı</a>
+  <a href="docs/media/kovan-en.vtt">English captions</a>
 </p>
 
 ## Quick start
