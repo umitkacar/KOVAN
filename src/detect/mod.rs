@@ -367,6 +367,24 @@ mod tests {
     use super::classify;
 
     #[test]
+    fn antigravity_idle_requires_empty_prompt_and_shortcuts_footer() {
+        for (screen, expected) in [
+            ("──────\n❯\n──────\n? for shortcuts", "idle"),
+            (">\n? for shortcuts", "idle"),
+            ("❯ draft\n──────\n? for shortcuts", "unknown"),
+            ("? for shortcuts", "unknown"),
+            ("❯\n──────\nesc to cancel", "working"),
+            ("⠋ Thinking\n›\n──────\n? for shortcuts", "working"),
+            (
+                "↑/↓ Navigate · tab Amend · f full diff\nesc to cancel",
+                "blocked",
+            ),
+        ] {
+            assert_eq!(classify("agy", screen, "").0, expected, "{screen}");
+        }
+    }
+
+    #[test]
     fn screen_dialogs_and_transcripts_override_busy_titles() {
         for (agent, screen, title, rule) in [
             (
