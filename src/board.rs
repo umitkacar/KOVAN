@@ -76,6 +76,7 @@ fn clean(text: &str) -> String {
             !matches!(
                 *c,
                 '\u{061c}'
+                    | '\u{180b}'..='\u{180f}'
                     | '\u{200b}'
                     | '\u{200e}'
                     | '\u{200f}'
@@ -679,6 +680,8 @@ mod tests {
             "\u{fe0f}",
             "\u{e0041}",
             "\u{e0100}",
+            "\u{180b}",
+            "\u{180e}",
         ] {
             assert_eq!(clean(&format!("a{hidden}b")), "ab", "{hidden:?}");
         }
