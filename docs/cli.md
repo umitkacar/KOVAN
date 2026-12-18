@@ -382,7 +382,7 @@ Example: `kovan cancel h1797375551939000001`
 kovan [-L NAME | -S SOCKET] [-t SESSION] restore ID %TO [--json]
 ```
 
-Copies the task of any recorded handoff into a new record (with `parent` = `ID`) for an empty live pane, and applies it at once. The new record ends `restored`. A restored pane gets only the title, never a conversation. <!-- src/mux/journal.rs:446-468 -->
+Copies the task of an accepted or restored handoff into a new record (with `parent` = `ID`) for an empty live pane with no other open handoff, and applies it at once. The new record ends `restored`. Refused when the record is open or cancelled, or when the destination already has a task or an open handoff. A restored pane gets only the title, never a conversation. <!-- src/mux/journal.rs:479-526 -->
 
 Example: `kovan -t studio restore h1797375551939000001 %3 --json`
 

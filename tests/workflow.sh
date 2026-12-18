@@ -179,6 +179,15 @@ kovan restore "$id" "$fresh" --json |
     jq -e --arg id "$id" '.state == "restored" and .parent == $id' >/dev/null
 kovan list | jq -e --arg task "$task" --arg id "$fresh" 'any(.[]; .id==$id and .task==$task)' >/dev/null
 reject kovan restore "$id" "$fresh"
+extra=$(tmux -S "$socket" new-window -d -t studio: -P -F '#{pane_id}' /bin/cat)
+pending=$(kovan handoff "$fresh" "$extra" --note "Pending restore" --json | jq -er '.id')
+reject kovan restore "$pending" "$same_id"
+kovan cancel "$pending" --json | jq -e '.state == "cancelled"' >/dev/null
+reject kovan restore "$pending" "$same_id"
+dup=$(kovan handoff "$fresh" "$extra" --note "Occupied by request" --json | jq -er '.id')
+reject kovan restore "$id" "$extra"
+kovan cancel "$dup" --json >/dev/null
+kovan list | jq -e --arg id "$same_id" 'any(.[]; .id==$id and .task=="")' >/dev/null
 kovan task "$same_id" "Check <totals> & receipts"
 kovan task --clear "$fresh"
 kovan handoff "$same_id" "$fresh" --note "Second snapshot" --stage decide >/dev/null

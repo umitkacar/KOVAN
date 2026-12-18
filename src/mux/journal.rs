@@ -481,14 +481,31 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 .iter()
                 .position(|r| r.item.id == *key)
                 .ok_or_else(|| io::Error::other("handoff not found"))?;
-            let r = &mut rows[n];
             if action == "restore" {
+                let source = &rows[n];
+                if !matches!(source.state, State::Accepted | State::Restored) {
+                    return Err(io::Error::other(
+                        "only an accepted or restored handoff can be restored",
+                    ));
+                }
                 let s = scope(mux)?;
                 let to = args[1];
-                let (target, _) = pane(mux, &s, to)?;
-                let mut copy = r.clone();
+                let (target, current) = pane(mux, &s, to)?;
+                if !current.is_empty() {
+                    return Err(io::Error::other("choose an unassigned destination"));
+                }
+                if rows.iter().any(|r| {
+                    matches!(r.state, State::Pending | State::Assigning)
+                        && r.target == target
+                        && r.item.to == *to
+                }) {
+                    return Err(io::Error::other(
+                        "destination already has a pending handoff",
+                    ));
+                }
+                let mut copy = source.clone();
                 copy.transfer = None;
-                copy.parent = Some(r.item.id.clone());
+                copy.parent = Some(source.item.id.clone());
                 copy.item.id = id;
                 copy.item.session = s.name.clone();
                 copy.item.to = to.into();
@@ -500,6 +517,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 rows.push(copy);
                 rows.len() - 1
             } else {
+                let r = &mut rows[n];
                 if !matches!(r.state, State::Pending | State::Assigning) {
                     return Err(io::Error::other("handoff is already closed"));
                 }
