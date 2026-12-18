@@ -66,9 +66,23 @@ fn expired(r: &Record, now: u64, limit: u64) -> bool {
     now.saturating_sub(r.created) >= limit
 }
 
-/// An open handoff that has not expired. Only these hold their destination.
+/// Whether a record still holds its destination pane: a Pending handoff until it expires, an
+/// Assigning one (a task write may be in flight) until it is cancelled or accepted.
 fn holds(r: &Record, now: u64, limit: u64) -> bool {
-    matches!(r.state, State::Pending | State::Assigning) && !expired(r, now, limit)
+    match r.state {
+        State::Pending => !expired(r, now, limit),
+        State::Assigning => true,
+        _ => false,
+    }
+}
+
+/// The state a reader should see: an open record past the limit reads "expired".
+fn shown_state(r: &Record, now: u64, limit: u64) -> &'static str {
+    if matches!(r.state, State::Pending | State::Assigning) && expired(r, now, limit) {
+        "expired"
+    } else {
+        r.state.label()
+    }
 }
 
 /// The journal is shared by every tmux server of this user, so a record of another server is
@@ -327,7 +341,7 @@ fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
                 )?;
             }
             let p = &r.item;
-            let state = r.state.label();
+            let state = shown_state(r, lifecycle::now(), expire_after_ms());
 
             writeln!(
                 out,
@@ -397,7 +411,7 @@ pub(super) fn propose(
             request: p.request.clone(),
             id: r.item.id.clone(),
             to: p.to.clone(),
-            state: r.state.label().to_owned(),
+            state: shown_state(r, lifecycle::now(), expire_after_ms()).to_owned(),
         })
     };
     for r in &rows {
@@ -740,8 +754,11 @@ mod tests {
         assert!(holds(&r, 1_000 + limit - 1, limit));
         assert!(expired(&r, 1_000 + limit, limit));
         assert!(!holds(&r, 1_000 + limit, limit));
+        // A task write may be in flight: Assigning holds until cancelled, even when expired.
         let assigning = record("h2", "1:1", "$1", State::Assigning, 1_000);
-        assert!(!holds(&assigning, 1_000 + limit, limit));
+        assert!(holds(&assigning, 1_000 + limit, limit));
+        assert_eq!(shown_state(&assigning, 1_000 + limit, limit), "expired");
+        assert_eq!(shown_state(&r, 1_000 + limit - 1, limit), "pending");
         let closed = record("h3", "1:1", "$1", State::Cancelled, 1_000);
         assert!(!holds(&closed, 1_001, limit));
     }

@@ -173,7 +173,8 @@ impl Report {
             task: clean(&row.task),
             source: Source::Handoff {
                 age_ms,
-                needs_review: age_ms >= 4 * 60 * 60 * 1000,
+                // Expired and orphaned handoffs always need a decision (--stale keeps them).
+                needs_review: expired || reason.is_some() || age_ms >= 4 * 60 * 60 * 1000,
                 stage,
                 from: clean(&row.from),
                 to: clean(&row.to),
@@ -437,7 +438,7 @@ mod tests {
     #[test]
     fn expired_and_orphaned_handoffs_are_listed_not_dropped() {
         let mut report = Report {
-            captured_ms: 300 * 3_600_000,
+            captured_ms: 3_600_000,
             ..Report::default()
         };
         for (id, expired, reason) in [
@@ -489,7 +490,9 @@ mod tests {
             s.contains("ORPHANED  lab  h3") && s.contains(" · server gone"),
             "{s}"
         );
-        assert_eq!(s.matches("review overdue").count(), 1, "{s}");
+        assert_eq!(s.matches("review overdue").count(), 0, "{s}");
+        let review: Vec<_> = (0..4).map(|i| data[i]["needs_review"].clone()).collect();
+        assert_eq!(review, [false, true, true, true]);
     }
     #[test]
     fn orders_items_and_excludes_notes_and_control_text() {
