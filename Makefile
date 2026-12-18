@@ -15,7 +15,7 @@ $(CORE): scripts/build-core.sh $(CORE_INPUTS)
 	bash scripts/build-core.sh
 
 rust: core
-	cargo build --locked --offline --release
+	bash scripts/build-release.sh
 
 test: core
 	cargo test --locked --offline
