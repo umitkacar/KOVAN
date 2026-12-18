@@ -218,7 +218,10 @@ impl Job {
                 self.heartbeat_ms = at;
             }
             ("decline", Recorded | Seen, []) if worker => self.state = Declined,
-            ("started", Accepted, []) if worker => {
+            ("started", Accepted | Uncertain, []) | ("heartbeat", Uncertain, []) if worker => {
+                if self.state == Uncertain {
+                    body = "Recovered from stall";
+                }
                 self.state = Running;
                 self.heartbeat_ms = at;
             }
@@ -994,12 +997,40 @@ mod tests {
         assert!(!empty_composer("unknown", screen));
     }
     #[test]
+    fn late_start_recovers_an_expired_acceptance() {
+        let mut job = accepted();
+        let at = 4 + LEASE;
+        job.advance("started", "reader", "1", &[], at).unwrap();
+        assert_eq!(job.state, Running);
+        assert_eq!(job.heartbeat_ms, at);
+        let event = job.events.last().unwrap();
+        assert_eq!(event.kind, "started");
+        assert_eq!(event.body, "Recovered from stall");
+    }
+    #[test]
+    fn heartbeat_recovers_a_stalled_job_only_once() {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.tick(5 + LEASE);
+        assert_eq!(job.state, Uncertain);
+        let at = 6 + LEASE;
+        job.advance("heartbeat", "reader", "1", &[], at).unwrap();
+        assert_eq!(job.state, Running);
+        assert_eq!(job.heartbeat_ms, at);
+        let event = job.events.last().unwrap();
+        assert_eq!(event.kind, "heartbeat");
+        assert_eq!(event.body, "Recovered from stall");
+        let count = job.events.len();
+        job.advance("heartbeat", "reader", "1", &[], at + 1).unwrap();
+        assert_eq!(job.events.len(), count);
+    }
+    #[test]
     fn accepted_is_not_a_start() {
         let mut job = accepted();
         job.tick(4 + LEASE);
         assert_eq!(job.state, Uncertain);
         assert!(job
-            .advance("started", "reader", "1", &[], 5 + LEASE)
+            .advance("accept", "reader", "1", &[], 5 + LEASE)
             .is_err());
         job.advance("cancel", "author", "1", &[], 6 + LEASE)
             .unwrap();
