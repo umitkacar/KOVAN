@@ -69,9 +69,23 @@ fn clean(text: &str) -> String {
                 c
             }
         })
+        // Keep combining marks and joiners (#53). Drop bidi overrides, isolates and marks, and
+        // invisible format characters that change presentation width (variation selectors,
+        // tags, word joiners, zero-width space, BOM): the line fitter could not count them.
         .filter(|c| {
-            c.width().unwrap_or(0) > 0
-                && !matches!(*c,'\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            !matches!(
+                *c,
+                '\u{061c}'
+                    | '\u{200b}'
+                    | '\u{200e}'
+                    | '\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{fe00}'..='\u{fe0f}'
+                    | '\u{feff}'
+                    | '\u{e0000}'..='\u{e007f}'
+                    | '\u{e0100}'..='\u{e01ef}'
+            )
         })
         .collect()
 }
@@ -350,10 +364,15 @@ impl Line {
         let mut left = width;
         let mut s = String::new();
         let safe = clean(text);
-        let mut chars = safe.chars().peekable();
+        let mut chars = safe.chars();
         while let Some(c) = chars.next() {
             let n = c.width().unwrap_or(0);
-            if n > left || (n == left && chars.peek().is_some()) {
+            // A mark with no base in this field would attach to the previous cell.
+            if n == 0 && s.is_empty() {
+                continue;
+            }
+            if n > left || (n == left && n > 0 && chars.clone().any(|c| c.width().unwrap_or(0) > 0))
+            {
                 if left > 0 {
                     s.push('…');
                     left -= 1;
@@ -643,6 +662,45 @@ mod tests {
             "Design",
         ] {
             assert!(screen.contains(marker), "{marker} in {screen}");
+        }
+    }
+
+    #[test]
+    fn board_and_summary_preserve_combining_marks_and_joiners() {
+        for hidden in [
+            "\u{200e}",
+            "\u{200f}",
+            "\u{061c}",
+            "\u{202e}",
+            "\u{2067}",
+            "\u{200b}",
+            "\u{2060}",
+            "\u{feff}",
+            "\u{fe0f}",
+            "\u{e0041}",
+            "\u{e0100}",
+        ] {
+            assert_eq!(clean(&format!("a{hidden}b")), "ab", "{hidden:?}");
+        }
+        // A leading mark has no base in its field and is not drawn.
+        let mut line = Line(Vec::new());
+        line.add("\u{301}ab", 4, MUTED, NIGHT, false);
+        assert_eq!(line.0[0].0, "ab  ");
+        for title in [
+            "e\u{301}",
+            "I\u{307}stanbul",
+            "Ca\u{300} phe\u{302}",
+            "a\u{200d}b",
+        ] {
+            let mut example = card("%1", "todo");
+            example.task = title.into();
+            let cards = vec![example];
+            assert!(summary(&cards).contains(title));
+
+            let mut b = Board::default();
+            b.refresh(Ok(cards));
+            let width = title.width() as u16 + 2;
+            assert_eq!(visible(&b, width, 1)[0], format!("▌ {title}"));
         }
     }
 
