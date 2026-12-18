@@ -78,3 +78,11 @@ priority = 100
 region = "bottom_non_empty_lines(12)"
 visible_working = true
 line_regex = ['^\s*[\u2801-\u28FF]+\s+\S']
+
+[[rules]]
+id = "shortcuts_footer_idle"
+state = "idle"
+priority = 90
+region = "bottom_non_empty_lines(3)"
+visible_idle = true
+regex = ['(?m)^\s*[>›❯]\s*\n\s*(?:─{3,}\s*)?\? for shortcuts\b.*\s*\z']
