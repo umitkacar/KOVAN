@@ -185,7 +185,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
     }
     if matches!(rule, "osc_title_working" | "osc_title_blocked")
         && !title.is_empty()
-        && id == "codex"
+        && matches!(id, "claude" | "codex")
         && classify(id, screen, "").0 == "idle"
     {
         return ("unknown".into(), "title_screen_conflict".into());
@@ -687,11 +687,21 @@ mod tests {
             classify("/usr/bin/claude-code", frame, ""),
             ("idle".into(), "live_prompt_box".into())
         );
-        assert_eq!(classify("claude", frame, "◐ Writing").0, "working");
         assert_eq!(
             classify("claude", "Enter to confirm · Esc to cancel", "").0,
             "blocked"
         );
+    }
+
+    #[test]
+    fn claude_busy_title_conflicts_only_with_a_ready_composer() {
+        let ready = "──────\r\n❯\r\n──────\r\n";
+        assert_eq!(
+            classify("claude", ready, "◐ Writing"),
+            ("unknown".into(), "title_screen_conflict".into())
+        );
+        let draft = ready.replace('❯', "❯ draft");
+        assert_eq!(classify("claude", &draft, "◐ Writing").0, "working");
     }
 
     #[test]
