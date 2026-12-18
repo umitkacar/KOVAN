@@ -58,7 +58,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan handoff %FROM %TO --note TEXT [--stage STAGE] [--json]
   kovan accept ID | cancel ID          Accept or cancel a pending handoff
   kovan fleet HOST=FILE... [--html]    Combine saved inbox snapshots offline
-  kovan history [ID] [--json]          Local handoff history, even after shutdown
+  kovan history [ID] [--notes] [--json]  Local handoff history, notes hidden by default
   kovan restore ID %TO                 Copy recorded task into an empty pane
   kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
   kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session

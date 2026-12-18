@@ -167,7 +167,9 @@ if [[ $EUID != 0 ]]; then
 fi
 stale=$(kovan handoff "$src" "$dst" --note "Survive restart" --json | jq -er '.id')
 tmux -S "$socket" kill-session -t "=studio"
-kovan history "$stale" --json | jq -e '.[0].note == "Survive restart"' >/dev/null
+kovan history "$stale" --json | jq -e '.[0] | has("note") | not' >/dev/null
+kovan history "$stale" --notes --json | jq -e '.[0].note == "Survive restart"' >/dev/null
+kovan history "$stale" --json --notes | jq -e '.[0].note == "Survive restart"' >/dev/null
 socket="$dir/second.sock"
 fresh=$(tmux -S "$socket" -f /dev/null new-session -d -s studio -P -F '#{pane_id}' /bin/cat)
 same_id=$(tmux -S "$socket" new-window -d -t studio: -P -F '#{pane_id}' /bin/cat)
