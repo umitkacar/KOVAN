@@ -621,17 +621,29 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                     ));
                 }
                 if action == "cancel" {
-                    // A bare, explicit cancellation also works after server exit. Any anchor
-                    // (a pane inside tmux, -t, -L/-S) scopes it to its own server and session,
-                    // except for records whose server or session no longer exists (orphans).
-                    if !mux.socket.is_empty() || mux.anchor.is_some() {
+                    // A bare, explicit cancellation also works after server exit. An explicit
+                    // socket or session ($sid) keeps the strict check. A pane anchor (%N inside
+                    // tmux) or -t NAME is scoped too (#28), except for records whose session is
+                    // gone from this server or whose server is gone (orphans, #24).
+                    let strict = !mux.socket.is_empty()
+                        || mux.anchor.as_deref().is_some_and(|a| a.starts_with('$'));
+                    if strict || mux.anchor.is_some() {
                         let s = scope(mux)?;
-                        let live = |sid: &str| {
-                            mux.query(&["-N", "list-sessions", "-F", "#{session_id}"])
-                                .is_ok_and(|raw| raw.lines().any(|l| l == sid))
-                        };
-                        if !may_cancel(&r.target, &s, server_gone, live) {
+                        let mine = r.target.server == s.server && r.target.session_id == s.sid;
+                        if strict && !mine {
                             return Err(io::Error::other("wrong server or session"));
+                        }
+                        if !mine {
+                            // Fail closed: a failed lookup never makes a session look gone.
+                            let raw = mux
+                                .query(&["-N", "list-sessions", "-F", "#{session_id}"])
+                                .map_err(|_| {
+                                    io::Error::other("cannot list sessions to check the handoff")
+                                })?;
+                            let live = |sid: &str| raw.lines().any(|l| l == sid);
+                            if !may_cancel(&r.target, &s, server_gone, live) {
+                                return Err(io::Error::other("wrong server or session"));
+                            }
                         }
                     }
                     r.state = State::Cancelled;
