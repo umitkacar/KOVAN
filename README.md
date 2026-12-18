@@ -35,13 +35,20 @@
 
 **Try it without an API key.** The offline demo opens three example terminals on a dedicated tmux server. It uses local sample conversations and never contacts a model provider.
 
-From a regular terminal outside tmux, install the [Ubuntu or macOS build tools](docs/install.md#install-from-source) first. You need Rust 1.89 or newer. Then run:
+From a regular terminal outside tmux, install the [Ubuntu or macOS build tools](docs/install.md#install-from-source) first. You need Rust 1.89 or newer. The [source installer](install.sh) checks a pinned archive before building.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
+```
+
+For a manual checkout, use the following commands.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
 cd KOVAN
 bash Install.command
 export PATH="$HOME/.local/bin:$PATH"
+kovan doctor
 kovan demo
 ```
 
@@ -61,7 +68,9 @@ kovan demo
 <details>
 <summary><b>Install options, package status and the offline tour</b></summary>
 
-**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon have passed installation checks. The Mac build uses Homebrew libraries. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
+**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon have passed installation checks. The Mac source build uses Homebrew. The native image uses macOS system libraries at runtime. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
+
+**Try a check-up** · Run `kovan check-up --smoke` to exercise a private terminal without touching your sessions. Use `kovan doctor --json` to share a report without local paths. [Package channels and availability](docs/distribution.md)
 
 The installer builds the Rust client and its matching tmux 3.8a core under `~/.local`. It preserves existing files and shell profiles. For a separate version, choose a fresh prefix with `bash Install.command "$HOME/.local/kovan-09"`.
 

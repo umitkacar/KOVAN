@@ -43,6 +43,7 @@ check_file() {
 }
 check_file "$bin" "$prefix/bin/kovan" 755
 check_file "$core" "$prefix/lib/kovan/tmux" 755
+check_file "$(dirname "$core")/libevent-COPYING" "$doc/licenses/libevent-COPYING" 644
 for file in "$@"; do check_file "$file" "$doc/${file#"$base"/}" 644; done
 mkdir -p "$prefix/bin" "$prefix/lib/kovan" "$doc/licenses" "$doc/vendor/tmux"
 set -C
@@ -54,6 +55,7 @@ copy_file() {
     cmp "$1" "$2"
 }
 for file in "$@"; do copy_file "$file" "$doc/${file#"$base"/}" 644; done
+copy_file "$(dirname "$core")/libevent-COPYING" "$doc/licenses/libevent-COPYING" 644
 copy_file "$core" "$prefix/lib/kovan/tmux" 755
 "$prefix/lib/kovan/tmux" -V
 copy_file "$bin" "$prefix/bin/kovan" 755

@@ -25,6 +25,7 @@ test: core
 KOVAN_BIN ?= $(OUT)/debug/kovan
 
 integration: core
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/report.sh
@@ -64,6 +65,14 @@ check-package: package
 
 check-deb: package deb
 	bash tests/package.sh "$(OUT)" deb
+
+.PHONY: dmg
+dmg: package
+	bash scripts/dmg.sh "$(OUT)"
+
+.PHONY: distribution
+distribution:
+	python3 -IB scripts/distribute.py "$(OUT)/dist" "$(OUT)/distribution"
 
 demo: rust
 	"$(OUT)/release/kovan" demo

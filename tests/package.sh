@@ -46,7 +46,8 @@ if [[ ${2:-} == deb ]]; then
     file="kovan_${version/-/\~}-1_$(dpkg --print-architecture).deb"
     (cd "$out/dist" && verify "$file.sha256")
     dpkg-deb --extract "$out/dist/$file" "$testroot/deb"
-    dpkg-deb -f "$out/dist/$file" Depends | grep -q libevent
+    dpkg-deb -f "$out/dist/$file" Depends | grep -q libc6
+    grep -qi libevent "$testroot/deb/usr/share/doc/kovan/copyright"
     check_pair "$testroot/deb/usr"
     grep -q '=== crossterm ' "$testroot/deb/usr/share/doc/kovan/copyright"
     [[ -z $(find "$testroot/deb" -perm -0022 -print -quit) ]]

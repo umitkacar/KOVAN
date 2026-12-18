@@ -61,6 +61,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan restore ID %TO                 Copy recorded task into an empty pane
   kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
   kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
+  kovan doctor [--json] [--smoke]       Check the install. Alias: check-up
   kovan --version
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
@@ -845,6 +846,7 @@ pub fn run() -> io::Result<()> {
     let args: Vec<_> = args.collect();
     let opts: Vec<_> = args.iter().map(String::as_str).collect();
     match opts.as_slice() {
+        ["doctor" | "check-up", flags @ ..] => crate::doctor::run(flags)?,
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
