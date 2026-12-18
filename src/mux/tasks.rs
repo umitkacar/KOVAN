@@ -17,6 +17,10 @@ fn manual(lane: &str) -> bool {
     matches!(lane, "todo" | "doing" | "review" | "done")
 }
 
+fn valid_task_title(task: &str) -> bool {
+    super::journal::printable(task, 120) && !task.trim_end().ends_with(';')
+}
+
 impl Mux {
     fn cards(&self) -> io::Result<Vec<Card>> {
         self.list().map(|rows| {
@@ -63,12 +67,9 @@ impl Mux {
     }
 
     pub(super) fn task(&self, id: &str, task: &str) -> io::Result<()> {
-        if task.chars().count() > 120
-            || task.chars().any(char::is_control)
-            || task.trim().is_empty()
-        {
+        if !valid_task_title(task) {
             return Err(io::Error::other(
-                "task titles require 1–120 printable characters",
+                "task titles require 1–120 printable characters and must not end in ';'",
             ));
         }
         self.write_field(id, "@kovan-task", Some(task.trim()))
@@ -110,5 +111,15 @@ mod tests {
         assert_eq!(automatic("working"), "doing");
         assert!(manual("done"));
         assert!(!manual("auto"));
+    }
+
+    #[test]
+    fn task_title_validation() {
+        assert!(!valid_task_title("Review;"));
+        assert!(!valid_task_title("Review;  "));
+        assert!(valid_task_title("Review; then merge"));
+        assert!(!valid_task_title("\u{202e}Review"));
+        assert!(valid_task_title(&"a".repeat(120)));
+        assert!(!valid_task_title(&"a".repeat(121)));
     }
 }
