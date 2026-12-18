@@ -33,6 +33,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/experience.py
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh operator
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/readonly.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workflow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workspace.sh

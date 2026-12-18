@@ -28,6 +28,49 @@ pub(in crate::mux) fn managed(source: &str) -> bool {
     super::activity::Feed::load().managed(source)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::mux) enum Mode {
+    Monitor,
+    Personal,
+    Operator,
+}
+
+// Keyboard access is a local installation choice. A group list or an
+// activity report can never authorize a terminal attachment.
+fn operator_allowed(source: &str, mux: &Mux) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Grant {
+        socket: String,
+        keyboard: bool,
+    }
+    if !matches!(mux.socket.as_slice(), [flag,path] if flag=="-S" && path==source)
+        || !managed(source)
+    {
+        return Ok(false);
+    }
+    let exe = env::current_exe()?;
+    let Some(bin) = exe.parent().filter(|d| d.ends_with("bin")) else {
+        return Ok(false);
+    };
+    let Some(prefix) = bin.parent() else {
+        return Ok(false);
+    };
+    let file = prefix.join("lib/kovan/operator.toml");
+    let meta = std::fs::symlink_metadata(&file)?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+        || meta.len() > 4096
+    {
+        return Ok(false);
+    }
+    let grant: Grant = toml::from_str(&std::fs::read_to_string(file)?)
+        .map_err(|_| io::Error::other("Invalid operator configuration"))?;
+    Ok(grant.keyboard && grant.socket == source)
+}
+
 fn desk_lock(mux: &Mux, target: &str) -> io::Result<std::fs::File> {
     let server = mux.query(&["-N", "display-message", "-p", "-t", target, "#{pid}"])?;
     let pid = server
@@ -50,7 +93,7 @@ fn desk_lock(mux: &Mux, target: &str) -> io::Result<std::fs::File> {
     Ok(lock)
 }
 
-pub(crate) fn open(mux: Mux, groups: Option<&str>, interactive: bool) -> io::Result<()> {
+pub(in crate::mux) fn open(mux: Mux, groups: Option<&str>, mode: Mode) -> io::Result<()> {
     if !io::stdout().is_terminal() || !io::stdin().is_terminal() || env::var_os("TMUX").is_some() {
         return Err(io::Error::other(
             "Run desk from a regular terminal outside tmux",
@@ -71,7 +114,7 @@ pub(crate) fn open(mux: Mux, groups: Option<&str>, interactive: bool) -> io::Res
         .find(|p| p.active && !p.dead)
         .or_else(|| entries.iter().find(|p| !p.dead))
         .ok_or_else(|| io::Error::other("No live pane. Start a shell first."))?;
-    launch(&target, selected.session, selected.id, groups, interactive)
+    launch(&target, selected.session, selected.id, groups, mode)
 }
 
 pub(super) fn launch(
@@ -79,7 +122,7 @@ pub(super) fn launch(
     sid: &str,
     id: &str,
     groups: Option<&str>,
-    interactive: bool,
+    mode: Mode,
 ) -> io::Result<()> {
     let dest = path(mux, sid, id)?;
     let core = crate::core_path();
@@ -95,14 +138,19 @@ pub(super) fn launch(
         return Err(io::Error::other("Invalid source socket"));
     }
     let _lock = desk_lock(mux, &dest)?;
-    if interactive && managed(&source) {
+    if mode == Mode::Operator && !operator_allowed(&source, mux)? {
+        return Err(io::Error::other(
+            "Operator keyboard access is not enabled for this socket",
+        ));
+    }
+    if mode == Mode::Personal && managed(&source) {
         return Err(io::Error::other(
             "Managed desks are read-only. Use the authorized input client.",
         ));
     }
     // Even an ignore-size read-only client can become the implicit client
     // for another process's tmux commands. Observers never attach.
-    if !interactive {
+    if mode == Mode::Monitor {
         let config = if file == "-" {
             Groups::default()
         } else {
@@ -136,92 +184,93 @@ pub(super) fn launch(
     // belong to its disposable server. The source server receives no options.
     let mut display = Command::new(crate::core_path());
     display.env_remove("KOVAN_OBSERVER");
-    let result = display
-        .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
-        .args([
-            "-L",
-            &outer,
-            "-f",
-            "/dev/null",
-            "new-session",
-            "-s",
-            "desk",
-            "-n",
-            "KOVAN",
-            "/usr/bin/env",
-            "-u",
-            "TMUX",
-            "-u",
-            "TMUX_PANE",
-            core,
-            "-N",
-            "-S",
-            &source,
-            "attach-session",
-            "-E",
-            "-f",
-            "ignore-size",
-            "-t",
-            &dest,
-            ";",
-            "set-option",
-            "-s",
-            "exit-unattached",
-            "on",
-            ";",
-            "set-option",
-            "status",
-            "off",
-            ";",
-            "set-option",
-            "prefix",
-            "None",
-            ";",
-            "set-option",
-            "prefix2",
-            "None",
-            ";",
-            "set-option",
-            "set-titles",
-            "off",
-            ";",
-            "set-option",
-            "mouse",
-            "on",
-            ";",
-            "set-option",
-            "-w",
-            "pane-border-style",
-            "fg=colour238,bg=colour234",
-            ";",
-            "set-option",
-            "-w",
-            "pane-active-border-style",
-            "fg=colour239,bg=colour234",
-            ";",
-            "split-window",
-            "-bhd",
-            "-l",
-            &width,
-            bin,
-            "internal-rail",
-            &source,
-            file,
-            ";",
-            "bind-key",
-            "-n",
-            "F9",
-            "select-pane",
-            "-L",
-            ";",
-            "bind-key",
-            "-n",
-            "F10",
-            "select-pane",
-            "-R",
-        ])
-        .status()?;
+    display.env_remove("TMUX").env_remove("TMUX_PANE").args([
+        "-L",
+        &outer,
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-s",
+        "desk",
+        "-n",
+        "KOVAN",
+        "/usr/bin/env",
+        "-u",
+        "TMUX",
+        "-u",
+        "TMUX_PANE",
+        core,
+        "-N",
+        "-S",
+        &source,
+        "attach-session",
+        "-E",
+        "-f",
+        "ignore-size",
+        "-t",
+        &dest,
+        ";",
+        "set-option",
+        "-s",
+        "exit-unattached",
+        "on",
+        ";",
+        "set-option",
+        "status",
+        "off",
+        ";",
+        "set-option",
+        "prefix",
+        "None",
+        ";",
+        "set-option",
+        "prefix2",
+        "None",
+        ";",
+        "set-option",
+        "set-titles",
+        "off",
+        ";",
+        "set-option",
+        "mouse",
+        "on",
+        ";",
+        "set-option",
+        "-w",
+        "pane-border-style",
+        "fg=colour238,bg=colour234",
+        ";",
+        "set-option",
+        "-w",
+        "pane-active-border-style",
+        "fg=colour239,bg=colour234",
+        ";",
+        "split-window",
+        "-bhd",
+        "-l",
+        &width,
+        bin,
+        "internal-rail",
+        &source,
+        file,
+        ";",
+        "bind-key",
+        "-n",
+        "F9",
+        "select-pane",
+        "-L",
+        ";",
+        "bind-key",
+        "-n",
+        "F10",
+        "select-pane",
+        "-R",
+    ]);
+    if mode == Mode::Operator {
+        // Never put initial keystrokes into another person's existing draft.
+        display.args([";", "select-pane", "-L"]);
+    }
+    let result = display.status()?;
     if !result.success() {
         return Err(io::Error::other("KOVAN desk closed unexpectedly"));
     }

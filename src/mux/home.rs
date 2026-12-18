@@ -897,7 +897,7 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
                 {
                     attach(&target, &sid, &id)
                 } else {
-                    desk::launch(&target, &sid, &id, file, false)
+                    desk::launch(&target, &sid, &id, file, desk::Mode::Monitor)
                 }
             }
         };
@@ -924,7 +924,7 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
     let dest = format!("{}:{}.{}", pane.session, pane.window, pane.id);
     let socket = target.query(&["display-message", "-p", "-t", &dest, "#{socket_path}"])?;
     if desk::managed(&socket) {
-        return desk::launch(target, sid, id, None, false);
+        return desk::launch(target, sid, id, None, desk::Mode::Monitor);
     }
     let result = Command::new(crate::core_path())
         .args(&target.socket)
