@@ -67,19 +67,38 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
 
+// Names, window titles, agents, details and tasks come from tmux and pane programs. JSON output
+// carries them through the display sanitiser (controls, C1 and bidi overrides), like inbox (#49).
 #[derive(Serialize)]
 struct Pane {
     #[serde(flatten)]
     activity: home::activity::Reading,
     id: String,
+    #[serde(serialize_with = "display")]
     name: String,
+    #[serde(serialize_with = "display")]
     window: String,
+    #[serde(serialize_with = "display_opt")]
     agent: Option<String>,
     state: String,
+    #[serde(serialize_with = "display")]
     detail: String,
     active: bool,
+    #[serde(serialize_with = "display")]
     task: String,
+    #[serde(serialize_with = "display")]
     lane: String,
+}
+
+pub(in crate::mux) fn display<S: serde::Serializer>(text: &str, out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(&inbox::clean(text))
+}
+
+pub(in crate::mux) fn display_opt<S: serde::Serializer>(text: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
+    match text {
+        Some(text) => display(text, out),
+        None => out.serialize_none(),
+    }
 }
 
 fn sidebar_width(total: u16) -> u16 {
@@ -1030,5 +1049,30 @@ mod tests {
         for bad in ["%", "%1\n%10", "@22", "%1.a", "x%2", "%١"] {
             assert!(!valid_id(bad, '%'));
         }
+    }
+
+    #[test]
+    fn pane_json_carries_display_text_only() {
+        let dirty = "a\x1b]2;x\u{7}\u{9b}b\u{202e}c";
+        let pane = Pane {
+            activity: home::activity::Reading::default(),
+            id: "%1".into(),
+            name: dirty.into(),
+            window: dirty.into(),
+            agent: Some(dirty.into()),
+            state: "idle".into(),
+            detail: dirty.into(),
+            active: false,
+            task: dirty.into(),
+            lane: dirty.into(),
+        };
+        let json = serde_json::to_string(&pane).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for key in ["name", "window", "agent", "detail", "task", "lane"] {
+            let text = value[key].as_str().unwrap();
+            assert_eq!(text, inbox::clean(dirty), "{key}");
+            assert!(!text.chars().any(|c| c.is_control() || c == '\u{202e}'), "{key}");
+        }
+        assert_eq!(value["id"], "%1");
     }
 }

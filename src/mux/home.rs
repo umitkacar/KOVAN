@@ -1245,7 +1245,7 @@ pub(super) fn grouped(mux: Mux, path: &str, json: bool) -> io::Result<()> {
     let groups = Groups::load(path)?;
     if json {
         let ordered = groups.arrange(read(&mux.socket)?);
-        let rows:Vec<_>=ordered.iter().map(|s|serde_json::json!({"group":s.name,"session":s.session,"panes":s.panes,"unavailable":s.unavailable})).collect();
+        let rows:Vec<_>=ordered.iter().map(|s|serde_json::json!({"group":super::inbox::clean(&s.name),"session":super::inbox::clean(&s.session),"panes":s.panes,"unavailable":s.unavailable})).collect();
         println!("{}", serde_json::to_string(&rows)?);
         return Ok(());
     }

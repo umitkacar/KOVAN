@@ -13,11 +13,13 @@ struct Config {
 #[derive(Default, Serialize, Debug)]
 pub(in crate::mux) struct Reading {
     pub(in crate::mux) pane_state: String,
+    #[serde(serialize_with = "crate::mux::display_opt")]
     codename: Option<String>,
     pub(in crate::mux) job_count: Option<usize>,
     pub(in crate::mux) activity_status: &'static str,
     pub(in crate::mux) activity_observed_at: Option<u64>,
     pub(in crate::mux) state_source: &'static str,
+    #[serde(serialize_with = "crate::mux::display")]
     pub(in crate::mux) state_reason: String,
     #[serde(skip)]
     effective: String,
