@@ -25,6 +25,12 @@ impl Drop for Screen {
     }
 }
 
+/// Time to the next refresh: 2 s while reads succeed, then doubling per consecutive failure up
+/// to 30 s.
+fn refresh_delay(failures: u32) -> Duration {
+    Duration::from_secs((2_u64 << failures.min(4)).min(30))
+}
+
 fn field(row: &Value, key: &str) -> String {
     clean(row[key].as_str().unwrap_or_default())
 }
@@ -157,20 +163,40 @@ pub(super) fn run(
     let mut data = Value::Null;
     let mut next = Instant::now();
     let mut job: Option<String> = None;
+    // The view whose data is on screen, the count of failed reads in a row and the last error.
+    let mut shown: Option<String> = None;
+    let mut failures = 0_u32;
+    let mut stale: Option<String> = None;
     let mut column = 1;
     let mut cursor = [0_usize; 3];
     let mut last = Vec::new();
     loop {
         if Instant::now() >= next {
-            data = if let Some(id) = &job {
-                let reply = request(&["show", id])?;
-                super::check(reply["id"] == *id, "thread identity changed")?;
-                reply
-            } else {
-                request(&["status"])?
+            let reply = match &job {
+                Some(id) => request(&["show", id]),
+                None => request(&["status"]),
             };
-            super::check(data["project"] == project, "project changed")?;
-            next = Instant::now() + Duration::from_secs(2);
+            match reply {
+                Ok(reply) => {
+                    // Identity checks stay fatal: a different thread or project is not a glitch.
+                    if let Some(id) = &job {
+                        super::check(reply["id"] == *id, "thread identity changed")?;
+                    }
+                    super::check(reply["project"] == project, "project changed")?;
+                    data = reply;
+                    shown.clone_from(&job);
+                    failures = 0;
+                    stale = None;
+                }
+                // The first read may still fail out; later ones keep the last good view (#35).
+                Err(e) if data.is_null() => return Err(e),
+                Err(e) => {
+                    failures = failures.saturating_add(1);
+                    stale = Some(clean(&e.to_string()));
+                    job.clone_from(&shown);
+                }
+            }
+            next = Instant::now() + refresh_delay(failures);
         }
         let (cols, h) = terminal::size()?;
         let width = usize::from(cols.saturating_sub(1)).max(1);
@@ -237,6 +263,9 @@ pub(super) fn run(
                 }
             }
         }
+        if let Some(error) = &stale {
+            heading.push_str(&format!("    STALE: {error}; retrying, r now"));
+        }
         queue!(frame, MoveTo(0, 0))?;
         cell(&mut frame, &heading, width, GOLD, false)?;
         if height > 1 {
@@ -293,6 +322,13 @@ pub(super) fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn refresh_backs_off_to_thirty_seconds() {
+        let secs: Vec<_> = (0..8).map(|f| refresh_delay(f).as_secs()).collect();
+        assert_eq!(secs, [2, 4, 8, 16, 30, 30, 30, 30]);
+        assert_eq!(refresh_delay(u32::MAX).as_secs(), 30);
+    }
 
     #[test]
     fn empty_flow_offers_distinct_actions() {
