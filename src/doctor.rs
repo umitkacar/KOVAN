@@ -146,13 +146,15 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
         message: problem.unwrap_or("tmux 3.8a starts"),
         fix: if problem.is_some() { fix } else { "" },
     });
-    let exe = env::current_exe()?;
+    let exe = env::current_exe()?.canonicalize()?;
     let same = lookup("kovan")
         .and_then(|p| p.canonicalize().ok())
         .is_some_and(|p| p == exe);
-    checks.push(Check{id:"path",status:if same{"pass"}else{"info"},
+    checks.push(Check {
+        id:"path",status:if same{"pass"}else{"info"},
         message:if same{"Shell resolves this installation"}else{"Bare kovan is missing or resolves another entry point"},
-        fix:if same{""}else{"Use the full path or put this bin directory first on PATH. Wrappers may also cause this notice."}});
+        fix:if same{""}else{"Use the full path or put this bin directory first on PATH. Wrappers may also cause this notice."}
+    });
     let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
     checks.push(Check {
         id: "terminal",

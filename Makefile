@@ -70,6 +70,10 @@ check-deb: package deb
 dmg: package
 	bash scripts/dmg.sh "$(OUT)"
 
+.PHONY: distribution
+distribution:
+	python3 -IB scripts/distribute.py "$(OUT)/dist" "$(OUT)/distribution"
+
 demo: rust
 	"$(OUT)/release/kovan" demo
 
