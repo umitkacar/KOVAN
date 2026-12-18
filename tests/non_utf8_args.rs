@@ -11,5 +11,8 @@ fn rejects_non_utf8_arguments() {
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(output.stderr.as_slice(), b"kovan: arguments must be UTF-8\n");
+    assert_eq!(
+        output.stderr.as_slice(),
+        b"kovan: arguments must be UTF-8\n"
+    );
 }
