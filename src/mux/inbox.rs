@@ -265,6 +265,7 @@ impl Report {
 }
 
 fn collect(mux: &Mux, all: bool) -> Report {
+    let all = all || mux.anchor.is_none();
     let mut report = Report {
         captured_ms: super::lifecycle::now(),
         scope: if all { "all" } else { "session" },
@@ -463,6 +464,22 @@ mod tests {
         assert!(output.contains("INCOMPLETE"));
         assert!(output.contains("east %4"));
         assert!(!output.contains("No blocked"));
+    }
+
+    #[test]
+    fn unanchored_inbox_defaults_to_all_sessions() {
+        // An unreachable socket tests scope selection without a tmux server.
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/inbox-test".into()],
+            anchor: None,
+        };
+        let implicit = collect(&mux, false);
+        let explicit = collect(&mux, true);
+
+        assert_eq!(explicit.scope, "all");
+        assert_eq!(implicit.scope, explicit.scope);
+        assert_eq!(implicit.items.len(), explicit.items.len());
+        assert!(!implicit.complete);
     }
 
     #[test]
