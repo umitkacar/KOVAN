@@ -73,16 +73,32 @@ fn operator_allowed(source: &str, mux: &Mux) -> io::Result<bool> {
 
 fn desk_lock(mux: &Mux, target: &str) -> io::Result<std::fs::File> {
     let server = mux.query(&["-N", "display-message", "-p", "-t", target, "#{pid}"])?;
+    lock_server(&server)
+}
+
+/// The same lock for a view that has no client or target (desk --monitor): the server pid is
+/// read from list-sessions, which works without a client.
+fn server_lock(mux: &Mux) -> io::Result<std::fs::File> {
+    let rows = mux.query(&["-N", "list-sessions", "-F", "#{pid}"])?;
+    lock_server(rows.lines().next().unwrap_or_default())
+}
+
+fn lock_server(server: &str) -> io::Result<std::fs::File> {
     let pid = server
+        .trim()
         .parse::<u32>()
         .map_err(|_| io::Error::other("Missing server identity"))?;
-    let dir = env::var_os("XDG_RUNTIME_DIR")
+    let root = env::var_os("XDG_RUNTIME_DIR")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))
-        .ok_or_else(|| io::Error::other("Missing runtime directory"))?
-        .join("kovan")
-        .join(format!("desk-{pid}"));
+        .ok_or_else(|| io::Error::other("Missing runtime directory"))?;
+    lock_desk_dir(&root, pid)
+}
+
+/// One desk or monitor per tmux server: a flock on <root>/kovan/desk-<pid>.
+fn lock_desk_dir(root: &std::path::Path, pid: u32) -> io::Result<std::fs::File> {
+    let dir = root.join("kovan").join(format!("desk-{pid}"));
     std::fs::create_dir_all(&dir)?;
     if !std::fs::symlink_metadata(&dir)?.is_dir() {
         return Err(io::Error::other("Invalid desk directory"));
@@ -347,6 +363,8 @@ impl Connection {
 }
 
 pub(crate) fn monitor(mux: Mux, file: &str) -> io::Result<()> {
+    // The same one-view-per-server lock as the ordinary desk (#34), held for the whole loop.
+    let _lock = server_lock(&mux)?;
     let config = Groups::load(file)?;
     rail::monitor(move || snapshot(&mux, &config, "", ""))
 }
@@ -492,4 +510,30 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         let _ = conn.outside.query(&["detach-client", "-s", "desk"]);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_view_of_the_same_server_is_refused() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = env::temp_dir().join(format!("kovan-desk-lock-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let first = lock_desk_dir(&root, 4242).unwrap();
+        let err = lock_desk_dir(&root, 4242).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "A KOVAN desk is already open for this server"
+        );
+        // Another server has its own lock; releasing the first frees it again.
+        let _other = lock_desk_dir(&root, 4243).unwrap();
+        drop(first);
+        let _again = lock_desk_dir(&root, 4242).unwrap();
+        assert!(lock_server("not-a-pid").is_err());
+    }
 }
