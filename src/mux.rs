@@ -439,14 +439,28 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
 /// tmux reserves for targets); the stricter session_name rule stays for names KOVAN creates (#51).
 fn lookup_name(name: &str) -> io::Result<()> {
     if name.is_empty()
-        || name.chars().count() > 256
-        || name.starts_with('-')
+        || name.chars().count() > 1024
         || name.contains([':', '.'])
         || inbox::clean(name) != name
     {
         return Err(io::Error::other("invalid target session name"));
     }
     Ok(())
+}
+
+/// The session id for an exact name in a "#{session_id} <name>" listing. tmux shows control
+/// characters as spaces there, so two sessions may read alike: then the name is ambiguous.
+fn resolve_sid<'a>(listing: &'a str, name: &str) -> io::Result<&'a str> {
+    let mut found = listing
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(id, n)| valid_id(id, '$') && *n == name)
+        .map(|(id, _)| id);
+    match (found.next(), found.next()) {
+        (Some(id), None) => Ok(id),
+        (Some(_), Some(_)) => Err(io::Error::other("target session name is ambiguous")),
+        (None, _) => Err(io::Error::other("target session not found")),
+    }
 }
 
 pub(crate) fn session_name(name: &str) -> io::Result<()> {
@@ -884,12 +898,7 @@ pub fn run() -> io::Result<()> {
                 "-F",
                 "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
             ])?;
-            let sid = listing
-                .lines()
-                .filter_map(|l| l.split_once(' '))
-                .find(|(id, n)| valid_id(id, '$') && *n == name)
-                .map(|(id, _)| id)
-                .ok_or_else(|| io::Error::other("target session not found"))?;
+            let sid = resolve_sid(&listing, &name)?;
             mux.anchor = Some(format!("{sid}:"));
         }
     }
@@ -1060,14 +1069,30 @@ mod tests {
     use super::*;
     #[test]
     fn lookup_accepts_existing_names_that_creation_refuses() {
-        for name in ["studio room", "Ünlü", "a+b", "dev_2", &"x".repeat(200)] {
+        for name in ["studio room", "Ünlü", "a+b", "dev_2", "-x", "=x", "$1", "@a", "%9", "~a", "!b", &"x".repeat(1024)] {
             assert!(lookup_name(name).is_ok(), "{name}");
         }
         assert!(session_name("studio room").is_err());
         assert!(session_name("dev_2").is_ok());
-        for bad in ["", "-x", "a:b", "a.b", "a\tb", "a\u{1b}b", "a\u{202e}b", &"x".repeat(257)] {
+        for bad in ["", "a:b", "a.b", "a\tb", "a\u{1b}b", "a\u{202e}b", &"x".repeat(1025)] {
             assert!(lookup_name(bad).is_err(), "{bad:?}");
         }
+    }
+    #[test]
+    fn a_target_name_resolves_to_exactly_one_session_id() {
+        let listing = "$0 hpz\n$4 studio room\n$5 $1\n$6 =x\n$7 a b\n$8 a b\n$9 %9\nbad line\n";
+        assert_eq!(resolve_sid(listing, "studio room").unwrap(), "$4");
+        // A name that looks like an id or a target prefix is still matched as a name.
+        assert_eq!(resolve_sid(listing, "$1").unwrap(), "$5");
+        assert_eq!(resolve_sid(listing, "=x").unwrap(), "$6");
+        assert_eq!(resolve_sid(listing, "%9").unwrap(), "$9");
+        // Two sessions that read alike (one had a control character) are ambiguous.
+        let err = resolve_sid(listing, "a b").unwrap_err();
+        assert_eq!(err.to_string(), "target session name is ambiguous");
+        assert_eq!(
+            resolve_sid(listing, "studio").unwrap_err().to_string(),
+            "target session not found"
+        );
     }
     #[test]
     fn only_numeric_tmux_ids() {
