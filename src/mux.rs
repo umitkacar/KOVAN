@@ -458,7 +458,7 @@ impl Mux {
             if remaining().is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let (pane, failed) = self.classify_timed(&entry, sampled_at, &remaining, &feed);
+            let (pane, failed) = self.classify_timed(&entry, sampled_at, remaining, &feed);
             if deadline.is_some() && failed {
                 return Err(io::Error::other("pane capture failed"));
             }

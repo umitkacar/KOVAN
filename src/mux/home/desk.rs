@@ -381,6 +381,11 @@ struct Scan {
     sessions: HashMap<String, Observation>,
 }
 
+struct ScanOptions {
+    end: Instant,
+    force: bool,
+}
+
 impl Scan {
     fn snapshot(
         &mut self,
@@ -405,7 +410,8 @@ impl Scan {
             ],
             end.saturating_duration_since(Instant::now()),
         )?;
-        Ok(self.update(source, groups, &pulse, (sid, pane), end, force, |mux, limit| {
+        let options = ScanOptions { end, force };
+        Ok(self.update(source, groups, &pulse, (sid, pane), options, |mux, limit| {
             mux.list_before(Some(limit))
         }))
     }
@@ -416,8 +422,7 @@ impl Scan {
         groups: &Groups,
         pulse: &str,
         (sid, pane): (&str, &str),
-        end: Instant,
-        force: bool,
+        ScanOptions { end, force }: ScanOptions,
         mut list: impl FnMut(&Mux, Instant) -> io::Result<Vec<super::Pane>>,
     ) -> Vec<Item> {
         let mut spaces = Vec::new();
@@ -657,7 +662,8 @@ fn scan_budget_and_changes_are_per_session() {
     let mut fail_first = true;
     let mut tick = |raw: &str, end: Instant| {
         let mut calls = Vec::new();
-        scan.update(&source, &groups, raw, ("", ""), end, false, |mux, limit| {
+        let options = ScanOptions { end, force: false };
+        scan.update(&source, &groups, raw, ("", ""), options, |mux, limit| {
             assert!(limit <= end);
             calls.push(mux.anchor.clone().unwrap());
             if mux.anchor.as_deref() == Some("$1:") && std::mem::take(&mut fail_first) {
