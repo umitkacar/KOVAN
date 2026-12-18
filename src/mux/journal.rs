@@ -228,7 +228,8 @@ pub(super) struct OpenHandoff {
     pub item: Pending,
     pub stage: String,
     pub created: u64,
-    /// Older than KOVAN_HANDOFF_EXPIRE_HOURS: shown, never accepted, no longer holds its pane.
+    /// Older than KOVAN_HANDOFF_EXPIRE_HOURS: shown, never accepted; a Pending one no longer
+    /// holds its pane (an Assigning one does until cancelled).
     pub expired: bool,
     /// Set when the record's tmux server is gone, so its session can never be found.
     pub orphan: Option<&'static str>,
@@ -325,10 +326,18 @@ fn apply(mux: &Mux, s: &Scope, id: &str, target: &Target, task: &str) -> io::Res
 fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if json {
+        // The stored record, with the state a reader should see ("expired" past the limit).
+        let (now, limit) = (lifecycle::now(), expire_after_ms());
+        let view = |r: &Record| -> io::Result<serde_json::Value> {
+            let mut v = serde_json::to_value(r)?;
+            v["state"] = shown_state(r, now, limit).into();
+            Ok(v)
+        };
         if single {
-            serde_json::to_writer(&mut out, &rows[0])?;
+            serde_json::to_writer(&mut out, &view(&rows[0])?)?;
         } else {
-            serde_json::to_writer(&mut out, rows)?;
+            let all = rows.iter().map(view).collect::<io::Result<Vec<_>>>()?;
+            serde_json::to_writer(&mut out, &all)?;
         }
         writeln!(out)?;
     } else {

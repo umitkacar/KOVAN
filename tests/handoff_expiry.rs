@@ -57,6 +57,11 @@ fn an_expired_handoff_is_refused_shown_expired_and_cancellable() {
     let out = String::from_utf8_lossy(&history.stdout);
     assert!(out.starts_with("h1  expired  build"), "{out}");
 
+    let json = kovan(&state, &["history", "h1", "--json"]);
+    let out = String::from_utf8_lossy(&json.stdout);
+    assert!(out.contains(r#""state":"expired""#), "{out}");
+    assert!(!out.contains(r#""state":"pending""#), "{out}");
+
     let cancel = kovan(&state, &["cancel", "h1"]);
     assert!(
         cancel.status.success(),
