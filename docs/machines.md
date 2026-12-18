@@ -47,7 +47,33 @@ Start with at least 60 columns. The example enables input only on east. Use **F9
 
 An unavailable endpoint stays listed. The desk refreshes endpoints independently. After a disconnect, select an available row explicitly. It never routes keystrokes to the next host by itself. Reopen the desk to read a changed configuration.
 
-## Connect an SSH host
+## Open the rail in iTerm2
+
+Use the [iTerm2 launcher](../examples/iterm2-desk.py) with the iTerm2 Python API enabled on your Mac and the `iterm2` package installed in the interpreter. Run it from a regular terminal. Give the window at least 60 columns.
+
+```sh
+python3 examples/iterm2-desk.py machines.toml --font-size 14
+```
+
+The launcher opens a dedicated tab in the current window. Use `--new-window` to choose a separate window on first launch or `--bin /absolute/path/to/kovan` to choose an installation. Launching again with the same paths focuses the existing desk. Font and mouse settings apply only to its session. On keyboards where the function row controls media, use **Fn + F9** and **Fn + F10** or click directly in the rail and terminal.
+
+Put both machines in the same file. Use trusted SSH configuration and the same version on both ends. A local example and a remote example follow.
+
+```toml
+[[machine]]
+name = "Mac"
+server = "default"
+input = true
+operator = true
+
+[[machine]]
+name = "Ubuntu"
+ssh = "build-host"
+server = "default"
+program = "/opt/kovan/bin/kovan"
+input = true
+operator = true
+```
 
 ### An operator desk across two hosts
 
@@ -67,6 +93,8 @@ windows = ["layout", "palette"]
 ```
 
 The rail shows a machine name and team for each group. Use **/** to search for a machine or operator, **Enter** to join and **F9** to return. The right terminal attaches only after selection. A join checks the endpoint policy and the live target identity again. Switching can affect other viewers of the same session. Disconnect existing clients before revoking access.
+
+## Connect an SSH host
 
 Install the same candidate on the remote machine. Make `kovan` available on its non-interactive PATH and start the intended workspace there. Use an existing trusted SSH alias with non-interactive login already configured. The optional environment variable `KOVAN_SSH_CONFIG` selects a trusted, absolute SSH configuration path. Do not point it at a configuration supplied by someone else.
 
