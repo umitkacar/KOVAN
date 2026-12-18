@@ -107,6 +107,7 @@ mod tests {
             in_mode: false,
             index: "1",
             window_name: "work",
+            unique_window_name: true,
             command: "codex",
             label: "",
             title: "Action Required",

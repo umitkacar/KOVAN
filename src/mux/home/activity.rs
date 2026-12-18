@@ -1,5 +1,5 @@
 //! An optional local activity feed can veto idle, never grant readiness.
-use super::super::journal::printable;
+use super::super::{journal::printable, valid_id, Entry as PaneEntry};
 use serde::Serialize;
 use std::{env, fs, io::Read, path::Path};
 
@@ -83,6 +83,7 @@ impl Feed {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::mux) fn reading(
         &self,
         socket: &str,
@@ -90,6 +91,28 @@ impl Feed {
         window: &str,
         state: &str,
         detail: &str,
+    ) -> Reading {
+        self.read(socket, window, state, detail, |a| a.count(session, window))
+    }
+
+    pub(in crate::mux) fn reading_for(
+        &self,
+        pane: &PaneEntry<'_>,
+        state: &str,
+        detail: &str,
+    ) -> Reading {
+        self.read(pane.socket_path, pane.window_name, state, detail, |a| {
+            a.count_for(pane)
+        })
+    }
+
+    fn read(
+        &self,
+        socket: &str,
+        window: &str,
+        state: &str,
+        detail: &str,
+        count: impl FnOnce(&Activity) -> Option<usize>,
     ) -> Reading {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -100,7 +123,7 @@ impl Feed {
             .activity
             .as_ref()
             .filter(|a| enabled && a.valid(socket, now));
-        let count = feed.and_then(|a| a.count(session, window));
+        let count = feed.and_then(count);
         let status = if !enabled {
             "disabled"
         } else if count.is_some() {
@@ -160,11 +183,14 @@ impl Feed {
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
-    session: String,
-    window: String,
+    session: Option<String>,
+    window: Option<String>,
+    session_id: Option<String>,
+    window_id: Option<String>,
+    pane_id: Option<String>,
     jobs: usize,
 }
 
@@ -195,23 +221,63 @@ impl Activity {
 
     fn valid(&self, socket: &str, now: u64) -> bool {
         let mut seen = std::collections::HashSet::new();
+        let mut ids = std::collections::HashSet::new();
         self.socket == socket
             && now
                 .checked_sub(self.observed_at)
                 .is_some_and(|age| age <= 30)
             && self.seats.iter().all(|e| {
-                printable(&e.session, 256)
-                    && printable(&e.window, 256)
-                    && e.jobs <= 40
-                    && seen.insert((&e.session, &e.window))
+                let window = e.window_id.as_deref();
+                let pane = e.pane_id.as_deref();
+                e.jobs <= 40
+                    && e.session.as_ref().is_none_or(|s| printable(s, 256))
+                    && e.window.as_ref().is_none_or(|w| printable(w, 256))
+                    && match e.session_id.as_deref() {
+                        Some(s) => {
+                            valid_id(s, '$')
+                                && window.is_none_or(|w| valid_id(w, '@'))
+                                && pane.is_none_or(|p| valid_id(p, '%'))
+                                && pane.or(window).is_some_and(|id| ids.insert((s, id)))
+                        }
+                        None => {
+                            window.is_none()
+                                && pane.is_none()
+                                && e.session.is_some()
+                                && e.window.is_some()
+                                && seen.insert((&e.session, &e.window))
+                        }
+                    }
             })
     }
 
     pub(super) fn count(&self, session: &str, window: &str) -> Option<usize> {
         self.seats
             .iter()
-            .find(|e| e.session == session && e.window == window)
+            .find(|e| {
+                e.session_id.is_none()
+                    && e.session.as_deref() == Some(session)
+                    && e.window.as_deref() == Some(window)
+            })
             .map(|e| e.jobs)
+    }
+
+    fn count_for(&self, pane: &PaneEntry<'_>) -> Option<usize> {
+        self.seats
+            .iter()
+            .filter(|e| {
+                e.session_id.as_deref() == Some(pane.session)
+                    && e.window_id.as_deref().is_none_or(|w| w == pane.window)
+                    && e.pane_id.as_deref().is_none_or(|p| p == pane.id)
+            })
+            .max_by_key(|e| e.pane_id.is_some())
+            .map(|e| e.jobs)
+            .or_else(|| {
+                if pane.unique_window_name {
+                    self.count(pane.session_name, pane.window_name)
+                } else {
+                    None
+                }
+            })
     }
 }
 
@@ -230,9 +296,10 @@ mod tests {
                 observed_at: at,
                 socket: "s".into(),
                 seats: vec![Entry {
-                    session: "alpha".into(),
-                    window: "T1-agent".into(),
+                    session: Some("alpha".into()),
+                    window: Some("T1-agent".into()),
                     jobs,
+                    ..Default::default()
                 }],
             }),
         }
@@ -276,12 +343,66 @@ mod tests {
         assert!(!entry.valid("s", tick + 31));
         assert!(!entry.valid("s", tick - 1));
         entry.seats.push(Entry {
-            session: "alpha".into(),
-            window: "T1-agent".into(),
+            session: Some("alpha".into()),
+            window: Some("T1-agent".into()),
             jobs: 0,
+            ..Default::default()
         });
         assert!(!data
             .reading("s", "alpha", "T1-agent", "idle", "test")
             .permits_idle());
+    }
+
+    #[test]
+    fn same_named_windows_do_not_share_activity() {
+        use crate::mux::{parse_inventory, Mux};
+
+        let row = |window: &str, pane: &str| {
+            [
+                "$1", window, pane, "1", "0:80:24", "0", "0", "0", "0", "1", "0",
+                "T1-agent", "claude", "", "0", "0", "", "", "", "", "", "alpha", "s",
+            ]
+            .join("\x1f")
+        };
+        let mux = Mux {
+            socket: vec![],
+            anchor: None,
+        };
+        let read = |raw: &str, feed: &Feed| {
+            parse_inventory(raw)
+                .unwrap()
+                .iter()
+                .map(|e| mux.classify_entry(e, 0, std::time::Duration::ZERO, feed).activity)
+                .collect::<Vec<_>>()
+        };
+        let split = [row("@1", "%1"), row("@1", "%2")].join("\n");
+        let raw = format!("{split}\n{}", row("@2", "%3"));
+        let mut feed = sample(2);
+        for r in read(&raw, &feed) {
+            assert_eq!(r.job_count, None);
+            assert_eq!(r.activity_status, "unmapped");
+            assert_eq!(r.effective(), "unknown");
+        }
+        for pane in parse_inventory(&raw).unwrap() {
+            let idle = sample(0).reading_for(&pane, "idle", "test");
+            assert_eq!(idle.effective(), "unknown");
+            assert!(!idle.permits_idle());
+        }
+        assert_eq!(read(&split, &feed)[0].job_count, Some(2));
+
+        feed.activity.as_mut().unwrap().seats = serde_json::from_str(
+            r#"[
+                {"session_id":"$1","window_id":"@1","jobs":2},
+                {"session_id":"$1","window_id":"@1","pane_id":"%2","jobs":1},
+                {"session_id":"$1","window_id":"@2","jobs":0}
+            ]"#,
+        )
+        .unwrap();
+        let rows = read(&raw, &feed);
+        assert_eq!(rows[0].job_count, Some(2));
+        assert_eq!(rows[1].job_count, Some(1));
+        assert_eq!(rows[2].job_count, Some(0));
+        assert_eq!(rows[0].effective(), "working");
+        assert_eq!(rows[2].effective(), "unknown");
     }
 }

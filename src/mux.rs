@@ -340,6 +340,7 @@ struct Entry<'a> {
     in_mode: bool,
     index: &'a str,
     window_name: &'a str,
+    unique_window_name: bool,
     command: &'a str,
     label: &'a str,
     title: &'a str,
@@ -352,6 +353,7 @@ struct Entry<'a> {
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
     let mut entries = Vec::new();
     let mut found = None;
+    let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
         let fields: Vec<_> = line.split('\x1f').collect();
         let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
@@ -374,6 +376,13 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if ending == "1" {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        // Count distinct windows, not panes, before excluding sidebars.
+        let unique = windows
+            .entry((socket_path, session, window_name))
+            .or_insert(Some(window));
+        if *unique != Some(window) {
+            *unique = None;
+        }
         if sidebar == "1" {
             continue;
         }
@@ -390,6 +399,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
             in_mode: mode != "0",
             index,
             window_name,
+            unique_window_name: false,
             command: if agent.is_empty() { cmd } else { agent },
             label,
             title,
@@ -398,6 +408,9 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
             task,
             lane,
         });
+    }
+    for e in &mut entries {
+        e.unique_window_name = windows[&(e.socket_path, e.session, e.window_name)].is_some();
     }
     Ok(entries)
 }
@@ -488,13 +501,7 @@ impl Mux {
         } else {
             ("unknown".into(), "unrecognized process".into())
         };
-        let activity = feed.reading(
-            entry.socket_path,
-            entry.session_name,
-            entry.window_name,
-            &state,
-            &detail,
-        );
+        let activity = feed.reading_for(entry, &state, &detail);
         let state = activity.effective().to_owned();
         Pane {
             activity,
