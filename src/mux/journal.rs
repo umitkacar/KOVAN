@@ -48,6 +48,54 @@ impl State {
         }
     }
 }
+const DEFAULT_EXPIRE_HOURS: u64 = 72;
+
+/// Hours after which an open handoff expires: KOVAN_HANDOFF_EXPIRE_HOURS, 1 to 8760, else 72.
+fn expire_hours(value: Option<&str>) -> u64 {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|h| (1..=24 * 365).contains(h))
+        .unwrap_or(DEFAULT_EXPIRE_HOURS)
+}
+
+fn expire_after_ms() -> u64 {
+    expire_hours(env::var("KOVAN_HANDOFF_EXPIRE_HOURS").ok().as_deref()) * 3_600_000
+}
+
+fn expired(r: &Record, now: u64, limit: u64) -> bool {
+    now.saturating_sub(r.created) >= limit
+}
+
+/// Whether a record still holds its destination pane: a Pending handoff until it expires, an
+/// Assigning one (a task write may be in flight) until it is cancelled or accepted.
+fn holds(r: &Record, now: u64, limit: u64) -> bool {
+    match r.state {
+        State::Pending => !expired(r, now, limit),
+        State::Assigning => true,
+        _ => false,
+    }
+}
+
+/// The state a reader should see: an open record past the limit reads "expired".
+fn shown_state(r: &Record, now: u64, limit: u64) -> &'static str {
+    if matches!(r.state, State::Pending | State::Assigning) && expired(r, now, limit) {
+        "expired"
+    } else {
+        r.state.label()
+    }
+}
+
+/// The journal is shared by every tmux server of this user, so a record of another server is
+/// orphaned only when that server's process is gone ("pid:start_time"; kill(pid, 0) = ESRCH).
+fn server_gone(server: &str) -> bool {
+    server
+        .split(':')
+        .next()
+        .and_then(|p| p.parse::<i32>().ok())
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Record {
     #[serde(flatten)]
@@ -180,6 +228,11 @@ pub(super) struct OpenHandoff {
     pub item: Pending,
     pub stage: String,
     pub created: u64,
+    /// Older than KOVAN_HANDOFF_EXPIRE_HOURS: shown, never accepted; a Pending one no longer
+    /// holds its pane (an Assigning one does until cancelled).
+    pub expired: bool,
+    /// Set when the record's tmux server is gone, so its session can never be found.
+    pub orphan: Option<&'static str>,
 }
 pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<OpenHandoff>> {
     let rows = read(&directory()?)?;
@@ -187,26 +240,49 @@ pub(super) fn pending(mux: &Mux, all: bool) -> io::Result<Vec<OpenHandoff>> {
         return Ok(vec![]);
     }
     let s = scope(mux)?;
-    Ok(rows
-        .into_iter()
-        .filter(|r| {
-            matches!(r.state, State::Pending | State::Assigning)
-                && r.target.server == s.server
-                && (all || r.target.session_id == s.sid)
-        })
-        .map(|mut r| {
+    let limit = expire_after_ms();
+    Ok(select(rows, &s, all, lifecycle::now(), limit, server_gone))
+}
+
+fn select(
+    rows: Vec<Record>,
+    s: &Scope,
+    all: bool,
+    now: u64,
+    limit: u64,
+    gone: impl Fn(&str) -> bool,
+) -> Vec<OpenHandoff> {
+    rows.into_iter()
+        .filter_map(|mut r| {
+            if !matches!(r.state, State::Pending | State::Assigning) {
+                return None;
+            }
+            let orphan = if r.target.server == s.server {
+                if !all && r.target.session_id != s.sid {
+                    return None;
+                }
+                None
+            } else if all && gone(&r.target.server) {
+                Some("server gone")
+            } else {
+                // Another live tmux server owns it; its own inbox shows it.
+                return None;
+            };
+            let expired = expired(&r, now, limit);
             if let Some(t) = r.transfer {
                 r.item.from = format!("{}/{}", t.origin, r.item.from);
                 r.item.to = format!("{}/{}", t.destination, r.item.to);
             }
-            OpenHandoff {
+            Some(OpenHandoff {
                 sid: r.target.session_id,
                 item: r.item,
                 stage: r.stage,
                 created: r.created,
-            }
+                expired,
+                orphan,
+            })
         })
-        .collect())
+        .collect()
 }
 
 fn pane(mux: &Mux, s: &Scope, id: &str) -> io::Result<(Target, String)> {
@@ -250,10 +326,18 @@ fn apply(mux: &Mux, s: &Scope, id: &str, target: &Target, task: &str) -> io::Res
 fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if json {
+        // The stored record, with the state a reader should see ("expired" past the limit).
+        let (now, limit) = (lifecycle::now(), expire_after_ms());
+        let view = |r: &Record| -> io::Result<serde_json::Value> {
+            let mut v = serde_json::to_value(r)?;
+            v["state"] = shown_state(r, now, limit).into();
+            Ok(v)
+        };
         if single {
-            serde_json::to_writer(&mut out, &rows[0])?;
+            serde_json::to_writer(&mut out, &view(&rows[0])?)?;
         } else {
-            serde_json::to_writer(&mut out, rows)?;
+            let all = rows.iter().map(view).collect::<io::Result<Vec<_>>>()?;
+            serde_json::to_writer(&mut out, &all)?;
         }
         writeln!(out)?;
     } else {
@@ -266,7 +350,7 @@ fn show(rows: &[Record], json: bool, single: bool) -> io::Result<()> {
                 )?;
             }
             let p = &r.item;
-            let state = r.state.label();
+            let state = shown_state(r, lifecycle::now(), expire_after_ms());
 
             writeln!(
                 out,
@@ -336,7 +420,7 @@ pub(super) fn propose(
             request: p.request.clone(),
             id: r.item.id.clone(),
             to: p.to.clone(),
-            state: r.state.label().to_owned(),
+            state: shown_state(r, lifecycle::now(), expire_after_ms()).to_owned(),
         })
     };
     for r in &rows {
@@ -357,9 +441,7 @@ pub(super) fn propose(
     let (target, title) = pane(mux, &s, to)?;
     if !title.is_empty()
         || rows.iter().any(|r| {
-            matches!(r.state, State::Pending | State::Assigning)
-                && r.item.to == to
-                && r.target == target
+            holds(r, lifecycle::now(), expire_after_ms()) && r.item.to == to && r.target == target
         })
     {
         return Err(io::Error::new(
@@ -448,11 +530,10 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                     "assign a source task and choose an unassigned destination",
                 ));
             }
-            if rows.iter().any(|r| {
-                matches!(r.state, State::Pending | State::Assigning)
-                    && r.target == target
-                    && r.item.to == *to
-            }) {
+            if rows
+                .iter()
+                .any(|r| holds(r, now, expire_after_ms()) && r.target == target && r.item.to == *to)
+            {
                 return Err(io::Error::other(
                     "destination already has a pending handoff",
                 ));
@@ -495,9 +576,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                     return Err(io::Error::other("choose an unassigned destination"));
                 }
                 if rows.iter().any(|r| {
-                    matches!(r.state, State::Pending | State::Assigning)
-                        && r.target == target
-                        && r.item.to == *to
+                    holds(r, now, expire_after_ms()) && r.target == target && r.item.to == *to
                 }) {
                     return Err(io::Error::other(
                         "destination already has a pending handoff",
@@ -520,6 +599,11 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 let r = &mut rows[n];
                 if !matches!(r.state, State::Pending | State::Assigning) {
                     return Err(io::Error::other("handoff is already closed"));
+                }
+                if action == "accept" && expired(r, now, expire_after_ms()) {
+                    return Err(io::Error::other(
+                        "handoff expired; cancel it or send it again",
+                    ));
                 }
                 if action == "cancel" {
                     // A bare, explicit cancellation also works after server exit.
@@ -633,5 +717,103 @@ mod tests {
             assert!(stage(valid));
         }
         assert!(!stage("run"));
+    }
+
+    fn record(id: &str, server: &str, sid: &str, state: State, created: u64) -> Record {
+        Record {
+            item: Pending {
+                id: id.into(),
+                session: "lab".into(),
+                from: "%0".into(),
+                to: "%1".into(),
+                task: "test".into(),
+                note: "private".into(),
+            },
+            stage: "build".into(),
+            state,
+            created,
+            updated: created,
+            target: Target {
+                server: server.into(),
+                session_id: sid.into(),
+                window: "@1".into(),
+                pid: 1,
+            },
+            parent: None,
+            transfer: None,
+        }
+    }
+
+    #[test]
+    fn expiry_hours_default_valid_and_invalid() {
+        assert_eq!(expire_hours(None), 72);
+        assert_eq!(expire_hours(Some("24")), 24);
+        assert_eq!(expire_hours(Some(" 1 ")), 1);
+        assert_eq!(expire_hours(Some("8760")), 8760);
+        for bad in ["", "0", "-3", "1.5", "8761", "abc", "99999999999999999999"] {
+            assert_eq!(expire_hours(Some(bad)), 72, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_expired_handoff_stops_holding_its_destination() {
+        let limit = 72 * 3_600_000;
+        let r = record("h1", "1:1", "$1", State::Pending, 1_000);
+        assert!(!expired(&r, 1_000 + limit - 1, limit));
+        assert!(holds(&r, 1_000 + limit - 1, limit));
+        assert!(expired(&r, 1_000 + limit, limit));
+        assert!(!holds(&r, 1_000 + limit, limit));
+        // A task write may be in flight: Assigning holds until cancelled, even when expired.
+        let assigning = record("h2", "1:1", "$1", State::Assigning, 1_000);
+        assert!(holds(&assigning, 1_000 + limit, limit));
+        assert_eq!(shown_state(&assigning, 1_000 + limit, limit), "expired");
+        assert_eq!(shown_state(&r, 1_000 + limit - 1, limit), "pending");
+        let closed = record("h3", "1:1", "$1", State::Cancelled, 1_000);
+        assert!(!holds(&closed, 1_001, limit));
+    }
+
+    #[test]
+    fn select_marks_expired_and_orphans_without_taking_live_servers() {
+        let s = Scope {
+            server: "100:1".into(),
+            sid: "$1".into(),
+            name: "lab".into(),
+        };
+        let rows = vec![
+            record("live", "100:1", "$1", State::Pending, 900),
+            record("old", "100:1", "$1", State::Pending, 0),
+            record("other-session", "100:1", "$2", State::Pending, 900),
+            record("dead-server", "200:1", "$1", State::Pending, 900),
+            record("live-server", "300:1", "$1", State::Assigning, 900),
+            record("closed", "200:1", "$1", State::Accepted, 900),
+        ];
+        let gone = |server: &str| server == "200:1";
+        let all = select(rows.clone(), &s, true, 1_000, 500, gone);
+        let ids: Vec<_> = all
+            .iter()
+            .map(|h| (h.item.id.as_str(), h.expired, h.orphan))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("live", false, None),
+                ("old", true, None),
+                ("other-session", false, None),
+                ("dead-server", false, Some("server gone")),
+            ]
+        );
+        // One session: neither other sessions nor other servers.
+        let one = select(rows, &s, false, 1_000, 500, gone);
+        let ids: Vec<_> = one.iter().map(|h| h.item.id.as_str()).collect();
+        assert_eq!(ids, ["live", "old"]);
+    }
+
+    #[test]
+    fn a_server_id_without_a_process_is_gone() {
+        assert!(!server_gone(&format!("{}:1", std::process::id())));
+        assert!(!server_gone("not-a-pid:1"));
+        assert!(!server_gone("0:1"));
+        // Above the kernel's pid_max (4194304), so no process can hold it.
+        assert!(server_gone("2147483647:1"));
     }
 }
