@@ -92,6 +92,9 @@ enum Source {
         stage: String,
         from: String,
         to: String,
+        /// Why an orphaned handoff has no live session ("server gone", "session gone").
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'static str>,
     },
 }
 
@@ -147,11 +150,24 @@ impl Report {
         });
     }
 
-    fn add_handoff(&mut self, row: journal::Pending, stage: String, created: u64) {
+    fn add_handoff(
+        &mut self,
+        row: journal::Pending,
+        stage: String,
+        created: u64,
+        expired: bool,
+        reason: Option<&'static str>,
+    ) {
         let age_ms = self.captured_ms.saturating_sub(created);
         // Do not serialize Pending directly. Its note belongs in the journal.
         self.items.push(Item {
-            state: "pending",
+            state: if reason.is_some() {
+                "orphaned"
+            } else if expired {
+                "expired"
+            } else {
+                "pending"
+            },
             session: clean(&row.session),
             id: clean(&row.id),
             task: clean(&row.task),
@@ -161,6 +177,7 @@ impl Report {
                 stage,
                 from: clean(&row.from),
                 to: clean(&row.to),
+                reason,
             },
         });
     }
@@ -169,7 +186,7 @@ impl Report {
         let rank = |item: &Item| match item.state {
             "blocked" => 0,
             "down" => 1,
-            "pending" => 2,
+            "pending" | "expired" | "orphaned" => 2,
             _ => 3,
         };
         self.items.sort_by(|a, b| {
@@ -239,16 +256,18 @@ impl Report {
                     stage,
                     age_ms,
                     needs_review,
+                    reason,
                 } => write!(
                     out,
-                    "{from} → {to}  ·  {stage}  ·  {}h {}m{}",
+                    "{from} → {to}  ·  {stage}  ·  {}h {}m{}{}",
                     age_ms / 3600000,
                     age_ms / 60000 % 60,
-                    if *needs_review {
+                    if *needs_review && item.state == "pending" {
                         " · review overdue"
                     } else {
                         ""
-                    }
+                    },
+                    reason.map_or(String::new(), |r| format!(" · {r}"))
                 )?,
             }
             if !item.task.is_empty() {
@@ -302,12 +321,19 @@ fn collect(mux: &Mux, all: bool) -> Report {
                 item: mut row,
                 stage,
                 created,
+                expired,
+                orphan,
             } in rows
             {
-                if let Some(active) = targets.iter().find(|t| t.id == sid) {
-                    row.session.clone_from(&active.name);
-                    report.add_handoff(row, stage, created);
-                }
+                // A handoff is never dropped silently: no live session makes it orphaned.
+                let reason = match targets.iter().find(|t| t.id == sid) {
+                    Some(active) if orphan.is_none() => {
+                        row.session.clone_from(&active.name);
+                        None
+                    }
+                    _ => Some(orphan.unwrap_or("session gone")),
+                };
+                report.add_handoff(row, stage, created, expired, reason);
             }
         }
         Err(_) => report.errors.push("Pending handoffs unavailable.".into()),
@@ -398,12 +424,72 @@ mod tests {
                 },
                 "build".into(),
                 t,
+                false,
+                None,
             );
         }
         let data = serde_json::to_value(&report.items).unwrap();
         assert_eq!(data[0]["state"], "pending");
         assert_eq!(data[0]["needs_review"], true);
         assert_eq!(data[1]["needs_review"], false);
+        assert!(data[0].get("reason").is_none());
+    }
+    #[test]
+    fn expired_and_orphaned_handoffs_are_listed_not_dropped() {
+        let mut report = Report {
+            captured_ms: 300 * 3_600_000,
+            ..Report::default()
+        };
+        for (id, expired, reason) in [
+            ("h1", false, None),
+            ("h2", true, None),
+            ("h3", false, Some("server gone")),
+            ("h4", true, Some("session gone")),
+        ] {
+            report.add_handoff(
+                journal::Pending {
+                    id: id.into(),
+                    from: "%0".into(),
+                    to: "%1".into(),
+                    task: "test".into(),
+                    note: "private".into(),
+                    session: "lab".into(),
+                },
+                "build".into(),
+                0,
+                expired,
+                reason,
+            );
+        }
+        report.finish();
+        assert!(report.complete);
+        let data = serde_json::to_value(&report.items).unwrap();
+        let states: Vec<_> = (0..4)
+            .map(|i| {
+                (
+                    data[i]["state"].as_str().unwrap(),
+                    data[i]["reason"].as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ("pending", None),
+                ("expired", None),
+                ("orphaned", Some("server gone")),
+                ("orphaned", Some("session gone")),
+            ]
+        );
+        let mut out = Vec::new();
+        report.render(&mut out).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("EXPIRED   lab  h2"), "{s}");
+        assert!(
+            s.contains("ORPHANED  lab  h3") && s.contains(" · server gone"),
+            "{s}"
+        );
+        assert_eq!(s.matches("review overdue").count(), 1, "{s}");
     }
     #[test]
     fn orders_items_and_excludes_notes_and_control_text() {
@@ -429,6 +515,8 @@ mod tests {
             },
             "verify".into(),
             0,
+            false,
+            None,
         );
         report.finish();
         let ids: Vec<_> = report.items.iter().map(|i| i.id.as_str()).collect();
