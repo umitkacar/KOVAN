@@ -101,7 +101,7 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
     Ok(found)
 }
 
-fn pretty(p: &Pane) -> String {
+pub(super) fn pretty(p: &Pane) -> String {
     if p.agent.is_none() || p.name.ends_with(&format!(" {}", p.id)) {
         let raw = p
             .window

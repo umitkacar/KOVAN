@@ -48,7 +48,7 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
         std::process::id(),
         super::lifecycle::now()
     );
-    let size = (width / 3).clamp(24, 36).to_string();
+    let size = (width / 3).clamp(24, 40).to_string();
     let status = Command::new(crate::core_path())
         .env_remove("TMUX_PANE")
         .args([
@@ -178,8 +178,8 @@ impl Host {
         for row in rows {
             let key = format!("{machine}/{}", row.pin.encode());
             out.push(Item {
-                jobs: None,
-                group: format!("{machine} · {}", row.session),
+                jobs: row.jobs,
+                group: format!("{machine} · {}", row.team.as_ref().unwrap_or(&row.session)),
                 label: row.name.clone(),
                 state: row.state.clone(),
                 active: row.active

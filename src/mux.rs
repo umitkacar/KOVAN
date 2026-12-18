@@ -860,7 +860,11 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file])?
         }
         ["machine-welcome"] => {
-            println!("KOVAN   /   Machines\r\n\r\nChoose a terminal on the left.\r\nF9   Machine list     F10   Terminal     q   Close from the list");
+            if env::var("KOVAN_LANGUAGE").as_deref() == Ok("tr") {
+                println!("\r\n   KOVAN    /    Ekipler\r\n\r\n   Soldan bir ajan seç. Buradan yaz.\r\n\r\n   /    Ara        Enter    Seç\r\n   F9   Liste      F10      Terminal\r\n\r\n   Listede q ile kapat.");
+            } else {
+                println!("KOVAN   /   Machines\r\n\r\nChoose a terminal on the left.\r\nF9   Machine list     F10   Terminal     q   Close from the list");
+            }
             loop {
                 thread::park();
             }
@@ -869,9 +873,8 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file, "--mesh"])?
         }
         [op @ ("flow" | "machine-flow" | "roster" | "machines" | "transfer"
-        | "machine-inventory" | "machine-receive" | "machine-join" | "internal-machines"), rest @ ..] => {
-            machines::run(&mux, op, rest)?
-        }
+        | "machine-inventory" | "operator-inventory" | "machine-receive" | "machine-join"
+        | "internal-machines"), rest @ ..] => machines::run(&mux, op, rest)?,
         ["desk"] => home::desk::open(mux, None, home::desk::Mode::Monitor)?,
         ["desk", "--interactive"] => home::desk::open(mux, None, home::desk::Mode::Personal)?,
         ["desk", "--interactive", "--groups", path] => {

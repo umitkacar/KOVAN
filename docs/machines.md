@@ -49,6 +49,25 @@ An unavailable endpoint stays listed. The desk refreshes endpoints independently
 
 ## Connect an SSH host
 
+### An operator desk across two hosts
+
+In a trusted deployment, an operator can put local and remote teams on one rail. Each endpoint must run a matching KOVAN build. Add `operator = true` and `input = true` to the relevant machine entries. The ordinary interactive path continues to refuse managed sockets. The single-host `operator.toml` grant never authorizes a remote join.
+
+On each endpoint, the account owner must separately enable the exact socket and session names in a private regular file at `PREFIX/lib/kovan/machine-operator.toml` (mode `0600`). This is an opt-in for that installation, shared by anyone with access to the same OS account. It cannot isolate users who already have access to the underlying tmux socket. Only enable sessions the operator may use.
+
+```toml
+socket = "/absolute/path/to/the/socket"
+keyboard = true
+sessions = ["studio"]
+
+[[group]]
+name = "Design"
+session = "studio"
+windows = ["layout", "palette"]
+```
+
+The rail shows a machine name and team for each group. Use **/** to search for a machine or operator, **Enter** to join and **F9** to return. The right terminal attaches only after selection. A join checks the endpoint policy and the live target identity again. Switching can affect other viewers of the same session. Disconnect existing clients before revoking access.
+
 Install the same candidate on the remote machine. Make `kovan` available on its non-interactive PATH and start the intended workspace there. Use an existing trusted SSH alias with non-interactive login already configured. The optional environment variable `KOVAN_SSH_CONFIG` selects a trusted, absolute SSH configuration path. Do not point it at a configuration supplied by someone else.
 
 ```toml
