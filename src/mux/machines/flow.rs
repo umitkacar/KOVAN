@@ -158,6 +158,20 @@ impl Job {
                 &self.origin.clone(),
                 "No current heartbeat",
             );
+        } else if self.state == Cancelling
+            && self
+                .events
+                .last()
+                .is_some_and(|e| at.saturating_sub(e.at_ms.max(self.heartbeat_ms)) >= LEASE)
+        {
+            self.state = Cancelled;
+            self.event(
+                at,
+                "unconfirmed_stop",
+                "system",
+                &self.origin.clone(),
+                "Unconfirmed stop: no worker response within the lease",
+            );
         }
     }
     fn assign(&mut self, w: &Worker, at: u64) {
@@ -189,7 +203,10 @@ impl Job {
         };
         let mut body = "";
         let mut kind = op;
-        self.tick(at);
+        // Allow a worker reply to confirm the stop until a scheduler tick closes it.
+        if self.state != Cancelling {
+            self.tick(at);
+        }
         match (op, &self.state, args) {
             ("seen", Recorded, []) if worker => {
                 self.read.insert(actor.into(), self.events.len());
@@ -988,6 +1005,28 @@ mod tests {
             .unwrap();
         assert_eq!(job.state, Cancelled);
         assert!(!job.holds_slot());
+    }
+    #[test]
+    fn cancellation_releases_the_slot_after_a_full_lease() {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        let cancel_at = 5 + LEASE;
+        job.advance("cancel", "author", "1", &[], cancel_at).unwrap();
+
+        job.tick(cancel_at + LEASE - 1);
+        assert_eq!(job.state, Cancelling);
+        assert!(job.holds_slot());
+        let before = job.events.len();
+
+        job.tick(cancel_at + LEASE);
+        assert_eq!(job.state, Cancelled);
+        assert!(!job.holds_slot());
+        job.tick(cancel_at + LEASE + 1);
+        assert_eq!(job.events.len(), before + 1);
+        let event = job.events.last().unwrap();
+        assert_eq!(event.kind, "unconfirmed_stop");
+        assert_eq!(event.actor, "system");
+        assert_eq!(event.to, "author");
     }
     #[test]
     fn slow_job_alerts_once_and_late_result_cannot_reopen() {
