@@ -958,6 +958,7 @@ mod tests {
             server: None,
             input: false,
             operator: true,
+            colony: None,
         };
         assert!(validate(std::slice::from_ref(&host)).is_ok());
         let pin = Pin::parse("2.3.4.5.6.7").unwrap();
