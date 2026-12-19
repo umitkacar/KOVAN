@@ -41,6 +41,9 @@ pub(super) fn detect(
         pid: row.pid,
         agent: agent.into(),
     };
+    // Compare what the classifier is given, not tmux's raw text: the percent of an
+    // indeterminate bar, or of a hidden one, changes nothing in the reading.
+    let progress = crate::detect::osc_progress(row.progress);
     let valid = row.pid != 0
         && row
             .generation
@@ -55,7 +58,7 @@ pub(super) fn detect(
                     v.at.elapsed() < Duration::from_millis(800)
                         && v.token == row.generation
                         && v.title == row.title
-                        && v.progress == row.progress
+                        && v.progress == progress
                 })
                 .map(|v| v.pair.clone())
         });
@@ -67,12 +70,7 @@ pub(super) fn detect(
         CACHE.with(|cache| cache.borrow_mut().remove(&key));
         return ("unknown".into(), "snapshot unavailable".into());
     };
-    let pair = crate::detect::classify_with_progress(
-        agent,
-        &screen,
-        row.title,
-        &crate::detect::osc_progress(row.progress),
-    );
+    let pair = crate::detect::classify_with_progress(agent, &screen, row.title, &progress);
     if valid {
         CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
@@ -84,7 +82,7 @@ pub(super) fn detect(
                 Value {
                     token: row.generation.into(),
                     title: row.title.into(),
-                    progress: row.progress.into(),
+                    progress,
                     at: Instant::now(),
                     pair: pair.clone(),
                 },
@@ -177,6 +175,17 @@ mod tests {
             ("working".into(), "osc_progress_working".into())
         );
         assert_eq!(read("indeterminate:0", None).0, "working");
+        // The cache holds the normalized payload. A raw value that maps to the same
+        // payload is not a change: no recapture, and a failed capture cannot be reached.
+        assert_eq!(
+            read("indeterminate:40", None),
+            ("working".into(), "osc_progress_working".into())
+        );
         assert_eq!(read("hidden:0", Some("")).0, "unknown");
+        assert_eq!(read("hidden:40", None).0, "unknown");
+        assert_eq!(read("normal:101", None).0, "unknown");
+        assert_eq!(read(":", None).0, "unknown");
+        // A different payload is a change and needs a fresh capture.
+        assert_eq!(read("indeterminate:0", None).1, "snapshot unavailable");
     }
 }
