@@ -330,8 +330,9 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 // With shortcuts hidden, the model must be the only footer row.
                 let model_rows = match pos {
                     1 => &tail[..1],
-                    2..=5 if footer.contains("? for shortcuts")
-                        || (side && footer == "← for agents · ^/ for side") =>
+                    2..=5
+                        if footer.contains("? for shortcuts")
+                            || (side && footer == "← for agents · ^/ for side") =>
                     {
                         &tail[1..pos]
                     }
