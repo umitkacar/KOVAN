@@ -126,7 +126,33 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
     }
 }
 
-type Latest = Arc<Mutex<Option<Vec<Row>>>>;
+/// One host's last probe. Before the first probe returns the host is still
+/// connecting, which is not the same as a failed connection (#66).
+#[derive(Default)]
+enum Probe {
+    #[default]
+    Connecting,
+    Failed,
+    Ready(Vec<Row>),
+}
+impl Probe {
+    fn rows(&self) -> &[Row] {
+        match self {
+            Probe::Ready(rows) => rows,
+            _ => &[],
+        }
+    }
+    /// The placeholder row for a host without panes to list.
+    fn placeholder(&self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Probe::Connecting => Some(("Connecting…", "unknown")),
+            Probe::Failed => Some(("No connection", "offline")),
+            Probe::Ready(rows) if rows.is_empty() => Some(("No panes", "empty")),
+            Probe::Ready(_) => None,
+        }
+    }
+}
+type Latest = Arc<Mutex<Probe>>;
 struct Host {
     route: Machine,
     latest: Latest,
@@ -138,7 +164,7 @@ impl Host {
         let source = route.clone();
         thread::spawn(move || {
             while data.strong_count() > 0 {
-                let result = source.snapshot().ok();
+                let result = source.snapshot().map_or(Probe::Failed, Probe::Ready);
                 if let Some(shared) = data.upgrade() {
                     *shared.lock().unwrap() = result;
                 } else {
@@ -152,13 +178,8 @@ impl Host {
     fn append(&self, out: &mut Vec<Item>, current: &str) {
         let machine = &self.route.name;
         let snapshot = self.latest.lock().unwrap();
-        let rows = snapshot.as_deref().unwrap_or_default();
-        if rows.is_empty() {
-            let (label, state) = if snapshot.is_none() {
-                ("No connection", "offline")
-            } else {
-                ("No panes", "empty")
-            };
+        let rows = snapshot.rows();
+        if let Some((label, state)) = snapshot.placeholder() {
             out.push(Item {
                 jobs: None,
                 group: machine.clone(),
@@ -275,8 +296,7 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                     .latest
                     .lock()
                     .unwrap()
-                    .as_deref()
-                    .unwrap_or_default()
+                    .rows()
                     .iter()
                     .any(|row| row.pin == pin && row.available)
                 {
@@ -320,4 +340,41 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
     })();
     let _ = view.query(&["detach-client", "-s", "machines"]);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(probe: Probe) -> Host {
+        let route: Machine = toml::from_str("name = \"east\"").unwrap();
+        Host {
+            route,
+            latest: Arc::new(Mutex::new(probe)),
+        }
+    }
+
+    #[test]
+    fn a_host_still_probing_is_not_reported_offline() {
+        // #66: before the first probe returns, the rail said "No connection".
+        let mut out = Vec::new();
+        host(Probe::default()).append(&mut out, "");
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].label, "Connecting…");
+        assert_ne!(out[0].state, "offline");
+
+        let mut out = Vec::new();
+        host(Probe::Failed).append(&mut out, "");
+        assert_eq!(
+            (out[0].label.as_str(), out[0].state.as_str()),
+            ("No connection", "offline")
+        );
+
+        let mut out = Vec::new();
+        host(Probe::Ready(Vec::new())).append(&mut out, "");
+        assert_eq!(
+            (out[0].label.as_str(), out[0].state.as_str()),
+            ("No panes", "empty")
+        );
+    }
 }

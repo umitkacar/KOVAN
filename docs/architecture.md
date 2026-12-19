@@ -220,6 +220,6 @@ KOVAN treats window names, pane titles, commands, labels, task titles, notes, sc
 | Lost transfer receipt | Repeat with the same `--id`. Identical content returns the stored receipt. |
 | Lost `flow --via` reply | `delivery unconfirmed`. `show ID` on the same coordinator, then replay the identical command. Submissions and results are idempotent. |
 | Worker goes silent | After 300 s without a heartbeat, the next `tick` (or action) moves the job to `uncertain`, posts one `stalled` event to the origin and keeps the slot. There is no automatic retry. |
-| Endpoint unavailable | `machines` prints `online: false`, exits 1. The machine desk shows "No connection" and keeps polling. It never routes a selection to another host. |
+| Endpoint unavailable | `machines` prints `online: false`, exits 1. The machine desk shows "Connecting…" until the first probe returns, then "No connection" if it failed, and keeps polling. It never routes a selection to another host. |
 | Desk layout altered | The rail stops with `Unexpected desk layout` or `view changed` instead of switching the wrong client. |
 | `start` on a name taken by a foreign session | Refused. A managed session whose panes all exited gets a new shell. A demo is repaired. |
