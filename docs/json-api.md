@@ -81,6 +81,16 @@ A server named with `-L` or `-S` that is absent or fails is an error (exit 1), n
 
 `{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched, `composer_has_text` when the agent's composer holds unsent text). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
 
+### Foreground and background work
+
+The optional `work_mode` on list and machine rows refines `state: "working"`.
+The desks and board show **BACKGROUND** (compact **BG**) when only background work is
+indicated, or **WAITING** when the agent explicitly waits for background
+agents. A live foreground turn can coexist with background jobs. A job count
+alone cannot establish a live turn, completion or availability. Older peers
+without this field keep the original status. Scheduling and wait predicates
+still use the conservative state. A missing mode is not proof of a live turn.
+
 ## `inbox --json`
 
 One **Report** object. <!-- src/mux/inbox.rs:26-109 -->

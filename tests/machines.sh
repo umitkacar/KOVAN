@@ -112,6 +112,14 @@ tmux -S "$east" new-session -d -s hidden -n hidden /bin/cat -u
 "$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
 hidden=$("$bin" -S "$east" machine-inventory |jq -r '.panes[] |select(.session=="hidden") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")')
 reject "$bin" -S "$east" machine-join "$hidden" --operator
+# #147: a label-only grant (keyboard = false) names teams through the real
+# operator-inventory path, and an operator join stays refused.
+studio=$("$bin" -S "$east" machine-inventory | jq -r '.panes[] |select(.session=="studio") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")' | head -1)
+printf 'socket="%s"\nkeyboard=false\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
+"$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
+reject "$bin" -S "$east" machine-join "$studio" --operator
+grep -q "keyboard disabled" "$root/rejected.log"
+printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
 tmux -S "$east" kill-session -t '=hidden'
 chmod 644 "$grant"
 reject "$bin" -S "$east" operator-inventory
@@ -191,7 +199,10 @@ done
 [[ -z $(tmux -S "$east" capture-pane -pt "$other") ]] || fail
 echo 'PASS  reselect restores the requested source after an external window change'
 tmux -S "$west" kill-session -t '=studio'
-wait_text OFFLINE
+# A previously reachable machine shows its last successful poll (#148).
+wait_text 'west · endpoint error'
+wait_text 'No connection · last seen'
+wait_text 'OFF'
 wait_text Alpha
 if "$bin" machines "$file" --json >"$root/partial.json"; then exit 1; fi
 jq -e '(.complete|not) and .machines[0].online and (.machines[1].online|not)' "$root/partial.json" >/dev/null

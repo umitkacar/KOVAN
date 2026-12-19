@@ -75,7 +75,15 @@ struct Team {
 }
 
 impl Operator {
+    /// Input authorization (`machine-join --operator`): requires `keyboard = true`.
     fn load() -> io::Result<Self> {
+        Self::read()?.checked(true)
+    }
+    /// Inventory only: a `keyboard = false` grant may still name sessions and teams.
+    fn load_labels() -> io::Result<Self> {
+        Self::read()?.checked(false)
+    }
+    fn read() -> io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         let exe = env::current_exe()?;
         let prefix = exe
@@ -95,13 +103,20 @@ impl Operator {
         let grant: Self = toml::from_str(&fs::read_to_string(file)?)
             .map_err(|_| io::Error::other("Invalid machine operator configuration"))?;
         super::validate_socket(&grant.socket)?;
-        if !grant.keyboard || grant.sessions.is_empty() {
+        Ok(grant)
+    }
+    fn checked(self, keyboard: bool) -> io::Result<Self> {
+        if (keyboard && !self.keyboard) || self.sessions.is_empty() {
             return Err(io::Error::other("Machine keyboard disabled"));
         }
-        for session in &grant.sessions {
+        for session in &self.sessions {
             session_name(session)?;
         }
-        Ok(grant)
+        Ok(self)
+    }
+    /// Inventory scope only: which rows a grant names. Input stays behind `permits`.
+    fn lists(&self, socket: &str, session: &str) -> bool {
+        self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
     fn permits(&self, socket: &str, session: &str) -> bool {
         self.keyboard && self.socket == socket && self.sessions.iter().any(|s| s == session)
@@ -145,7 +160,6 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
         session_name(&m.name)?;
         session_name(m.server())?;
         if !names.insert(m.name.to_ascii_lowercase())
-            || (m.operator && !m.input)
             || !routes.insert((&m.ssh, &m.socket, m.server()))
             || m.ssh
                 .as_ref()
@@ -222,6 +236,8 @@ impl Pin {
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_mode: Option<super::home::activity::WorkMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     viewport: Option<(u16, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
@@ -293,7 +309,7 @@ fn read_rows(
             n => n.parse::<u16>().unwrap_or(1).min(5),
         };
         let session = clean(number()?);
-        if operator.is_some_and(|o| !o.permits(e.socket_path, e.session_name)) {
+        if operator.is_some_and(|o| !o.lists(e.socket_path, e.session_name)) {
             continue;
         }
         let pin = Pin {
@@ -327,6 +343,7 @@ fn read_rows(
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            work_mode: p.activity.work_mode,
             viewport: Some((width, height.saturating_add(status))),
             team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
             jobs: operator.and(p.activity.job_count),
@@ -447,7 +464,10 @@ impl Machine {
             serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
         if snap.version != PROTOCOL {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "incompatible endpoint"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "incompatible endpoint",
+            ));
         }
         for row in &mut snap.panes {
             if !seen.insert((row.pin.session, row.pin.pane))
@@ -515,7 +535,7 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                     p.pin.encode(),
                     p.session,
                     p.name,
-                    p.state
+                    super::home::activity::label(&p.state, p.work_mode)
                 );
             }
         }
@@ -552,7 +572,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             Ok(())
         }
         ("operator-inventory", []) => {
-            let grant = Operator::load()?;
+            let grant = Operator::load_labels()?;
             serde_json::to_writer(io::stdout().lock(), &read_rows(mux, None, Some(&grant))?)?;
             Ok(())
         }
@@ -951,12 +971,47 @@ mod tests {
         // #148: every non-zero exit was the same opaque error.
         let quick = Duration::from_secs(1);
         let slow = Duration::from_secs(4);
-        assert_eq!(fault(true, Some(255), quick), io::ErrorKind::ConnectionRefused);
+        assert_eq!(
+            fault(true, Some(255), quick),
+            io::ErrorKind::ConnectionRefused
+        );
         assert_eq!(fault(true, Some(255), slow), io::ErrorKind::TimedOut);
         assert_eq!(fault(true, Some(127), quick), io::ErrorKind::NotFound);
         assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
         assert_eq!(fault(true, None, slow), io::ErrorKind::Other);
         assert_eq!(fault(false, Some(255), slow), io::ErrorKind::Other);
+    }
+    #[test]
+    fn a_label_only_grant_names_rows_and_never_grants_input() {
+        // #147: `keyboard = false` may label inventory; joining stays refused.
+        let socket = "/tmp/kovan-desk/default";
+        let text = format!(
+            "socket = \"{socket}\"\nkeyboard = false\nsessions = [\"kovan\"]\n\
+             [[group]]\nsession = \"kovan\"\nname = \"Deneb\"\n"
+        );
+        let grant = || toml::from_str::<Operator>(&text).unwrap();
+        // `operator-inventory` path.
+        let labels = grant().checked(false).unwrap();
+        assert!(labels.lists(socket, "kovan"));
+        assert!(!labels.lists(socket, "other"));
+        assert_eq!(labels.team("kovan", "any"), Some(clean("Deneb")));
+        // `machine-join --operator` path: `load()` then `permits()`.
+        assert!(grant().checked(true).is_err());
+        assert!(!labels.permits(socket, "kovan"));
+        // A monitor-only route may ask for the labelled inventory, never for a join.
+        let host = Machine {
+            name: "east".into(),
+            ssh: Some("build-box".into()),
+            program: None,
+            socket: None,
+            server: None,
+            input: false,
+            operator: true,
+            colony: None,
+        };
+        assert!(validate(std::slice::from_ref(&host)).is_ok());
+        let pin = Pin::parse("2.3.4.5.6.7").unwrap();
+        assert!(host.command("machine-join", Some(&pin), true).is_err());
     }
     #[test]
     fn operator_rows_follow_the_grant_group_order() {
@@ -970,6 +1025,7 @@ mod tests {
         ))
         .unwrap();
         let row = |session: &str, pane: u32| Row {
+            work_mode: None,
             team: None,
             jobs: None,
             session: session.into(),
