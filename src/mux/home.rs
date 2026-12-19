@@ -258,14 +258,19 @@ impl Home {
         Some((&self.data[i], &self.data[i].panes[j]))
     }
     /// One key while the search line is being typed. Returns true when the
-    /// key should open the selected match at once.
+    /// key should open the selected match at once: one Enter applies the
+    /// filter and opens the first match (#74).
     fn search_key(&mut self, code: K) -> bool {
         match code {
             K::Esc => {
                 self.editing = false;
                 self.query.clear();
             }
-            K::Enter => self.editing = false,
+            K::Enter => {
+                self.editing = false;
+                self.selected = 0;
+                return self.current().is_some();
+            }
             K::Char(c) if !c.is_control() && self.query.len() < 100 => self.query.push(c),
             K::Backspace => {
                 self.query.pop();
@@ -595,11 +600,7 @@ impl Home {
         } else if self.preview && !self.editing {
             format!(" Enter {open_action}   Esc Back")
         } else if self.editing || !self.query.is_empty() {
-            format!(
-                "  / {}   Enter {}    Esc clear",
-                self.query,
-                if self.editing { "Apply" } else { "Open" }
-            )
+            format!("  / {}   Enter Open    Esc clear", self.query)
         } else if !self.note.is_empty() {
             format!("  {}", self.note)
         } else if rows.is_empty() {
