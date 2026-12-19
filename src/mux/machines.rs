@@ -18,6 +18,9 @@ use std::{
 use wait_timeout::ChildExt;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
+/// Transfer protocol. A bump must keep older journal records reading: Proposal::check(Gate::Stored)
+/// accepts 1..=PROTOCOL, but serde and the field rules still apply to old rows, so a bump that adds a
+/// required field or tightens a rule needs a migration of stored records (#62 follow-up).
 pub(super) const PROTOCOL: u8 = 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -669,8 +672,8 @@ impl Proposal {
     pub(super) fn validate(&self) -> io::Result<()> {
         self.check(PROTOCOL, Gate::Wire)
     }
-    /// For a transfer read back from the handoff journal written by a build whose protocol is
-    /// `current` (PROTOCOL in production): any version that build knows (1..=current), with every
+    /// For a transfer read back from the handoff journal by a build whose protocol is `current`
+    /// (PROTOCOL in production): any version that build knows (1..=current), with every
     /// field still checked. A record from a newer build is refused with a message that says so.
     pub(super) fn validate_stored_at(&self, current: u8) -> io::Result<()> {
         self.check(current, Gate::Stored)
@@ -815,6 +818,10 @@ mod tests {
         assert!(old.check(next, Gate::Stored).is_ok());
         assert!(old.check(next, Gate::Wire).is_err());
         assert!(old.check(PROTOCOL, Gate::Wire).is_ok());
+        assert!(
+            proposal(next).check(PROTOCOL, Gate::Wire).is_err(),
+            "no newer version on the wire"
+        );
         assert!(proposal(0).check(next, Gate::Stored).is_err());
         let newer = proposal(next)
             .check(PROTOCOL, Gate::Stored)

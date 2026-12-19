@@ -876,7 +876,12 @@ mod tests {
                 let _ = fs::remove_dir_all(&self.0); // also on a failed assert
             }
         }
-        let root = Root(env::temp_dir().join(format!("kovan-read-at-{}", std::process::id())));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root =
+            Root(env::temp_dir().join(format!("kovan-read-at-{}-{nonce:x}", std::process::id())));
         let dir = root.0.clone();
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
