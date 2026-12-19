@@ -1,5 +1,6 @@
 //! Start one new terminal from an explicit user action. Never type into an existing pane.
 use super::{home, journal, valid_id, Mux};
+use crate::detect;
 use std::{
     env,
     io::{self, IsTerminal, Write},
@@ -26,30 +27,53 @@ fn program(agent: &str) -> io::Result<String> {
         .ok_or_else(|| io::Error::other(format!("Install {agent} and check PATH")))
 }
 
-/// #39: live agent panes on the personal server whose working directory is `folder`, as
-/// "AGENT in SESSION PANE". An unreachable server or an unreadable path counts as none.
-fn sharing(mux: &Mux, folder: &Path) -> Vec<String> {
-    let format = concat!(
-        "#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f",
-        "#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f",
-        "#{pane_id}\x1f#{pane_current_path}"
-    );
-    let Ok(rows) = mux.query(&["-N", "list-panes", "-a", "-F", format]) else {
-        return vec![];
+const SHARING_FORMAT: &str = concat!(
+    "#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f#{pane_pid}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{pane_id}\x1f#{pane_current_path}"
+);
+
+/// #39: one `SHARING_FORMAT` row as "AGENT in SESSION PANE" when it is a live, non-sidebar
+/// Claude or Codex pane whose working directory is `folder`, a folder inside it, or a
+/// folder that contains it. The agent comes from `@kovan-agent`, else the command, else the
+/// pane's process (the same order as `kovan list`).
+fn shared_row(row: &str, folder: &Path) -> Option<String> {
+    let [dead, sidebar, tag, command, pid, session, pane, path] =
+        row.splitn(8, '\x1f').collect::<Vec<_>>()[..]
+    else {
+        return None;
     };
-    rows.lines()
-        .filter_map(|row| {
-            let [dead, sidebar, agent, command, session, pane, path] =
-                row.splitn(7, '\x1f').collect::<Vec<_>>()[..]
-            else {
-                return None;
-            };
-            let kind = if agent.is_empty() { command } else { agent };
-            let live_agent = dead == "0" && sidebar == "0" && matches!(kind, "codex" | "claude");
-            let same = Path::new(path).canonicalize().is_ok_and(|p| p == folder);
-            (live_agent && same).then(|| format!("{kind} in {session} {pane}"))
-        })
-        .collect()
+    if dead != "0" || sidebar != "0" {
+        return None;
+    }
+    let kind = detect::canonical_agent(tag)
+        .or_else(|| detect::canonical_agent(command))
+        .or_else(|| detect::launcher::identify(pid.parse().unwrap_or(0), command))
+        .filter(|kind| matches!(*kind, "codex" | "claude"))?;
+    let other = Path::new(path).canonicalize().ok()?;
+    let place = if other == folder {
+        ""
+    } else if other.starts_with(folder) {
+        " (in a subfolder)"
+    } else if folder.starts_with(&other) {
+        " (in a parent folder)"
+    } else {
+        return None;
+    };
+    Some(format!("{kind} in {session} {pane}{place}"))
+}
+
+/// #39: agent panes on the personal server that share `folder` (see `shared_row`). No
+/// server means none; any other failure is returned so the preview can say so.
+fn sharing(mux: &Mux, folder: &Path) -> io::Result<Vec<String>> {
+    match mux.query(&["-N", "list-panes", "-a", "-F", SHARING_FORMAT]) {
+        Ok(rows) => Ok(rows
+            .lines()
+            .filter_map(|row| shared_row(row, folder))
+            .collect()),
+        Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(vec![]),
+        Err(e) => Err(e),
+    }
 }
 
 pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
@@ -78,17 +102,18 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
         anchor: None,
     };
     println!("\nKOVAN  /  New task\n\n  Program  {exe}\n  Folder   {dir}\n  Task     {task}\n");
-    let shared = if agent == "shell" {
-        vec![]
+    match if agent == "shell" {
+        Ok(vec![])
     } else {
         sharing(&mux, &folder)
-    };
-    if !shared.is_empty() {
-        println!(
-            "Warning: an agent already works in this folder: {}.\n\
+    } {
+        Ok(shared) if !shared.is_empty() => println!(
+            "Warning: an agent is open in this folder: {}.\n\
              Two agents in one folder can overwrite each other's files.\n",
             shared.join(", ")
-        );
+        ),
+        Ok(_) => {}
+        Err(e) => println!("Could not check this folder for other agents: {e}\n"),
     }
     if agent == "shell" {
         println!("The shell opens with a task label only.");
@@ -142,6 +167,10 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
     println!("Created {name} {pane}. Work start is unconfirmed.");
     mux.anchor = Some(format!("{sid}:"));
     mux.task(pane, task)?;
+    if agent != "shell" {
+        // #39: the pane names its agent, whatever process name the agent shows.
+        mux.query(&["set-option", "-p", "-t", pane, "@kovan-agent", agent])?;
+    }
     mux.query(&["set-option", "-t", sid, "@kovan-session", "1"])?;
     mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
     mux.open_locked()?;
@@ -170,4 +199,56 @@ pub(super) fn check_server(mux: &Mux) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn row(fields: [&str; 8]) -> String {
+        fields.join("\x1f")
+    }
+    #[test]
+    fn shared_row_keeps_only_live_agent_panes_of_the_folder() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let here = dir.to_str().unwrap();
+        let sub = dir.join("kovan-shared-row-sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let below = sub.to_str().unwrap();
+        let live = |tag, cmd, path| row(["0", "0", tag, cmd, "1", "s", "%1", path]);
+        assert_eq!(
+            shared_row(&live("codex", "sleep", here), &dir).as_deref(),
+            Some("codex in s %1")
+        );
+        assert_eq!(
+            shared_row(&live("", "claude", here), &dir).as_deref(),
+            Some("claude in s %1")
+        );
+        assert_eq!(
+            shared_row(&live("claude", "2.1.332", below), &dir).as_deref(),
+            Some("claude in s %1 (in a subfolder)")
+        );
+        assert_eq!(
+            shared_row(&live("codex", "codex", here), &sub).as_deref(),
+            Some("codex in s %1 (in a parent folder)")
+        );
+        // dead with a matching path, sidebar, no agent, other agents, short rows
+        assert_eq!(
+            shared_row(
+                &row(["1", "0", "codex", "codex", "1", "s", "%1", here]),
+                &dir
+            ),
+            None
+        );
+        assert_eq!(
+            shared_row(
+                &row(["0", "1", "codex", "codex", "1", "s", "%1", here]),
+                &dir
+            ),
+            None
+        );
+        assert_eq!(shared_row(&live("", "zsh", here), &dir), None);
+        assert_eq!(shared_row(&live("gemini", "gemini", here), &dir), None);
+        assert_eq!(shared_row("0\x1f0\x1fcodex", &dir), None);
+        let _ = std::fs::remove_dir(&sub);
+    }
 }
