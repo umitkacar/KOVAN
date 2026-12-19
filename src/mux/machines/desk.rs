@@ -8,7 +8,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 fn links(routes: &[Machine]) -> Vec<crate::rail::MachineLink> {
@@ -179,30 +179,69 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
 }
 
 /// One host's last probe. Before the first probe returns the host is still
-/// connecting, which is not the same as a failed connection (#66).
+/// connecting, which is not the same as a failed connection (#66). A failed
+/// probe keeps its reason class and the time of the last good probe (#148).
 #[derive(Default)]
 enum Probe {
     #[default]
     Connecting,
-    Failed,
+    Failed(io::ErrorKind, Option<SystemTime>),
     Ready(Vec<Row>),
 }
 impl Probe {
+    /// Fold one snapshot into a probe. `seen` remembers the last success.
+    fn record(result: io::Result<Vec<Row>>, seen: &mut Option<SystemTime>) -> Self {
+        match result {
+            Ok(rows) => {
+                *seen = Some(SystemTime::now());
+                Probe::Ready(rows)
+            }
+            Err(e) => Probe::Failed(e.kind(), *seen),
+        }
+    }
     fn rows(&self) -> &[Row] {
         match self {
             Probe::Ready(rows) => rows,
             _ => &[],
         }
     }
-    /// The placeholder row for a host without panes to list.
-    fn placeholder(&self) -> Option<(&'static str, &'static str)> {
+    /// The machine heading. An offline host names why it is offline.
+    fn heading(&self, machine: &str) -> String {
         match self {
-            Probe::Connecting => Some(("Connecting…", "unknown")),
-            Probe::Failed => Some(("No connection", "offline")),
-            Probe::Ready(rows) if rows.is_empty() => Some(("No panes", "empty")),
+            Probe::Failed(kind, _) => format!("{machine} · {}", reason(*kind)),
+            _ => machine.to_owned(),
+        }
+    }
+    /// The placeholder row for a host without panes to list.
+    fn placeholder(&self) -> Option<(String, &'static str)> {
+        match self {
+            Probe::Connecting => Some(("Connecting…".into(), "unknown")),
+            Probe::Failed(_, None) => Some(("No connection".into(), "offline")),
+            Probe::Failed(_, Some(seen)) => Some((
+                format!("No connection · last seen {}", clock(*seen)),
+                "offline",
+            )),
+            Probe::Ready(rows) if rows.is_empty() => Some(("No panes".into(), "empty")),
             Probe::Ready(_) => None,
         }
     }
+}
+/// Reason class of a failed probe. `exchange` and `snapshot` in the parent
+/// module carry it as the error kind.
+fn reason(kind: io::ErrorKind) -> &'static str {
+    match kind {
+        io::ErrorKind::ConnectionRefused => "ssh refused",
+        io::ErrorKind::TimedOut => "timeout",
+        io::ErrorKind::Unsupported => "version mismatch",
+        io::ErrorKind::NotFound => "program missing",
+        _ => "endpoint error",
+    }
+}
+/// UTC wall clock as hh:mmZ. std has no time zone data, so the zone is named
+/// rather than guessed and every terminal shows the same text.
+fn clock(at: SystemTime) -> String {
+    let secs = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    format!("{:02}:{:02}Z", secs / 3600 % 24, secs / 60 % 60)
 }
 type Latest = Arc<Mutex<Probe>>;
 struct Host {
@@ -215,8 +254,9 @@ impl Host {
         let data = Arc::downgrade(&latest);
         let source = route.clone();
         thread::spawn(move || {
+            let mut seen = None;
             while data.strong_count() > 0 {
-                let result = source.snapshot().map_or(Probe::Failed, Probe::Ready);
+                let result = Probe::record(source.snapshot(), &mut seen);
                 if let Some(shared) = data.upgrade() {
                     *shared.lock().unwrap() = result;
                 } else {
@@ -234,8 +274,8 @@ impl Host {
         if let Some((label, state)) = snapshot.placeholder() {
             out.push(Item {
                 jobs: None,
-                group: machine.clone(),
-                label: label.into(),
+                group: snapshot.heading(machine),
+                label,
                 state: state.into(),
                 key: format!("{machine}/-"),
                 active: false,
@@ -514,7 +554,7 @@ mod tests {
         assert_ne!(out[0].state, "offline");
 
         let mut out = Vec::new();
-        host(Probe::Failed).append(&mut out, "");
+        host(Probe::Failed(io::ErrorKind::Other, None)).append(&mut out, "");
         assert_eq!(
             (out[0].label.as_str(), out[0].state.as_str()),
             ("No connection", "offline")
@@ -526,5 +566,45 @@ mod tests {
             (out[0].label.as_str(), out[0].state.as_str()),
             ("No panes", "empty")
         );
+    }
+
+    #[test]
+    fn an_offline_host_names_the_reason_and_the_last_good_probe() {
+        // #148: every failure was the same bare "No connection" row.
+        let mut seen = None;
+        let never = Probe::record(Err(io::ErrorKind::TimedOut.into()), &mut seen);
+        let mut out = Vec::new();
+        host(never).append(&mut out, "");
+        assert_eq!(out[0].group, "east · timeout");
+        assert_eq!(
+            (
+                out[0].label.as_str(),
+                out[0].state.as_str(),
+                out[0].key.as_str()
+            ),
+            ("No connection", "offline", "east/-")
+        );
+
+        assert!(matches!(
+            Probe::record(Ok(Vec::new()), &mut seen),
+            Probe::Ready(_)
+        ));
+        assert!(seen.is_some());
+        seen = Some(UNIX_EPOCH + Duration::from_secs(86_400 + 3 * 3600 + 41 * 60 + 59));
+        let lost = Probe::record(Err(io::ErrorKind::ConnectionRefused.into()), &mut seen);
+        let mut out = Vec::new();
+        host(lost).append(&mut out, "");
+        assert_eq!(out[0].group, "east · ssh refused");
+        assert_eq!(
+            (
+                out[0].label.as_str(),
+                out[0].state.as_str(),
+                out[0].key.as_str()
+            ),
+            ("No connection · last seen 03:41Z", "offline", "east/-")
+        );
+        assert_eq!(reason(io::ErrorKind::Unsupported), "version mismatch");
+        assert_eq!(reason(io::ErrorKind::NotFound), "program missing");
+        assert_eq!(reason(io::ErrorKind::Other), "endpoint error");
     }
 }

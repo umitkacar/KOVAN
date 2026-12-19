@@ -435,7 +435,7 @@ impl Machine {
             serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
         if snap.version != PROTOCOL {
-            return Err(io::Error::other("incompatible endpoint"));
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "incompatible endpoint"));
         }
         for row in &mut snap.panes {
             if !seen.insert((row.pin.session, row.pin.pane))
@@ -735,7 +735,23 @@ fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     Ok(())
 }
 
+/// Reason class of a failed endpoint call, carried as the error kind so a
+/// caller can name it (#148). Stderr is discarded, so only the exit status and
+/// the elapsed time are known: ssh reports its own failures as 255, after
+/// ConnectTimeout=4 when the host never answered, and the remote shell reports
+/// a missing or non-executable program as 127 or 126.
+fn fault(ssh: bool, code: Option<i32>, elapsed: Duration) -> io::ErrorKind {
+    match code {
+        Some(255) if ssh && elapsed >= Duration::from_secs(4) => io::ErrorKind::TimedOut,
+        Some(255) if ssh => io::ErrorKind::ConnectionRefused,
+        Some(126 | 127) if ssh => io::ErrorKind::NotFound,
+        _ => io::ErrorKind::Other,
+    }
+}
+
 fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+    let ssh = command.get_program() == "ssh";
+    let started = std::time::Instant::now();
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -766,7 +782,10 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
         }
     };
     if !status.success() {
-        return Err(io::Error::other("endpoint unavailable or request refused"));
+        return Err(io::Error::new(
+            fault(ssh, status.code(), started.elapsed()),
+            "endpoint unavailable or request refused",
+        ));
     }
     if let Some(handle) = writer {
         handle
@@ -837,5 +856,18 @@ mod tests {
             "2.3.4.5.6.7",
             "--interactive"
         ]));
+    }
+
+    #[test]
+    fn a_failed_exchange_keeps_its_reason_class() {
+        // #148: every non-zero exit was the same opaque error.
+        let quick = Duration::from_secs(1);
+        let slow = Duration::from_secs(4);
+        assert_eq!(fault(true, Some(255), quick), io::ErrorKind::ConnectionRefused);
+        assert_eq!(fault(true, Some(255), slow), io::ErrorKind::TimedOut);
+        assert_eq!(fault(true, Some(127), quick), io::ErrorKind::NotFound);
+        assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
+        assert_eq!(fault(true, None, slow), io::ErrorKind::Other);
+        assert_eq!(fault(false, Some(255), slow), io::ErrorKind::Other);
     }
 }
