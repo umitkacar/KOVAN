@@ -63,17 +63,52 @@ fn shared_row(row: &str, folder: &Path) -> Option<String> {
     Some(format!("{kind} in {session} {pane}{place}"))
 }
 
-/// #39: agent panes on the personal server that share `folder` (see `shared_row`). No
-/// server means none; any other failure is returned so the preview can say so.
-fn sharing(mux: &Mux, folder: &Path) -> io::Result<Vec<String>> {
-    match mux.query(&["-N", "list-panes", "-a", "-F", SHARING_FORMAT]) {
-        Ok(rows) => Ok(rows
-            .lines()
-            .filter_map(|row| shared_row(row, folder))
-            .collect()),
-        Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(vec![]),
-        Err(e) => Err(e),
+/// #39: the panes of a `SHARING_FORMAT` listing that share `folder` (see `shared_row`), and
+/// how many rows are not pane rows at all. A row with too few fields means tmux did not
+/// print the format as asked, so it must not pass for "no agent here".
+fn shared_rows(rows: &str, folder: &Path) -> (Vec<String>, usize) {
+    let mut shared = Vec::new();
+    let mut unread = 0;
+    for row in rows.lines().filter(|row| !row.is_empty()) {
+        if row.matches('\x1f').count() < 7 {
+            unread += 1;
+        } else if let Some(found) = shared_row(row, folder) {
+            shared.push(found);
+        }
     }
+    (shared, unread)
+}
+
+/// #39: what the preview says about a pane listing of the personal server. No server means
+/// nothing to say; a failed listing or an unreadable row is said, never dropped.
+fn sharing_notice(listed: io::Result<String>, folder: &Path) -> String {
+    let rows = match listed {
+        Ok(rows) => rows,
+        Err(e) if e.kind() == io::ErrorKind::NotConnected => return String::new(),
+        Err(e) => return format!("Could not check this folder for other agents: {e}\n\n"),
+    };
+    let (shared, unread) = shared_rows(&rows, folder);
+    let warning = if shared.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "Warning: an agent is open in this folder: {}.\n\
+             Two agents in one folder can overwrite each other's files.\n\n",
+            shared.join(", ")
+        )
+    };
+    let unreadable = if unread == 0 {
+        String::new()
+    } else {
+        format!("Could not read {unread} pane(s) while checking for other agents.\n\n")
+    };
+    warning + &unreadable
+}
+
+/// #39: the preview notice for `folder` from the panes of the personal server.
+fn sharing(mux: &Mux, folder: &Path) -> String {
+    let listed = mux.query(&["-N", "list-panes", "-a", "-F", SHARING_FORMAT]);
+    sharing_notice(listed, folder)
 }
 
 pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
@@ -102,18 +137,8 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
         anchor: None,
     };
     println!("\nKOVAN  /  New task\n\n  Program  {exe}\n  Folder   {dir}\n  Task     {task}\n");
-    match if agent == "shell" {
-        Ok(vec![])
-    } else {
-        sharing(&mux, &folder)
-    } {
-        Ok(shared) if !shared.is_empty() => println!(
-            "Warning: an agent is open in this folder: {}.\n\
-             Two agents in one folder can overwrite each other's files.\n",
-            shared.join(", ")
-        ),
-        Ok(_) => {}
-        Err(e) => println!("Could not check this folder for other agents: {e}\n"),
+    if agent != "shell" {
+        print!("{}", sharing(&mux, &folder));
     }
     if agent == "shell" {
         println!("The shell opens with a task label only.");
@@ -250,5 +275,72 @@ mod tests {
         assert_eq!(shared_row(&live("gemini", "gemini", here), &dir), None);
         assert_eq!(shared_row("0\x1f0\x1fcodex", &dir), None);
         let _ = std::fs::remove_dir(&sub);
+    }
+    /// A fresh, canonical directory for one test.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let leaf = format!("kovan-share-{}-{name}", std::process::id());
+        let dir = std::env::temp_dir().join(leaf);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+    #[test]
+    fn shared_row_resolves_symlinks_and_compares_whole_components() {
+        let root = scratch("link");
+        let real = root.join("project");
+        let twin = root.join("project-2");
+        let link = root.join("link");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::create_dir(&twin).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let live = |path: &std::path::Path| {
+            let path = path.to_str().unwrap();
+            row(["0", "0", "claude", "sleep", "0", "s", "%1", path])
+        };
+        // review item 5: the pane's path is resolved before it is compared
+        let through_link = shared_row(&live(&link), &real);
+        assert_eq!(through_link.as_deref(), Some("claude in s %1"));
+        // review item 4: "project-2" begins with the text "project" but is not inside it
+        assert_eq!(shared_row(&live(&twin), &real), None);
+        assert_eq!(shared_row(&live(&real), &twin), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn sharing_notice_says_when_the_check_could_not_be_made() {
+        let root = scratch("notice");
+        let here = root.to_str().unwrap();
+        let agent = row(["0", "0", "codex", "sleep", "0", "s", "%1", here]);
+        let dead = row(["1", "0", "codex", "sleep", "0", "s", "%2", here]);
+        // no server, or no matching pane: nothing to say
+        let gone = std::io::Error::new(std::io::ErrorKind::NotConnected, "no server");
+        assert!(sharing_notice(Err(gone), &root).is_empty());
+        let quiet = sharing_notice(Ok(format!("{dead}\n\n")), &root);
+        assert!(quiet.is_empty());
+        // review item 6: any other failure is said
+        let failed = sharing_notice(Err(std::io::Error::other("unknown flag")), &root);
+        assert_eq!(
+            failed,
+            "Could not check this folder for other agents: unknown flag\n\n"
+        );
+        let named = sharing_notice(Ok(format!("{dead}\n{agent}\n")), &root);
+        assert_eq!(
+            named,
+            "Warning: an agent is open in this folder: codex in s %1.\n\
+             Two agents in one folder can overwrite each other's files.\n\n"
+        );
+        // review item 6: rows that are not pane rows are counted, a readable match is kept
+        let mixed = sharing_notice(Ok(format!("0_0_codex_sleep\n{agent}\n")), &root);
+        assert_eq!(
+            mixed,
+            "Warning: an agent is open in this folder: codex in s %1.\n\
+             Two agents in one folder can overwrite each other's files.\n\n\
+             Could not read 1 pane(s) while checking for other agents.\n\n"
+        );
+        let lost = sharing_notice(Ok("0_0_codex_sleep\n0_0\n".into()), &root);
+        assert_eq!(
+            lost,
+            "Could not read 2 pane(s) while checking for other agents.\n\n"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

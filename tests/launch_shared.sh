@@ -77,6 +77,12 @@ cancel
 [[ $frame == *"Warning: an agent is open in this folder: claude in $task $pane."* ]] ||
     fail "the launched claude pane is not named: $frame"
 [[ $frame == *"overwrite each other's files"* ]] || fail "no reason in: $frame"
+# The same folder chosen through a symlink is still that folder (review item 5).
+ln -s "$root/project files" "$root/link"
+frame=$(show claude "$root/link")
+cancel
+[[ $frame == *"Warning: an agent is open in this folder: claude in $task $pane."* ]] ||
+    fail "the folder behind a symlink is not recognised: $frame"
 before=$(sessions)
 
 # 2. A codex pane tagged by a wrapper, seen from a subfolder.
@@ -86,11 +92,17 @@ tmux -L kovan set-option -p -t "$busy" @kovan-agent codex
 frame=$(show claude "$root/project files/docs")
 cancel
 [[ $frame == *"codex in busy $busy (in a parent folder)"* ]] || fail "parent folder not named: $frame"
+# The reverse: seen from the folder above, both agents are in a subfolder.
+frame=$(show claude "$root")
+cancel
+[[ $frame == *"claude in $task $pane (in a subfolder)"* ]] || fail "launched subfolder pane not named: $frame"
+[[ $frame == *"codex in busy $busy (in a subfolder)"* ]] || fail "tagged subfolder pane not named: $frame"
 
 # 3. Quiet cases: another folder, a shell launch, a dead agent pane.
 frame=$(show claude "$root/other")
 cancel
 [[ $frame != *Warning* ]] || fail "warning for another folder: $frame"
+[[ $frame != *'Could not'* ]] || fail "the check did not run for another folder: $frame"
 frame=$(show shell "$root/project files")
 cancel
 [[ $frame != *Warning* ]] || fail "warning for a shell launch: $frame"
@@ -104,6 +116,7 @@ done
 frame=$(show claude "$root/project files")
 cancel
 [[ $frame != *Warning* ]] || fail "warning for a dead agent pane: $frame"
+[[ $frame != *'Could not'* ]] || fail "the check did not run with a dead agent pane: $frame"
 
 # 4. No cancelled preview created a session.
 [[ $(sessions) == "busy " ]] || fail "sessions after cancelling: $(sessions) (before: $before)"
