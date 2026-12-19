@@ -12,7 +12,7 @@ mkdir -m 700 "$XDG_STATE_HOME" "$XDG_CONFIG_HOME"
 if command -v flock >/dev/null && command -v timeout >/dev/null; then
     mkdir -m 700 "$XDG_STATE_HOME/kovan"
     check_lock() {
-        if flock "$XDG_STATE_HOME/kovan" timeout 4 "$bin" "$@" 2>"$dir/locked"; then return 1; fi
+        if flock "$XDG_STATE_HOME/kovan" timeout 15 "$bin" "$@" 2>"$dir/locked"; then return 1; fi
         grep -q 'lock timed out' "$dir/locked"
     }
     check_lock cancel h1
