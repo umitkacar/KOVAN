@@ -15,6 +15,20 @@ use std::{
 const KOVAN: &str = env!("CARGO_BIN_EXE_kovan");
 const PREFIX: &str = "KOVAN • Desk";
 
+/// libtest hides the output of a passing test, so a skipped run and a real
+/// pass look the same in a log. Set `KOVAN_TEST_STRICT=1` where the result is
+/// used as evidence: a missing prerequisite then fails the test (#139 D2).
+const STRICT: &str = "KOVAN_TEST_STRICT";
+
+fn strict(flag: Option<std::ffi::OsString>) -> bool {
+    flag.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+fn skip(why: &str) {
+    assert!(!strict(env::var_os(STRICT)), "{STRICT} is set and this test cannot run: {why}");
+    eprintln!("SKIP {why}");
+}
+
 /// Three test-only servers, as in tests/desk.sh: `screen` plays the terminal
 /// emulator, `work` is the source and the desk starts its own private layout.
 /// The source runs only `cat`. Keys go to the desk rail, never to a source pane.
@@ -37,7 +51,7 @@ impl Studio {
         let studio = Self { dir };
         let version = studio.command("work").arg("-V").output();
         if matches!(&version, Err(e) if e.kind() == ErrorKind::NotFound) {
-            eprintln!("SKIP desk title integration: tmux unavailable");
+            skip("desk title integration: tmux unavailable");
             return None;
         }
         Some(studio)
@@ -91,6 +105,12 @@ impl Studio {
             "screen",
             &["display-message", "-p", "-t", "=screen:", "#{pane_title}"],
         )
+    }
+
+    /// False once the command started by `launch` has exited.
+    fn running(&self) -> bool {
+        let dead = ["display-message", "-p", "-t", "=screen:", "#{pane_dead}"];
+        self.tmux("screen", &dead) == "0"
     }
 
     /// Starts `command` in the `screen` terminal and returns the title that
@@ -252,7 +272,7 @@ fn the_operator_desk_keeps_a_launcher_prefix_and_restores_the_title() {
     let core = Path::new(KOVAN).parent().unwrap().parent().unwrap();
     let core = core.join("core/tmux");
     if !core.is_file() {
-        eprintln!("SKIP operator desk title: no bundled tmux core");
+        skip("operator desk title: no bundled tmux core");
         return;
     }
     let prefix = studio.dir.join("install");
@@ -310,4 +330,38 @@ fn the_operator_desk_keeps_a_launcher_prefix_and_restores_the_title() {
     assert!(studio
         .tmux("work", &["list-clients", "-F", "#{client_name}"])
         .is_empty());
+}
+
+/// Plain `kovan desk` is the rail-only monitor. It starts no private layout
+/// and attaches no client, so the terminal keeps the title it had (#139 D1).
+#[test]
+fn the_rail_only_desk_leaves_the_window_title_alone() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let mut first = vec!["-f", "/dev/null", "new-session", "-d", "-s", "studio"];
+    first.extend(["-n", "first", "-x", "100", "-y", "24", "/bin/cat", "-u"]);
+    studio.tmux("work", &first);
+    let work = studio.socket("work");
+    let before = studio.launch(&[KOVAN, "-S", &work, "-t", "studio", "desk"]);
+    studio.eventually("the monitor", || !studio.screen().trim().is_empty());
+    // A title would arrive with the first refresh. Watch well past it.
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        assert!(studio.running(), "the desk exited:\n{}", studio.screen());
+        assert_eq!(studio.title(), before);
+        thread::sleep(Duration::from_millis(50));
+    }
+    // Observers never attach: there is no source client whose pane to name.
+    assert!(studio
+        .tmux("work", &["list-clients", "-F", "#{client_name}"])
+        .is_empty());
+}
+
+#[test]
+fn a_strict_run_refuses_to_skip() {
+    assert!(!strict(None));
+    assert!(!strict(Some("".into())));
+    assert!(!strict(Some("0".into())));
+    assert!(strict(Some("1".into())));
 }
