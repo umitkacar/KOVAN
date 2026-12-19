@@ -11,6 +11,21 @@ use std::{
     time::Duration,
 };
 
+fn links(routes: &[Machine]) -> Vec<crate::rail::MachineLink> {
+    routes
+        .iter()
+        .map(|m| crate::rail::MachineLink {
+            name: m.name.clone(),
+            external: m.ssh.is_some(),
+            input: m.input,
+        })
+        .collect()
+}
+
+fn rail_width(cols: u16) -> u16 {
+    (cols / 3).clamp(25, 44).min(cols.saturating_sub(3).max(1))
+}
+
 pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
     if env::var_os("TMUX").is_some() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(io::Error::other("start the machine desk outside tmux"));
@@ -21,18 +36,24 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
     }
     let routes = load(path)?;
     if !routes.iter().any(|route| route.input) {
+        let shortcuts = links(&routes);
         let hosts: Vec<_> = routes.into_iter().map(Host::observe).collect();
         let roster = mesh.then(super::roster::Monitor::new);
-        return crate::rail::monitor(move || {
-            let mut items = vec![];
-            for host in &hosts {
-                host.append(&mut items, "");
-            }
-            if let Some(m) = &roster {
-                m.append(&mut items);
-            }
-            Ok(items)
-        });
+        return crate::rail::run_inner(
+            move || {
+                let mut items = vec![];
+                for host in &hosts {
+                    host.append(&mut items, "");
+                }
+                if let Some(m) = &roster {
+                    m.append(&mut items);
+                }
+                Ok(items)
+            },
+            |_| Ok(()),
+            true,
+            shortcuts,
+        );
     }
     let path = fs::canonicalize(path)?;
     let exe = env::current_exe()?;
@@ -48,7 +69,7 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
         std::process::id(),
         super::lifecycle::now()
     );
-    let size = (width / 3).clamp(24, 40).to_string();
+    let size = rail_width(width).to_string();
     let status = Command::new(crate::core_path())
         .env_remove("TMUX_PANE")
         .args([
@@ -250,24 +271,50 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
     };
     let (right, mut own_pid, _) = get_right()?;
     let result = (|| {
-        let hosts = Arc::new(
-            load(file)?
-                .into_iter()
-                .map(Host::observe)
-                .collect::<Vec<_>>(),
-        );
+        let routes = load(file)?;
+        let shortcuts = links(&routes);
+        let hosts = Arc::new(routes.into_iter().map(Host::observe).collect::<Vec<_>>());
         let worker = hosts.clone();
         let roster = mesh.then(super::roster::Monitor::new);
         let selected = Arc::new(Mutex::new(String::new()));
         let active = selected.clone();
         let display = view.clone();
         let pane = right.clone();
-        crate::rail::run(
+        let left = anchor.to_owned();
+        let mut previous_width = None;
+        crate::rail::run_inner(
             move || {
                 let mut items = vec![];
-                let mut current = active.lock().unwrap();
-                if display.query(&["display-message", "-p", "-t", &pane, "#{pane_dead}"])? != "0" {
-                    current.clear();
+                // A refresh started before a reconnect must never clear the
+                // selection committed by that reconnect.
+                let mut selection = active.lock().unwrap();
+                let geometry = display.query(&[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &pane,
+                    "#{pane_dead} #{window_width}",
+                ])?;
+                let (dead, cols) = geometry
+                    .split_once(' ')
+                    .ok_or_else(|| io::Error::other("invalid desk geometry"))?;
+                let cols = cols.parse::<u16>().map_err(io::Error::other)?;
+                if dead != "0" {
+                    selection.clear();
+                }
+                let current = selection.clone();
+                drop(selection);
+                // Fit the private view on font or window changes. Respect a manual
+                // divider drag until the total number of columns changes again.
+                if previous_width != Some(cols) && cols >= 6 {
+                    display.query(&[
+                        "resize-pane",
+                        "-t",
+                        &left,
+                        "-x",
+                        &rail_width(cols).to_string(),
+                    ])?;
+                    previous_width = Some(cols);
                 }
                 for host in worker.iter() {
                     host.append(&mut items, &current);
@@ -336,6 +383,8 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 view.query(&["select-pane", "-t", &right])?;
                 Ok(())
             },
+            false,
+            shortcuts,
         )
     })();
     let _ = view.query(&["detach-client", "-s", "machines"]);

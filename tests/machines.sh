@@ -7,7 +7,9 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/kv-host.XXXXXX")
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state" TMUX_TMPDIR="$root"
 east="$root/e.sock"; west="$root/w.sock"; display="$root/screen.sock"
 file="$root/hosts.toml"
+north="$root/n.sock"
 cleanup() {
+    if [[ -S "$north" ]]; then tmux -S "$north" kill-session -t '=studio' || true; fi
     if [[ -S "$display" ]]; then tmux -S "$display" kill-session -t '=display' 2>/dev/null || true; fi
     if [[ -S "$east" ]]; then tmux -S "$east" kill-session -t '=studio' || true; fi
     if [[ -S "$west" ]]; then tmux -S "$west" kill-session -t '=studio' || true; fi
@@ -116,9 +118,35 @@ operator = true
 ' "$file" > "$root/scoped.toml"
 file="$root/scoped.toml"
 echo 'PASS  scoped operator inventory, group, wrong-session and file-mode checks'
+create_host "$north" Gamma
+cat >> "$file" <<EOF
+[[machine]]
+name = "north"
+socket = "$north"
+EOF
 start_desk "$file"
 wait_text Alpha
 wait_text Beta
+wait_text Gamma
+wait_text Host
+# Resize the outer terminal as a font zoom would. The separator follows the
+# private desk width, without connecting a client to either source.
+for pair in 75:25 105:35 140:44; do
+    tmux -S "$display" resize-window -t '=display:' -x "${pair%:*}"
+    for try in {1..100}; do
+        line=$(screen | sed -n '2p')
+        [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
+        sleep .05
+    done
+    [[ ${line:${pair#*:}:1} == '│' ]]
+done
+input 3
+input Enter
+wait_text 'monitor only'
+for sock in "$east" "$west" "$north"; do
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]]
+done
+echo 'PASS  machine shortcuts and adaptive rail at 75, 105 and 140 columns'
 for name in east west east; do
     case "$name" in
         east) sock=$east ;;
