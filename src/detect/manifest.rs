@@ -195,6 +195,8 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
         }
         // Inspect the actual timer match above the current composer. The
         // last line of the full screen is usually an unrelated status footer.
+        // A duration alone also ends finished summaries ("passed (12s)"), so
+        // only the interrupt hint of the live status line counts as working (#48).
         if id == "codex"
             && rule.id == "screen_working_fallback"
             && compiled
@@ -203,22 +205,7 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
                 .first()
                 .and_then(|re| re.find(text))
                 .and_then(|m| m.as_str().lines().next())
-                .and_then(|line| line.rsplit_once(" ("))
-                .is_some_and(|(label, elapsed)| {
-                    let label = label.to_ascii_lowercase();
-                    elapsed
-                        .split_once(')')
-                        .is_some_and(|(time, _)| time.ends_with('s'))
-                        && [
-                            " finished",
-                            " completed",
-                            " succeeded",
-                            " failed",
-                            " passed",
-                        ]
-                        .iter()
-                        .any(|suffix| label.ends_with(suffix))
-                })
+                .is_some_and(|line| !line.contains(" to interrupt)"))
         {
             return ("unknown", "ambiguous_elapsed_summary");
         }

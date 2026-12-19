@@ -525,6 +525,49 @@ mod tests {
     }
 
     #[test]
+    fn codex_duration_summary_without_live_chrome_is_not_working() {
+        // #48: only four completion verbs were exempt, so any other finished
+        // summary with a duration matched the active-timer rule.
+        for summary in [
+            "passed (12s)",
+            "• Ran cargo test (12s)",
+            "• 14 tests ok (1m 2s)",
+            "• Explored the repository (3s)",
+        ] {
+            assert_eq!(
+                classify("codex", &format!("{summary}\n\n› "), "host"),
+                ("unknown".into(), "ambiguous_elapsed_summary".into()),
+                "{summary}"
+            );
+            // A fresh empty composer with a live footer outranks the timer.
+            for (footer, state) in [
+                ("gpt-example · 75% left", "idle"),
+                (
+                    "──────────\nlocal · project\n· medium\n? for shortcuts",
+                    "idle",
+                ),
+                ("Goal achieved (1m)", "done"),
+            ] {
+                let screen = format!("{summary}\n\n›\n{footer}");
+                assert_eq!(classify("codex", &screen, "host").0, state, "{screen}");
+            }
+        }
+        // The interrupt hint is the live chrome, whatever the label or key.
+        for live in [
+            "• Working (12s • esc to interrupt)",
+            "• Running tests (1m 2s • ctrl+x to interrupt)",
+        ] {
+            for tail in ["› ", "›\ngpt-example · 75% left"] {
+                assert_eq!(
+                    classify("codex", &format!("{live}\n{tail}"), "host").0,
+                    "working",
+                    "{live}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn cline_fallback_and_gemini_drafts_are_inconclusive() {
         assert_eq!(
             classify("cline", "Error: configuration unavailable", "host").0,
