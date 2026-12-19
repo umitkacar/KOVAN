@@ -93,7 +93,7 @@ Use the [iTerm2 launcher](../examples/iterm2-desk.py) with the iTerm2 Python API
 python3 examples/iterm2-desk.py machines.toml --font-size 14
 ```
 
-The launcher opens a dedicated tab in the current window. Use `--new-window` to choose a separate window on first launch or `--bin /absolute/path/to/kovan` to choose an installation. Launching again with the same paths focuses the existing desk. Font and mouse settings apply only to its session. On keyboards where the function row controls media, use **Fn + F9** and **Fn + F10** or click directly in the rail and terminal.
+The launcher opens a dedicated tab in the current window. Use `--new-window` to choose a separate window on first launch or `--bin /absolute/path/to/kovan` to choose an installation. Launching again with the same paths focuses the existing desk. Font and mouse settings apply only to its session. Use `--profile NAME` to open the desk with an iTerm2 profile, for example a Dynamic Profile made from the same theme as your GNOME Terminal profile: the profile keeps its own font and colours, and the launcher sets only mouse reporting and title locking (`--font-size` then has no effect). On keyboards where the function row controls media, use **Fn + F9** and **Fn + F10** or click directly in the rail and terminal.
 
 Put both machines in the same file. Use trusted SSH configuration and the same version on both ends. A local example and a remote example follow.
 
