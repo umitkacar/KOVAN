@@ -366,6 +366,37 @@ mod tests {
     }
 
     #[test]
+    fn a_working_terminal_keeps_its_kind() {
+        // #69: `kind` does not depend on `state`. Background jobs make a tool pane working, not an agent.
+        use crate::mux::{parse_inventory, Mux};
+
+        let raw = [
+            "$1", "@1", "%1", "1", "0:80:24", "0", "0", "0", "0", "0", "0", "T1-agent", "htop", "",
+            "0", "0", "", "", "", "", "", "alpha", "s",
+        ]
+        .join("\x1f");
+        let mux = Mux {
+            socket: vec![],
+            anchor: None,
+        };
+        let list = |feed: &Feed| {
+            let entry = parse_inventory(&raw).unwrap().remove(0);
+            let pane = mux.classify_entry(&entry, 0, std::time::Duration::ZERO, feed);
+            serde_json::to_value(&pane).unwrap()
+        };
+        let busy = list(&sample(2));
+        assert_eq!(busy["agent"], serde_json::Value::Null);
+        assert_eq!(busy["kind"], "terminal", "{busy}");
+        assert_eq!(busy["state"], "working", "{busy}");
+        assert_eq!(busy["pane_state"], "unknown");
+        assert_eq!(busy["state_reason"], "active_background_jobs");
+        // Without jobs the same pane is a terminal that reads unknown.
+        let quiet = list(&sample(0));
+        assert_eq!(quiet["kind"], "terminal", "{quiet}");
+        assert_eq!(quiet["state"], "unknown", "{quiet}");
+    }
+
+    #[test]
     fn same_named_windows_do_not_share_activity() {
         use crate::mux::{parse_inventory, Mux};
 

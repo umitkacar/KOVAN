@@ -40,8 +40,9 @@ This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.3, field by fi
 | `name` | string | `@kovan-name` if set, otherwise `AGENT %N`, otherwise `COMMAND %N` (`shell %N` without a command). |
 | `window` | string | `WINDOW_INDEX WINDOW_NAME`. |
 | `agent` | string or null | Canonical agent name (`claude`, `codex`, `gemini`, …), or null. |
+| `kind` | string | What runs in the pane, recognised from its process: `agent` when `agent` is set; `terminal` when the foreground command is a known shell (`bash`, `zsh`, `fish`, …) or a known terminal tool or dashboard (`htop`, `top`, `watch`, `less`, `vim`, `k9s`, …); otherwise `unknown`. The list of terminal commands is closed (`terminal_command` in `src/detect/mod.rs`): interpreters and wrappers such as `node`, `python` or `ssh` are not on it, so an agent hidden behind a wrapper reads `unknown`, never `terminal`. `kind` is independent of `state`: a `terminal` pane normally reads `unknown` (`terminal process`), reads `working` with background jobs and `down` once its process exits. The sidebar, Home and desk badge **SHELL** is older and broader: it marks every `unknown` pane without an agent, whatever its `kind`. |
 | `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
-| `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `unrecognized process`, `snapshot unavailable`, or a detection rule ID. |
+| `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `terminal process` (a `terminal` pane), `unrecognized process` (neither an agent nor a known terminal command), `snapshot unavailable`, or a detection rule ID. |
 | `active` | bool | Active pane of the active window. |
 | `task` | string | `@kovan-task`, empty if none. |
 | `lane` | string | Pinned board lane (`todo`, `doing`, `review`, `done`) or empty for automatic. |
@@ -58,7 +59,7 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 ```json
 [{"pane_state":"unknown","codename":null,"job_count":2,"activity_status":"fresh","activity_observed_at":1797376347,
   "state_source":"background","state_reason":"active_background_jobs","id":"%0","name":"cat %0","window":"0 work",
-  "agent":null,"state":"working","detail":"unrecognized process","active":true,"task":"Write docs","lane":""}]
+  "agent":null,"kind":"terminal","state":"working","detail":"terminal process","active":true,"task":"Write docs","lane":""}]
 ```
 
 ## `home --groups FILE --json`
@@ -69,7 +70,7 @@ An array of groups in display order: <!-- src/mux/home.rs grouped() -->
 | --- | --- | --- |
 | `group` | string | Group name from the file, or the session name for ungrouped panes. |
 | `session` | string | Session name. |
-| `panes` | array of Pane | Same schema as `list`. |
+| `panes` | array of Pane | Same schema as `list`, including `kind`. |
 | `unavailable` | bool | The session's panes could not be read. |
 | `socket` | string | The tmux server the session lives on: the `-L` name or the `-S` path. |
 | `server_complete` | object | One key per server that answered or failed: `true` when every session on it was read, `false` when the server failed or a session was unavailable. A server that fails is listed even when another server answered; a default server that is not running is left out. |

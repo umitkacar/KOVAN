@@ -980,6 +980,7 @@ mod tests {
             detail: String::new(),
             active: true,
             agent: Some("claude".into()),
+            kind: crate::mux::Kind::Agent,
             task: "Review changes".into(),
             lane: String::new(),
         };
