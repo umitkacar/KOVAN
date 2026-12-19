@@ -120,6 +120,35 @@ struct Mux {
     anchor: Option<String>,
 }
 
+/// Name the tmux command, not a leading global flag such as `-N` (#76), and
+/// add the first line of tmux's own diagnostic, bounded and printable.
+fn failure_message(args: &[&str], stderr: &str) -> String {
+    let operation = args
+        .iter()
+        .find(|arg| !arg.starts_with('-'))
+        .copied()
+        .unwrap_or("command");
+    let mut text = format!("tmux {operation} failed; check session, target and socket");
+    let detail: String = stderr
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() && !invisible_format(*c))
+        .take(120)
+        .collect();
+    if !detail.is_empty() {
+        text.push_str(&format!(" (tmux: {detail})"));
+    }
+    text
+}
+
+/// Bidirectional overrides and zero-width characters can hide or reorder text.
+fn invisible_format(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
 impl Mux {
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, Duration::from_secs(3))
@@ -143,16 +172,14 @@ impl Mux {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(if discover {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stderr(Stdio::piped())
             .spawn()?;
-        let diagnostics = child.stderr.take().map(|pipe| {
+        let diagnostics = child.stderr.take().map(|mut pipe| {
             thread::spawn(move || {
                 let mut data = String::new();
-                let _ = pipe.take(8192).read_to_string(&mut data);
+                let _ = (&mut pipe).take(8192).read_to_string(&mut data);
+                // Drain the rest so a long diagnostic cannot end the client on a closed pipe.
+                let _ = io::copy(&mut pipe, &mut io::sink());
                 data
             })
         });
@@ -193,10 +220,7 @@ impl Mux {
                     "no active server",
                 ));
             }
-            return Err(io::Error::other(format!(
-                "tmux {} failed; check session, target and socket",
-                args[0]
-            )));
+            return Err(io::Error::other(failure_message(args, &message)));
         }
         Ok(String::from_utf8_lossy(&data)
             .trim_end_matches('\n')
@@ -1070,6 +1094,32 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_tmux_failure_names_the_command_and_its_diagnostic() {
+        // #76: a leading global flag was reported as the operation ("tmux -N failed").
+        assert_eq!(
+            failure_message(&["-N", "list-panes", "-a", "-F", "x"], ""),
+            "tmux list-panes failed; check session, target and socket"
+        );
+        assert_eq!(
+            failure_message(
+                &["capture-pane", "-p", "-t", "s:1.%2"],
+                "can't find pane: %2\nsecond line\n"
+            ),
+            "tmux capture-pane failed; check session, target and socket (tmux: can't find pane: %2)"
+        );
+        // Control bytes are dropped and the diagnostic is bounded.
+        let long = format!("\x1b[31m{}\n", "x".repeat(500));
+        let text = failure_message(&["has-session"], &long);
+        assert!(!text.contains('\x1b'));
+        let hidden = failure_message(&["has-session"], "can't find \u{202E}session\u{200B}: x");
+        assert!(hidden.ends_with("(tmux: can't find session: x)"), "{hidden}");
+        assert!(text.len() < 200, "{text}");
+        assert_eq!(
+            failure_message(&["-N"], ""),
+            "tmux command failed; check session, target and socket"
+        );
+    }
     #[test]
     fn lookup_accepts_existing_names_that_creation_refuses() {
         for name in [

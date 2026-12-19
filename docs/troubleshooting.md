@@ -210,7 +210,7 @@ Configuration and recovery for machines are covered in [Machine desk](machines.m
 | `Expected an unlinked directory at PATH` | A directory of the prefix (`bin`, `lib/kovan`, `share/doc/kovan/VERSION` and their parents) is a symbolic link or a file | Install into a prefix made of real directories |
 | `Binary and source versions differ. Rebuild before installing.` | `kovan --version` does not match the version in `Cargo.toml` | Run `make` again, then `make install` |
 | `Invalid install source PATH` | A license or notice file of the checkout is missing, unreadable or a link | Restore the file from a clean checkout |
-| `tmux … failed; check session, target and socket` | The server, session or pane does not exist, or a system tmux with another protocol owns that socket | Check the socket and session. Leave active sessions intact |
+| `tmux COMMAND failed; check session, target and socket (tmux: …)` | The server, session or pane does not exist, or a system tmux with another protocol owns that socket. COMMAND is the tmux command that failed; the parenthesis, when present, is the first line of tmux's own message | Check the socket and session. Leave active sessions intact |
 | No sessions visible | Wrong server name, or a custom `TMUX_TMPDIR` was used at launch | Pass the same `-L`, `-S` or `TMUX_TMPDIR` |
 
 ## Browser, SSH and snapshot problems
