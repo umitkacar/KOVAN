@@ -159,6 +159,59 @@ pub(crate) fn side_placeholder(row: &str) -> bool {
         .is_some_and(|left| left.ends_with(' ') && left.trim_end() == "› Ask Codex to do anything")
 }
 
+// One word of the hidden-shortcuts footer: a model name, a project or a path, never prose.
+fn footer_word(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '~'))
+}
+
+// With the shortcuts row hidden the model row is the only footer row, so the whole row
+// must parse as `GPT-<version>[ <variant>] · <project> · <effort>`. A sentence that only
+// mentions a model does not.
+fn hidden_shortcuts_model_row(row: &str) -> bool {
+    let mut fields = row.split(" · ");
+    let (Some(model), Some(project), Some(effort), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    let mut names = model.split(' ');
+    let version = names.next().and_then(|name| name.strip_prefix("GPT-"));
+    version.is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && footer_word(v))
+        && names.next().is_none_or(footer_word)
+        && names.next().is_none()
+        && footer_word(project)
+        && matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh")
+}
+
+// A row Codex draws while a turn is pending: a queued follow-up (`↳ …`) or a row with the
+// `esc to interrupt` hint, the markers `codex_active_footer` reads. The bare words "queued"
+// or "interrupt" in an answer are not such a row.
+fn codex_turn_row(row: &str) -> bool {
+    // The hint counts only in the timer that ends the row, as in `refine` (#48): a finished
+    // summary that quotes the hint earlier on its line is not a turn in progress.
+    row.starts_with('↳')
+        || match manifest::final_timer_is_live(row) {
+            Some(live) => live || manifest::hintless_working_timer(row),
+            None => row.contains("esc to interrupt"),
+        }
+}
+
+// A pending turn in the eight non-empty rows above the composer. `below` counts the composer
+// row and the footer rows under it; rows are trimmed and counted exactly as `tail` is.
+fn codex_turn_above(screen: &str, below: usize) -> bool {
+    screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .skip(below)
+        .take(8)
+        .any(codex_turn_row)
+}
+
 /// The OSC 9;4 payload the manifests match, from tmux's `pane_pb_state:pane_pb_progress`.
 /// tmux reports `hidden` both for a cleared bar and for a pane that never set one, so a
 /// hidden bar is no evidence: progress can add working or blocked, never establish idle.
@@ -409,6 +462,38 @@ fn refine(
                     // #44: a draft is never ready; name it so attention reports can list it.
                     return (state.into(), "composer_has_text".into());
                 }
+                // Preserve the existing single-row footer rules and their identifiers.
+                if pos == 1 && !side {
+                    let footer = tail[0];
+                    let percent_left = footer.split_once(" · ").is_some_and(|(name, progress)| {
+                        !name.trim().is_empty()
+                            && progress.split_whitespace().any(|part| {
+                                part.strip_suffix('%')
+                                    .and_then(|v| v.parse::<u8>().ok())
+                                    .is_some_and(|n| n <= 100)
+                            })
+                            && progress.contains(" left")
+                    });
+                    // A percent-left footer says nothing about a turn queued or running above.
+                    if percent_left && !codex_turn_above(screen, pos + 1) {
+                        return ("idle".into(), "codex_empty_composer".into());
+                    }
+                    if footer == "Goal achieved"
+                        || (footer.starts_with("Goal achieved (") && footer.ends_with(')'))
+                    {
+                        return ("done".into(), "codex_goal_achieved".into());
+                    }
+                }
+
+                // With shortcuts hidden the model row is the only footer row. Parse the whole
+                // row and refuse a queued or active turn above the composer.
+                if pos == 1
+                    && tail[pos] == "› Ask Codex to do anything"
+                    && hidden_shortcuts_model_row(tail[0])
+                    && !codex_turn_above(screen, pos + 1)
+                {
+                    return ("idle".into(), "codex_compact_ready".into());
+                }
                 // The compact UI omits the separator rule. Require the exact
                 // untouched placeholder, a model marker and the shortcuts line.
                 if (2..=5).contains(&pos)
@@ -449,31 +534,6 @@ fn refine(
                         return ("done".into(), "codex_goal_achieved".into());
                     }
                     return ("idle".into(), "codex_footer_ready".into());
-                }
-            }
-            let mut lines = screen
-                .lines()
-                .rev()
-                .map(str::trim)
-                .filter(|line| !line.is_empty());
-            let footer = lines.next().unwrap_or_default();
-            let prompt = lines.next().unwrap_or_default();
-            if matches!(prompt, "›" | "› Ask Codex to do anything") {
-                if footer.split_once(" · ").is_some_and(|(name, progress)| {
-                    !name.trim().is_empty()
-                        && progress.split_whitespace().any(|part| {
-                            part.strip_suffix('%')
-                                .and_then(|v| v.parse::<u8>().ok())
-                                .is_some_and(|n| n <= 100)
-                        })
-                        && progress.contains(" left")
-                }) {
-                    return ("idle".into(), "codex_empty_composer".into());
-                }
-                if footer == "Goal achieved"
-                    || (footer.starts_with("Goal achieved (") && footer.ends_with(')'))
-                {
-                    return ("done".into(), "codex_goal_achieved".into());
                 }
             }
         }
@@ -1288,6 +1348,114 @@ mod tests {
         ] {
             assert_ne!(classify("codex", &changed, "").0, "idle", "{changed}");
         }
+    }
+
+    #[test]
+    fn codex_compact_model_footer_without_shortcuts() {
+        let frame = "› Ask Codex to do anything\nGPT-6.x Astra · demo · medium";
+        assert_eq!(
+            classify("codex", frame, "host"),
+            ("idle".into(), "codex_compact_ready".into())
+        );
+        assert_eq!(
+            classify("codex", "› Ask Codex to do anything\nGPT-6 · 75% left", "").1,
+            "codex_empty_composer"
+        );
+        let busy = format!("• Working (4s • esc to interrupt)\n{frame}");
+        assert_eq!(classify("codex", &busy, "").0, "working");
+        let blocked = format!("{frame}\nAllow command?");
+        assert_eq!(classify("codex", &blocked, "").0, "blocked");
+        for invalid in [
+            frame.replace("Ask Codex to do anything", "draft"),
+            frame.replace("GPT-6.x", "example"),
+            frame.replace("medium", "queued"),
+            format!("{frame}\nunknown"),
+        ] {
+            assert_ne!(classify("codex", &invalid, "").0, "idle", "{invalid}");
+        }
+    }
+
+    #[test]
+    fn codex_hidden_shortcuts_needs_a_whole_model_row_and_no_turn_above() {
+        let composer = "› Ask Codex to do anything";
+        let model = "GPT-6.x Astra · demo · medium";
+        for footer in [model, "GPT-6 · demo · high"] {
+            for title in ["", "host"] {
+                assert_eq!(
+                    classify("codex", &format!("{composer}\n{footer}"), title),
+                    ("idle".into(), "codex_compact_ready".into()),
+                    "{footer} {title:?}"
+                );
+            }
+        }
+        // The title can veto: when it says busy or blocked, neither the bare frame nor the
+        // same frame under an answer reads idle.
+        for screen in [
+            format!("{composer}\n{model}"),
+            format!("• Earlier answer\n{composer}\n{model}"),
+        ] {
+            for title in ["Action Required", "⠋ kovan"] {
+                assert_ne!(classify("codex", &screen, title).0, "idle", "{screen}");
+            }
+        }
+        // Review of #122: prose that mentions a model, a row that is not the whole footer, and
+        // a queued or running turn above the composer. The first three read idle at dfb648fc.
+        for screen in [
+            format!("• I recommend GPT-6 · here is why\n{composer}\nGPT-6 · because"),
+            format!("{composer}\nsee GPT-6 · notes"),
+            format!("↳ queued: run the tests\n{composer}\n{model}"),
+            format!("{composer}\nGPT-6 is fine · demo · medium"),
+            format!("{composer}\nGPT-6.x Astra · two words · medium"),
+            format!("{composer}\n{model} · extra"),
+            format!("{composer}\n• {model}"),
+            format!("↳ run the tests and\nthen report back\n{composer}\n{model}"),
+            format!("• Working (9s • esc to interrupt)\n• Ran the tests\n{composer}\n{model}"),
+        ] {
+            for title in ["", "host"] {
+                assert_ne!(classify("codex", &screen, title).0, "idle", "{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn codex_percent_left_footer_refuses_a_pending_turn_above() {
+        // The single-row rule, with the bare prompt and with the placeholder.
+        for prompt in ["›", "› Ask Codex to do anything"] {
+            let ready = format!("{prompt}\nGPT-6 · 75% left");
+            assert_eq!(classify("codex", &ready, "host").0, "idle", "{prompt}");
+            // The same composer and footer under a queued follow-up read idle before.
+            for above in [
+                "↳ queued: run the tests",
+                "↳ run the tests and\nthen report back",
+            ] {
+                for title in ["", "host"] {
+                    let screen = format!("{above}\n{ready}");
+                    assert_ne!(classify("codex", &screen, title).0, "idle", "{screen}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn codex_turn_above_reads_rows_codex_draws_and_not_words() {
+        let live = "› Ask Codex to do anything\nGPT-6 · demo · high";
+        let above = |rows: &str| super::codex_turn_above(&format!("{rows}\n{live}"), 2);
+        // Each marker alone: neither screen carries the other one.
+        assert!(above("↳ run the tests"));
+        assert!(above("• Working (9s • esc to interrupt)\n• Ran the tests"));
+        // The words in an answer are not a pending turn.
+        for prose in [
+            "• I queued the job and did not interrupt it",
+            "The run was interrupted and queued again.",
+        ] {
+            assert!(!above(prose), "{prose}");
+        }
+        // The composer row and the footer rows under it are skipped: here that is every row.
+        let under = "↳ run the tests\n• Working (1s • esc to interrupt)";
+        assert!(!super::codex_turn_above(under, 2));
+        // The eighth row above the composer is still read.
+        let far = format!("↳ run the tests\n{}• last step", "• step\n".repeat(6));
+        assert!(above(far.as_str()));
     }
 
     #[test]
