@@ -207,10 +207,9 @@ impl List {
                 self.resume_id = Some(active.id.clone());
             }
             self.last_active = Some(active.id.clone());
-        } else if !rows
-            .iter()
-            .any(|r| Some(&r.id) == self.last_active.as_ref())
-        {
+        } else {
+            // No pane is marked while the sidebar itself holds the focus.
+            // Leaving it is a focus change, even back to the same pane (#45).
             self.last_active = None;
         }
         self.unseen.retain(|id| {
@@ -1204,6 +1203,39 @@ mod tests {
         assert!(previous(&rows.replace("%1 1", "%1 0"), "%3").is_err());
         assert!(previous(&rows.replace("1 0 1 0 0", "1 0 1 1 0"), "%3").is_err());
         assert!(previous(&rows.replace("%2 1 0 0", "%2 1 0 1"), "%3").is_err());
+    }
+
+    #[test]
+    fn cursor_returns_to_the_active_pane_when_focus_leaves_the_sidebar() {
+        let rows = |active: Option<&str>| {
+            ["%1", "%2", "%3"]
+                .iter()
+                .map(|id| row(id, "idle", active == Some(*id)))
+                .collect::<Vec<_>>()
+        };
+        let mut list = List::default();
+        list.replace(rows(Some("%1")));
+        assert_eq!(list.current().unwrap().id, "%1");
+        // The sidebar takes the focus: no pane carries the marker while the user browses.
+        list.replace(rows(None));
+        key(&mut list, Down);
+        key(&mut list, Down);
+        list.replace(rows(None));
+        assert_eq!(list.current().unwrap().id, "%3");
+        // Focus goes back to the pane it came from: cursor and marker share a row again.
+        list.replace(rows(Some("%1")));
+        let current = list.current().unwrap();
+        assert!(current.active, "cursor on {}, marker on %1", current.id);
+        // The same pane on the next snapshot is not a focus change: browsing is kept.
+        key(&mut list, Down);
+        list.replace(rows(Some("%1")));
+        assert_eq!(list.current().unwrap().id, "%2");
+        // A filter the user is typing is never interrupted.
+        list.replace(rows(None));
+        key(&mut list, Char('/'));
+        key(&mut list, Char('3'));
+        list.replace(rows(Some("%1")));
+        assert_eq!(list.current().unwrap().id, "%3");
     }
 
     #[test]
