@@ -161,6 +161,39 @@ class Install(unittest.TestCase):
                 self.assertIn("written by group or others", run.stderr)
                 self.assertEqual(sorted(str(p.relative_to(prefix)) for p in prefix.rglob("*")), before)
 
+    def test_a_group_writable_umask_does_not_lock_out_the_next_run(self):
+        prefix = self.home / "prefix-umask"
+        old = os.umask(0o002)
+        try:
+            first = self.install("--prefix", str(prefix), "--no-deps")
+        finally:
+            os.umask(old)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        again = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(again.returncode, 0, again.stderr)
+
+    def test_an_open_entry_deep_in_the_environment_is_refused(self):
+        # The launcher imports from venv/lib/.../site-packages: a writable folder or file anywhere in the environment
+        # is refused, not only bin/ and venv/ themselves (second read of pass two).
+        for name, mode in (("lib/python3.12/site-packages", 0o777), ("lib/python3.12/site-packages/mod.py", 0o666)):
+            prefix = self.home / f"prefix-deep-{oct(mode)}"
+            target = prefix / "venv" / name
+            if name.endswith(".py"):
+                target.parent.mkdir(parents=True)
+                target.write_text("x = 1\n")
+            else:
+                target.mkdir(parents=True)
+            for folder in [prefix, *[p for p in target.parents if prefix in p.parents]]:
+                if folder.is_dir():
+                    folder.chmod(0o755)
+            target.chmod(mode)
+            with self.subTest(entry=name):
+                before = sorted(str(p.relative_to(prefix)) for p in prefix.rglob("*"))
+                run = self.install("--prefix", str(prefix), "--no-deps")
+                self.assertEqual(run.returncode, 73, run.stderr)
+                self.assertIn("can be written by group or others", run.stderr)
+                self.assertEqual(sorted(str(p.relative_to(prefix)) for p in prefix.rglob("*")), before)
+
     def test_the_lock_pins_every_package_with_hashes(self):
         lock = (HERE / "requirements.lock").read_text()
         for package in ("iterm2==2.13", "protobuf==", "websockets=="):

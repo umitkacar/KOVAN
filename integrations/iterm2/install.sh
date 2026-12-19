@@ -17,6 +17,9 @@
 # letters, digits, space and / . _ -; a PREFIX, wrapper or launcher that is a symbolic link is refused, and an existing
 # AutoLaunch file whose first line is not this script's mark is left alone.
 set -eu
+# Everything this script creates is closed to group and others, whatever the caller's umask (with umask 002 a venv
+# would come out group-writable and the next run would refuse its own environment).
+umask 077
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 PREFIX="${HOME}/.local/share/kovan-iterm2"
@@ -62,6 +65,14 @@ for path in "$PREFIX" "$PREFIX/bin" "$VENV" "$VENV/bin"; do
     echo "install.sh: $path can be written by group or others; refused" >&2; exit 73
   fi
 done
+# The whole environment, not only its top folders: the launcher imports from venv/lib/.../site-packages, so any folder
+# or file in it that is not yours, or that group or others can write, is refused (links are not followed).
+if [ -d "$VENV" ]; then
+  open_entry=$(find "$VENV" \( -type d -o -type f \) \( ! -user "$(id -u)" -o -perm -020 -o -perm -002 \) -print -quit)
+  if [ -n "$open_entry" ]; then
+    echo "install.sh: $open_entry is not yours or can be written by group or others; refused" >&2; exit 73
+  fi
+fi
 
 TMPFILES=""
 cleanup() { for f in $TMPFILES; do [ -e "$f" ] && mv "$f" "$f.unused" 2>/dev/null; done; return 0; }
