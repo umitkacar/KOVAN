@@ -56,6 +56,57 @@ async def owned_connections(connection, argv: list[str]) -> list[str]:
     return owned
 
 
+INBOX_EVERY = 2.0  # seconds between two `kovan inbox --json` reads
+
+
+def poll_once(read_inbox, policy) -> tuple:
+    """One poll: read KOVAN's inbox, let the attention policy pick what is new. A read or parse failure sends
+    nothing and leaves the policy's history as it was (attention.py: partial reports never change history)."""
+    from .attention import parse_inbox
+
+    try:
+        inbox = parse_inbox(read_inbox())
+    except (OSError, ValueError, TypeError, KeyError):
+        return ()
+    return policy.update(inbox).notifications  # an incomplete report gives no notifications (attention.py)
+
+
+def pick_gateway(connections, owned) -> str | None:
+    """From (connection id, gateway session id or None) pairs, the gateway of the first OWNED connection."""
+    for connection_id, session_id in connections:
+        if connection_id in owned and session_id is not None:
+            return session_id
+    return None
+
+
+async def gateway_session(connection, argv: list[str]) -> str | None:
+    """The session id of this exact client's tmux gateway (the front end's own session), or None."""
+    import iterm2
+
+    owned = set(await owned_connections(connection, argv))
+    pairs = [(c.connection_id, c.owning_session.session_id if c.owning_session is not None else None)
+             for c in await iterm2.async_get_tmux_connections(connection)]
+    return pick_gateway(pairs, owned)
+
+
+async def watch_inbox(connection, argv: list[str], read_inbox, policy, every: float = INBOX_EVERY) -> None:
+    """Poll the inbox and post new attention items as notifications into this client's gateway session."""
+    import iterm2
+
+    from . import notify
+
+    while True:
+        try:
+            items = await asyncio.to_thread(poll_once, read_inbox, policy)
+            if items:
+                own = await gateway_session(connection, argv)
+                if own is not None:
+                    await notify.post(await iterm2.async_get_app(connection), own, items)
+        except Exception as exc:  # noqa: BLE001 - one failed iTerm2 call must not end notifications
+            print(f"kovan-iterm2: notification round failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        await asyncio.sleep(every)
+
+
 async def focus_pane(connection, argv: list[str], pane_id: str) -> bool:
     """Activate the iTerm2 session that shows pane_id of the core attached with the client `argv`. False when not
     shown."""
@@ -137,7 +188,8 @@ def main(argv: list[str] | None = None) -> int:
         server.start()
         names = await register(connection, server)
         print(f"kovan-iterm2: Toolbelt views registered: {', '.join(names)} (View > Show Toolbelt)", flush=True)
-        await asyncio.Event().wait()           # keep serving while iTerm2 shows the views
+        from .attention import NotificationPolicy
+        await watch_inbox(connection, client, lambda: session_source("inbox"), NotificationPolicy())  # runs until exit
 
     try:
         iterm2.run_until_complete(run)
