@@ -30,6 +30,11 @@ any = [
         '(?i)^\s*(?:[>❯]\s*)?always deny\s*$',
       ] },
       { line_regex = [
+        '(?i)^\s*[>❯]\s*(?:allow|deny)\s*$',
+        '(?i)^\s*(?:[>❯]\s*)?allow\s*$',
+        '(?i)^\s*(?:[>❯]\s*)?deny\s*$',
+      ] },
+      { line_regex = [
         '(?i)^\s*[>❯]\s*(?:yes, single permission|trust, always allow in this session|no \(tab to edit\))\s*$',
         '(?i)^\s*(?:[>❯]\s*)?yes, single permission\s*$',
         '(?i)^\s*(?:[>❯]\s*)?trust, always allow in this session\s*$',
