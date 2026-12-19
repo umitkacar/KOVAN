@@ -158,6 +158,8 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
 /// `progress` is an OSC 9;4 payload from [`osc_progress`], or empty. It enters the manifest
 /// at each progress rule's own priority, like the title. The screen-only checks below
 /// (a lagging title, a title and screen conflict) deliberately leave it out.
+/// Like a busy title, a busy bar does not hide a dialog: a `working` reading that only the
+/// bar produced gives way to a blocking dialog or transcript viewer read without it.
 pub fn classify_with_progress(
     agent: &str,
     screen: &str,
@@ -224,6 +226,15 @@ pub fn classify_with_progress(
         );
         if screen_rule == "transcript_viewer" || screen_state == "blocked" {
             return (screen_state.into(), screen_rule.into());
+        }
+    }
+    // A progress bar can lag a dialog just as a title can, and a progress rule may outrank
+    // the dialog's screen rule. If the reading is working only because of the bar, the
+    // dialog or transcript viewer read without it stands.
+    if state == "working" && !progress.is_empty() {
+        let plain = classify_with_progress(id, screen, title, "");
+        if plain.0 == "blocked" || plain.1 == "transcript_viewer" {
+            return plain;
         }
     }
     if matches!(rule, "osc_title_working" | "osc_title_blocked")
@@ -777,13 +788,10 @@ mod tests {
                 "{agent}"
             );
         }
-        // A hidden bar is also what a pane that never set one reports.
+        // A hidden bar is also what a pane that never set one reports. This only shows that an
+        // empty screen is not idle: that no bar can establish idle is pinned in
+        // `no_bar_tmux_reports_can_establish_idle` below.
         for agent in ["claude", "grok", "kiro", "qwen", "letta"] {
-            assert_eq!(
-                with(agent, "hidden:0"),
-                classify(agent, "", "host"),
-                "{agent}"
-            );
             assert_ne!(with(agent, "hidden:0").0, "idle", "{agent}");
         }
         // A higher-priority screen rule still wins: Kiro's ready prompt outranks the bar.
@@ -792,6 +800,97 @@ mod tests {
             classify_with_progress("kiro", ready, "host", "4;3"),
             ("idle".into(), "live_prompt_idle".into())
         );
+    }
+
+    #[test]
+    fn no_bar_tmux_reports_can_establish_idle() {
+        // tmux's side: every state it can hold, and some it cannot, with every percent.
+        let percents: Vec<String> = (0..=101u8)
+            .map(|n| n.to_string())
+            .chain(["", "-1", "x", "0;0"].map(String::from))
+            .collect();
+        for state in ["hidden", "indeterminate", "normal", "error", "paused", "", "other"] {
+            let bars = percents
+                .iter()
+                .map(|percent| format!("{state}:{percent}"))
+                .chain([state.to_owned()]);
+            for bar in bars {
+                let payload = osc_progress(&bar);
+                // `4;0` is the cleared bar that the Claude and Grok idle rules match.
+                assert!(!payload.starts_with("4;0"), "{bar}");
+                if !matches!(state, "indeterminate" | "normal" | "error" | "paused") {
+                    assert_eq!(payload, "", "{bar}");
+                }
+            }
+        }
+        // The classifier's side: whatever the bar says, the state stays as it was without
+        // the bar or becomes working or blocked. One name per bundled manifest.
+        let agents = [
+            "pi", "claude", "codex", "gemini", "cursor", "devin", "agy", "cline", "opencode",
+            "copilot", "kimi", "kiro", "droid", "amp", "grok", "hermes", "kilo", "qodercli",
+            "qwen", "letta", "maki", "muse",
+        ];
+        let mut payloads = vec![osc_progress("indeterminate:0")];
+        for state in ["normal", "error", "paused"] {
+            for percent in [0, 1, 50, 99, 100] {
+                payloads.push(osc_progress(&format!("{state}:{percent}")));
+            }
+        }
+        for agent in agents {
+            assert_eq!(super::canonical_agent(agent), Some(agent));
+            for (screen, title) in [("", ""), ("", "host"), ("arbitrary output", "host")] {
+                let plain = classify(agent, screen, title);
+                for payload in &payloads {
+                    assert!(!payload.is_empty());
+                    let with = classify_with_progress(agent, screen, title, payload);
+                    assert!(
+                        with.0 == plain.0 || matches!(with.0.as_str(), "working" | "blocked"),
+                        "{agent} {title:?} {payload}: {plain:?} became {with:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cleared_bar_payload_would_be_an_implicit_idle() {
+        // Why `osc_progress` must never emit `4;0`: handed that payload directly, Claude's
+        // idle-progress rule calls a pane with nothing readable on it idle, and tmux
+        // reports the same `hidden` for a pane that never set a bar.
+        assert_ne!(classify("claude", "", "host").0, "idle");
+        assert_eq!(
+            classify_with_progress("claude", "", "host", "4;0;0").0,
+            "idle",
+            "claude's manifest no longer reads a cleared bar as idle"
+        );
+    }
+
+    #[test]
+    fn a_busy_progress_bar_does_not_hide_a_dialog() {
+        let approval = "> Allow\n  Deny\nesc to close · ↑↓ to navigate";
+        let waiting = "⠏ Waiting for user confirmation...";
+        for (agent, screen, title) in [
+            ("kiro", approval, ""),
+            ("qwen", waiting, ""),
+            ("qwen", waiting, "◐ qwen"),
+        ] {
+            // The bar alone reads working for this agent, so a blocked result below is
+            // the dialog winning and not a missing progress rule.
+            assert_eq!(
+                classify_with_progress(agent, "", "host", "4;3").0,
+                "working",
+                "{agent}"
+            );
+            let plain = classify(agent, screen, title);
+            assert_eq!(plain.0, "blocked", "{agent} {title:?}");
+            for progress in ["4;3", "4;1;40"] {
+                assert_eq!(
+                    classify_with_progress(agent, screen, title, progress),
+                    plain,
+                    "{agent} {title:?} {progress}"
+                );
+            }
+        }
     }
 
     #[test]
