@@ -426,7 +426,9 @@ fn show(rows: &[Record], json: bool, mode: View, mut out: impl Write) -> io::Res
 pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
     use std::time::{Duration, Instant};
     let file = File::open(dir)?;
-    let deadline = Instant::now() + Duration::from_secs(1);
+    // A holder syncs the state file and its directory before it releases the lock, which on
+    // a loaded machine outlasted the former 1 s wait (#185). The wait stays bounded.
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
@@ -437,7 +439,7 @@ pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
             Err(fs::TryLockError::WouldBlock) => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "state lock timed out after 1s; retry the command",
+                    "state lock timed out after 10s; retry the command",
                 ))
             }
         }
@@ -1046,6 +1048,31 @@ mod tests {
         // Orphans stay cancellable (#24): session gone, or server gone.
         assert!(may_cancel(&target("100:1", "$9"), &here, gone, live));
         assert!(may_cancel(&target("200:1", "$2"), &here, gone, live));
+    }
+
+    #[test]
+    fn a_state_lock_held_for_more_than_a_second_is_waited_for() {
+        // #185: the wait was 1 s, so a holder slowed by a loaded machine failed the command.
+        // The lock belongs to the open file, so a second handle contends like another process.
+        use std::time::{Duration, Instant};
+        let dir = env::temp_dir().join(format!("kovan-lock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let holder = File::open(&dir).unwrap();
+        holder.lock().unwrap();
+        let started = Instant::now();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            drop(holder);
+        });
+        let outcome = lock_state(&dir).map(drop).map_err(|e| e.to_string());
+        let waited = started.elapsed();
+        release.join().unwrap();
+        fs::remove_dir(&dir).unwrap();
+        assert_eq!(outcome, Ok(()), "a 1.5 s hold must not fail the command");
+        assert!(
+            waited >= Duration::from_millis(1500),
+            "never contended: {waited:?}"
+        );
     }
 
     #[test]

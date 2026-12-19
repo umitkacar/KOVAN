@@ -2,6 +2,7 @@ mod board;
 mod detect;
 mod doctor;
 mod extras;
+mod i18n;
 mod mux;
 mod rail;
 mod review;
