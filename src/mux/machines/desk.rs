@@ -261,6 +261,8 @@ impl Probe {
 }
 /// Reason class of a failed probe. `exchange` and `snapshot` in the parent
 /// module carry it as the error kind.
+/// The English reason, as the tests read it.
+#[cfg(test)]
 fn reason(kind: io::ErrorKind) -> &'static str {
     reason_in(kind, crate::i18n::Lang::En)
 }
