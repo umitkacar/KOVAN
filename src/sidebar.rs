@@ -151,6 +151,9 @@ struct List {
     resume_id: Option<String>,
     // Remember the last observed focus only to keep the selection aligned.
     last_active: Option<String>,
+    // A key reaches this process only while its own pane holds the focus.
+    // Its arrival time dates that proof against the scans that follow.
+    keyed: Option<Instant>,
     zoom_hint: bool,
     query: String,
     editing: bool,
@@ -184,6 +187,19 @@ impl List {
         self.visible.clear();
         self.selected = 0;
         self.error = Some(message);
+    }
+
+    // `started` is when the scan that produced `rows` began.
+    fn scanned(&mut self, started: Instant, rows: Vec<Row>) {
+        // A scan begun after the last key reads the focus after the sidebar
+        // held it. An active pane in it is a focus change, even back to the
+        // same pane and even if no scan saw the sidebar focused (#45).
+        // A scan begun before that key is stale and leaves the navigation alone.
+        if self.keyed.is_some_and(|at| started > at) {
+            self.keyed = None;
+            self.last_active = None;
+        }
+        self.replace(rows);
     }
 
     fn replace(&mut self, rows: Vec<Row>) {
@@ -283,6 +299,7 @@ impl List {
 
     fn key(&mut self, k: KeyEvent, page: usize) -> Action {
         use KeyCode::*;
+        self.keyed = Some(Instant::now());
         if k.code == Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
             return Action::Quit;
         }
@@ -825,9 +842,9 @@ pub fn run(
             Update::Input(input) => input,
             // A scan begun before the last successful focus can arrive late.
             Update::Rows(started, _) if activated.is_some_and(|at| started < at) => continue,
-            Update::Rows(_, result) => {
+            Update::Rows(started, result) => {
                 match result {
-                    Ok(rows) => list.replace(rows),
+                    Ok(rows) => list.scanned(started, rows),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(()),
                     Err(e) => list.read_error(format!("Read: {e}")),
                 }
@@ -909,6 +926,8 @@ pub fn run(
                 if list.error.is_none() {
                     activated = Some(Instant::now());
                     list.last_active = Some(id.clone());
+                    // The sidebar moved the focus itself: no later scan has to notice it.
+                    list.keyed = None;
                     for row in &mut list.rows {
                         row.active = row.id == id;
                     }
@@ -1226,16 +1245,93 @@ mod tests {
         list.replace(rows(Some("%1")));
         let current = list.current().unwrap();
         assert!(current.active, "cursor on {}, marker on %1", current.id);
-        // The same pane on the next snapshot is not a focus change: browsing is kept.
+        // A scan begun before the key still shows the same pane: browsing is kept.
+        let before = Instant::now();
         key(&mut list, Down);
-        list.replace(rows(Some("%1")));
+        list.scanned(before, rows(Some("%1")));
         assert_eq!(list.current().unwrap().id, "%2");
-        // A filter the user is typing is never interrupted.
-        list.replace(rows(None));
-        key(&mut list, Char('/'));
-        key(&mut list, Char('3'));
-        list.replace(rows(Some("%1")));
+    }
+
+    // A scan that began after every key the list has received so far.
+    fn later() -> Instant {
+        Instant::now() + Duration::from_secs(1)
+    }
+
+    #[test]
+    fn cursor_returns_even_if_no_scan_saw_the_sidebar_hold_the_focus() {
+        // Every snapshot marks %1: the trip through the sidebar fits between two scans.
+        let rows = || {
+            ["%1", "%2", "%3"]
+                .iter()
+                .map(|id| row(id, "idle", *id == "%1"))
+                .collect::<Vec<_>>()
+        };
+        let mut list = List::default();
+        list.replace(rows());
+        assert_eq!(list.current().unwrap().id, "%1");
+        // A scan begun before the keys is stale and must not undo them.
+        let before = Instant::now();
+        key(&mut list, Down);
+        key(&mut list, Down);
+        list.scanned(before, rows());
         assert_eq!(list.current().unwrap().id, "%3");
+        // A scan begun after them reads the focus after the sidebar held it.
+        list.scanned(later(), rows());
+        assert_eq!(list.current().unwrap().id, "%1");
+        // That was one focus change: wheel browsing from the focused pane is kept.
+        list.mouse(MouseEventKind::ScrollDown, 0, Layout::new(26, 23));
+        list.scanned(later(), rows());
+        assert_eq!(list.current().unwrap().id, "%2");
+        // The proof a key gives never interrupts a search.
+        key(&mut list, Char('/'));
+        list.scanned(later(), rows());
+        assert_eq!(list.current().unwrap().id, "%2");
+    }
+
+    // %1 holds the focus, the sidebar takes it and `browse` leaves the cursor
+    // on %2, then the focus goes back to %1. Both rows need attention and
+    // match "%", so %1 stays visible under every filter: a cursor that
+    // followed the focus would land on it. Returns where the cursor ends.
+    fn cursor_after_return(browse: impl Fn(&mut List)) -> String {
+        let rows = |active| vec![row("%1", "blocked", active), row("%2", "blocked", false)];
+        let mut list = List::default();
+        list.replace(rows(true));
+        assert_eq!(list.current().unwrap().id, "%1");
+        list.replace(rows(false));
+        browse(&mut list);
+        assert_eq!(list.current().unwrap().id, "%2");
+        assert_eq!(list.visible, vec![0, 1]);
+        list.replace(rows(true));
+        list.current().unwrap().id.clone()
+    }
+
+    #[test]
+    fn each_filter_alone_keeps_the_cursor_when_focus_returns() {
+        // Control: with no filter the cursor follows, so each case below can fail.
+        let unfiltered = cursor_after_return(|l| {
+            key(l, Down);
+        });
+        assert_eq!(unfiltered, "%1");
+        // Typing a search, before the first character.
+        let typing = cursor_after_return(|l| {
+            key(l, Down);
+            key(l, Char('/'));
+        });
+        assert_eq!(typing, "%2");
+        // A search left applied after the typing ended.
+        let searched = cursor_after_return(|l| {
+            key(l, Down);
+            key(l, Char('/'));
+            key(l, Char('%'));
+            l.editing = false;
+        });
+        assert_eq!(searched, "%2");
+        // Needs You.
+        let needs_you = cursor_after_return(|l| {
+            key(l, Char('n'));
+            key(l, Down);
+        });
+        assert_eq!(needs_you, "%2");
     }
 
     #[test]
