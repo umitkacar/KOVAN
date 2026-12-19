@@ -134,6 +134,18 @@ struct Pane {
     task: String,
     #[serde(serialize_with = "display")]
     lane: String,
+    /// Outcome of this scan's screen read. `detail` is display text only (#65).
+    #[serde(skip_serializing)]
+    read_status: ReadStatus,
+}
+
+/// Whether a pane's screen could be read. Internal: never serialised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadStatus {
+    /// Read, reused from a fresh classification, or not needed for this pane.
+    Ok,
+    /// The screen capture failed.
+    Unavailable,
 }
 
 pub(in crate::mux) fn display<S: serde::Serializer>(text: &str, out: S) -> Result<S::Ok, S::Error> {
@@ -656,8 +668,10 @@ impl Mux {
                 entry.id
             )
         };
-        let (state, detail) = if entry.dead {
-            ("down".into(), "pane process exited".into())
+        // Every arm names its read outcome, so a new arm cannot default to `Ok` (#65).
+        // Only the agent arm captures a screen to classify it.
+        let (state, detail, read_status) = if entry.dead {
+            ("down".into(), "pane process exited".into(), ReadStatus::Ok)
         } else if let Some((_, state)) = event {
             (
                 state.to_owned(),
@@ -667,9 +681,10 @@ impl Mux {
                     "pane_report"
                 }
                 .to_owned(),
+                ReadStatus::Ok,
             )
         } else if entry.in_mode {
-            ("unknown".into(), "pane in mode".into())
+            ("unknown".into(), "pane in mode".into(), ReadStatus::Ok)
         } else if let Some(kind) = agent {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
             cache::detect(self, entry, kind, || {
@@ -677,11 +692,11 @@ impl Mux {
                     .ok()
             })
         } else if kind == Kind::Terminal {
-            ("unknown".into(), "terminal process".into())
+            ("unknown".into(), "terminal process".into(), ReadStatus::Ok)
         } else {
-            ("unknown".into(), "unrecognized process".into())
+            ("unknown".into(), "unrecognized process".into(), ReadStatus::Ok)
         };
-        let activity = feed.reading_for(entry, &state, &detail);
+        let activity = feed.reading_for(entry, &state, &detail, read_status);
         let state = activity.effective().to_owned();
         Pane {
             activity,
@@ -693,6 +708,7 @@ impl Mux {
             kind,
             state,
             detail,
+            read_status,
             active: entry.active,
             window: format!("{} {}", entry.index, entry.window_name),
         }
@@ -1595,6 +1611,7 @@ mod tests {
             active: false,
             task: String::new(),
             lane: String::new(),
+            read_status: ReadStatus::Ok,
         })
         .unwrap();
         let order = r#""agent":null,"kind":"terminal","state":"idle""#;
@@ -1616,6 +1633,7 @@ mod tests {
             active: false,
             task: dirty.into(),
             lane: dirty.into(),
+            read_status: ReadStatus::Ok,
         };
         let json = serde_json::to_string(&pane).unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -1628,5 +1646,7 @@ mod tests {
             );
         }
         assert_eq!(value["id"], "%1");
+        // The read status is internal: `kovan list` JSON is unchanged (#65).
+        assert!(value.get("read_status").is_none());
     }
 }

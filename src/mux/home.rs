@@ -1089,6 +1089,7 @@ mod tests {
             kind: crate::mux::Kind::Agent,
             task: "Review changes".into(),
             lane: String::new(),
+            read_status: crate::mux::ReadStatus::Ok,
         };
         Space {
             session: name.into(),
