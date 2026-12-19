@@ -450,7 +450,10 @@ impl Machine {
             serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
         if snap.version != PROTOCOL {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "incompatible endpoint"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "incompatible endpoint",
+            ));
         }
         for row in &mut snap.panes {
             if !seen.insert((row.pin.session, row.pin.pane))
@@ -954,7 +957,10 @@ mod tests {
         // #148: every non-zero exit was the same opaque error.
         let quick = Duration::from_secs(1);
         let slow = Duration::from_secs(4);
-        assert_eq!(fault(true, Some(255), quick), io::ErrorKind::ConnectionRefused);
+        assert_eq!(
+            fault(true, Some(255), quick),
+            io::ErrorKind::ConnectionRefused
+        );
         assert_eq!(fault(true, Some(255), slow), io::ErrorKind::TimedOut);
         assert_eq!(fault(true, Some(127), quick), io::ErrorKind::NotFound);
         assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
