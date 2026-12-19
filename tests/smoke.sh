@@ -35,7 +35,8 @@ wait_for_text() {
 wait_for_text "$pane" original-pane
 pid=$(tmux -L "$name" display-message -p -t "$pane" '#{pane_pid}')
 "$bin" -L "$name" list | jq -e --arg id "$pane" \
-    'length == 1 and .[0].id == $id and .[0].state == "unknown"' >/dev/null
+    'length == 1 and .[0].id == $id and .[0].state == "unknown" and .[0].agent == null
+        and .[0].kind == "terminal" and .[0].detail == "terminal process"' >/dev/null
 
 tmux -L "$name" set-option -p -t "$pane" @kovan-agent codex
 tmux -L "$name" set-option -p -t "$pane" @kovan-name 'Test agent'
@@ -43,7 +44,7 @@ tmux -L "$name" select-pane -t "$pane" -T 'Action Required'
 assert_agent() {
     "$bin" -L "$name" list | jq -e --arg id "$pane" '
         length == 1 and (.[0] |
-            .id == $id and .name == "Test agent" and .agent == "codex"
+            .id == $id and .name == "Test agent" and .agent == "codex" and .kind == "agent"
             and .state == "blocked" and .active == true)
     ' >/dev/null
 }
