@@ -135,8 +135,11 @@ impl Feed {
         } else {
             "unavailable"
         };
+        // A failed capture stays visible: active jobs must not turn it into "working" (#25).
+        let preserve_pane_state = matches!(state, "blocked" | "down")
+            || (state == "unknown" && detail == "snapshot unavailable");
         let (effective, source, reason) =
-            if count.is_some_and(|n| n > 0) && !matches!(state, "blocked" | "down") {
+            if count.is_some_and(|n| n > 0) && !preserve_pane_state {
                 ("working", "background", "active_background_jobs")
             } else if enabled && count.is_none() && state == "idle" {
                 (
@@ -326,6 +329,14 @@ mod tests {
         assert!(sample(0)
             .reading("s", "alpha", "T1-agent", "idle", "test")
             .permits_idle());
+    }
+    #[test]
+    fn active_jobs_do_not_mask_snapshot_failure() {
+        let read = sample(2).reading("s", "alpha", "T1-agent", "unknown", "snapshot unavailable");
+        assert_eq!(read.job_count, Some(2));
+        assert_eq!(read.effective(), "unknown");
+        assert_eq!(read.state_source, "pane");
+        assert_eq!(read.state_reason, "snapshot unavailable");
     }
     #[test]
     fn missing_old_or_ambiguous_evidence_cannot_grant_capacity() {
