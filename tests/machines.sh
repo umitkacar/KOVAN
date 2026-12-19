@@ -52,11 +52,15 @@ propose() {
 id=$(propose 'Compare results' | jq -er 'select(.state=="pending") | .id')
 [[ $(propose 'Compare results' | jq -er '.id') == "$id" ]]
 reject propose 'Conflicting replay'
+grep -q 'destination refused the proposal; conflict:' "$root/rejected.log" || fail "#59 conflict code: $(cat "$root/rejected.log")"
 "$bin" -S "$west" -t studio list | jq -e '.[0].task==""' >/dev/null
 "$bin" -S "$west" -t studio inbox --json | jq -e --arg id "$id" 'any(.items[]; .id==$id and .from=="east/%0" and .to=="west/%0" and .stage=="verify" and (has("note")|not))' >/dev/null
 reject "$bin" -S "$east" -t studio accept "$id"
 "$bin" -S "$west" -t studio accept "$id" --json | jq -e '.state=="accepted"' >/dev/null
 propose 'Compare results' | jq -e '.state=="accepted"' >/dev/null
+# #59: a new request to a destination that holds an accepted task is refused as busy.
+reject "$bin" transfer "$file" "$a" "$b" --id job-busy --note 'Second task' --stage verify
+grep -q 'destination refused the proposal; busy:' "$root/rejected.log" || fail "#59 busy code: $(cat "$root/rejected.log")"
 "$bin" -S "$west" -t studio list | jq -e '.[0].task=="Check both themes"' >/dev/null
 echo 'PASS  colliding pane IDs, receipt, idempotent retry, conflict and manual acceptance'
 
@@ -197,7 +201,7 @@ jq -e '(.complete|not) and .machines[0].online and (.machines[1].online|not)' "$
 create_host "$west" Recovered
 wait_text Recovered
 reject "$bin" transfer "$file" "$a" "$b" --id job-02 --note 'No stale route'
-grep -q 'destination refused' "$root/rejected.log"
+grep -q 'destination refused the proposal; unavailable:' "$root/rejected.log" || fail "#59 unavailable code: $(cat "$root/rejected.log")"
 choose west "$west"
 input F9
 sleep .1
