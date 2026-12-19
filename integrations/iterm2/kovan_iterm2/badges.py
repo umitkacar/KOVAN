@@ -23,7 +23,7 @@ def style_of(pane: Pane) -> Style:
         return SHELL
     return STYLES[pane.state]
 _PANE_ID = re.compile(r"%(0|[1-9][0-9]*)", re.ASCII)
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def pane_number(pane_id: str) -> int:
