@@ -40,8 +40,23 @@ struct Space {
     unavailable: bool,
 }
 type Snapshot = Vec<Space>;
+type Completeness = std::collections::BTreeMap<String, bool>;
+
 fn read(socket: &[String]) -> io::Result<Snapshot> {
+    // An absent server is a normal starting point for the interactive picker.
+    match inventory(socket) {
+        Ok((spaces, _)) => Ok(spaces),
+        Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn scan_with(
+    socket: &[String],
+    probe: impl Fn(Vec<String>) -> io::Result<Snapshot>,
+) -> io::Result<(Snapshot, Completeness)> {
     let mut found = Vec::new();
+    let mut complete = Completeness::new();
     let mut failed = None;
     let sockets = if socket.is_empty() {
         vec![
@@ -52,24 +67,42 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
         vec![socket.to_vec()]
     };
     for args in sockets {
+        let server = args[1].clone();
+        match probe(args) {
+            Ok(spaces) => {
+                complete.insert(server, spaces.iter().all(|s| !s.unavailable));
+                found.extend(spaces);
+            }
+            Err(e) if !socket.is_empty() => return Err(e),
+            Err(e) => {
+                complete.insert(server, false);
+                if e.kind() != io::ErrorKind::NotConnected {
+                    failed = Some(e);
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        if let Some(e) = failed {
+            return Err(e);
+        }
+    }
+    Ok((found, complete))
+}
+
+fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
+    scan_with(socket, |args| {
+        let mut found = Vec::new();
         let scan = Mux {
             socket: args.clone(),
             anchor: None,
         };
-        let result = scan.query(&[
+        let sessions = scan.query(&[
             "-N",
             "list-sessions",
             "-F",
             "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
-        ]);
-        let sessions = match result {
-            Ok(s) => s,
-            Err(e) if e.kind() == io::ErrorKind::NotConnected => continue,
-            Err(e) => {
-                failed = Some(e);
-                continue;
-            }
-        };
+        ])?;
         for line in sessions.lines() {
             let Some((sid, name)) = line.split_once(' ') else {
                 continue;
@@ -92,13 +125,8 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
                 panes: list.unwrap_or_default(),
             });
         }
-    }
-    if found.is_empty() {
-        if let Some(e) = failed {
-            return Err(e);
-        }
-    }
-    Ok(found)
+        Ok(found)
+    })
 }
 
 pub(super) fn pretty(p: &Pane) -> String {
@@ -970,6 +998,33 @@ mod tests {
     }
 
     #[test]
+    fn explicit_missing_server_is_not_an_empty_inventory() -> io::Result<()> {
+        let socket = ["-L".into(), "default".into()];
+        let missing = scan_with(&socket, |_| Err(io::ErrorKind::NotConnected.into()));
+        assert_eq!(missing.err().unwrap().kind(), io::ErrorKind::NotConnected);
+
+        let (spaces, complete) = scan_with(&socket, |_| Ok(vec![]))?;
+        assert!(spaces.is_empty());
+        assert!(complete["default"]);
+        Ok(())
+    }
+
+    #[test]
+    fn successful_server_does_not_hide_failed_server() -> io::Result<()> {
+        let (spaces, complete) = scan_with(&[], |args| {
+            if args[1] == "default" {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(vec![space("kovan", "$0", "studio")])
+            }
+        })?;
+        assert_eq!(spaces.len(), 1);
+        assert!(!complete["default"]);
+        assert!(complete["kovan"]);
+        Ok(())
+    }
+
+    #[test]
     fn selection_uses_server_session_and_pane_together() {
         let mut view = Home::default();
         view.replace(vec![
@@ -1244,8 +1299,21 @@ impl Groups {
 pub(super) fn grouped(mux: Mux, path: &str, json: bool) -> io::Result<()> {
     let groups = Groups::load(path)?;
     if json {
-        let ordered = groups.arrange(read(&mux.socket)?);
-        let rows:Vec<_>=ordered.iter().map(|s|serde_json::json!({"group":super::inbox::clean(&s.name),"session":s.session,"panes":s.panes,"unavailable":s.unavailable})).collect();
+        let (spaces, complete) = inventory(&mux.socket)?;
+        let ordered = groups.arrange(spaces);
+        let rows: Vec<_> = ordered
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "group": super::inbox::clean(&s.name),
+                    "session": s.session,
+                    "panes": s.panes,
+                    "unavailable": s.unavailable,
+                    "socket": s.socket,
+                    "server_complete": complete,
+                })
+            })
+            .collect();
         println!("{}", serde_json::to_string(&rows)?);
         return Ok(());
     }

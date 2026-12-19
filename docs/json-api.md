@@ -71,6 +71,10 @@ An array of groups in display order: <!-- src/mux/home.rs:1143-1152 -->
 | `session` | string | Session name. |
 | `panes` | array of Pane | Same schema as `list`. |
 | `unavailable` | bool | The session's panes could not be read. |
+| `socket` | string | The tmux server the session lives on. |
+| `server_complete` | object | One key per server that was read: `true` when every session on it was read, `false` when the server failed or a session was unavailable. A server that fails is listed even when another server answered. |
+
+A server named with `-L` or `-S` that is absent or fails is an error (exit 1), never an empty array (#52).
 
 ## `classify`
 
