@@ -56,6 +56,7 @@ check: core check-vendor
 	cargo clippy --offline --locked --all-targets -- -D warnings
 	$(MAKE) check-core
 	bash tests/source-path.sh
+	bash tests/core-links.sh
 
 PREFIX ?= $(HOME)/.local
 .PHONY: install
