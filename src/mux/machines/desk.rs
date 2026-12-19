@@ -46,10 +46,12 @@ fn remote_size(hosts: &[Host], key: &str) -> Option<(u16, u16)> {
         .iter()
         .find(|h| h.route.name == name && h.route.ssh.is_some())?;
     let snapshot = host.latest.lock().unwrap();
+    // Copy mode refuses a new join, but an already attached client still
+    // displays the same grid. Keep the exact pin and all join checks.
     snapshot
         .rows()
         .iter()
-        .find(|r| r.pin == pin && r.available)?
+        .find(|r| r.pin == pin)?
         .viewport
         .filter(|&(w, h)| w > 0 && h > 0)
 }
@@ -465,6 +467,22 @@ mod tests {
         assert_eq!(adaptive_width(132, Some((114, 34))), 25);
         assert_eq!(adaptive_width(190, Some((114, 34))), 44);
         assert_eq!(adaptive_width(18, Some((114, 34))), 15);
+    }
+
+    #[test]
+    fn copy_mode_preserves_geometry_only_for_the_existing_pin() {
+        let row: Row = serde_json::from_value(serde_json::json!({
+            "session":"studio","name":"work","state":"unknown","task":"",
+            "pin":{"server":7,"started":1,"session":0,"window":2,"pane":3,"pid":8},
+            "viewport":[114,34],"available":false
+        }))
+        .unwrap();
+        let mut endpoint = host(Probe::Ready(vec![row]));
+        endpoint.route.ssh = Some("studio".into());
+        let hosts = [endpoint];
+        assert_eq!(remote_size(&hosts, "east/7.1.0.2.3.8"), Some((114, 34)));
+        assert_eq!(remote_size(&hosts, "east/7.1.0.2.3.9"), None);
+        assert!(!hosts[0].latest.lock().unwrap().rows()[0].available);
     }
 
     #[test]
