@@ -74,6 +74,14 @@ fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+// The option rows of Amp's "approve" dialog, as amp.toml's approval_footer lists them.
+const AMP_APPROVAL_OPTIONS: [&str; 4] = [
+    "allow all for this session",
+    "allow all for every session",
+    "allow file for every session",
+    "deny with feedback",
+];
+
 // Amp's approval rule scans the entire transcript, so require a live prompt or controls.
 fn amp_approval_live(screen: &str) -> bool {
     let mut tail = screen
@@ -90,10 +98,14 @@ fn amp_approval_live(screen: &str) -> bool {
         "run this command?" | "waiting for approval" | "confirm tool call" | "invoke tool"
     ) || line.starts_with("allow editing file:")
         || line.starts_with("allow creating file:")
-        || (line.contains("approve") && (line.contains("deny") || line.contains("allow all")))
+        || (line.contains("approve")
+            && (line.contains("deny")
+                || line.contains("allow all")
+                || AMP_APPROVAL_OPTIONS.iter().any(|o| line.contains(o))))
         || ((line.contains("esc to cancel")
             || line.contains("deny")
-            || line.contains("enter to confirm"))
+            || line.contains("enter to confirm")
+            || AMP_APPROVAL_OPTIONS.iter().any(|o| line.contains(o)))
             && tail.take(5).any(|s| {
                 let s = s.to_ascii_lowercase();
                 matches!(
@@ -438,6 +450,15 @@ mod tests {
             ("working".into(), "status_footer_working".into())
         );
         assert_eq!(classify("amp", "Run this command?", title).0, "blocked");
+        // Every live "approve" dialog the manifest names stays blocked without a busy title (review of #117).
+        for screen in [
+            "approve    allow file for every session",
+            "approve\nallow all for this session",
+            "approve\nallow all for every session",
+            "approve\ndeny with feedback",
+        ] {
+            assert_eq!(classify("amp", screen, title).0, "blocked", "{screen}");
+        }
     }
 
     #[test]
