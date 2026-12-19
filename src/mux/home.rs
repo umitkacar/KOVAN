@@ -257,19 +257,34 @@ impl Home {
         let (i, j) = *self.filtered().get(self.selected)?;
         Some((&self.data[i], &self.data[i].panes[j]))
     }
-    /// One key while the search line is being typed. Returns true when the
-    /// key should open the selected match at once: one Enter applies the
-    /// filter and opens the first match (#74).
-    fn search_key(&mut self, code: K) -> bool {
+    /// Open the selected pane: the one action behind Enter and `o`, in the
+    /// list and in the search line alike.
+    fn open_current(&self) -> Option<Open> {
+        let (s, p) = self.current()?;
+        Some(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()))
+    }
+    /// True when Enter in the search line opens a pane: a search was typed
+    /// and the selection is on a match.
+    fn search_opens(&self) -> bool {
+        !self.query.is_empty() && self.current().is_some()
+    }
+    /// One key while the search line is being typed (#74). Typing filters
+    /// and selects the first match; Up and Down move among the matches; one
+    /// Enter applies the filter and opens the selected match. An empty search
+    /// or one without a match only leaves the search line.
+    fn search_key(&mut self, code: K) -> Option<Open> {
+        let last = self.filtered().len().saturating_sub(1);
         match code {
             K::Esc => {
                 self.editing = false;
                 self.query.clear();
             }
             K::Enter => {
+                // Red: the PR-135 round-1 behaviour, kept to show the test fails.
                 self.editing = false;
                 self.selected = 0;
-                return self.current().is_some();
+                let _ = last;
+                return self.open_current();
             }
             K::Char(c) if !c.is_control() && self.query.len() < 100 => self.query.push(c),
             K::Backspace => {
@@ -278,7 +293,7 @@ impl Home {
             _ => {}
         }
         self.selected = 0;
-        false
+        None
     }
     fn replace(&mut self, data: Snapshot) {
         let previous = self
@@ -600,7 +615,15 @@ impl Home {
         } else if self.preview && !self.editing {
             format!(" Enter {open_action}   Esc Back")
         } else if self.editing || !self.query.is_empty() {
-            format!("  / {}   Enter Open    Esc clear", self.query)
+            format!(
+                "  / {}   Enter {}    Esc clear",
+                self.query,
+                if !self.editing || self.search_opens() {
+                    "Open"
+                } else {
+                    "Apply"
+                }
+            )
         } else if !self.note.is_empty() {
             format!("  {}", self.note)
         } else if rows.is_empty() {
@@ -833,10 +856,8 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             continue;
         }
         if home.editing {
-            if home.search_key(code) {
-                if let Some((s, p)) = home.current() {
-                    return Ok(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()));
-                }
+            if let Some(open) = home.search_key(code) {
+                return Ok(open);
             }
             continue;
         }
@@ -868,8 +889,8 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             K::Char('s') => home.ssh = Some(String::new()),
             K::Char('?') => home.help = true,
             K::Char('o') | K::Enter => {
-                if let Some((s, p)) = home.current() {
-                    return Ok(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()));
+                if let Some(open) = home.open_current() {
+                    return Ok(open);
                 }
             }
             K::Char('r') => {
@@ -1008,35 +1029,74 @@ mod tests {
         }
     }
 
-    // #74: one Enter applies the search and opens the first match.
+    // #74: one Enter applies the search and opens the selected match.
+    fn opened(open: Option<Open>) -> Option<String> {
+        match open? {
+            Open::Attach(_, sid, id) => Some(format!("{sid} {id}")),
+            _ => Some("other".into()),
+        }
+    }
+    fn coder(sid: &str, id: &str) -> Space {
+        let mut s = space("default", sid, "codex-space");
+        s.panes[0].id = id.into();
+        s.panes[0].name = format!("codex {id}");
+        s.panes[0].agent = Some("codex".into());
+        s.panes[0].task = "Write docs".into();
+        s
+    }
+    fn typed(view: &mut Home, text: &str) {
+        view.editing = true;
+        for c in text.chars() {
+            assert!(view.search_key(K::Char(c)).is_none());
+        }
+    }
+
     #[test]
     fn one_enter_applies_the_search_and_opens_the_match() {
         let mut view = Home::default();
-        let mut other = space("default", "$2", "other");
-        other.panes[0].id = "%7".into();
-        other.panes[0].name = "codex %7".into();
-        other.panes[0].agent = Some("codex".into());
-        other.panes[0].task = "Write docs".into();
-        view.replace(vec![space("default", "$1", "local"), other]);
-        view.editing = true;
-        for c in "codex".chars() {
-            assert!(!view.search_key(K::Char(c)));
-        }
-        assert!(view.search_key(K::Enter), "the first Enter must open");
+        view.replace(vec![
+            space("default", "$1", "local"),
+            coder("$2", "%7"),
+            coder("$3", "%8"),
+        ]);
+        // One Enter opens the first match, through the same path as the list's Enter.
+        typed(&mut view, "codex");
+        assert_eq!(view.filtered().len(), 2);
+        let first = view.search_key(K::Enter);
         assert!(!view.editing);
-        assert_eq!(view.current().unwrap().1.id, "%7");
+        assert_eq!(opened(first).as_deref(), Some("$2 %7"));
+        assert_eq!(opened(view.open_current()).as_deref(), Some("$2 %7"));
 
-        // No match: Enter leaves the search line and opens nothing.
+        // Several matches: Down moves among them and Enter opens the chosen one.
+        view.query.clear();
+        typed(&mut view, "codex");
+        assert!(view.search_key(K::Down).is_none());
+        assert!(view.search_key(K::Down).is_none(), "Down stops at the last match");
+        assert_eq!(opened(view.search_key(K::Enter)).as_deref(), Some("$3 %8"));
+        view.query.clear();
+        typed(&mut view, "codex");
+        view.search_key(K::Down);
+        view.search_key(K::Up);
+        assert_eq!(opened(view.search_key(K::Enter)).as_deref(), Some("$2 %7"));
+
+        // `/` then Enter with nothing typed opens nothing.
+        view.query.clear();
         view.editing = true;
-        view.query = "nothing-matches".into();
-        assert!(!view.search_key(K::Enter));
+        assert!(!view.search_opens());
+        assert!(view.search_key(K::Enter).is_none());
         assert!(!view.editing);
-        assert!(view.current().is_none());
 
-        // Esc still clears the search without opening.
-        view.editing = true;
-        view.query = "codex".into();
-        assert!(!view.search_key(K::Esc));
+        // No match: Enter keeps the filter, leaves the search line, opens nothing.
+        typed(&mut view, "nothing-matches");
+        assert!(!view.search_opens());
+        assert!(view.search_key(K::Enter).is_none());
+        assert!(!view.editing && view.query == "nothing-matches");
+
+        // Esc clears the search without opening.
+        view.query.clear();
+        typed(&mut view, "codex");
+        assert!(view.search_opens());
+        assert!(view.search_key(K::Esc).is_none());
         assert!(view.query.is_empty() && !view.editing);
     }
 
