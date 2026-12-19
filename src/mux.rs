@@ -142,6 +142,28 @@ fn sidebar_width(total: u16) -> u16 {
         .min(total.saturating_sub(3).max(1))
 }
 
+/// True when a pane's start command is `<kovan> sidebar <session:window>` for this window.
+/// tmux quotes an argument that holds `$`, so it may come back as `"$0:@1"`. Only the window
+/// ID is compared: a window shared by grouped sessions is `$0:@1` and `$1:@1`.
+fn sidebar_start(start: &str, window: &str) -> bool {
+    let id = |target: &str| target.rsplit(':').next().unwrap_or(target).to_owned();
+    let mut parts = start.rsplitn(2, ' ');
+    let last = parts.next().unwrap_or_default();
+    let rest = parts.next().unwrap_or_default();
+    rest.ends_with(" sidebar") && id(last.trim_matches('"')) == id(window)
+}
+
+/// The numeric pane ID of a live sidebar of `window` in a `list-panes` row
+/// (pane ID, dead flag, marker, start command; unit-separated).
+fn live_sidebar(row: &str, window: &str) -> Option<u64> {
+    match row.split('\x1f').collect::<Vec<_>>().as_slice() {
+        [id, "0", mark, start] if *mark == "1" || sidebar_start(start, window) => {
+            id.strip_prefix('%')?.parse().ok()
+        }
+        _ => None,
+    }
+}
+
 fn valid_id(value: &str, prefix: char) -> bool {
     value.starts_with(prefix) && value.len() > 1 && value[1..].bytes().all(|b| b.is_ascii_digit())
 }
@@ -387,10 +409,41 @@ impl Mux {
         if !valid_id(&side, '%') {
             return Err(io::Error::other("expected sidebar pane ID"));
         }
+        let own = side.clone();
         let side = format!("{win}.{side}");
         self.query(&["set-option", "-p", "-t", &side, "@kovan-sidebar", "1"])?;
         // Retain the user's global policy for every other pane.
         self.query(&["set-option", "-p", "-t", &side, "remain-on-exit", "off"])?;
+        // #72: the launch lock lives in the caller's runtime directory, so two opens that do
+        // not share it (another XDG_RUNTIME_DIR or HOME, a second shell or host on the same
+        // named socket) both pass the check above and both split. The window is the shared
+        // resource: once our pane exists, the lowest live sidebar pane ID stays and a later
+        // one closes itself. A pane counts as a sidebar by its marker or, before the other
+        // open has set the marker, by its start command.
+        let panes = self.query(&[
+            "list-panes",
+            "-t",
+            &win,
+            "-F",
+            "#{pane_id}\x1f#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{pane_start_command}",
+        ])?;
+        let first = panes
+            .lines()
+            .filter_map(|row| live_sidebar(row, &win))
+            .min();
+        let ours = own[1..].parse::<u64>().ok();
+        if let Some(first) = first.filter(|first| Some(*first) != ours) {
+            self.query(&["kill-pane", "-t", &side])?;
+            // Our pane's columns went to its neighbour, the sidebar that stays: give it the
+            // width a single open would have given it.
+            self.query(&[
+                "resize-pane",
+                "-t",
+                &format!("%{first}"),
+                "-x",
+                &panel_width,
+            ])?;
+        }
         Ok(())
     }
 }
@@ -1204,6 +1257,18 @@ mod tests {
         );
     }
     use super::*;
+    #[test]
+    fn sidebar_start_matches_only_this_windows_sidebar() {
+        let win = "$0:@1";
+        assert!(sidebar_start("/opt/kovan sidebar \"$0:@1\"", win));
+        assert!(sidebar_start("/a dir/kovan sidebar $0:@1", win));
+        assert!(sidebar_start("\"/a dir/kovan\" sidebar \"$0:@1\"", win));
+        // grouped sessions reach one window under two session IDs
+        assert!(sidebar_start("/opt/kovan sidebar \"$1:@1\"", win));
+        assert!(!sidebar_start("/opt/kovan sidebar \"$0:@2\"", win));
+        assert!(!sidebar_start("/opt/kovan sample 0", win));
+        assert!(!sidebar_start("", win));
+    }
     #[test]
     fn command_help_selects_the_lines_of_one_command() {
         let desk = command_help("desk").unwrap();

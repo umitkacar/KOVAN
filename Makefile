@@ -27,6 +27,7 @@ KOVAN_BIN ?= $(OUT)/debug/kovan
 integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/sidebar_race.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/report.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/move-recovery.sh
