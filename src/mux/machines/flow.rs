@@ -269,7 +269,8 @@ impl Job {
                             && self.summary == *summary
                             && self.evidence == *evidence,
                         "conflicting result",
-                    );
+                    )
+                    .map_err(|e| super::refuse("conflict", e));
                 }
                 check(
                     self.events.iter().any(|e| e.kind == "started"),
@@ -508,8 +509,9 @@ fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
             return Ok(out);
         }
     }
-    Err(io::Error::other(
-        "Flow ledger changed repeatedly; retry the command",
+    Err(super::refuse(
+        "busy",
+        io::Error::other("Flow ledger changed repeatedly; retry the command"),
     ))
 }
 
@@ -585,7 +587,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
             let mut matched = rows.iter().filter(|r| r.available && r.pin.id() == *pane);
             let row = matched
                 .next()
-                .ok_or_else(|| io::Error::other("no live pane"))?;
+                .ok_or_else(|| super::refuse("unavailable", io::Error::other("no live pane")))?;
             check(matched.next().is_none(), "ambiguous linked pane")?;
             check(
                 !db.jobs
@@ -593,7 +595,8 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     .any(|j| j.project == project && j.worker == *name && j.holds_slot()),
                 "worker has an active task",
             )?;
-            check_target(mux, &row.pin)?;
+            check_target(mux, &row.pin)
+                .map_err(|e| super::refuse("unavailable", e))?;
             db.workers
                 .retain(|w| w.project != project || w.name != *name);
             let w = Worker {
@@ -614,7 +617,8 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 .find(|w| w.project == project && w.name == *name)
                 .ok_or_else(|| io::Error::other("unknown worker"))?;
             if *op == "resume" {
-                check_target(mux, &w.pin)?;
+                check_target(mux, &w.pin)
+                    .map_err(|e| super::refuse("unavailable", e))?;
             }
             w.enabled = *op == "resume";
             json!(w)
@@ -639,7 +643,8 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 check(
                     existing.id == *id && existing.previous.as_deref() == Some(old),
                     "conflicting retry",
-                )?;
+                )
+                .map_err(|e| super::refuse("conflict", e))?;
                 return Ok(json!(existing));
             }
             let mut job = Job::new(project, id, owner, &original.skill, &original.title, at);
@@ -665,7 +670,8 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                         && j.skill == *skill
                         && j.title == *title,
                     "request ID conflict",
-                )?;
+                )
+                .map_err(|e| super::refuse("conflict", e))?;
                 return Ok(json!(j));
             }
             db.jobs
@@ -899,6 +905,24 @@ fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
     }
     Ok(())
 }
+/// The "refused" value of a remote reply: the reason code when the refusal carries one (#59),
+/// else the error kind as before. An unknown reason stays unknown.
+fn refusal_code(e: &io::Error) -> String {
+    match super::reason(e) {
+        Some(code) => code.to_owned(),
+        None => e.kind().to_string(),
+    }
+}
+/// What the caller is told. Only the three known codes say more; any other value, including
+/// an older coordinator's, keeps the unspecific text.
+fn refusal_text(code: Option<&str>) -> &'static str {
+    match code {
+        Some("conflict") => "coordinator refused request: conflict; do not retry it unchanged",
+        Some("busy") => "coordinator refused request: busy; retry the same command",
+        Some("unavailable") => "coordinator refused request: unavailable; check the pane first",
+        _ => "coordinator refused request",
+    }
+}
 pub(super) fn receive(mux: &Mux) -> io::Result<()> {
     let args: Vec<String> = serde_json::from_reader(io::stdin().lock().take(16384))?;
     let words: Vec<_> = args.iter().map(String::as_str).collect();
@@ -914,7 +938,7 @@ pub(super) fn receive(mux: &Mux) -> io::Result<()> {
     let result = execute(mux, project, cmd);
     let mut value = match result {
         Ok(row) => json!({"version":1,"reply":row}),
-        Err(e) => json!({"version":1,"refused":e.kind().to_string()}),
+        Err(e) => json!({"version":1,"refused":refusal_code(&e)}),
     };
     value["request"] = json!(args);
     serde_json::to_writer(io::stdout().lock(), &value)?;
@@ -954,8 +978,8 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
         if v["version"] != 1 || serde_json::to_vec(&v["request"])? != input {
             return Err(unknown());
         }
-        if v.get("refused").is_some() {
-            return Err(io::Error::other("coordinator refused request"));
+        if let Some(code) = v.get("refused") {
+            return Err(io::Error::other(refusal_text(code.as_str())));
         }
         if v.get("reply").is_none() {
             return Err(unknown());
@@ -1030,6 +1054,44 @@ mod tests {
         let mut db = Store::default();
         let error = evaluate(&mux, "studio", &["show", "x"], &mut db).unwrap_err();
         assert_eq!(error.to_string(), "unknown task in project");
+    }
+    #[test]
+    fn a_remote_refusal_carries_its_reason() {
+        // #59: every refusal reached the caller as "coordinator refused request".
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/flow-refusal-test".into()],
+            anchor: None,
+        };
+        let mut db = Store::default();
+        db.jobs
+            .push(Job::new("studio", "docs", "author", "review", "done", 1));
+        let same = ["submit", "docs", "author", "review", "done"];
+        assert!(evaluate(&mux, "studio", &same, &mut db).is_ok());
+        let changed = ["submit", "docs", "author", "review", "partial result"];
+        let error = evaluate(&mux, "studio", &changed, &mut db).unwrap_err();
+        assert_eq!(error.to_string(), "request ID conflict");
+        assert_eq!(refusal_code(&error), "conflict");
+        // A worker that repeats a result with other content is told the same.
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.advance("result", "reader", "1", &["ok", "done", "ref"], 6)
+            .unwrap();
+        let error = job
+            .advance("result", "reader", "1", &["failed", "done", "ref"], 7)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "conflicting result");
+        assert_eq!(refusal_code(&error), "conflict");
+        for code in ["conflict", "busy", "unavailable"] {
+            let tagged = super::super::refuse(code, io::Error::other("x"));
+            assert_eq!(refusal_code(&tagged), code);
+            assert_ne!(refusal_text(Some(code)), refusal_text(None));
+            assert!(refusal_text(Some(code)).contains(code));
+        }
+        // No code: the old value on the wire and the old text for the caller.
+        let plain = evaluate(&mux, "studio", &["show", "x"], &mut db).unwrap_err();
+        assert_eq!(refusal_code(&plain), plain.kind().to_string());
+        assert_eq!(refusal_text(Some("other error")), "coordinator refused request");
+        assert_eq!(refusal_text(None), "coordinator refused request");
     }
     fn accepted() -> Job {
         let mut job = Job::new("studio", "docs", "author", "review", "Docs", 1);
