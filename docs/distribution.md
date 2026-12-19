@@ -36,6 +36,7 @@ Use a fresh checkout on each target and the same revision. Prepare the [build de
 
 ```sh
 export KOVAN_BUILD_REVISION="$(git rev-parse HEAD)"
+export KOVAN_BUILD_ID="2026.12.19-1"   # optional: tells two builds of one revision apart in `kovan --version`
 cargo fetch --locked
 ```
 

@@ -37,7 +37,7 @@ kovan -L kovan flow studio show docs1
 kovan -L kovan flow studio verify docs1 reviewer 1
 ```
 
-Use the returned attempt number. The first attempt is 1. Only a different reviewer label can record verification. The reviewer should inspect the exact outcome, summary and evidence before doing so. Evidence is a text reference. Flow does not open a file or run a command from that field. A failed or partial result is retained even after review. Worker and reviewer names have meaning inside a trusted account. They provide no proof of separate human identities.
+Use the returned attempt number. The first attempt is 1. Only a different reviewer can record verification, and `verify` must run inside the verifier's own enrolled pane: ACTOR must be the name that pane is enrolled under, the pane that worked the task and the panes of its origin are refused, and `verify` is local only (refused through `--via`). The identity comes from the pane environment (`TMUX`, `TMUX_PANE`); it separates panes, not people, and is no proof against another process of the same user. The reviewer should inspect the exact outcome, summary and evidence before doing so. Evidence is a text reference. Flow does not open a file or run a command from that field. A failed or partial result is retained even after review. Worker and reviewer names have meaning inside a trusted account. They provide no proof of separate human identities.
 
 | Situation | Action |
 | --- | --- |

@@ -76,6 +76,7 @@ The state then follows the first rule that applies: <!-- src/mux.rs:434-504 -->
 | A pane report younger than 30 s | the reported state | `pane_report` (`local_demo` in the demo) |
 | Pane in copy mode or another mode | `unknown` | `pane in mode` |
 | Recognized agent | from the screen rules | a rule ID, `snapshot unavailable` if the capture failed |
+| A known shell, terminal tool or dashboard (`kind` `terminal`) | `unknown` | `terminal process` |
 | Anything else | `unknown` | `unrecognized process` |
 
 That result is the pane reading (`pane_state`). An optional activity feed is then applied on top of it, and can only veto idleness or add activity, never establish readiness: background jobs above 0 make any state except `blocked` and `down` `working`, and with the feed on, an `idle` pane without a fresh count reads `unknown`. Every reader (list, sidebar, board, Home, desk rail, inbox, wait, machines, Flow) uses this combined state. The feed format is in [cli.md](cli.md#activity-and-the-read-only-desk). <!-- src/mux.rs:434-504, src/mux/home/activity.rs:86-156 -->

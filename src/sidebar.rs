@@ -43,6 +43,8 @@ impl Row {
     fn badge(&self) -> (&'static str, u8) {
         match self.state.as_str() {
             "working" => ("WORKING", BLUE),
+            "background" => ("BG", 183),
+            "waiting" => ("WAIT", GOLD),
             "blocked" => ("BLOCKED", 222),
             "idle" => ("IDLE", 114),
             "done" => ("DONE", 146),
