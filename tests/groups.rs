@@ -1,6 +1,8 @@
 //! Real tmux integration for the read-only Home grouping view.
 #![cfg(unix)]
 
+mod common;
+
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::env;
@@ -65,10 +67,10 @@ fn identical_clock_ticks_get_distinct_roots() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_micros();
-    let first = private_root(stamp);
-    let second = private_root(stamp);
-    assert_ne!(first, second);
-    for dir in [first, second] {
+    let first = common::Root(private_root(stamp));
+    let second = common::Root(private_root(stamp));
+    assert_ne!(first.0, second.0);
+    for dir in [&first.0, &second.0] {
         assert!(dir.join("sock").as_os_str().len() < 104);
     }
 }
@@ -194,17 +196,23 @@ impl Studio {
 
 impl Drop for Studio {
     fn drop(&mut self) {
+        let mut ok = true;
         if fs::symlink_metadata(&self.socket).is_ok_and(|m| m.file_type().is_socket()) {
             let teardown = self
                 .command("tmux")
                 .args(["kill-session", "-t", "=studio"])
                 .output();
-            if !std::thread::panicking() {
-                assert!(
-                    teardown.is_ok_and(|out| out.status.success()),
-                    "test session teardown failed"
-                );
+            ok = teardown.is_ok_and(|out| out.status.success());
+            if !ok {
+                // #78: never unlink the socket under a live private server; stop that server first.
+                let _ = self.command("tmux").arg("kill-server").output();
             }
+        }
+        // #78: the private root (socket, HOME, TMPDIR of the test) goes on every path; remove_root
+        // retries and fails the test if it stays.
+        common::remove_root(&self.root);
+        if !std::thread::panicking() {
+            assert!(ok, "test session teardown failed");
         }
     }
 }
@@ -215,6 +223,39 @@ name = "Design"
 session = "studio"
 windows = ["one"]
 "#;
+
+#[test]
+fn a_test_root_goes_when_its_guard_drops_also_after_a_failed_assert() {
+    // #78: the guard removes the root on a normal drop and while a test panics.
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_micros();
+    let path = private_root(stamp);
+    let kept = path.clone();
+    drop(common::Root(path));
+    assert!(!kept.exists(), "{kept:?}");
+    let path = private_root(stamp);
+    let kept = path.clone();
+    let failed = std::panic::catch_unwind(move || {
+        let _root = common::Root(path);
+        panic!("planted test failure");
+    });
+    assert!(failed.is_err());
+    assert!(!kept.exists(), "{kept:?}");
+}
+
+#[test]
+fn a_studio_removes_its_private_root_when_dropped() {
+    // #78: the root (socket, HOME, TMPDIR) of a tmux studio is gone after the studio drops.
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let root = studio.root.clone();
+    assert!(root.join("sock").exists());
+    drop(studio);
+    assert!(!root.exists(), "{root:?}");
+}
 
 #[test]
 fn exact_window_names_do_not_drop_or_capture_similar_names() {

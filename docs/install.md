@@ -20,10 +20,16 @@ After installing the prerequisites below, use the [source bootstrap](../install.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
-"$HOME/.local/bin/kovan" doctor --smoke
 ```
 
-To keep an existing version, set `KOVAN_PREFIX` for `sh` on the right side of the pipe. If the archive checksum changes, the installer stops. Use the checkout instructions below and verify the revision before building.
+The command checks the toolchain before downloading, then runs `doctor --smoke`
+on the installed binary. On a fresh account the executable is
+`~/.local/bin/kovan`. If the default client or bundled core is already present,
+the installer selects `~/.local/kovan-<revision>/bin/kovan` instead. Use the
+absolute path printed at the end. The old command, operator permissions and
+shell profile stay unchanged. To choose a specific location, set
+`KOVAN_PREFIX` for `sh` on the right side of the pipe. The installer stops on
+a checksum mismatch or conflicting files in an explicit prefix.
 
 **Ubuntu 24.04.** Install Git, Rust 1.89+ with Cargo, and the build dependencies. The [Rust installer](https://rustup.rs/) is one way to get a recent toolchain.
 
