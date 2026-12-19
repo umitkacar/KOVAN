@@ -843,6 +843,25 @@ impl Mux {
             _ => return Err(io::Error::other("could not identify new tmux session")),
         };
         self.anchor = Some(format!("{sid}:"));
+        // #12: on the first session of a new server, name the checkpoints earlier servers of
+        // this socket left, on stderr and once: at once when detached, otherwise when the
+        // client returns, because the attached screen would cover an earlier copy.
+        let mut earlier = None;
+        if !resumed && !demo {
+            let first_session = self
+                .query(&["list-sessions", "-F", "#{session_id}"])
+                .is_ok_and(|ids| ids.lines().count() == 1);
+            if first_session {
+                earlier = workspace::Instance::of(&self, &sid);
+            }
+        }
+        // Read in both cases: this reading is also where old checkpoints are pruned.
+        let hint = earlier.as_ref().map(workspace::Instance::hint).unwrap_or_default();
+        if detach {
+            for line in &hint {
+                eprintln!("{line}");
+            }
+        }
         if resumed {
             // Leave a status line the user has edited alone. The text and its
             // length are two settings and are judged one at a time.
@@ -934,8 +953,15 @@ impl Mux {
             .args(["attach-session", "-t", &sid])
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
-            .status()?;
-        if !result.success() {
+            .status();
+        // #12: the attached screen would have covered the hint, so it is shown here, once, and
+        // read again: its ages are current and a checkpoint recovered meanwhile is not named.
+        if let Some(instance) = &earlier {
+            for line in instance.hint() {
+                eprintln!("{line}");
+            }
+        }
+        if !result?.success() {
             return Err(io::Error::other("could not attach tmux session"));
         }
         Ok(())
@@ -1206,8 +1232,14 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
+            let mut saver = workspace::Instance::of(&mux, sid)
+                .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
             let exit = sidebar::run(
                 move || {
+                    // #12: keep a private layout checkpoint; a failure never stops the sidebar.
+                    if let Some(saver) = saver.as_mut() {
+                        let _ = saver.tick();
+                    }
                     Ok(reader
                         .list()?
                         .into_iter()
