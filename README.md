@@ -27,7 +27,8 @@
 <p align="center">
   <a href="docs/media/cover.png">Still frame</a> ·
   <a href="docs/examples.md">Transcript</a> ·
-  <a href="docs/media/kovan-en.vtt">English captions</a>
+  <a href="docs/media/kovan-en.vtt">English captions</a> ·
+  <a href="docs/media/kovan-tr.vtt">Türkçe altyazı</a>
 </p>
 
 ## Quick start
@@ -209,6 +210,12 @@ On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN
 [Read the archived evidence](docs/comparison-archive.md) · [Interactive comparison](docs/compare.html) · [Run the test guide](docs/testing.md)
 
 </details>
+
+## Language / Dil
+
+KOVAN speaks international English and Turkish. Set `KOVAN_LANGUAGE=tr` or `KOVAN_LANGUAGE=en`; without it, KOVAN follows `LC_ALL`, `LC_MESSAGES` or `LANG` (a `tr` locale such as `tr_TR.UTF-8` selects Turkish) and uses English otherwise. The rail, the desks' state words and hints and the machine welcome screen come from one catalog (`src/i18n.rs`), so both languages show the same keys.
+
+KOVAN uluslararası İngilizce ve Türkçe konuşur. `KOVAN_LANGUAGE=tr` ile Türkçe, `KOVAN_LANGUAGE=en` ile İngilizce seçilir; ayar yoksa sistem dili (`LC_ALL`, `LC_MESSAGES`, `LANG`, ör. `tr_TR.UTF-8`) Türkçeyse Türkçe, değilse İngilizce açılır. Türkçe hızlı başlangıç: [docs/tr/README.md](docs/tr/README.md).
 
 ## Documentation
 
