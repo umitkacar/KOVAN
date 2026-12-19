@@ -146,7 +146,9 @@ pub(super) fn pretty(p: &Pane) -> String {
     p.name.clone()
 }
 fn badge(p: &Pane) -> (&str, u8) {
-    match p.state.as_str() {
+    match activity::label(&p.state, p.activity.work_mode) {
+        "background" => ("background", 183),
+        "waiting" => ("waiting", 222),
         "idle" => ("idle", MINT),
         "working" => ("working", SKY),
         "blocked" => ("blocked", 215),
@@ -980,6 +982,7 @@ mod tests {
             detail: String::new(),
             active: true,
             agent: Some("claude".into()),
+            kind: crate::mux::Kind::Agent,
             task: "Review changes".into(),
             lane: String::new(),
         };

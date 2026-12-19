@@ -1,6 +1,8 @@
 // Issue #23: an expired handoff is refused by `kovan accept` before any tmux write, still reads
 // "expired" in history, and can still be cancelled. Needs no tmux server: both refusals happen
 // before kovan talks to tmux, and a bare cancel works after server exit.
+mod common;
+
 use std::{
     env, fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -8,9 +10,15 @@ use std::{
     process::{Command, Output},
 };
 
-/// A private state root, created atomically; like the other tests' roots it stays in the
-/// temp directory (a few hundred bytes).
+/// A private state root, created atomically and removed when dropped, also after a failed
+/// assert (#78: the roots used to stay in the temp directory).
 struct StateDir(PathBuf);
+
+impl Drop for StateDir {
+    fn drop(&mut self) {
+        common::remove_root(&self.0);
+    }
+}
 
 fn state_dir(tag: &str) -> StateDir {
     let nanos = std::time::SystemTime::now()

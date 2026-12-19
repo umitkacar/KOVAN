@@ -356,6 +356,30 @@ impl Connection {
         self.outside.query(&["select-pane", "-t", &self.right])?;
         Ok(())
     }
+    /// #37: start `agent` in a new pane beside the selected one, in that pane's folder, then show
+    /// it on the terminal side. Only `launch::pane` creates anything.
+    fn start(&self, key: &str, agent: &str) -> io::Result<()> {
+        let (sid, pane) = key
+            .split_once('/')
+            .ok_or_else(|| io::Error::other("Pane unavailable"))?;
+        if !valid_id(sid, '$') || !valid_id(pane, '%') {
+            return Err(io::Error::other("Invalid pane"));
+        }
+        let mut session = self.inside.clone();
+        session.anchor = Some(format!("{sid}:"));
+        let dest = path(&session, sid, pane)?;
+        self.check()?;
+        let folder = self.inside.query(&[
+            "-N",
+            "display-message",
+            "-p",
+            "-t",
+            &dest,
+            "#{pane_current_path}",
+        ])?;
+        let created = super::super::launch::pane(&self.inside, &dest, agent, folder.trim())?;
+        self.activate(&created)
+    }
     fn snapshot(&self, groups: &Groups) -> io::Result<Vec<Item>> {
         let (sid, pane) = self.check()?;
         snapshot(&self.inside, groups, &sid, &pane)
@@ -393,7 +417,7 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
             let state = if p.agent.is_none() && p.state == "unknown" {
                 "shell".into()
             } else {
-                p.state
+                super::activity::label(&p.state, p.activity.work_mode).to_owned()
             };
             let mut item = Item {
                 jobs: None,
@@ -467,11 +491,19 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         tty: fields[1].into(),
         pid: fields[2].into(),
     };
+    // #37: the agent picker follows the existing launch rule (launch::check_server): new panes
+    // only on an unmanaged server. A monitor never reaches this function; an operator desk on a
+    // managed socket gets an empty list, so the key does nothing there.
+    let agents = if managed(source) || env::var_os("KOVAN_OBSERVER").is_some() {
+        Vec::new()
+    } else {
+        super::super::launch::agents()
+    };
     let worker = conn.clone();
     // A newly maximized terminal can report the pre-maximize width at launch.
     // Resize only our own display pane, once per change of the outer window.
     let mut previous_width = 0;
-    let result = rail::run(
+    let result = rail::run_with_agents(
         move || {
             let pane = worker
                 .outside
@@ -505,6 +537,11 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
             worker.snapshot(&config)
         },
         |key| conn.activate(key),
+        false,
+        vec![],
+        None,
+        agents,
+        |key, agent| conn.start(key, agent),
     );
     if conn.check().is_ok() {
         let _ = conn.outside.query(&["detach-client", "-s", "desk"]);
@@ -524,6 +561,20 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("kovan-desk-lock-{}-{nanos}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
+        // #78: the root is removed when the test ends, also after a failed assert.
+        struct Root(std::path::PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let removed = std::fs::remove_dir_all(&self.0);
+                if !std::thread::panicking() {
+                    assert!(
+                        removed.is_ok() || !self.0.exists(),
+                        "test root left: {removed:?}"
+                    );
+                }
+            }
+        }
+        let _teardown = Root(root.clone());
         let first = lock_desk_dir(&root, 4242).unwrap();
         let err = lock_desk_dir(&root, 4242).unwrap_err();
         assert_eq!(

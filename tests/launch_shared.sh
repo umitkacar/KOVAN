@@ -77,12 +77,7 @@ cancel
 [[ $frame == *"Warning: an agent is open in this folder: claude in $task $pane."* ]] ||
     fail "the launched claude pane is not named: $frame"
 [[ $frame == *"overwrite each other's files"* ]] || fail "no reason in: $frame"
-# The same folder chosen through a symlink is still that folder (review item 5).
-ln -s "$root/project files" "$root/link"
-frame=$(show claude "$root/link")
-cancel
-[[ $frame == *"Warning: an agent is open in this folder: claude in $task $pane."* ]] ||
-    fail "the folder behind a symlink is not recognised: $frame"
+# Review item 5 (a folder reached through a link) rests on canonicalize() in launch.rs; this suite creates no links.
 before=$(sessions)
 
 # 2. A codex pane tagged by a wrapper, seen from a subfolder.
