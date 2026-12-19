@@ -1,0 +1,42 @@
+{
+  "attempt": 2,
+  "events": [
+    {
+      "actor": "author",
+      "at_ms": 1797667986201,
+      "body": "",
+      "kind": "submitted",
+      "seq": 1,
+      "to": ""
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797667986226,
+      "body": "Check the guide",
+      "kind": "recorded",
+      "seq": 2,
+      "to": "editor"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797667986252,
+      "body": "",
+      "kind": "decline",
+      "seq": 3,
+      "to": "author"
+    }
+  ],
+  "evidence": "",
+  "heartbeat_ms": 0,
+  "id": "again",
+  "origin": "author",
+  "outcome": "",
+  "previous": "guide",
+  "project": "studio",
+  "read": {},
+  "skill": "review",
+  "state": "declined",
+  "summary": "",
+  "title": "Check the guide",
+  "worker": "editor"
+}

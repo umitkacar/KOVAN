@@ -1,0 +1,68 @@
+{
+  "attempt": 1,
+  "events": [
+    {
+      "actor": "author",
+      "at_ms": 1797668320189,
+      "body": "",
+      "kind": "submitted",
+      "seq": 1,
+      "to": ""
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797668320211,
+      "body": "Check the guide",
+      "kind": "recorded",
+      "seq": 2,
+      "to": "editor"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797668320258,
+      "body": "",
+      "kind": "seen",
+      "seq": 3,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797668320307,
+      "body": "",
+      "kind": "accepted",
+      "seq": 4,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797668320365,
+      "body": "",
+      "kind": "started",
+      "seq": 5,
+      "to": "author"
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797668621488,
+      "body": "No current heartbeat",
+      "kind": "stalled",
+      "seq": 6,
+      "to": "author"
+    }
+  ],
+  "evidence": "",
+  "heartbeat_ms": 1797668320365,
+  "id": "guide",
+  "origin": "author",
+  "outcome": "",
+  "previous": null,
+  "project": "studio",
+  "read": {
+    "editor": 2
+  },
+  "skill": "review",
+  "state": "uncertain",
+  "summary": "",
+  "title": "Check the guide",
+  "worker": "editor"
+}

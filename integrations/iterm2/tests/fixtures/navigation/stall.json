@@ -1,0 +1,31 @@
+{
+  "jobs": [
+    {
+      "attempt": 1,
+      "id": "guide",
+      "origin": "author",
+      "outcome": "",
+      "overdue": false,
+      "skill": "review",
+      "state": "uncertain",
+      "title": "Check the guide",
+      "worker": "editor"
+    }
+  ],
+  "project": "studio",
+  "workers": [
+    {
+      "age_ms": 13,
+      "eligible": false,
+      "enabled": true,
+      "name": "editor",
+      "pane": "%0",
+      "sampled_ms": 1797668621488,
+      "skill": "review",
+      "source": "pane",
+      "stale": false,
+      "state": "idle",
+      "unread": 0
+    }
+  ]
+}

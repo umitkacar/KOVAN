@@ -21,27 +21,26 @@ HYPOTHESIS (presentation choices not established by the supplied files):
   fields. Only a handoff item is present in the supplied inbox fixture.
 - The CSS approximates the terminal presentation within a Toolbelt web view.
 
-This implementation and its tests have not been executed.
 """
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from html import escape
-import json
-import re
 from typing import Any
+from urllib.parse import urlencode
 
 from .state import Pane, parse_list
 
-
 __all__ = [
-    "render_sidebar",
     "render_board",
+    "render_flow",
     "render_home",
     "render_inbox",
-    "render_flow",
+    "render_sidebar",
 ]
 
 
@@ -106,6 +105,12 @@ _CSS = """
 * {
     box-sizing: border-box;
 }
+nav { margin-bottom: 12px; line-height: 2; }
+nav form { margin: 4px 0; }
+input[type="search"] { width: 100%; font: inherit; }
+a { color: #87d7ff; }
+:target { outline: 2px solid var(--gold); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 body {
     margin: 0;
     padding: 12px;
@@ -301,13 +306,13 @@ def _decode(value: Any, where: str) -> Any:
 
 def _array(value: Any, where: str) -> list[Any]:
     if not isinstance(value, list):
-        raise ValueError(f"{where}: expected a JSON array")
+        raise ValueError(f"{where}: expected a JSON array")  # noqa: TRY004 - public renderer contract uses ValueError
     return value
 
 
 def _object(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ValueError(f"{where}: expected a JSON object")
+        raise ValueError(f"{where}: expected a JSON object")  # noqa: TRY004 - public renderer contract uses ValueError
     return value
 
 
@@ -355,7 +360,7 @@ def _panes(value: Any, where: str = "panes") -> tuple[Pane, ...]:
         return parse_list(value)
 
     if not isinstance(value, (list, tuple)):
-        raise ValueError(f"{where}: expected a pane array")
+        raise ValueError(f"{where}: expected a pane array")  # noqa: TRY004 - public renderer contract uses ValueError
 
     # Allow callers to pass the tuple returned by state.parse_list directly.
     rows = [asdict(row) if isinstance(row, Pane) else row for row in value]
@@ -379,7 +384,62 @@ def _state_color(state: str) -> str:
     return _STATE_COLORS.get(state, _STATE_COLORS["unknown"])
 
 
-def _focus_form(pane: Pane, action: str, *, card: bool = False) -> str:
+def _link(label: str, key: str, params: dict[str, str], fragment: str = "") -> str:
+    url = "?" + urlencode(params) + fragment
+    shortcut = f' accesskey="{key}"' if key else ""
+    return f'<a{shortcut} href="{_html(url)}">{_html(label)}</a>'
+
+
+def _position(query: dict[str, str], count: int) -> int:
+    raw = query.get("at", "")
+    index = int(raw) if re.fullmatch(r"[0-9]{1,9}", raw) else 0
+    return min(index, max(0, count - 1))
+
+
+def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -> str:
+    # Preserve only recognized fields. Movement is a GET, never an implicit focus.
+    links = [_link("Refresh", "r", query)]
+    rail = query.get("rail") == "1" and bool(groups)
+    if search:
+        filters = {k: v for k, v in query.items() if k in ("workspace", "attention", "rail")}
+        keep = "".join(f'<input type="hidden" name="{k}" value="{_html(v)}">' for k, v in filters.items())
+        links.append(f'<form method="get">{keep}<input type="search" accesskey="/" '
+                     f'name="q" aria-label="Search" value="{_html(query.get("q", ""))}"></form>')
+        toggle = {k: v for k, v in query.items() if k not in ("attention", "at")}
+        if query.get("attention") != "1":
+            toggle["attention"] = "1"
+        links.extend([_link("All states" if "attention" not in toggle else "Needs You", "n", toggle),
+                      _link("Clear", "", {}), ('<details><summary accesskey="?">Help</summary>'
+                      'Use browser access keys: / search, n attention, j/k move, r refresh. '
+                      'Tab to a pane and press Enter to focus it.</details>')])
+        if groups:
+            links.append(_link("Home" if rail else "Desk rail", "q" if rail else "", {} if rail else {"rail": "1"}))
+            other = {k: v for k, v in query.items() if k in ("attention", "q", "rail")}
+            links.append(_link("All workspaces", "0", other))
+            for i, group in enumerate(groups, 1):
+                links.append(_link(group, str(i) if i <= 9 else "", dict(other, workspace=str(i))))
+    if count:
+        pos = _position(query, count)
+        step = 4 if rail else 8
+        for label, key, target in (
+            ("First", "", 0), ("Previous page", "", pos - step), ("Previous", "k", pos - 1),
+            ("Next", "j", pos + 1), ("Next page", "", pos + step), ("Last", "", count - 1),
+        ):
+            at = min(count - 1, max(0, target))
+            links.append(_link(label, key, dict(query, at=str(at)), f"#row-{at}"))
+    return '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
+
+
+def _matches(pane: Pane, query: dict[str, str], *context: str) -> bool:
+    if query.get("attention") == "1" and pane.state not in _ATTENTION:
+        return False
+    needle = _clean(query.get("q", "")).casefold()
+    fields = (pane.id, pane.name, pane.window, pane.task, pane.state, pane.agent or "shell", *context)
+    return not needle or any(needle in _clean(value).casefold() for value in fields)
+
+
+def _focus_form(pane: Pane, action: str, *, card: bool = False,
+                index: int = 0, selected: bool = False) -> str:
     """Render one native POST focus control without JavaScript."""
     pane_id = _html(pane.id)
     title = _html(_title(pane))
@@ -406,10 +466,11 @@ def _focus_form(pane: Pane, action: str, *, card: bool = False) -> str:
         )
         form_class = "pane"
 
+    shortcut = ' accesskey="o"' if selected else ""
     return (
-        f'<form class="{form_class}" method="post" action="{action}">'
+        f'<form id="pane-{index}" class="{form_class}" method="post" action="{action}">'
         f'<input type="hidden" name="pane" value="{pane_id}">'
-        f'<button type="submit" style="--state: {color}">'
+        f'<button id="row-{index}"{shortcut} type="submit" style="--state: {color}">'
         f"{content}"
         "</button>"
         "</form>"
@@ -422,6 +483,7 @@ def render_sidebar(
     focus_url: str,
     attention_only: bool = False,
     query: str = "",
+    navigation: dict[str, str] | None = None,
 ) -> str:
     """Render filtered panes in snapshot order."""
     action = _focus_action(focus_url)
@@ -429,32 +491,31 @@ def render_sidebar(
     if type(attention_only) is not bool:
         raise ValueError("attention_only must be a boolean")
     if not isinstance(query, str):
-        raise ValueError("query must be a string")
+        raise ValueError("query must be a string")  # noqa: TRY004 - public renderer contract uses ValueError
 
-    needle = _clean(query).casefold()
+    filters = {"q": query, "attention": "1" if attention_only else "0"}
+    matches = [pane for pane in _panes(panes) if _matches(pane, filters)]
     rows = []
-
-    for pane in _panes(panes):
-        if attention_only and pane.state not in _ATTENTION:
-            continue
-
-        if needle and not any(
-            needle in _clean(value).casefold()
-            for value in (pane.name, pane.task, pane.window)
-        ):
-            continue
-
-        rows.append(_focus_form(pane, action))
+    buttons = {}
+    selected = _position(navigation or {}, len(matches))
+    for index, pane in enumerate(matches):
+        buttons.setdefault(pane.window, index)
+        rows.append(_focus_form(pane, action, index=index, selected=index == selected))
 
     if not rows:
         message = (
             "No matching panes."
-            if attention_only or needle
+            if attention_only or query
             else "No panes."
         )
         rows.append(_empty(message))
 
-    return _document("PANES", "".join(rows))
+    controls = ""
+    if navigation is not None:
+        controls = _navigation(navigation, len(matches), search=True)
+        controls += "".join(f'<button type="submit" form="pane-{i}">{_html(window)}</button>'
+                            for window, i in buttons.items())
+    return _document("PANES", controls + "".join(rows))
 
 
 _AUTOMATIC_LANE = {"working": "doing", "blocked": "review", "down": "review", "done": "done"}
@@ -467,7 +528,7 @@ def board_lane(pane: Pane) -> str:
     return pane.lane if pane.lane in _LANES else _AUTOMATIC_LANE.get(pane.state, "todo")
 
 
-def render_board(panes: Any, *, focus_url: str) -> str:
+def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
     """Render the four task lanes as `kovan board` does: a manual lane, else the lane of the state."""
     action = _focus_action(focus_url)
     snapshot = _panes(panes)
@@ -477,14 +538,29 @@ def render_board(panes: Any, *, focus_url: str) -> str:
         columns[board_lane(pane)].append(pane)
 
     sections = []
-
+    controls = ""
+    current = (navigation or {}).get("lane", "todo")
+    if current not in _LANES:
+        current = "todo"
+    if navigation is not None:
+        column = _LANES.index(current)
+        controls = _navigation({"lane": current, "at": navigation.get("at", "0")}, len(columns[current]))
+        controls += f'<p>Lane: {_html(current)} · '
+        controls += _link("Previous lane", "h", {"lane": _LANES[max(0, column - 1)]}) + " · "
+        controls += _link("Next lane", "l", {"lane": _LANES[min(len(_LANES) - 1, column + 1)]}) + "</p>"
+    offset = len(columns[current])
     for lane in _LANES:
         cards = columns[lane]
         heading = f"{lane.upper()} ({len(cards)})"
         color = _html(_LANE_COLORS[lane])
+        start = 0 if lane == current else offset
+        selected = _position(navigation or {}, len(cards)) if lane == current else -1
         contents = "".join(
-            _focus_form(pane, action, card=True) for pane in cards
+            _focus_form(pane, action, card=True, index=start + i, selected=i == selected)
+            for i, pane in enumerate(cards)
         )
+        if lane != current:
+            offset += len(cards)
 
         sections.append(
             f'<section class="lane" data-lane="{_html(lane)}" '
@@ -494,18 +570,21 @@ def render_board(panes: Any, *, focus_url: str) -> str:
             "</section>"
         )
 
-    body = '<div class="board">' + "".join(sections) + "</div>"
+    body = controls + '<div class="board">' + "".join(sections) + "</div>"
     if not snapshot:
         body += _empty("No panes.")
 
     return _document("TASK BOARD", body)
 
 
-def render_home(groups: Any, *, focus_url: str) -> str:
+def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
     """Group flat home records by group, preserving encounter order."""
     action = _focus_action(focus_url)
     records = _array(_decode(groups, "home"), "home")
     grouped: dict[str, list[str]] = {}
+    params = navigation or {}
+    workspaces = {}
+    count = 0
 
     for index, value in enumerate(records):
         where = f"home[{index}]"
@@ -514,14 +593,22 @@ def render_home(groups: Any, *, focus_url: str) -> str:
         session = _text(row, "session", where)
         unavailable = _field(row, "unavailable", bool, where)
 
+        number = workspaces.setdefault(group, str(len(workspaces) + 1))
+        if params.get("workspace", "0") not in ("0", number):
+            continue
         if unavailable:
             content = '<p class="unavailable">unavailable</p>'
         else:
             raw_panes = _field(row, "panes", list, where)
             snapshot = _panes(raw_panes, f"{where}.panes")
+            visible = [pane for pane in snapshot if _matches(pane, params, session, group)]
+            if not visible and (params.get("q") or params.get("attention") == "1"):
+                continue
             content = "".join(
-                _focus_form(pane, action) for pane in snapshot
+                _focus_form(pane, action, index=i, selected=str(i) == params.get("at", "0"))
+                for i, pane in enumerate(visible, start=count)
             )
+            count += len(visible)
             if not content:
                 content = _empty("No panes.")
 
@@ -540,10 +627,9 @@ def render_home(groups: Any, *, focus_url: str) -> str:
         for group, sessions in grouped.items()
     ]
 
-    return _document(
-        "HOME",
-        "".join(sections) if sections else _empty("No sessions."),
-    )
+    controls = _navigation(params, count, search=True, groups=workspaces) if navigation is not None else ""
+    title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
+    return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
 
 
 def _age(milliseconds: int) -> str:
@@ -749,3 +835,57 @@ def render_flow(history: Any) -> str:
     )
 
     return _document("FLOW", content or _empty("No handoffs."))
+
+
+def render_project(snapshot: dict[str, Any], at: str = "") -> str:
+    """Show only public display fields from status, show and mail. Never issue a Flow mutation."""
+    report = _field(snapshot, "report", dict, "flow")
+    project = _text(report, "project", "report")
+    workers = _field(report, "workers", list, "report")
+    jobs = _field(report, "jobs", list, "report")
+    thread = snapshot.get("thread")
+    query = {"thread": _text(thread, "id", "thread")} if thread else {}
+    if at:
+        query["at"] = at
+    sections = [_navigation(query, len(jobs)),
+                '<a href="#workers">Workers</a> · <a href="#tasks">Tasks</a>',
+                f'<h2 id="workers" tabindex="-1">Workers · {_html(project)}</h2>']
+    for worker in workers:
+        enabled = "Enabled" if _field(worker, "enabled", bool, "worker") else "Paused"
+        sections.append(
+            f'<article>{_html(worker["name"])} · {_html(worker["skill"])} · {_html(worker["pane"])}'
+            f' · {enabled} · {_html(worker["state"])} · Unread {_number(worker, "unread", "worker")}</article>'
+        )
+    sections.append('<h2 id="tasks" tabindex="-1">Tasks</h2>')
+    for i, job in enumerate(jobs):
+        task_id = _text(job, "id", "job")
+        url = _html("?" + urlencode({"thread": task_id}))
+        link = f'<a id="row-{i}" href="{url}">{_html(task_id)}</a>'
+        overdue = " · Overdue" if _field(job, "overdue", bool, "job") else ""
+        sections.append(
+            f'<article class="record">{link} · {_html(job["title"])}'
+            f' · {_html(job["state"])}{overdue} · Attempt {_number(job, "attempt", "job")}'
+            f' · {_html(job["origin"])} → {_html(job["worker"] or "Unassigned")} · {_html(job["outcome"])}</article>'
+        )
+    if thread:
+        sections.append('<h2>Thread · ' + _html(thread["id"]) + '</h2><a href="?">Back to tasks</a>')
+        if thread.get("previous"):
+            sections.append(f'<p>Previous: {_html(thread["previous"])}</p>')
+        for name, seq in _field(thread, "read", dict, "thread").items():
+            sections.append(f'<p>{_html(name)} read through {_html(seq)}</p>')
+        for event in _field(thread, "events", list, "thread"):
+            sections.append(_event(event))
+        if thread.get("evidence"):
+            sections.append(f'<p>Evidence: {_html(thread["evidence"])}</p>')
+    if "mail" in snapshot:
+        mail = snapshot["mail"]
+        quiet = "yes" if _field(mail, "quiet", bool, "mail") else "no"
+        sections.append(f'<h2>Unread {_number(mail, "unread", "mail")} · Quiet now: {quiet}</h2>')
+        for item in _field(mail, "items", list, "mail"):
+            sections.append(f'<p>{_html(item["id"])}</p>' + _event(item["event"]))
+    return _document("FLOW", "".join(sections))
+
+
+def _event(event: dict[str, Any]) -> str:
+    return (f'<article>Sequence {_number(event, "seq", "event")} · {_html(event["kind"])} '
+            f'· {_html(event["actor"])} → {_html(event["to"])}<pre>{_html(event["body"])}</pre></article>')

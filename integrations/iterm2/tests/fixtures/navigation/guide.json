@@ -1,0 +1,92 @@
+{
+  "attempt": 1,
+  "events": [
+    {
+      "actor": "author",
+      "at_ms": 1797667985881,
+      "body": "",
+      "kind": "submitted",
+      "seq": 1,
+      "to": ""
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797667985904,
+      "body": "Check the guide",
+      "kind": "recorded",
+      "seq": 2,
+      "to": "editor"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797667985973,
+      "body": "",
+      "kind": "seen",
+      "seq": 3,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797667986018,
+      "body": "",
+      "kind": "accepted",
+      "seq": 4,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797667986056,
+      "body": "",
+      "kind": "started",
+      "seq": 5,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797667986082,
+      "body": "Which section?",
+      "kind": "question",
+      "seq": 6,
+      "to": "author"
+    },
+    {
+      "actor": "author",
+      "at_ms": 1797667986126,
+      "body": "All sections",
+      "kind": "answer",
+      "seq": 7,
+      "to": "editor"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797667986150,
+      "body": "Missing page",
+      "kind": "result",
+      "seq": 8,
+      "to": "author"
+    },
+    {
+      "actor": "reviewer",
+      "at_ms": 1797667986175,
+      "body": "",
+      "kind": "verified",
+      "seq": 9,
+      "to": "author"
+    }
+  ],
+  "evidence": "Section two",
+  "heartbeat_ms": 1797667986126,
+  "id": "guide",
+  "origin": "author",
+  "outcome": "failed",
+  "previous": null,
+  "project": "studio",
+  "read": {
+    "editor": 2
+  },
+  "skill": "review",
+  "state": "verified",
+  "summary": "Missing page",
+  "title": "Check the guide",
+  "worker": "editor"
+}

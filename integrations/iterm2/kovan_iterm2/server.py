@@ -9,21 +9,20 @@ and by the end-to-end Toolbelt run in a real iTerm2 window.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
 import secrets
 import subprocess
 import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from . import views
 
-
-__all__ = ["ViewServer", "KovanSource"]
+__all__ = ["KovanSource", "ViewServer"]
 
 
 _HOST = "127.0.0.1"
@@ -73,11 +72,36 @@ class KovanSource:
         else:
             raise ValueError("Unknown view")
 
+        return self._json(arguments)
+
+    def flow(self, project: str, member: str | None, thread: str) -> dict[str, Any]:
+        """Read the operator-selected project only. Never tick or advance a cursor."""
+        for value in [project, *([member] if member is not None else [])]:
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,47}", value):
+                raise ValueError("Invalid Flow name")
+        prefix = ["flow", project]
+        report = self._json([*prefix, "status"])
+        if report["project"] != project:
+            raise ValueError("Unexpected project")
+        snapshot = {"report": report}
+        if thread:
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,47}", thread):
+                raise ValueError("Invalid task ID")
+            if not any(job["id"] == thread for job in report["jobs"]):
+                raise ValueError("Unknown task")
+            task = self._json([*prefix, "show", thread])
+            if task["id"] != thread or task["project"] != project:
+                raise ValueError("Unexpected task")
+            snapshot["thread"] = task
+        if member:
+            snapshot["mail"] = self._json([*prefix, "mail", member])
+        return snapshot
+
+    def _json(self, arguments: list[str]) -> Any:
         result = subprocess.run(
             [*self._prefix, *arguments],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=5,
             check=True,
         )
@@ -91,25 +115,29 @@ def _render(
     query_string: str,
 ) -> str:
     """Dispatch a snapshot to its corresponding pure HTML renderer."""
+    parameters = parse_qs(query_string, keep_blank_values=True)
+    navigation = {k: v[0] for k, v in parameters.items() if k in {"q", "attention", "workspace", "at", "lane", "rail"}}
     if name == "sidebar":
-        parameters = parse_qs(query_string, keep_blank_values=True)
         return views.render_sidebar(
             snapshot,
             focus_url=focus_url,
             attention_only=parameters.get("attention", [""])[0] == "1",
             query=parameters.get("q", [""])[0],
+            navigation=navigation,
         )
 
     if name == "board":
-        return views.render_board(snapshot, focus_url=focus_url)
+        return views.render_board(snapshot, focus_url=focus_url, navigation=navigation)
 
     if name == "home":
-        return views.render_home(snapshot, focus_url=focus_url)
+        return views.render_home(snapshot, focus_url=focus_url, navigation=navigation)
 
     if name == "inbox":
         return views.render_inbox(snapshot)
 
     if name == "flow":
+        if isinstance(snapshot, dict) and "report" in snapshot:
+            return views.render_project(snapshot, navigation.get("at", ""))
         return views.render_flow(snapshot)
 
     raise ValueError("Unknown view")
@@ -355,7 +383,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
         owner = self.server.owner
         try:
-            snapshot = owner._source(name)
+            if name == "flow" and owner._flow_source is not None:
+                thread = parse_qs(query).get("thread", [""])[0]
+                snapshot = owner._flow_source(thread)
+            else:
+                snapshot = owner._source(name)
             document = _render(
                 name,
                 snapshot,
@@ -363,7 +395,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 query,
             )
             body = document.encode("utf-8")
-        except Exception:
+        except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
             self._reply(502, _SOURCE_ERROR)
             return
 
@@ -385,7 +417,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
         try:
             shown = self.server.owner._focus(pane_id)
-        except Exception:
+        except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
             self._reply(502, _FOCUS_ERROR)
             return
 
@@ -405,6 +437,7 @@ class ViewServer:
         source: Callable[[str], Any],
         focus: Callable[[str], bool],
         *,
+        flow_source: Callable[[str], Any] | None = None,
         host: str = _HOST,
         port: int = 0,
     ) -> None:
@@ -412,6 +445,7 @@ class ViewServer:
             raise ValueError("ViewServer must bind to 127.0.0.1")
 
         self._source = source
+        self._flow_source = flow_source
         self._focus = focus
         self._host = host
         self._port = port

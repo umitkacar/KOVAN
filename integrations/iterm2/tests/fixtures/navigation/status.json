@@ -1,0 +1,64 @@
+{
+  "jobs": [
+    {
+      "attempt": 1,
+      "id": "guide",
+      "origin": "author",
+      "outcome": "failed",
+      "overdue": false,
+      "skill": "review",
+      "state": "verified",
+      "title": "Check the guide",
+      "worker": "editor"
+    },
+    {
+      "attempt": 2,
+      "id": "again",
+      "origin": "author",
+      "outcome": "",
+      "overdue": false,
+      "skill": "review",
+      "state": "declined",
+      "title": "Check the guide",
+      "worker": "editor"
+    },
+    {
+      "attempt": 1,
+      "id": "stopped",
+      "origin": "author",
+      "outcome": "",
+      "overdue": false,
+      "skill": "review",
+      "state": "cancelled",
+      "title": "Hold",
+      "worker": "editor"
+    },
+    {
+      "attempt": 1,
+      "id": "later",
+      "origin": "author",
+      "outcome": "",
+      "overdue": false,
+      "skill": "review",
+      "state": "waiting",
+      "title": "Read notes",
+      "worker": ""
+    }
+  ],
+  "project": "studio",
+  "workers": [
+    {
+      "age_ms": 13,
+      "eligible": false,
+      "enabled": false,
+      "name": "editor",
+      "pane": "%0",
+      "sampled_ms": 1797667986423,
+      "skill": "review",
+      "source": "pane",
+      "stale": false,
+      "state": "idle",
+      "unread": 4
+    }
+  ]
+}
