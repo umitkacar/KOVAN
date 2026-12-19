@@ -163,11 +163,14 @@ struct Rail {
     resume: Option<String>,
     error: Option<String>,
     zoom_hint: bool,
+    agents: Vec<String>,
+    picker: Option<(String, usize)>, // Pane key the picker was opened on, highlighted agent
 }
 
 enum Action {
     Redraw,
     Open,
+    Launch(String, String), // Pane key, agent
     Refresh,
     Quit,
 }
@@ -326,6 +329,9 @@ impl Rail {
     }
 
     fn click(&mut self, x: usize, y: usize, l: Layout) -> Action {
+        if self.picker.take().is_some() {
+            return Action::Redraw;
+        }
         if (1..l.first).contains(&y) {
             let Header::Machine(index) = self.header(y, l) else {
                 return Action::Redraw;
@@ -366,6 +372,21 @@ impl Rail {
         if k.code == Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
             return Action::Quit;
         }
+        // #37: an open agent picker takes every key. Anything but a choice closes it.
+        if let Some((target, choice)) = self.picker.take() {
+            let end = self.agents.len().saturating_sub(1);
+            match k.code {
+                Enter => {
+                    if let Some(agent) = self.agents.get(choice) {
+                        return Action::Launch(target, agent.clone());
+                    }
+                }
+                Char('j') | Down => self.picker = Some((target, (choice + 1).min(end))),
+                Char('k') | Up => self.picker = Some((target, choice.saturating_sub(1))),
+                _ => {}
+            }
+            return Action::Redraw;
+        }
         let last = self.visible.len().saturating_sub(1);
         match k.code {
             Esc => {
@@ -399,6 +420,12 @@ impl Rail {
             }
             Char(c @ '1'..='9') if !self.machines.is_empty() => {
                 return self.jump(c as usize - '1' as usize)
+            }
+            Char('n') if !self.read_only && !self.agents.is_empty() => {
+                self.picker = self
+                    .current()
+                    .filter(|item| !item.key.is_empty())
+                    .map(|item| (item.key.clone(), 0));
             }
             Char('q') => return Action::Quit,
             Char('r') => return Action::Refresh,
@@ -528,7 +555,18 @@ impl Rail {
                     put(zoom::BUTTONS, w, HONEY, SLATE, true)?;
                 }
             } else if y >= l.first + l.page {
-                if let Some(error) = &self.error {
+                if let Some((_, choice)) = &self.picker {
+                    let mut line = String::from(" New");
+                    for (i, agent) in self.agents.iter().enumerate() {
+                        if i == *choice {
+                            line.push_str(&format!(" [{agent}]"));
+                        } else {
+                            line.push_str(&format!("  {agent} "));
+                        }
+                    }
+                    line.push_str(" ↵ Start  Esc Cancel");
+                    put(&line, w, HONEY, SLATE, true)?;
+                } else if let Some(error) = &self.error {
                     put(error, w, CORAL, SLATE, false)?;
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
@@ -692,23 +730,38 @@ impl Drop for Screen {
     }
 }
 
-pub fn run(
-    snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
-    activate: impl FnMut(&str) -> io::Result<()>,
-) -> io::Result<()> {
-    run_inner(snapshot, activate, false, vec![], None)
-}
-
 pub fn monitor(snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
     run_inner(snapshot, |_| Ok(()), true, vec![], None)
 }
 
 pub(crate) fn run_inner(
+    snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
+    activate: impl FnMut(&str) -> io::Result<()>,
+    read_only: bool,
+    machines: Vec<MachineLink>,
+    fit: Option<&dyn Fn() -> io::Result<()>>,
+) -> io::Result<()> {
+    run_with_agents(
+        snapshot,
+        activate,
+        read_only,
+        machines,
+        fit,
+        vec![],
+        |_, _| Ok(()),
+    )
+}
+
+/// `run_inner` plus the agent picker (#37): `n` offers `agents` for the selected pane and
+/// `launch(pane key, agent)` starts the choice. An empty list leaves the key inert.
+pub(crate) fn run_with_agents(
     mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
     mut activate: impl FnMut(&str) -> io::Result<()>,
     read_only: bool,
     machines: Vec<MachineLink>,
     fit: Option<&dyn Fn() -> io::Result<()>>,
+    agents: Vec<String>,
+    mut launch: impl FnMut(&str, &str) -> io::Result<()>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -738,6 +791,7 @@ pub(crate) fn run_inner(
         can_fit: fit.is_some(),
         machines,
         read_only,
+        agents,
         ..Rail::default()
     };
     let mut frame = Vec::new();
@@ -867,6 +921,16 @@ pub(crate) fn run_inner(
                         }
                         Err(e) => rail.error = Some(format!("Open: {e}")),
                     }
+                }
+            }
+            Action::Launch(key, agent) if !read_only && layout.height >= 3 => {
+                match launch(&key, &agent) {
+                    Ok(()) => {
+                        activated = Some(Instant::now());
+                        rail.error = None;
+                        let _ = wake.try_send(());
+                    }
+                    Err(e) => rail.error = Some(format!("New: {e}")),
                 }
             }
             _ => {}
@@ -1113,5 +1177,52 @@ mod tests {
         assert_eq!(r.current().unwrap().key, "two");
         assert_eq!(fit("北\x1b\u{202e}z", 4), "北 z");
         assert_eq!(Layout::new(30, 8, true).zoom_at, Some(14));
+    }
+
+    #[test]
+    fn n_picks_an_agent_for_the_selected_pane_only_where_input_is_allowed() {
+        let mut r = Rail {
+            agents: vec!["claude".into(), "codex".into()],
+            ..Default::default()
+        };
+        r.replace(Ok(vec![
+            item("A", "$1/%1", true),
+            item("A", "$1/%2", false),
+        ]));
+        key(&mut r, KeyCode::Down);
+        assert!(matches!(key(&mut r, KeyCode::Char('n')), Action::Redraw));
+        let l = Layout::new(21, 6, false);
+        let mut frame = vec![];
+        r.draw(&mut frame, l).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains(" New [claude]  codex "));
+        // The list keys move the choice, not the pane, and a refresh cannot retarget the launch.
+        key(&mut r, KeyCode::Down);
+        r.replace(Ok(vec![item("A", "$1/%1", true)]));
+        match key(&mut r, KeyCode::Enter) {
+            Action::Launch(pane, agent) => {
+                assert_eq!((pane.as_str(), agent.as_str()), ("$1/%2", "codex"));
+            }
+            _ => panic!("Enter starts the chosen agent"),
+        }
+        assert!(r.picker.is_none());
+        // Any other key, or a click, closes the picker without quitting or opening a pane.
+        key(&mut r, KeyCode::Char('n'));
+        assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Redraw));
+        key(&mut r, KeyCode::Char('n'));
+        assert!(matches!(r.click(5, 2, l), Action::Redraw));
+        assert!(r.picker.is_none());
+        assert!(matches!(r.click(5, 2, l), Action::Open));
+        // In search n is a letter. Read-only rails and rails without agents ignore the key.
+        key(&mut r, KeyCode::Char('/'));
+        key(&mut r, KeyCode::Char('n'));
+        assert_eq!(r.query, "n");
+        key(&mut r, KeyCode::Esc);
+        r.read_only = true;
+        key(&mut r, KeyCode::Char('n'));
+        assert!(r.picker.is_none());
+        r.read_only = false;
+        r.agents.clear();
+        key(&mut r, KeyCode::Char('n'));
+        assert!(r.picker.is_none());
     }
 }
