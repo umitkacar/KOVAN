@@ -194,20 +194,21 @@ mod tests {
         // Same output generation and title: only the bar changed.
         assert_eq!(
             read("indeterminate:0", Some("")),
-            ("working".into(), "osc_progress_working".into())
+            ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
         );
         assert_eq!(read("indeterminate:0", None).0, "working");
         // The cache holds the normalized payload. A raw value that maps to the same
         // payload is not a change: no recapture, and a failed capture cannot be reached.
         assert_eq!(
             read("indeterminate:40", None),
-            ("working".into(), "osc_progress_working".into())
+            ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
         );
         assert_eq!(read("hidden:0", Some("")).0, "unknown");
-        assert_eq!(read("hidden:40", None), ("unknown".into(), "no_match".into()));
-        assert_eq!(read("normal:101", None), ("unknown".into(), "no_match".into()));
-        assert_eq!(read(":", None), ("unknown".into(), "no_match".into()));
+        assert_eq!(read("hidden:40", None), ("unknown".into(), "no_match".into(), crate::mux::ReadStatus::Ok));
+        assert_eq!(read("normal:101", None), ("unknown".into(), "no_match".into(), crate::mux::ReadStatus::Ok));
+        assert_eq!(read(":", None), ("unknown".into(), "no_match".into(), crate::mux::ReadStatus::Ok));
         // A different payload is a change and needs a fresh capture.
         assert_eq!(read("indeterminate:0", None).1, "snapshot unavailable");
+        assert_eq!(read("indeterminate:0", None).2, crate::mux::ReadStatus::Unavailable);
     }
 }
