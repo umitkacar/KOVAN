@@ -19,10 +19,12 @@ trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
 cat >"$file" <<EOF
 [[machine]]
 name = "east"
+colony = "ours"
 socket = "$east"
 input = true
 [[machine]]
 name = "west"
+colony = "outside"
 socket = "$west"
 input = true
 EOF
@@ -109,6 +111,14 @@ tmux -S "$east" new-session -d -s hidden -n hidden /bin/cat -u
 "$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
 hidden=$("$bin" -S "$east" machine-inventory |jq -r '.panes[] |select(.session=="hidden") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")')
 reject "$bin" -S "$east" machine-join "$hidden" --operator
+# #147: a label-only grant (keyboard = false) names teams through the real
+# operator-inventory path, and an operator join stays refused.
+studio=$("$bin" -S "$east" machine-inventory | jq -r '.panes[] |select(.session=="studio") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")' | head -1)
+printf 'socket="%s"\nkeyboard=false\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
+"$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
+reject "$bin" -S "$east" machine-join "$studio" --operator
+grep -q "keyboard disabled" "$root/rejected.log"
+printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
 tmux -S "$east" kill-session -t '=hidden'
 chmod 644 "$grant"
 reject "$bin" -S "$east" operator-inventory
@@ -129,12 +139,14 @@ wait_text Alpha
 wait_text Beta
 wait_text Gamma
 wait_text Host
+wait_text 'OUR COLONIES'
+wait_text 'OUTSIDE COLONIES'
 # Resize the outer terminal as a font zoom would. The separator follows the
 # private desk width, without connecting a client to either source.
 for pair in 75:25 105:35 140:44; do
     tmux -S "$display" resize-window -t '=display:' -x "${pair%:*}"
     for try in {1..100}; do
-        line=$(screen | sed -n '2p')
+        line=$(screen | sed -n '3p')
         [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
         sleep .05
     done
