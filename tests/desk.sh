@@ -109,3 +109,15 @@ done
 [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] || fail
 [[ $(ids) == "$before" ]] || fail
 echo "PASS  persistent rail, three distinct input paths, same client and preserved sources"
+# #175: the same desk in Turkish, chosen by KOVAN_LANGUAGE.
+for try in {1..100}; do
+    tmux -S "$display" has-session -t '=display' 2>/dev/null || break
+    sleep .05
+done
+tmux -S "$display" kill-session -t '=display' 2>/dev/null || true
+tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
+    /usr/bin/env -u TMUX -u TMUX_PANE KOVAN_LANGUAGE=tr "$bin" -S "$source_socket" -t studio desk "${args[@]}"
+wait_text panel || fail "no Turkish pane count"
+wait_text " Ara " || fail "no Turkish rail footer"
+[[ $(screen) != *" panes"* ]] || fail "English pane count in a Turkish desk"
+echo "PASS  the desk speaks Turkish with KOVAN_LANGUAGE=tr"
