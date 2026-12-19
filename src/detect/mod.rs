@@ -82,6 +82,15 @@ const AMP_APPROVAL_OPTIONS: [&str; 4] = [
     "deny with feedback",
 ];
 
+// An option row of the dialog: the phrase starts the line once a selection marker is removed, so
+// prose that only mentions an option does not count.
+fn amp_option_row(line: &str) -> bool {
+    let row = line.trim_start_matches(|c: char| {
+        matches!(c, '>' | '❯' | '›' | '•' | '*') || c.is_whitespace()
+    });
+    AMP_APPROVAL_OPTIONS.iter().any(|o| row.starts_with(o))
+}
+
 // Amp's approval rule scans the entire transcript, so require a live prompt or controls.
 fn amp_approval_live(screen: &str) -> bool {
     let mut tail = screen
@@ -98,14 +107,12 @@ fn amp_approval_live(screen: &str) -> bool {
         "run this command?" | "waiting for approval" | "confirm tool call" | "invoke tool"
     ) || line.starts_with("allow editing file:")
         || line.starts_with("allow creating file:")
-        || (line.contains("approve")
-            && (line.contains("deny")
-                || line.contains("allow all")
-                || AMP_APPROVAL_OPTIONS.iter().any(|o| line.contains(o))))
+        || (line.contains("approve") && (line.contains("deny") || line.contains("allow all")))
+        || (line.starts_with("approve") && AMP_APPROVAL_OPTIONS.iter().any(|o| line.contains(o)))
         || ((line.contains("esc to cancel")
             || line.contains("deny")
             || line.contains("enter to confirm")
-            || AMP_APPROVAL_OPTIONS.iter().any(|o| line.contains(o)))
+            || amp_option_row(&line))
             && tail.take(5).any(|s| {
                 let s = s.to_ascii_lowercase();
                 matches!(
@@ -458,6 +465,13 @@ mod tests {
             "approve\ndeny with feedback",
         ] {
             assert_eq!(classify("amp", screen, title).0, "blocked", "{screen}");
+        }
+        // Prose that only mentions an option is not a dialog (round-2 review of #117).
+        for screen in [
+            "The guide explains how to approve and allow file for every session.",
+            "approve\nThe guide documents allow all for this session.",
+        ] {
+            assert_ne!(classify("amp", screen, title).0, "blocked", "{screen}");
         }
     }
 
