@@ -67,18 +67,18 @@ fn scan_with(
         vec![socket.to_vec()]
     };
     for args in sockets {
-        let server = args[1].clone();
+        let server = args.get(1).cloned().unwrap_or_default();
         match probe(args) {
             Ok(spaces) => {
                 complete.insert(server, spaces.iter().all(|s| !s.unavailable));
                 found.extend(spaces);
             }
             Err(e) if !socket.is_empty() => return Err(e),
+            // An absent default server is not running, not failed: it is left out of the map.
+            Err(e) if e.kind() == io::ErrorKind::NotConnected => {}
             Err(e) => {
                 complete.insert(server, false);
-                if e.kind() != io::ErrorKind::NotConnected {
-                    failed = Some(e);
-                }
+                failed = Some(e);
             }
         }
     }
@@ -1010,6 +1010,25 @@ mod tests {
     }
 
     #[test]
+    fn an_absent_default_server_is_left_out_not_failed() -> io::Result<()> {
+        let (spaces, complete) = scan_with(&[], |args| {
+            if args[1] == "default" {
+                Err(io::ErrorKind::NotConnected.into())
+            } else {
+                Ok(vec![space("kovan", "$0", "studio")])
+            }
+        })?;
+        assert_eq!(spaces.len(), 1);
+        assert!(!complete.contains_key("default"));
+        assert!(complete["kovan"]);
+        let (none, complete) = scan_with(&[], |_| Err(io::ErrorKind::NotConnected.into()))?;
+        assert!(none.is_empty() && complete.is_empty());
+        let all_failed = scan_with(&[], |_| Err(io::ErrorKind::PermissionDenied.into()));
+        assert_eq!(all_failed.err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+        Ok(())
+    }
+
+    #[test]
     fn successful_server_does_not_hide_failed_server() -> io::Result<()> {
         let (spaces, complete) = scan_with(&[], |args| {
             if args[1] == "default" {
@@ -1301,6 +1320,18 @@ pub(super) fn grouped(mux: Mux, path: &str, json: bool) -> io::Result<()> {
     if json {
         let (spaces, complete) = inventory(&mux.socket)?;
         let ordered = groups.arrange(spaces);
+        let failed: Vec<&str> = complete
+            .iter()
+            .filter(|(_, ok)| !**ok)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if ordered.is_empty() && !failed.is_empty() {
+            // An empty array must not hide a server that could not be read (#52).
+            return Err(io::Error::other(format!(
+                "tmux server not read completely: {}",
+                failed.join(", ")
+            )));
+        }
         let rows: Vec<_> = ordered
             .iter()
             .map(|s| {
