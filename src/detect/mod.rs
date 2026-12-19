@@ -185,6 +185,12 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
             osc_progress: "",
         },
     );
+    refine(id, screen, title, state, rule)
+}
+
+// Everything `classify` decides after the bundled rules have read the screen.
+// Split out so a test can supply a reading the bundled rules do not produce.
+fn refine(id: &str, screen: &str, title: &str, state: &str, rule: &str) -> (String, String) {
     // A title can lag a newly displayed approval dialog or transcript viewer.
     if rule == "osc_title_working" && matches!(id, "claude" | "codex" | "qwen" | "hermes" | "amp") {
         let (screen_state, screen_rule) = manifest::evaluate(
@@ -269,33 +275,43 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                     || s.strip_prefix("← for agents · esc to interrupt")
                         .is_some_and(|rest| rest.trim_start().starts_with('⚠'))
             });
-            let timer = recent[prompt + 1..]
-                .iter()
-                .find(|s| {
-                    !s.starts_with('↳') && !(s.starts_with("────") && s.chars().all(|c| c == '─'))
-                })
-                .is_some_and(|s| {
-                    // A finished summary may quote the hint before its own duration (#48).
-                    s.starts_with("• ")
-                        && s.contains(" (")
-                        && s.contains("esc to interrupt)")
-                        && manifest::final_timer_is_live(s) != Some(false)
+            // The row Codex draws its status on: the first line above the
+            // composer that is not a queued message or a separator rule.
+            let status = recent[prompt + 1..].iter().copied().find(|s| {
+                !s.starts_with('↳') && !(s.starts_with("────") && s.chars().all(|c| c == '─'))
+            });
+            let reading = status.and_then(manifest::final_timer_is_live);
+            // A finished summary may quote the hint before its own duration (#48).
+            let timer = reading != Some(false)
+                && status.is_some_and(|s| {
+                    s.starts_with("• ") && s.contains(" (") && s.contains("esc to interrupt)")
                 });
             if active_hint || timer {
                 return ("working".into(), "codex_active_footer".into());
             }
-            // A queued message directly above the composer exists only while
-            // a turn runs: working under a status timer, otherwise unknown,
-            // and never refined to idle by the empty composer below.
+            // A queued message directly above the composer is never refined to
+            // idle by the empty composer below. It does not prove on its own
+            // that a turn runs: working only under a live timer or Codex's own
+            // "Working (12s)" status, never under a bare duration, which also
+            // ends finished summaries.
             if recent.get(prompt + 1).is_some_and(|s| s.starts_with('↳')) {
-                let status_timer = recent[prompt + 1..]
-                    .iter()
-                    .find(|s| !s.starts_with('↳'))
-                    .is_some_and(|s| manifest::final_timer_is_live(s).is_some());
-                if status_timer {
+                let above = recent[prompt + 1..].iter().copied().find(|s| !s.starts_with('↳'));
+                if above.is_some_and(|s| {
+                    manifest::final_timer_is_live(s) == Some(true)
+                        || manifest::hintless_working_timer(s)
+                }) {
                     return ("working".into(), "codex_active_footer".into());
                 }
                 return ("unknown".into(), "codex_queued_input".into());
+            }
+            // The status row ends in a timer that was not accepted as live
+            // above. Without the interrupt hint it may still be a live status
+            // whose hint is hidden or did not fit, whatever its label, so the
+            // composer below does not outrank it and the manifest's reading
+            // stands. Only a label ending in a completion word is a finished
+            // summary (review N1).
+            if reading.is_some() && !status.is_some_and(finished_summary) {
+                return (state.into(), rule.into());
             }
         }
     }
@@ -393,6 +409,25 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
         }
     }
     (state.into(), rule.into())
+}
+
+// A line whose final timer has no interrupt hint and whose label ends in a
+// completion word, as in "• Build finished (42s)" or "passed (12s)". Any other
+// label above a bare duration may be a live status whose hint is hidden or did
+// not fit ("• Running tests (12s)"), so only these lines are finished
+// summaries that an empty composer may outrank from the status row.
+fn finished_summary(line: &str) -> bool {
+    static DONE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    manifest::final_timer_is_live(line) == Some(false)
+        && !manifest::hintless_working_timer(line)
+        && DONE
+            .get_or_init(|| {
+                regex::Regex::new(
+                    r"(?i)^(?:.*[^A-Za-z0-9])?(?:finished|completed|succeeded|failed|passed) \((?:[0-9]+[hm] )*[0-9]+s\)(?: · [^\r\n]*)?[ \t\r]*$",
+                )
+                .unwrap()
+            })
+            .is_match(line)
 }
 
 #[cfg(test)]
@@ -557,7 +592,11 @@ mod tests {
                 ("unknown".into(), "ambiguous_elapsed_summary".into()),
                 "{summary}"
             );
-            // A fresh empty composer with a live footer outranks the timer.
+            // The duration line sits in the status row. A fresh empty composer
+            // with a live footer outranks it only under a completion word
+            // (review N1): any other label may be a live status whose hint is
+            // hidden or did not fit.
+            let finished = summary == "passed (12s)";
             for (footer, state) in [
                 ("gpt-example · 75% left", "idle"),
                 (
@@ -567,6 +606,10 @@ mod tests {
                 ("Goal achieved (1m)", "done"),
             ] {
                 let screen = format!("{summary}\n\n›\n{footer}");
+                let expected = if finished { state } else { "unknown" };
+                assert_eq!(classify("codex", &screen, "host").0, expected, "{screen}");
+                // Below other output it is transcript: the composer decides (#48).
+                let screen = format!("{summary}\nsome output\n\n›\n{footer}");
                 assert_eq!(classify("codex", &screen, "host").0, state, "{screen}");
             }
         }
@@ -598,8 +641,15 @@ mod tests {
                 ("unknown".into(), "ambiguous_elapsed_summary".into()),
                 "{summary}"
             );
+            // In the status row only a completion word lets the composer
+            // decide (review N1).
             let ready = format!("{summary}\n\n›\ngpt-example · 75% left");
-            assert_eq!(classify("codex", &ready, "host").0, "idle", "{ready}");
+            let state = if summary.contains(" passed (") {
+                "idle"
+            } else {
+                "unknown"
+            };
+            assert_eq!(classify("codex", &ready, "host").0, state, "{ready}");
         }
         // The hint in the final timer is live, with or without a status suffix.
         for live in [
@@ -660,17 +710,37 @@ mod tests {
                 );
             }
         }
-        for status in [
-            "• Working (12s)",
-            "• Ran cargo test (12s)",
-            "• Working (12s • esc to interrupt)",
+        // A queued message is never idle. It is working only under a live timer
+        // or Codex's own Working status: a bare duration also ends finished
+        // summaries (review N2). The rule id is pinned.
+        for (status, expected) in [
+            ("• Working (12s)", ("working", "codex_active_footer")),
+            ("Working (1m 2s)", ("working", "codex_active_footer")),
+            ("• Ran cargo test (12s)", ("unknown", "codex_queued_input")),
+            ("• Build finished (42s)", ("unknown", "codex_queued_input")),
         ] {
             for footer in footers {
                 for queued in ["↳ queued: next step", "↳ queued: one\n↳ queued: two"] {
                     let screen = format!("{status}\n{queued}\n\n›\n{footer}");
-                    assert_eq!(classify("codex", &screen, "host").0, "working", "{screen}");
+                    assert_eq!(
+                        classify("codex", &screen, "host"),
+                        (expected.0.into(), expected.1.into()),
+                        "{screen}"
+                    );
                 }
             }
+        }
+        // A live timer above a queued message is working. Which rule reports it
+        // depends on whether the bundled rule's match runs across the `↳` line.
+        for footer in footers {
+            let screen =
+                format!("• Working (12s • esc to interrupt)\n↳ queued: next step\n\n›\n{footer}");
+            let (state, rule) = classify("codex", &screen, "host");
+            assert_eq!(state, "working", "{screen}");
+            assert!(
+                matches!(rule.as_str(), "screen_working_fallback" | "codex_active_footer"),
+                "{rule} {screen}"
+            );
         }
         // A queued message without a status timer above it is still not idle.
         for footer in footers {
@@ -681,12 +751,29 @@ mod tests {
                 "{screen}"
             );
         }
-        // The finished summary is unchanged: idle above a fresh composer,
-        // unknown above a bare prompt.
+        // A summary in the status row: unknown unless its label ends in a
+        // completion word (review N1), and unknown above a bare prompt.
         assert_eq!(
             classify(
                 "codex",
                 "• Ran cargo test (12s)\n\n›\ngpt-example · 75% left",
+                "host"
+            ),
+            ("unknown".into(), "ambiguous_elapsed_summary".into())
+        );
+        assert_eq!(
+            classify(
+                "codex",
+                "• Build finished (42s)\n\n›\ngpt-example · 75% left",
+                "host"
+            ),
+            ("idle".into(), "codex_empty_composer".into())
+        );
+        // Below other output the summary is transcript: the composer decides.
+        assert_eq!(
+            classify(
+                "codex",
+                "• Ran cargo test (12s)\nsome output\n\n›\ngpt-example · 75% left",
                 "host"
             ),
             ("idle".into(), "codex_empty_composer".into())
@@ -743,7 +830,8 @@ mod tests {
                 "{screen}"
             );
         }
-        // Two finished summaries stay a summary: the composer decides (#48).
+        // Two finished summaries stay a summary (#48). The composer decides
+        // when the one in the status row ends in a completion word (N1).
         assert_eq!(
             classify("codex", "passed (12s)\nok (3s)\n\n› ", "host"),
             ("unknown".into(), "ambiguous_elapsed_summary".into())
@@ -751,10 +839,18 @@ mod tests {
         assert_eq!(
             classify(
                 "codex",
-                "passed (12s)\nok (3s)\n\n›\ngpt-example · 75% left",
+                "ok (3s)\npassed (12s)\n\n›\ngpt-example · 75% left",
                 "host"
             ),
             ("idle".into(), "codex_empty_composer".into())
+        );
+        assert_eq!(
+            classify(
+                "codex",
+                "passed (12s)\nok (3s)\n\n›\ngpt-example · 75% left",
+                "host"
+            ),
+            ("unknown".into(), "ambiguous_elapsed_summary".into())
         );
     }
 
@@ -789,8 +885,9 @@ mod tests {
 
     #[test]
     fn codex_unsure_timer_readings_are_unknown_never_idle() {
-        // Review D1: every reading that is not a confirmed summary keeps a rule
-        // id that the empty-composer refinement does not accept.
+        // Review D1: the hintless Working reading keeps a rule id that the
+        // empty-composer refinement does not accept. The unparsed reading is
+        // covered by codex_refinements_are_pinned_by_rule_id below.
         let footers = [
             "gpt-example · 75% left",
             "──────────\nlocal · project\n· medium\n? for shortcuts",
@@ -809,6 +906,146 @@ mod tests {
                 assert_eq!(state, "unknown", "{screen}");
                 assert_eq!(rule, "codex_hintless_working_timer", "{screen}");
             }
+        }
+    }
+
+    #[test]
+    fn codex_hintless_timer_in_the_status_row_is_never_idle() {
+        // Claude API review N1: only the label `Working` was protected. A live
+        // status with another label and a hidden hint read
+        // ambiguous_elapsed_summary, and the composer below refined it to idle.
+        let footers = [
+            "gpt-example · 75% left",
+            "──────────\nlocal · project\n· medium\n? for shortcuts",
+            "Goal achieved (1m)",
+        ];
+        for status in [
+            "• Running tests (1m 2s)",
+            "Running tests (1m 2s)",
+            "• Exploring (12s) · 1 background terminal running",
+            "passed (12s)\n• Running tests (1m 2s)",
+        ] {
+            for footer in footers {
+                let screen = format!("{status}\n\n›\n{footer}");
+                assert_eq!(
+                    classify("codex", &screen, "host"),
+                    ("unknown".into(), "ambiguous_elapsed_summary".into()),
+                    "{screen}"
+                );
+                // The title spinner agrees with the screen: no conflict.
+                assert_eq!(
+                    classify("codex", &screen, "⠋ project"),
+                    ("working".into(), "osc_title_working".into()),
+                    "{screen}"
+                );
+            }
+        }
+        // The status row is also found above the composer's separator rule,
+        // whatever reading the bundled rules left.
+        let boxed =
+            "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n? for shortcuts";
+        let refined = |status: &str, rule: &str| {
+            super::refine("codex", &format!("{status}\n{boxed}"), "", "unknown", rule)
+        };
+        for rule in ["no_match", "osc_title_idle", "ambiguous_elapsed_summary"] {
+            assert_eq!(
+                refined("• Running tests (12s)", rule),
+                ("unknown".into(), rule.into())
+            );
+            assert_eq!(
+                refined("• Build finished (12s)", rule),
+                ("idle".into(), "codex_compact_ready".into())
+            );
+        }
+        // Only a completion word makes a hintless timer line a finished summary.
+        for (line, finished) in [
+            ("passed (12s)", true),
+            ("• Build finished (42s)", true),
+            ("• Build Failed (1m 2s) · 2 files", true),
+            ("• Read docs (5s • esc to interrupt) passed (12s)", true),
+            ("• Running tests (1m 2s)", false),
+            ("• Ran cargo test (12s)", false),
+            ("• unsurpassed (12s)", false),
+            ("• Working (12s)", false),
+            ("Working (12s) · job passed (3s)", false),
+            ("• Tests passed (12s • esc to interrupt)", false),
+            ("• Build finished", false),
+        ] {
+            assert_eq!(super::finished_summary(line), finished, "{line}");
+        }
+    }
+
+    #[test]
+    fn codex_refinements_are_pinned_by_rule_id() {
+        // Reviews D5, N2 and N3. The bundled rules report most of these screens
+        // themselves, so `refine` is given the reading they would leave behind
+        // if they did not. Each branch is then pinned by its own rule id.
+        let read = |above: &str, rule: &str| {
+            let screen = format!("{above}\n\n›\ngpt-example · 75% left");
+            super::refine("codex", &screen, "host", "unknown", rule)
+        };
+        let is = |state: &str, rule: &str| (state.to_string(), rule.to_string());
+        // D5: the hinted timer in the status row, and the guard beside it.
+        for live in [
+            "• Working (12s • esc to interrupt)",
+            "• Working (12s • esc to interrupt) · 1 background terminal running",
+            // The hint without a timer keeps its working reading.
+            "• Thinking (esc to interrupt)",
+        ] {
+            assert_eq!(
+                read(live, "no_match"),
+                is("working", "codex_active_footer"),
+                "{live}"
+            );
+        }
+        // A quoted hint before the line's own duration is not chrome (#48).
+        assert_eq!(
+            read("• Read docs (5s • esc to interrupt) passed (12s)", "no_match"),
+            is("idle", "codex_empty_composer")
+        );
+        assert_eq!(
+            read("• Read docs (5s • esc to interrupt) works (12s)", "no_match"),
+            is("unknown", "no_match")
+        );
+        // N2: under a queued message only a live timer or Codex's own Working
+        // status is working. A bare duration is not, whatever its label.
+        for (status, expected) in [
+            (
+                "Running tests (1m 2s • ctrl+x to interrupt)",
+                is("working", "codex_active_footer"),
+            ),
+            ("• Working (12s)", is("working", "codex_active_footer")),
+            ("• Ran cargo test (12s)", is("unknown", "codex_queued_input")),
+            ("passed (12s)", is("unknown", "codex_queued_input")),
+            ("• Reading files", is("unknown", "codex_queued_input")),
+        ] {
+            let above = format!("{status}\n↳ queued: next step");
+            assert_eq!(read(&above, "no_match"), expected, "{status}");
+        }
+        // N3: a reading the composer must not outrank stays what it is under
+        // every recognized footer. The summary reading is the control: it is
+        // refined on the same screens, so these assertions can fail.
+        for (footer, ready) in [
+            ("gpt-example · 75% left", is("idle", "codex_empty_composer")),
+            (
+                "──────────\nlocal · project\n· medium\n? for shortcuts",
+                is("idle", "codex_footer_ready"),
+            ),
+            ("Goal achieved (1m)", is("done", "codex_goal_achieved")),
+        ] {
+            let screen = format!("• Done.\n\n›\n{footer}");
+            for rule in ["codex_unparsed_timer", "codex_hintless_working_timer"] {
+                assert_eq!(
+                    super::refine("codex", &screen, "host", "unknown", rule),
+                    is("unknown", rule),
+                    "{screen}"
+                );
+            }
+            assert_eq!(
+                super::refine("codex", &screen, "host", "unknown", "ambiguous_elapsed_summary"),
+                ready,
+                "{screen}"
+            );
         }
     }
 
