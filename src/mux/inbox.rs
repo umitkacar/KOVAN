@@ -410,7 +410,7 @@ mod tests {
             name: "Café-design\x1b]2;bad\u{7}".into(),
             window: "0 work\narea".into(),
             agent: Some("claude".into()),
-            kind: "agent",
+            kind: crate::mux::Kind::Agent,
             state: state.into(),
             detail: "hidden-detail".into(),
             active: true,
