@@ -451,16 +451,53 @@ impl Mux {
         Ok(())
     }
 
-    fn open_locked(&self) -> io::Result<()> {
-        let win = self.window()?;
-        if self.inventory(&win)?.lines().any(|s| {
+    fn has_sidebar(&self, win: &str) -> io::Result<bool> {
+        Ok(self.inventory(win)?.lines().any(|s| {
             matches!(
                 s.split_whitespace().collect::<Vec<_>>().as_slice(),
                 [_, _, "0", "1", _]
             )
-        }) {
+        }))
+    }
+
+    /// #72: the launch lock is per client (XDG_RUNTIME_DIR, HOME), so two clients of one
+    /// server could both add a sidebar. The server decides instead: `set-option -o` sets the
+    /// window's @kovan-open claim only if it is not set, and tmux runs one command at a time.
+    fn open_locked(&self) -> io::Result<()> {
+        let win = self.window()?;
+        if self.has_sidebar(&win)? {
             return Ok(());
         }
+        let token = format!("{} {}", std::process::id(), lifecycle::now());
+        let claim = ["set-option", "-w", "-o", "-t", &win, "@kovan-open", &token];
+        if self.query(&claim).is_err() {
+            // Another opener holds the window: its sidebar is coming.
+            for _ in 0..100 {
+                if self.has_sidebar(&win)? {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            // A claim left by an opener that died is taken over after CLAIM_STALE_MS.
+            let held = self.query(&["show-options", "-w", "-v", "-t", &win, "@kovan-open"])?;
+            if !claim_is_stale(&held, lifecycle::now()) {
+                return Err(io::Error::other(
+                    "another kovan open is adding a sidebar to this window; retry",
+                ));
+            }
+            self.query(&["set-option", "-w", "-t", &win, "@kovan-open", &token])?;
+            if self.has_sidebar(&win)? {
+                let _ = self.query(&["set-option", "-w", "-u", "-t", &win, "@kovan-open"]);
+                return Ok(());
+            }
+        }
+        let added = self.add_sidebar(&win);
+        let _ = self.query(&["set-option", "-w", "-u", "-t", &win, "@kovan-open"]);
+        added
+    }
+
+    fn add_sidebar(&self, win: &str) -> io::Result<()> {
+        let win = win.to_owned();
         let path = env::current_exe()?;
         let exe = path
             .to_str()
@@ -493,6 +530,18 @@ impl Mux {
         self.query(&["set-option", "-p", "-t", &side, "remain-on-exit", "off"])?;
         Ok(())
     }
+}
+
+/// A window claim older than this belongs to an opener that died (#72).
+const CLAIM_STALE_MS: u64 = 10_000;
+
+/// Whether a window's `@kovan-open` claim ("PID MILLISECONDS") is stale. An unreadable claim
+/// is stale: nothing could ever release it.
+fn claim_is_stale(held: &str, now: u64) -> bool {
+    held.split_whitespace()
+        .nth(1)
+        .and_then(|at| at.parse::<u64>().ok())
+        .is_none_or(|at| now.saturating_sub(at) > CLAIM_STALE_MS)
 }
 
 // Session membership is resolved on each scan. All free-text values are
@@ -1361,6 +1410,14 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_claim_expires_only_when_old_or_unreadable() {
+        // #72: a claim from a live opener holds; one left by a dead opener is taken over.
+        assert!(!super::claim_is_stale("4242 1000000", 1_005_000));
+        assert!(super::claim_is_stale("4242 1000000", 1_010_001));
+        assert!(super::claim_is_stale("", 1_000_000));
+        assert!(super::claim_is_stale("4242 soon", 1_000_000));
+    }
     #[test]
     fn help_lists_the_same_commands_in_both_languages() {
         // #175 item 1: --help in English and Turkish, the command column identical.
