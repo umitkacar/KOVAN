@@ -7,7 +7,7 @@ to every kovan call and to the tmux -CC attach. Verbs:
 
     start [NAME] [--no-attach] [--dry-run]   kovan start --detach NAME, then attach iTerm2 (default NAME: main)
     demo [--no-attach] [--dry-run]           kovan demo --detach (server kovan-demo, session demo), then attach iTerm2
-    open | machines | doctor                 the front end's own commands (see VERB --help)
+    open | machines | doctor | toolbelt      the front end's own commands (see VERB --help)
     list | classify | wait | report          passed to kovan unchanged, with the global options; the exit code is kovan's
 
 --no-attach runs the KOVAN step and prints the attach command instead of opening iTerm2; --dry-run prints both commands
@@ -24,7 +24,7 @@ from . import __version__
 from . import core_link as cl
 
 PASS_THROUGH = ("list", "classify", "wait", "report")
-OWN = ("open", "machines", "doctor")
+OWN = ("open", "machines", "doctor", "toolbelt")
 DEMO_SERVER, DEMO_SESSION = "kovan-demo", "demo"
 DEFAULT_SERVER = "kovan"      # where `kovan start` keeps a session when no server option is given (src/mux.rs)
 
@@ -115,10 +115,11 @@ def main(argv: list[str] | None = None) -> int:
         if verb in OWN:
             module = {"open": cl}.get(verb)
             if module is None:
-                from . import doctor, machines
-                module = {"machines": machines, "doctor": doctor}[verb]
-            return module.main((route(g) if verb == "open" else []) +
-                               (["--kovan", g["kovan"]] if g["kovan"] and verb == "open" else []) + rest)
+                from . import doctor, machines, toolbelt
+                module = {"machines": machines, "doctor": doctor, "toolbelt": toolbelt}[verb]
+            routed = verb in ("open", "toolbelt")
+            return module.main((route(g) if routed else []) +
+                               (["--kovan", g["kovan"]] if g["kovan"] and routed else []) + rest)
         kovan = str(cl.kovan_executable(g["kovan"]))
         if verb in PASS_THROUGH:
             return subprocess.call([kovan, *route(g), verb, *rest])
