@@ -463,12 +463,22 @@ mod tests {
             ("working", "background_agents_working", "waiting"),
             ("blocked", "permission", "blocked"),
             ("down", "pane process exited", "down"),
-            ("unknown", "snapshot unavailable", "unknown"),
         ] {
             let reading = feed.reading("s", "alpha", "T1-agent", state, reason);
             assert_eq!(label(reading.effective(), reading.work_mode), expected);
             assert!(!reading.permits_idle());
         }
+        // #65: a failed screen read is a typed status, not the detail text.
+        let failed = feed.read(
+            "s",
+            "T1-agent",
+            "unknown",
+            "snapshot unavailable",
+            ReadStatus::Unavailable,
+            |a| a.count("alpha", "T1-agent"),
+        );
+        assert_eq!(label(failed.effective(), failed.work_mode), "unknown");
+        assert!(!failed.permits_idle());
         let screen = "──────\n❯\n──────\n  ⏵⏵ accept edits on · 2 background tasks · ↓ to view";
         let (state, reason) = crate::detect::classify("claude", screen, "✳ waiting");
         let r = Feed::default().reading("s", "alpha", "T1-agent", &state, &reason);
@@ -518,7 +528,7 @@ mod tests {
         assert_eq!(entries.len(), 4);
         for (_, entry) in &entries[..3] {
             assert_eq!(
-                feed.reading_for(entry, "idle", "live_prompt_box").job_count,
+                feed.reading_for(entry, "idle", "live_prompt_box", crate::mux::ReadStatus::Ok).job_count,
                 None
             );
         }
@@ -529,7 +539,7 @@ mod tests {
             assert_eq!(r.effective(), "unknown");
         }
         for pane in parse_inventory(&raw).unwrap() {
-            let idle = sample(0).reading_for(&pane, "idle", "test");
+            let idle = sample(0).reading_for(&pane, "idle", "test", crate::mux::ReadStatus::Ok);
             assert_eq!(idle.effective(), "unknown");
             assert!(!idle.permits_idle());
         }
