@@ -135,6 +135,46 @@ pub(crate) fn side_placeholder(row: &str) -> bool {
         .is_some_and(|left| left.ends_with(' ') && left.trim_end() == "› Ask Codex to do anything")
 }
 
+// One word of the hidden-shortcuts footer: a model name, a project or a path, never prose.
+fn footer_word(word: &str) -> bool {
+    !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '~'))
+}
+
+// With the shortcuts row hidden the model row is the only footer row, so the whole row
+// must parse as `GPT-<version>[ <variant>] · <project> · <effort>`. A sentence that only
+// mentions a model does not.
+fn hidden_shortcuts_model_row(row: &str) -> bool {
+    let mut fields = row.split(" · ");
+    let (Some(model), Some(project), Some(effort), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return false;
+    };
+    let mut names = model.split(' ');
+    let version = names.next().and_then(|name| name.strip_prefix("GPT-"));
+    version.is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && footer_word(v))
+        && names.next().is_none_or(footer_word)
+        && names.next().is_none()
+        && footer_word(project)
+        && matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh")
+}
+
+// A queued follow-up or the status row of a turn in progress, in the rows above the
+// composer. `below` counts the composer row and the footer rows under it.
+fn codex_turn_above(screen: &str, below: usize) -> bool {
+    screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|row| !row.is_empty())
+        .skip(below)
+        .take(8)
+        .any(|row| row.starts_with('↳') || row.contains("interrupt") || row.contains("queued"))
+}
+
 /// Return state and a rule identifier, never the pane's text or title.
 pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
     let Some(id) = canonical_agent(agent) else {
@@ -327,19 +367,22 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                     }
                 }
 
-                // With shortcuts hidden, the model must be the only footer row.
-                let model_rows = match pos {
-                    1 => &tail[..1],
-                    2..=5
-                        if footer.contains("? for shortcuts")
-                            || (side && footer == "← for agents · ^/ for side") =>
-                    {
-                        &tail[1..pos]
-                    }
-                    _ => &[],
-                };
-                if (tail[pos] == "› Ask Codex to do anything" || side)
-                    && model_rows.iter().any(|line| {
+                // With shortcuts hidden the model row is the only footer row. Parse the whole
+                // row and refuse a queued or active turn above the composer.
+                if pos == 1
+                    && tail[pos] == "› Ask Codex to do anything"
+                    && hidden_shortcuts_model_row(tail[0])
+                    && !codex_turn_above(screen, pos + 1)
+                {
+                    return ("idle".into(), "codex_compact_ready".into());
+                }
+                // The compact UI omits the separator rule. Require the exact
+                // untouched placeholder, a model marker and the shortcuts line.
+                if (2..=5).contains(&pos)
+                    && (tail[pos] == "› Ask Codex to do anything" || side)
+                    && (footer.contains("? for shortcuts")
+                        || (side && footer == "← for agents · ^/ for side"))
+                    && tail[1..pos].iter().any(|line| {
                         line.contains('·')
                             && line.split_whitespace().any(|word| {
                                 word.strip_prefix("GPT-").is_some_and(|rest| {
@@ -693,6 +736,36 @@ mod tests {
             format!("{frame}\nunknown"),
         ] {
             assert_ne!(classify("codex", &invalid, "").0, "idle", "{invalid}");
+        }
+    }
+
+    #[test]
+    fn codex_hidden_shortcuts_needs_a_whole_model_row_and_no_turn_above() {
+        let composer = "› Ask Codex to do anything";
+        let model = "GPT-6.x Astra · demo · medium";
+        for footer in [model, "GPT-6 · demo · high"] {
+            assert_eq!(
+                classify("codex", &format!("{composer}\n{footer}"), "host"),
+                ("idle".into(), "codex_compact_ready".into()),
+                "{footer}"
+            );
+        }
+        // Review of #122: prose that mentions a model, a row that is not the whole footer, and
+        // a queued or running turn above the composer. The first three read idle at dfb648fc.
+        for screen in [
+            format!("• I recommend GPT-6 · here is why\n{composer}\nGPT-6 · because"),
+            format!("{composer}\nsee GPT-6 · notes"),
+            format!("↳ queued: run the tests\n{composer}\n{model}"),
+            format!("{composer}\nGPT-6 is fine · demo · medium"),
+            format!("{composer}\nGPT-6.x Astra · two words · medium"),
+            format!("{composer}\n{model} · extra"),
+            format!("{composer}\n• {model}"),
+            format!("↳ run the tests and\nthen report back\n{composer}\n{model}"),
+            format!("• Working (9s • esc to interrupt)\n• Ran the tests\n{composer}\n{model}"),
+        ] {
+            for title in ["", "host"] {
+                assert_ne!(classify("codex", &screen, title).0, "idle", "{screen}");
+            }
         }
     }
 
