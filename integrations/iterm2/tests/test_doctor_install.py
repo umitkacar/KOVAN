@@ -136,6 +136,23 @@ class Install(unittest.TestCase):
                 self.assertEqual(self.install("--prefix", str(self.home / unsafe)).returncode, 64)
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [], "a refused prefix writes nothing")
 
+    def test_a_prefix_others_can_write_is_refused(self):
+        for mode in (0o777, 0o775, 0o757):
+            prefix = self.home / f"shared-{mode:o}"
+            prefix.mkdir()
+            prefix.chmod(mode)
+            with self.subTest(mode=oct(mode)):
+                run = self.install("--prefix", str(prefix), "--no-deps")
+                self.assertEqual(run.returncode, 73, run.stderr)
+                self.assertEqual(sorted(p.name for p in prefix.iterdir()), [], "nothing written into it")
+
+    def test_the_lock_pins_every_package_with_hashes(self):
+        lock = (HERE / "requirements.lock").read_text()
+        for package in ("iterm2==2.13", "protobuf==", "websockets=="):
+            self.assertIn(package, lock)
+        self.assertGreater(lock.count("--hash=sha256:"), 3)
+        self.assertIn("--require-hashes -r", (HERE / "install.sh").read_text())
+
     def test_an_existing_prefix_keeps_its_mode(self):
         prefix = self.home / "mine"
         prefix.mkdir(mode=0o755)

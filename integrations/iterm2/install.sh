@@ -3,7 +3,8 @@
 #
 #   integrations/iterm2/install.sh [--prefix DIR] [--no-deps] [--dry-run]
 #
-# 1. A virtual environment at PREFIX/venv (default ~/.local/share/kovan-iterm2) with the iterm2 package; this package
+# 1. A virtual environment at PREFIX/venv (default ~/.local/share/kovan-iterm2) with iterm2 and its dependencies at
+#    the exact versions and hashes of requirements.lock (pip --require-hashes); this package
 #    is copied from the checkout into it (a real copy, no link), and PREFIX/bin/kovan-iterm2 runs it.
 # 2. An iTerm2 AutoLaunch entry, ~/Library/Application Support/iTerm2/Scripts/AutoLaunch/kovan_iterm2.py, that hands
 #    over to that environment's Python. iTerm2 passes its own connection settings in the environment, so the hand-over
@@ -52,6 +53,9 @@ for path in "$PREFIX" "$PREFIX/bin" "$WRAPPER" "$LAUNCHER"; do
   if [ -L "$path" ]; then echo "install.sh: $path is a symbolic link; refused" >&2; exit 73; fi
 done
 if [ -e "$PREFIX" ] && [ ! -O "$PREFIX" ]; then echo "install.sh: $PREFIX is not owned by you; refused" >&2; exit 73; fi
+if [ -e "$PREFIX" ] && [ -n "$(find "$PREFIX" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; then
+  echo "install.sh: $PREFIX can be written by group or others; refused" >&2; exit 73
+fi
 
 TMPFILES=""
 cleanup() { for f in $TMPFILES; do [ -e "$f" ] && mv "$f" "$f.unused" 2>/dev/null; done; return 0; }
@@ -65,7 +69,7 @@ if [ ! -e "$PREFIX" ]; then
 fi
 if [ "$DEPS" = 1 ]; then
   run "$PYTHON" -m venv --copies "$VENV"
-  run "$VENV/bin/python" -m pip install --quiet --no-cache-dir "iterm2>=2.13"
+  run "$VENV/bin/python" -m pip install --quiet --no-cache-dir --require-hashes -r "$HERE/requirements.lock"
 else
   run "$PYTHON" -m venv --copies --system-site-packages "$VENV"
 fi
