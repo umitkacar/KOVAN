@@ -782,18 +782,21 @@ impl Mux {
             _ => return Err(io::Error::other("could not identify new tmux session")),
         };
         self.anchor = Some(format!("{sid}:"));
-        let mut hint: Vec<String> = vec![];
+        // #12: on the first session of a new server, name the checkpoints earlier servers of
+        // this socket left, on stderr and once: at once when detached, otherwise when the
+        // client returns, because the attached screen would cover an earlier copy.
+        let mut earlier = None;
         if !resumed && !demo {
-            // #12: on the first session of a new server, name the checkpoints earlier servers of
-            // this socket left (stderr; shown again after an interactive attach ends).
             let first_session = self
                 .query(&["list-sessions", "-F", "#{session_id}"])
                 .is_ok_and(|ids| ids.lines().count() == 1);
             if first_session {
-                if let Some(instance) = workspace::Instance::of(&self, &sid) {
-                    hint = instance.hint();
-                }
+                earlier = workspace::Instance::of(&self, &sid);
             }
+        }
+        // Read in both cases: this reading is also where old checkpoints are pruned.
+        let hint = earlier.as_ref().map(workspace::Instance::hint).unwrap_or_default();
+        if detach {
             for line in &hint {
                 eprintln!("{line}");
             }
@@ -874,12 +877,15 @@ impl Mux {
             .args(["attach-session", "-t", &sid])
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
-            .status()?;
-        // #12: the attached screen covered the hint; repeat it once the client returns.
-        for line in &hint {
-            eprintln!("{line}");
+            .status();
+        // #12: the attached screen would have covered the hint, so it is shown here, once, and
+        // read again: its ages are current and a checkpoint recovered meanwhile is not named.
+        if let Some(instance) = &earlier {
+            for line in instance.hint() {
+                eprintln!("{line}");
+            }
         }
-        if !result.success() {
+        if !result?.success() {
             return Err(io::Error::other("could not attach tmux session"));
         }
         Ok(())

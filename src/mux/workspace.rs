@@ -345,10 +345,7 @@ impl Instance {
             "#{start_time}-#{pid}-\x1f#{session_name}",
         ])?;
         let (id, session) = place.split_once('\x1f').unwrap_or_default();
-        require(
-            self.own.ends_with(&format!("-{id}")),
-            "the server behind the socket changed",
-        )?;
+        require(self.is_own(id), "the server behind the socket changed")?;
         let first = self
             .server
             .query(&[
@@ -363,6 +360,21 @@ impl Instance {
             .find(|w| !w.is_empty())
             .map(str::to_owned);
         Ok((first.as_deref() == Some(window) && !session.is_empty()).then(|| session.to_owned()))
+    }
+
+    /// Whether `id`, the `START-PID-` a server reports now, names the server this instance
+    /// was read from. An empty or partial answer is never this server.
+    fn is_own(&self, id: &str) -> bool {
+        format!("{}{id}", self.prefix) == self.own
+    }
+
+    /// Whether a session of this server now checkpoints under `name`. A failed query counts
+    /// as claimed: a file is removed only when it is known to belong to no session.
+    fn claimed(&self, name: &str) -> bool {
+        match self.server.query(&["list-sessions", "-F", "#{session_name}"]) {
+            Ok(sessions) => sessions.lines().any(|s| self.name(s) == name),
+            Err(_) => true,
+        }
     }
 
     /// #12: the start hint: every kept earlier server's checkpoints with their age, or nothing.
@@ -430,39 +442,51 @@ impl AutoCheckpoint {
         };
         let name = self.instance.name(&session);
         let (_, data) = snapshot(&self.instance.server)?;
-        if self
-            .saved
-            .as_ref()
-            .is_some_and(|(n, d)| n == &name && d == &data)
-        {
-            return Ok(false);
-        }
         let file = path(&self.instance.server, &name)?;
-        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-        let written = (|| {
-            let mut output = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp)?;
-            output.write_all(&data)?;
-            output.sync_all()?;
-            fs::rename(&tmp, &file)?;
-            File::open(file.parent().unwrap())?.sync_all()
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        written?;
-        // After a rename the file under the old name is this server's own and now stale.
-        if let Some((old, _)) = self.saved.take().filter(|(old, _)| old != &name) {
-            if let Ok(previous) = path(&self.instance.server, &old) {
-                let _ = fs::remove_file(previous);
-            }
-        }
-        self.saved = Some((name, data));
-        Ok(true)
+        let instance = &self.instance;
+        store(&mut self.saved, &file, name, data, |old| instance.claimed(old))
     }
+}
+
+/// #12: keep `file` equal to `data` and remember it in `saved`. Nothing is written while the
+/// remembered name and bytes are unchanged and the file is still there. A file that went
+/// missing (a recovery retired it, or another session's rename removed it) is written again.
+/// After a session rename the file under the old name is removed, unless `claimed` reports
+/// that a session checkpoints under that name now: a new session may have taken it.
+fn store(
+    saved: &mut Option<(String, Vec<u8>)>,
+    file: &Path,
+    name: String,
+    data: Vec<u8>,
+    claimed: impl FnOnce(&str) -> bool,
+) -> io::Result<bool> {
+    let present = fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file());
+    if present && saved.as_ref().is_some_and(|(n, d)| n == &name && d == &data) {
+        return Ok(false);
+    }
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let written = (|| {
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        output.write_all(&data)?;
+        output.sync_all()?;
+        fs::rename(&tmp, file)?;
+        File::open(file.parent().unwrap())?.sync_all()
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written?;
+    if let Some((old, _)) = saved.take().filter(|(old, _)| old != &name) {
+        if !claimed(old.as_str()) {
+            let _ = fs::remove_file(file.with_file_name(format!("workspace-v1-{old}.json")));
+        }
+    }
+    *saved = Some((name, data));
+    Ok(true)
 }
 
 pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
@@ -660,5 +684,72 @@ mod tests {
         );
         assert_ne!(i.name("a b"), i.name("a_b"));
         assert!(i.name("main").ends_with("-main"));
+    }
+    #[test]
+    fn only_the_server_an_instance_was_read_from_is_its_own() {
+        // #12: the check before every write. A sidebar does not outlive its server, so no
+        // shell test reaches it.
+        let i = instance("/x", 1_766_000_000, 4242);
+        assert!(i.is_own("1766000000-4242-"));
+        for other in [
+            "",
+            "-",
+            "4242-",
+            "1766000000-4242",
+            "1766000000-4243-",
+            "1766000001-4242-",
+            "6000000-4242-",
+        ] {
+            assert!(!i.is_own(other), "{other:?}");
+        }
+    }
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kovan-auto-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+    fn put(
+        dir: &Path,
+        saved: &mut Option<(String, Vec<u8>)>,
+        name: &str,
+        data: &[u8],
+        taken: &str,
+    ) -> bool {
+        let file = dir.join(format!("workspace-v1-{name}.json"));
+        store(saved, &file, name.to_owned(), data.to_vec(), |old| old == taken).unwrap()
+    }
+    #[test]
+    fn a_rename_keeps_the_checkpoint_of_a_session_that_took_the_old_name() {
+        let dir = scratch("rename");
+        let at = |name: &str| dir.join(format!("workspace-v1-{name}.json"));
+        // "main" is checkpointed and renamed to "work"; a new session "main" writes before
+        // the renamed session's next tick.
+        let (mut renamed, mut newcomer) = (None, None);
+        assert!(put(&dir, &mut renamed, "x-main", b"one", ""));
+        assert!(put(&dir, &mut newcomer, "x-main", b"two", ""));
+        assert!(put(&dir, &mut renamed, "x-work", b"one", "x-main"));
+        assert_eq!(fs::read(at("x-main")).unwrap(), b"two".to_vec());
+        assert_eq!(fs::read(at("x-work")).unwrap(), b"one".to_vec());
+        // A name that no session holds any more is cleaned up.
+        assert!(put(&dir, &mut renamed, "x-next", b"one", ""));
+        assert!(!at("x-work").exists() && at("x-main").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn an_unchanged_checkpoint_is_written_again_only_when_its_file_is_gone() {
+        let dir = scratch("heal");
+        let file = dir.join("workspace-v1-x-main.json");
+        let mut saved = None;
+        assert!(put(&dir, &mut saved, "x-main", b"one", ""));
+        assert!(!put(&dir, &mut saved, "x-main", b"one", ""));
+        assert!(put(&dir, &mut saved, "x-main", b"two", ""));
+        // A recovery retired the file of a live session: the next tick writes it again.
+        fs::remove_file(&file).unwrap();
+        assert!(put(&dir, &mut saved, "x-main", b"two", ""));
+        assert_eq!(fs::read(&file).unwrap(), b"two".to_vec());
+        // Only the checkpoint is left: no partial file.
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

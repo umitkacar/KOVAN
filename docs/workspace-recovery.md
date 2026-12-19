@@ -34,15 +34,15 @@ KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to 
 
 ## Automatic checkpoint
 
-While a session has a sidebar, the sidebar of its first window keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A checkpoint that cannot be taken (for example a missing directory) is skipped silently and tried again 30 seconds later; the last good one stays. A renamed session moves to a file under its new name.
+While a session has a sidebar, its first sidebar (the one in the lowest-numbered window that has one) keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A checkpoint that cannot be taken (for example a missing directory) is skipped silently and tried again 30 seconds later; the last good one stays. A renamed session moves to a file under its new name; the file under the old name is removed unless another session of the server has taken that name. A checkpoint file that disappears while its session lives is written again at the next check.
 
-Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what an earlier one saved. When `kovan start` creates the first session of a new server on a socket whose earlier servers left checkpoints, it prints the command for each, with its age, on standard error, and again after an interactive attach ends:
+Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what an earlier one saved. When `kovan start` creates the first session of a new server on a socket whose earlier servers left checkpoints, it prints the command for each, with its age, once on standard error: at once with `--detach`, otherwise when the attached client returns, because the attached screen would cover it:
 
 ```sh
 kovan -S SOCKET recover-workspace auto-1a2b3c4d-1766000000-4242-main recovered
 ```
 
-A successful recovery retires the automatic checkpoint it used. `kovan start` keeps the checkpoints of the three most recent earlier servers per socket and any checkpoint younger than a week; older ones, and partial files older than an hour, are removed. Names starting with `auto-` are reserved: `save-workspace` refuses them.
+A successful recovery retires the automatic checkpoint it used. The same first start of a new server keeps the checkpoints of the three most recent earlier servers per socket and any checkpoint younger than a week; older ones, and partial files older than an hour, are removed. A later `kovan start` on that server removes nothing. Names starting with `auto-` are reserved: `save-workspace` refuses them.
 
 The same limits as a manual checkpoint apply.
 

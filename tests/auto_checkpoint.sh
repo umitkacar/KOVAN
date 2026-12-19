@@ -2,8 +2,8 @@
 # Requires bash, tmux and a built Kovan binary. Run from the project root.
 # #12: a running sidebar keeps a private layout checkpoint under its own server's name; after
 # the server dies, a new server of the same socket never writes that file, `kovan start` names
-# the command, and the checkpoint rebuilds the layout. Restarts within the same second and a
-# second crash keep every earlier checkpoint.
+# the command, and the checkpoint rebuilds the layout. A second crash keeps every earlier
+# checkpoint. An interactive start names the commands once, when its client returns.
 set -euo pipefail
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
@@ -12,8 +12,9 @@ if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; f
 root=$(mktemp -d "$base/kv-auto.XXXXXX")
 export HOME="$root" XDG_STATE_HOME="$root/state" SHELL=/bin/sh TERM=xterm-256color
 sock="$root/s"
+outer="$root/o"
 state="$root/state/kovan"
-trap 'if [[ -S $sock ]]; then tmux -S "$sock" kill-server 2>/dev/null || true; fi' EXIT
+trap 'for s in "$sock" "$outer"; do if [[ -S $s ]]; then tmux -S "$s" kill-server 2>/dev/null || true; fi; done' EXIT
 # Explicit exits: a failed bare [[ ]] does not stop set -e under bash 3.2.
 fail() {
     echo "auto checkpoint: $*" >&2
@@ -40,8 +41,10 @@ wait_new() {
 }
 
 mkdir "$root/work dir"
-# A server on a socket that never left a checkpoint prints no hint.
-quiet=$("$bin" -S "$root/fresh" start --detach studio 2>&1)
+# A server on a socket that never left a checkpoint prints no hint. Its session is not named
+# studio: its sidebar may write a checkpoint before the server is killed, and every studio
+# checkpoint below must belong to $sock.
+quiet=$("$bin" -S "$root/fresh" start --detach lonely 2>&1)
 tmux -S "$root/fresh" kill-server
 [[ $quiet != *"saved automatically"* ]] || fail "a hint without any checkpoint: $quiet"
 tmux -S "$sock" -f /dev/null new-session -d -s studio -x 160 -y 40 -c "$root"
@@ -123,4 +126,32 @@ for name in "$second" "$third"; do
     [[ -e $state/workspace-v1-$name.json ]] || fail "a recent server's checkpoint $name removed"
 done
 if "$bin" -S "$sock" -t studio save-workspace auto-manual 2>/dev/null; then fail "a manual auto- name was accepted"; fi
-echo 'PASS  automatic checkpoint per server and session, crash, restart, hint only on a new server, rebuild and retire, second crash, pruning'
+
+# An interactive start: anything printed before the attach is covered by the attached screen,
+# so the hint is printed once, after the client returns, and read again at that moment (a
+# checkpoint recovered while attached is not named). The outer tmux server only provides the
+# terminal an interactive start requires; standard error goes to a file.
+tmux -S "$sock" kill-server
+export AC_BIN="$bin" AC_SOCK="$sock" AC_ERR="$root/attach.err"
+tmux -S "$outer" -f /dev/null new-session -d -x 120 -y 30 'exec "$AC_BIN" -S "$AC_SOCK" start studio 2>"$AC_ERR"'
+client=
+for _ in $(seq 100); do
+    client=$(tmux -S "$sock" list-clients -t '=studio' -F '#{client_name}' 2>/dev/null || true)
+    if [[ -n $client ]]; then break; fi
+    sleep 0.1
+done
+[[ -n $client ]] || fail "the interactive start did not attach: $(cat "$root/attach.err" 2>/dev/null || true)"
+if grep -q 'saved automatically' "$root/attach.err"; then fail "the hint was printed before the attach"; fi
+"$bin" -S "$sock" recover-workspace "$third" again >/dev/null
+tmux -S "$sock" detach-client -s '=studio'
+for _ in $(seq 100); do
+    tmux -S "$outer" has-session 2>/dev/null || break
+    sleep 0.1
+done
+if tmux -S "$outer" has-session 2>/dev/null; then fail "the interactive start did not return"; fi
+after=$(cat "$root/attach.err")
+shown=$(grep -c 'saved automatically' <<<"$after" || true)
+[[ $shown == 1 ]] || fail "the hint was printed $shown times after an interactive attach: $after"
+[[ $after == *"recover-workspace $second NEW-NAME"* ]] || fail "no command for $second after the attach: $after"
+[[ $after != *"$third "* ]] || fail "a checkpoint retired while attached is named: $after"
+echo 'PASS  automatic checkpoint per server and session, crash, restart, hint only on a new server, rebuild and retire, second crash, pruning, interactive start'
