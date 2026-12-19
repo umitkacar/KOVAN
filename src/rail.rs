@@ -23,6 +23,8 @@ const INK: u8 = 252;
 const MUTED: u8 = 247;
 const HONEY: u8 = 222;
 const CORAL: u8 = 210;
+// #147: follows the state on pane rows of a machine with input = false. One ASCII cell.
+const MONITOR_MARK: &str = "%";
 
 pub struct Item {
     pub jobs: Option<usize>,
@@ -265,6 +267,14 @@ impl Rail {
 
     fn current(&self) -> Option<&Item> {
         self.visible.get(self.selected).map(|&i| &self.items[i])
+    }
+
+    // #147: a pane on a machine this desk may watch but not type into. A
+    // placeholder ("machine/-") is not a pane.
+    fn monitor_only(&self, item: &Item) -> bool {
+        item.key.split_once('/').is_some_and(|(host, pin)| {
+            pin != "-" && self.machines.iter().any(|m| m.name == host && !m.input)
+        })
     }
 
     fn remember(&mut self) {
@@ -681,11 +691,14 @@ impl Rail {
                         } else {
                             2
                         };
-                        let badge = job_badge(lang, item.jobs, w.saturating_sub(3 + status));
+                        // #147: a monitor-only pane gets one more status cell for
+                        // the mark. The label lends it, the state word stays whole.
+                        let mark = usize::from(self.monitor_only(item));
+                        let badge = job_badge(lang, item.jobs, w.saturating_sub(3 + status + mark));
                         let jobs = badge.chars().count();
                         put(
                             &item.label,
-                            w.saturating_sub(3 + jobs + status),
+                            w.saturating_sub(3 + jobs + status + mark),
                             if selected { 231 } else { INK },
                             bg,
                             selected || item.active,
@@ -703,6 +716,7 @@ impl Rail {
                                 false,
                             )?;
                         }
+                        put(MONITOR_MARK, mark, MUTED, bg, false)?;
                     }
                     None if w >= 34
                         && self.top == 0
@@ -1339,6 +1353,70 @@ mod tests {
         r.agents.clear();
         key(&mut r, KeyCode::Char('n'));
         assert!(r.picker.is_none());
+    }
+
+    // Screen rows as plain text: CSI sequences dropped, a cursor move starts a row.
+    fn plain(frame: &[u8]) -> Vec<String> {
+        let text = String::from_utf8_lossy(frame);
+        let mut rows: Vec<String> = Vec::new();
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                // ESC [ parameters final. Parameters are digits and ';'.
+                let last = chars.by_ref().skip(1).find(|c| ('@'..='~').contains(c));
+                if last == Some('H') {
+                    rows.push(String::new());
+                }
+            } else if let Some(row) = rows.last_mut() {
+                row.push(c);
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn monitor_only_panes_carry_one_mark_after_the_state() {
+        // #147: a pane this desk may only watch looked like one it may type into.
+        let mut r = Rail::default();
+        for (name, input) in [("desk", true), ("mac", false), ("lab", false)] {
+            r.machines.push(MachineLink {
+                name: name.into(),
+                section: None,
+                external: name != "desk",
+                input,
+            });
+        }
+        let mut scout = item("mac", "mac/0", false);
+        scout.label = "scout".into();
+        let mut nurse = item("mac", "mac/1", false);
+        nurse.label = "nurse".into();
+        nurse.state = "idle".into();
+        // A placeholder is not a pane and keeps its cells for the label (#148).
+        let mut away = item("lab · timeout", "lab/-", false);
+        away.label = "away".into();
+        away.state = "offline".into();
+        r.replace(Ok(vec![item("desk", "desk/0", true), scout, nurse, away]));
+        for (cols, typed, watched, idle) in [
+            (40, " ●   WORKING ", " ●   WORKING %", " ●      IDLE %"),
+            (26, " ●WORKING", " ●WORKING%", " ●  IDLE %"),
+            (16, " ●", " ●%", " ●%"),
+        ] {
+            let l = r.layout(cols, 16, false);
+            let mut frame = Vec::new();
+            r.draw(&mut frame, l).unwrap();
+            let screen = plain(&frame);
+            for (label, tail) in [
+                ("queen", typed),
+                ("scout", watched),
+                ("nurse", idle),
+                ("away", " ●"),
+            ] {
+                let row = screen.iter().find(|row| row.contains(label)).unwrap();
+                assert!(row.ends_with(tail), "{cols}: {row:?}");
+                assert_eq!(row.chars().count(), usize::from(cols), "{cols}: {row:?}");
+            }
+            assert_eq!(screen.concat().matches('%').count(), 2, "{cols}");
+        }
     }
 
     #[test]
