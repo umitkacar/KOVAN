@@ -159,22 +159,38 @@ fn read(dir: &Path) -> io::Result<Vec<Record>> {
     Ok(rows)
 }
 
-// Serialize mutations on the directory, which survives atomic file replacement.
-fn save(dir: &Path, lock: &File, rows: &[Record]) -> io::Result<()> {
-    let tmp = dir.join(format!(
-        ".handoffs-{}-{}",
-        std::process::id(),
-        lifecycle::now()
-    ));
+/// Write a private temporary file in `dir` and rename it over `name`. If writing,
+/// syncing or renaming fails, the temporary file is removed before the error is
+/// returned, so a failed save leaves nothing behind (#64).
+pub(super) fn replace_file(
+    dir: &Path,
+    temp_name: &str,
+    name: &str,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let temp = dir.join(temp_name);
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&tmp)?;
-    serde_json::to_writer(&mut f, rows)?;
-    f.write_all(b"\n")?;
-    f.sync_all()?;
-    fs::rename(tmp, dir.join("handoffs.json"))?;
+        .open(&temp)?;
+    let result = write(&mut f)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| fs::rename(&temp, dir.join(name)));
+    if result.is_err() {
+        drop(f);
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+// Serialize mutations on the directory, which survives atomic file replacement.
+fn save(dir: &Path, lock: &File, rows: &[Record]) -> io::Result<()> {
+    let temp = format!(".handoffs-{}-{}", std::process::id(), lifecycle::now());
+    replace_file(dir, &temp, "handoffs.json", |f| {
+        serde_json::to_writer(&mut *f, rows)?;
+        f.write_all(b"\n")
+    })?;
     lock.sync_all()
 }
 
@@ -776,6 +792,37 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failed_save_leaves_no_temporary_file() {
+        // #64: the temporary file outlived a failed write or rename.
+        let dir = env::temp_dir().join(format!("kovan-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let listing = || {
+            let mut names: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        let error = replace_file(&dir, ".t-write", "out.json", |_| {
+            Err(io::Error::other("disk full"))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "disk full");
+        assert!(listing().is_empty(), "{:?}", listing());
+        // A rename onto a non-empty directory fails after the write succeeded.
+        fs::create_dir_all(dir.join("busy/inner")).unwrap();
+        replace_file(&dir, ".t-rename", "busy", |f| f.write_all(b"{}")).unwrap_err();
+        assert_eq!(listing(), ["busy"]);
+        replace_file(&dir, ".t-ok", "out.json", |f| f.write_all(b"{}")).unwrap();
+        assert_eq!(listing(), ["busy", "out.json"]);
+        assert_eq!(fs::read(dir.join("out.json")).unwrap(), b"{}");
+        fs::remove_file(dir.join("out.json")).unwrap();
+        for path in [dir.join("busy/inner"), dir.join("busy"), dir.clone()] {
+            fs::remove_dir(path).unwrap();
+        }
+    }
     #[test]
     fn printable_notes_and_stages() {
         assert!(printable("Review the sidebar ✓", 1000));
