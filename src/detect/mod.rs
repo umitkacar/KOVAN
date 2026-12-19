@@ -385,6 +385,32 @@ mod tests {
     }
 
     #[test]
+    fn kiro_tool_approval_matches_each_dialog_variant() {
+        let footer = "esc to close · ↑↓ to navigate";
+        for (options, expected) in [
+            // #55: a two-option dialog has no "always" rows; it was classified as not blocked.
+            ("> Allow\n  Deny", "blocked"),
+            ("  Allow\n❯ Deny", "blocked"),
+            ("> Allow\n  Always allow\n  Deny\n  Always deny", "blocked"),
+            (
+                "> Yes, single permission\n  Trust, always allow in this session\n  No (tab to edit)",
+                "blocked",
+            ),
+            ("> Trust entire tool\n  Entire tool (session)", "blocked"),
+            // No selection marker, or no live footer: not a dialog.
+            ("  Allow\n  Deny", "unknown"),
+        ] {
+            let screen = format!("{options}\n{footer}");
+            assert_eq!(classify("kiro", &screen, "").0, expected, "{screen}");
+        }
+        // The same option rows in transcript text without the dialog footer.
+        assert_ne!(
+            classify("kiro", "> Allow\n  Deny\nI chose deny.", "").0,
+            "blocked"
+        );
+    }
+
+    #[test]
     fn screen_dialogs_and_transcripts_override_busy_titles() {
         for (agent, screen, title, rule) in [
             (
