@@ -431,9 +431,13 @@ pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
                 std::thread::sleep(Duration::from_millis(10));
             }
             Err(fs::TryLockError::WouldBlock) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "state lock timed out after 1s; retry the command",
+                // Contention, not a fault: a remote caller is told "busy" (#59).
+                return Err(super::machines::refuse(
+                    "busy",
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "state lock timed out after 1s; retry the command",
+                    ),
                 ))
             }
         }
@@ -481,9 +485,9 @@ pub(super) fn propose(
         if let Some(previous) = &r.transfer {
             if previous.origin == p.origin && previous.request == p.request {
                 if previous != &p {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "request ID conflict",
+                    return Err(super::machines::refuse(
+                        "conflict",
+                        io::Error::new(io::ErrorKind::InvalidInput, "request ID conflict"),
                     ));
                 }
                 return receipt(r);
@@ -498,9 +502,9 @@ pub(super) fn propose(
             holds(r, lifecycle::now(), expire_after_ms()) && r.item.to == to && r.target == target
         })
     {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "destination already assigned",
+        return Err(super::machines::refuse(
+            "busy",
+            io::Error::new(io::ErrorKind::InvalidInput, "destination already assigned"),
         ));
     }
     let now = lifecycle::now();

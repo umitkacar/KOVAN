@@ -670,10 +670,14 @@ fn transfer(args: &[&str]) -> io::Result<()> {
                 "no confirmed receipt; check destination history before retrying with the same ID",
             )
         })?;
-    if output == b"refused\n" {
-        return Err(io::Error::other(
-            "destination refused the proposal; recheck the target, task and request ID",
-        ));
+    if let Some(code) = refusal(&output) {
+        let hint = match code {
+            "conflict" => "conflict: this request ID is taken by another proposal; use a new ID",
+            "busy" => "busy: the target holds a task or handoff; retry later with the same ID",
+            "unavailable" => "unavailable: the target cannot be confirmed; refresh its pin",
+            _ => "recheck the target, task and request ID",
+        };
+        return Err(io::Error::other(format!("destination refused the proposal; {hint}")));
     }
     let receipt: Receipt = serde_json::from_slice(&output)?;
     if receipt.request != *request
@@ -745,6 +749,38 @@ pub(super) struct Receipt {
     pub to: String,
     pub state: String,
 }
+/// A refusal with a stable reason code (#59): "conflict", "busy" or "unavailable". The code
+/// lives in the error itself, so an operating system error is never mistaken for one.
+#[derive(Debug)]
+struct Refusal(&'static str, String);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+impl std::error::Error for Refusal {}
+/// Tag `e` with a reason code. Its kind and message stay as they were.
+pub(super) fn refuse(code: &'static str, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), Refusal(code, e.to_string()))
+}
+/// The code of a tagged refusal. `None` is an unknown reason; it is never guessed.
+fn reason(e: &io::Error) -> Option<&'static str> {
+    e.get_ref()
+        .and_then(|inner| inner.downcast_ref::<Refusal>())
+        .map(|r| r.0)
+}
+/// The reason in a destination's refusal line. An older destination sends no code and a
+/// newer one may send another: both read as "refused", reason unknown.
+fn refusal(output: &[u8]) -> Option<&'static str> {
+    let code = output.strip_prefix(b"refused")?.strip_suffix(b"\n")?;
+    match code {
+        b" conflict" => Some("conflict"),
+        b" busy" => Some("busy"),
+        b" unavailable" => Some("unavailable"),
+        _ if code.is_empty() || code[0] == b' ' => Some("refused"),
+        _ => None,
+    }
+}
 fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     let mut body = vec![];
     io::stdin().take(32769).read_to_end(&mut body)?;
@@ -760,12 +796,17 @@ fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     let mut session = mux.clone();
     session.anchor = Some(format!("${}:", pin.session));
     let receipt = match journal::propose(&session, p, &from.id(), &pin.id(), || {
-        check_target(&session, pin)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "target unavailable"))
+        check_target(&session, pin).map_err(|_| {
+            let e = io::Error::new(io::ErrorKind::InvalidInput, "target unavailable");
+            refuse("unavailable", e)
+        })
     }) {
         Ok(row) => row,
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
-            println!("refused");
+            match reason(&e) {
+                Some(code) => println!("refused {code}"),
+                None => println!("refused"),
+            }
             return Ok(());
         }
         Err(e) => return Err(e),
@@ -917,6 +958,27 @@ mod tests {
             "2.3.4.5.6.7",
             "--interactive"
         ]));
+    }
+    #[test]
+    fn a_refusal_keeps_its_reason_code() {
+        // #59: every transfer refusal was the bare line "refused".
+        let plain = io::Error::new(io::ErrorKind::InvalidInput, "destination already assigned");
+        assert_eq!(reason(&plain), None);
+        let busy = refuse("busy", plain);
+        assert_eq!(reason(&busy), Some("busy"));
+        assert_eq!(busy.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(busy.to_string(), "destination already assigned");
+        // An operating system error of a similar kind carries no code.
+        let os = io::Error::from(io::ErrorKind::AlreadyExists);
+        assert_eq!(reason(&os), None);
+        assert_eq!(refusal(b"refused conflict\n"), Some("conflict"));
+        assert_eq!(refusal(b"refused busy\n"), Some("busy"));
+        assert_eq!(refusal(b"refused unavailable\n"), Some("unavailable"));
+        // An older destination sends no code, a newer one may send another: unknown.
+        assert_eq!(refusal(b"refused\n"), Some("refused"));
+        assert_eq!(refusal(b"refused later\n"), Some("refused"));
+        assert_eq!(refusal(b"refusedX\n"), None);
+        assert_eq!(refusal(b"{\"request\":\"r\"}\n"), None);
     }
     #[test]
     fn operator_rows_follow_the_grant_group_order() {
