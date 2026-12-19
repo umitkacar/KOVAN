@@ -1,0 +1,115 @@
+"""doctor's check list and install.sh, in a private HOME (install runs for real, offline: --no-deps)."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+
+from kovan_iterm2 import doctor  # noqa: E402
+
+
+def private_dir(prefix):
+    d = Path(tempfile.mkdtemp(prefix=prefix))
+    os.chmod(d, 0o700)
+    return d
+
+
+def fake_install(root):
+    """A kovan with a working core in the bin layout: the core is a script that answers -V."""
+    kovan = root / "inst/bin/kovan"
+    core = root / "inst/lib/kovan/tmux"
+    for path, body in ((kovan, "#!/bin/sh\nexit 0\n"), (core, "#!/bin/sh\necho 'tmux 3.6-kovan'\n")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        path.chmod(0o755)
+    return kovan
+
+
+class Doctor(unittest.TestCase):
+    def setUp(self):
+        self.home = private_dir("kd-home-")
+
+    def by_name(self, results):
+        return {name: ok for ok, name, _ in results}
+
+    def test_every_check_reports_and_fails_until_fixed(self):
+        kovan = fake_install(self.home)
+        results = self.by_name(doctor.checks(self.home, str(kovan), read_pref=lambda key: "0"))
+        self.assertTrue(results["kovan"])
+        self.assertTrue(results["kovan core"])
+        self.assertFalse(results["iTerm2 Python API"])
+        self.assertFalse(results["AutoLaunch entry"])
+        launcher = self.home / doctor.AUTOLAUNCH
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("")
+        results = self.by_name(doctor.checks(self.home, str(kovan), read_pref=lambda key: "1"))
+        self.assertTrue(results["iTerm2 Python API"])
+        self.assertTrue(results["AutoLaunch entry"])
+
+    def test_a_missing_core_and_a_bad_machines_file_fail(self):
+        kovan = fake_install(self.home)
+        (self.home / "inst/lib/kovan/tmux").unlink()
+        bad = self.home / "m.toml"
+        bad.write_text('[[machine]]\nname = "a"\noperator = true\n')
+        results = self.by_name(doctor.checks(self.home, str(kovan), str(bad), read_pref=lambda key: "1"))
+        self.assertFalse(results["kovan core"])
+        self.assertFalse(results["machines file"])
+
+    def test_versions_compare_numerically(self):
+        self.assertGreaterEqual(doctor._version_tuple("2.13"), doctor.MIN_ITERM2_PACKAGE)
+        self.assertGreaterEqual(doctor._version_tuple("2.20.1"), doctor.MIN_ITERM2_PACKAGE)
+        self.assertLess(doctor._version_tuple("2.9"), doctor.MIN_ITERM2_PACKAGE)
+
+
+class Install(unittest.TestCase):
+    def setUp(self):
+        self.home = private_dir("ki-home-")
+        self.env = {"PATH": "/opt/homebrew/bin:/usr/bin:/bin", "HOME": str(self.home), "TMPDIR": str(self.home)}
+
+    def install(self, *args):
+        return subprocess.run(["/bin/sh", str(HERE / "install.sh"), *args], capture_output=True, text=True,
+                              env=self.env, timeout=300)
+
+    def test_dry_run_changes_nothing(self):
+        run = self.install("--dry-run")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("would write:", run.stdout)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [])
+
+    def test_offline_install_writes_only_its_prefix_and_the_launcher(self):
+        prefix = self.home / "prefix"
+        run = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        launcher = self.home / doctor.AUTOLAUNCH
+        self.assertTrue(launcher.is_file())
+        self.assertIn("kovan_iterm2.autolaunch", launcher.read_text())
+        self.assertEqual(oct(launcher.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(oct(prefix.stat().st_mode & 0o777), "0o700")
+        check = subprocess.run([str(prefix / "venv/bin/python"), "-c", "import kovan_iterm2.core_link as c; print(c.VARIABLE)"],
+                               capture_output=True, text=True, env=self.env, timeout=30, cwd="/")
+        self.assertEqual(check.stdout.strip(), "user.kovan_core", check.stderr)
+        self.assertTrue(os.access(prefix / "bin/kovan-iterm2", os.X_OK))
+        top = sorted(p.name for p in self.home.iterdir())
+        self.assertEqual(top, ["Library", "prefix"], "nothing else in HOME")
+
+    def test_a_foreign_launcher_is_left_alone(self):
+        launcher = self.home / doctor.AUTOLAUNCH
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("print('mine')\n")
+        run = self.install("--prefix", str(self.home / "prefix"), "--no-deps")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(launcher.read_text(), "print('mine')\n")
+        self.assertIn("left unchanged", run.stderr)
+
+    def test_bad_options_are_refused(self):
+        self.assertEqual(self.install("--prefix").returncode, 64)
+        self.assertEqual(self.install("--prefix", "relative").returncode, 64)
+        self.assertEqual(self.install("--bogus").returncode, 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

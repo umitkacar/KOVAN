@@ -1,0 +1,195 @@
+"""core_link: the core lookup, the target rules, the control-mode command, and a real control-mode client against the
+installed KOVAN core on a private socket (over a pty, as iTerm2 runs it)."""
+import os
+import pty
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
+
+from kovan_iterm2 import core_link as cl  # noqa: E402
+
+
+def private_dir(prefix):
+    d = Path(tempfile.mkdtemp(prefix=prefix))
+    os.chmod(d, 0o700)
+    return d
+
+
+def executable(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n")
+    path.chmod(0o755)
+    return path
+
+
+def installed_kovan():
+    found = shutil.which("kovan")
+    if not found:
+        return None
+    try:
+        exe = cl.kovan_executable(found)
+        return exe if cl.core_path(exe).is_file() else None
+    except cl.LinkError:
+        return None
+
+
+class Names(unittest.TestCase):
+    def test_kovan_name_rule(self):
+        for good in ("main", "a", "x" * 48, "qa-east_01"):
+            self.assertEqual(cl.session_name(good), good)
+        for bad in ("", "x" * 49, "-main", "a b", "a;b", "a/b", "\u00e9"):
+            with self.subTest(bad=bad), self.assertRaises(cl.LinkError):
+                cl.session_name(bad)
+
+
+class CoreLookup(unittest.TestCase):
+    def setUp(self):
+        self.root = private_dir("kc-core-")
+
+    def test_bin_layout_uses_lib_kovan_tmux(self):
+        kovan = executable(self.root / "prefix/bin/kovan")
+        self.assertEqual(cl.core_path(kovan), self.root / "prefix/lib/kovan/tmux")
+
+    def test_checkout_layout_prefers_core_beside_then_above(self):
+        kovan = executable(self.root / "target/release/kovan")
+        self.assertEqual(cl.core_path(kovan), self.root / "target/core/tmux")      # nothing beside it yet
+        executable(self.root / "target/release/core/tmux")
+        self.assertEqual(cl.core_path(kovan), self.root / "target/release/core/tmux")
+
+    def test_a_missing_core_is_refused_and_path_tmux_is_never_used(self):
+        kovan = executable(self.root / "prefix/bin/kovan")
+        with self.assertRaises(cl.LinkError) as caught:
+            cl.checked_core(kovan)
+        self.assertIn("lib/kovan/tmux", str(caught.exception))
+
+    def test_kovan_executable_needs_a_real_executable(self):
+        with self.assertRaises(cl.LinkError):
+            cl.kovan_executable(str(self.root / "absent"))
+        plain = self.root / "kovan"
+        plain.write_text("x")
+        plain.chmod(0o644)
+        with self.assertRaises(cl.LinkError):
+            cl.kovan_executable(str(plain))
+
+
+class Targets(unittest.TestCase):
+    def setUp(self):
+        self.root = private_dir("kc-target-")
+
+    def test_socket_rules(self):
+        self.assertEqual(cl.check_socket(str(self.root / "s")), str(self.root / "s"))   # absent is fine
+        for bad in ("relative/s", str(self.root / "a;b"), str(self.root / "a\x07")):
+            with self.subTest(bad=bad), self.assertRaises(cl.LinkError):
+                cl.check_socket(bad)
+        (self.root / "file").write_text("")
+        with self.assertRaises(cl.LinkError):
+            cl.check_socket(str(self.root / "file"))                                     # not a socket
+        open_dir = self.root / "open"
+        open_dir.mkdir()
+        open_dir.chmod(0o777)
+        with self.assertRaises(cl.LinkError):
+            cl.check_socket(str(open_dir / "s"))                                         # others can write the dir
+
+    def test_one_route_and_valid_names(self):
+        with self.assertRaises(cl.LinkError):
+            cl.check_target(cl.Target(server="a", socket=str(self.root / "s")))
+        with self.assertRaises(cl.LinkError):
+            cl.check_target(cl.Target(session="bad name"))
+        self.assertEqual(cl.check_target(cl.Target()).route(), ["-L", "kovan"])
+
+    def test_attach_command_shape(self):
+        self.assertEqual(cl.attach_argv("/c/tmux", cl.Target(server="east", session="main")),
+                         ["/c/tmux", "-L", "east", "-CC", "attach-session", "-t", "main"])
+        self.assertEqual(cl.attach_argv("/c/tmux", cl.Target(socket="/s/x"), read_only=True),
+                         ["/c/tmux", "-S", "/s/x", "-CC", "attach-session", "-r"])
+        a = cl.attach_argv("/c/tmux", cl.Target(session="main"))
+        b = cl.attach_argv("/c/tmux", cl.Target(session="main"), read_only=True)
+        self.assertNotEqual(cl.identity(a), cl.identity(b), "a read-only window is a different window")
+        self.assertEqual(cl.identity(a), cl.identity(list(a)))
+
+
+@unittest.skipUnless(installed_kovan(), "NOT RUN: no installed kovan with its core on PATH")
+class RealControlMode(unittest.TestCase):
+    """The command attach_argv builds, run as iTerm2 runs it (on a pty), against the installed core."""
+
+    def setUp(self):
+        self.core = cl.checked_core(installed_kovan())
+        self.dir = private_dir("kc-cc-")
+        self.socket = str(self.dir / "s")
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.dir), "TERM": "xterm-256color"}
+        subprocess.run([str(self.core), "-f", "/dev/null", "-S", self.socket, "new-session", "-d", "-s", "t1",
+                        "/bin/sh"], check=True, env=self.env, timeout=10)
+        self.addCleanup(subprocess.run, [str(self.core), "-S", self.socket, "kill-server"], env=self.env,
+                        capture_output=True, timeout=10)
+
+    def converse(self, argv, commands):
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, env=self.env, close_fds=True)
+        os.close(slave)
+        out = self.drain(master, 1.0)
+        for command in commands + ["detach-client"]:
+            os.write(master, (command + "\n").encode())
+            out += self.drain(master, 0.6)
+        try:
+            proc.wait(timeout=5)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            os.close(master)
+        return proc.returncode, out
+
+    @staticmethod
+    def drain(fd, seconds):
+        out, end = b"", time.time() + seconds
+        while time.time() < end:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(fd, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+        return out.decode(errors="replace")
+
+    def pane_text(self):
+        time.sleep(0.4)
+        return subprocess.run([str(self.core), "-S", self.socket, "capture-pane", "-p", "-t", "t1"],
+                              capture_output=True, text=True, env=self.env, timeout=10).stdout
+
+    def test_the_client_speaks_control_mode_to_the_core(self):
+        argv = cl.attach_argv(self.core, cl.check_target(cl.Target(socket=self.socket, session="t1")))
+        rc, out = self.converse(argv, ["list-sessions", 'send-keys -t t1 "echo LINK_TYPED" Enter'])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("\x1bP1000p", out, "the DCS that starts iTerm2's tmux integration")
+        self.assertIn("%session-changed $0 t1", out)
+        self.assertIn("LINK_TYPED", self.pane_text(), "a read-write client reaches the pane")
+
+    def test_a_read_only_client_cannot_type(self):
+        argv = cl.attach_argv(self.core, cl.Target(socket=self.socket, session="t1"), read_only=True)
+        rc, out = self.converse(argv, ['send-keys -t t1 "echo RO_TYPED" Enter'])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("client is read-only", out)
+        self.assertNotIn("RO_TYPED", self.pane_text())
+
+    def test_dry_run_prints_the_core_command(self):
+        run = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.core_link", "--kovan", str(installed_kovan()),
+                              "-S", self.socket, "-t", "t1", "--dry-run"], capture_output=True, text=True,
+                             cwd=HERE, timeout=20, env={**self.env, "PYTHONPATH": str(HERE)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.split()[:2], [str(self.core), "-S"])
+        self.assertIn("-CC attach-session -t t1", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
