@@ -84,7 +84,7 @@ A server named with `-L` or `-S` that is absent or fails is an error (exit 1), n
 ### Foreground and background work
 
 The optional `work_mode` on list and machine rows refines `state: "working"`.
-The desks show **BACKGROUND** (compact **BG**) when only background work is
+The desks and board show **BACKGROUND** (compact **BG**) when only background work is
 indicated, or **WAITING** when the agent explicitly waits for background
 agents. A live foreground turn can coexist with background jobs. A job count
 alone cannot establish a live turn, completion or availability. Older peers
