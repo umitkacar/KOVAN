@@ -266,7 +266,7 @@ impl Home {
     /// True when Enter in the search line opens a pane: a search was typed
     /// and the selection is on a match.
     fn search_opens(&self) -> bool {
-        !self.query.is_empty() && self.current().is_some()
+        !self.query.trim().is_empty() && self.current().is_some()
     }
     /// One key while the search line is being typed (#74). Typing filters
     /// and selects the first match; Up and Down move among the matches; one
@@ -693,8 +693,9 @@ fn settle(
     poll: impl FnMut(Duration) -> io::Result<bool>,
     read: impl FnMut() -> io::Result<()>,
 ) -> io::Result<Option<Open>> {
-    // Red: round-2 behaviour, the picker returns at once without draining.
-    let _ = (poll, read);
+    if open.is_some() {
+        drain_input(poll, read, SETTLE_QUIET, SETTLE_LIMIT)?;
+    }
     Ok(open)
 }
 fn settle_terminal(open: Option<Open>) -> io::Result<Option<Open>> {
@@ -1168,7 +1169,10 @@ mod tests {
         view.replace(vec![coder("$2", "%7")]);
         let open = settle(view.open_current(), poll, read)?;
         assert_eq!(opened(open).as_deref(), Some("$2 %7"));
-        assert!(queue.borrow().is_empty(), "queued keys must be dropped before attach");
+        assert!(
+            queue.borrow().is_empty(),
+            "queued keys must be dropped before attach"
+        );
 
         // Nothing opened: the keys stay for the picker.
         *queue.borrow_mut() = vec!["Enter"];
@@ -1177,7 +1181,12 @@ mod tests {
 
         // Endless input cannot hold the picker past the limit.
         let start = Instant::now();
-        let n = drain_input(|_| Ok(true), || Ok(()), SETTLE_QUIET, Duration::from_millis(40))?;
+        let n = drain_input(
+            |_| Ok(true),
+            || Ok(()),
+            SETTLE_QUIET,
+            Duration::from_millis(40),
+        )?;
         assert!(n > 0 && start.elapsed() < Duration::from_millis(400));
 
         // A search of only spaces counts as empty and opens nothing.
