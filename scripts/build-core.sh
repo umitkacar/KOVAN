@@ -16,8 +16,11 @@ sed -e 's/^  if ln -s conf\$\$\.file conf\$\$ 2>\/dev\/null; then$/  if false; t
     -e 's/^  elif ln conf\$\$\.file conf\$\$ 2>\/dev\/null; then$/  elif false; then/' \
     "$base/vendor/tmux/configure" > "$build/configure.nolink"
 chmod 755 "$build/configure.nolink"
-if grep -qE '^ *(if|elif) ln (-s )?conf\$\$\.file' "$build/configure.nolink"; then
-    echo "configure still probes links" >&2
+# Exactly the four probe lines (two probes, two sites) change; anything else means the shipped
+# configure changed shape and the build stops rather than probe silently.
+changed=$(diff "$base/vendor/tmux/configure" "$build/configure.nolink" | grep -c '^>' || true)
+if [[ $changed != 4 ]] || grep -qE '^ *(if|elif) ln (-s )?conf\$\$\.file' "$build/configure.nolink"; then
+    echo "configure link probes not neutralised ($changed of 4 lines)" >&2
     exit 1
 fi
 (
@@ -43,6 +46,8 @@ fi
     make -j "${JOBS:-2}" -o "$base/vendor/tmux/aclocal.m4" \
         -o "$base/vendor/tmux/configure" -o "$base/vendor/tmux/Makefile.in" tmux
 )
+# Intended hard stop: a toolchain that leaves a symlink or a hard-linked file (for example a
+# compiler cache in hard-link mode) fails the build before the core is copied out.
 links=$(find "$build" \( -type l -o \( -type f -links +1 \) \) -print | head -5)
 [[ -z $links ]] || { echo "The core build left links: $links" >&2; exit 1; }
 cat "$build/tmux" > "$dest/core/tmux"
