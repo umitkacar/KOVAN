@@ -3,7 +3,7 @@
 mod desk;
 mod flow;
 mod roster;
-use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
+use super::{inbox::clean, journal, lifecycle, parse_rows, session_name, Mux};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -109,12 +109,12 @@ impl Operator {
     /// Position of the first `[[group]]` table of the grant that claims this window.
     fn slot(&self, session: &str, window: &str) -> Option<usize> {
         self.group.iter().position(|g| {
-            g.session == session
-                && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+            g.session == session && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
         })
     }
     fn team(&self, session: &str, window: &str) -> Option<String> {
-        self.slot(session, window).map(|i| clean(&self.group[i].name))
+        self.slot(session, window)
+            .map(|i| clean(&self.group[i].name))
     }
     /// tmux reports sessions by name; the desk reads in grant order (#145).
     /// Stable: panes keep their tmux order inside a group, ungrouped panes go last.
@@ -280,8 +280,7 @@ fn read_rows(
     let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
-    for line in raw.lines() {
-        let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
+    for (prefix, e) in parse_rows(&raw, true)? {
         let mut head = prefix.splitn(6, ' ');
         let mut number = || head.next().ok_or_else(bad);
         let server = number()?.parse().map_err(|_| bad())?;
@@ -294,9 +293,6 @@ fn read_rows(
             n => n.parse::<u16>().unwrap_or(1).min(5),
         };
         let session = clean(number()?);
-        let Some(e) = parse_inventory(body)?.pop() else {
-            continue;
-        };
         if operator.is_some_and(|o| !o.permits(e.socket_path, e.session_name)) {
             continue;
         }

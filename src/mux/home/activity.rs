@@ -424,6 +424,24 @@ mod tests {
         let split = [row("@1", "%1"), row("@1", "%2")].join("\n");
         let raw = format!("{split}\n{}", row("@2", "%3"));
         let mut feed = sample(2);
+        let remote = raw
+            .lines()
+            .map(|s| format!("1 2 80 24 on alpha\x1f{s}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let remote = format!(
+            "{remote}\n1 2 80 24 on beta\x1f{}",
+            row("@3", "%4").replacen("$1", "$2", 1)
+        );
+        let entries = crate::mux::parse_rows(&remote, true).unwrap();
+        assert_eq!(entries.len(), 4);
+        for (_, entry) in &entries[..3] {
+            assert_eq!(
+                feed.reading_for(entry, "idle", "live_prompt_box").job_count,
+                None
+            );
+        }
+        assert!(entries[3].1.unique_window_name);
         for r in read(&raw, &feed) {
             assert_eq!(r.job_count, None);
             assert_eq!(r.activity_status, "unmapped");

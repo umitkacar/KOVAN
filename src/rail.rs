@@ -32,6 +32,22 @@ pub struct Item {
     pub active: bool,
 }
 
+fn job_badge(count: Option<usize>, room: usize) -> String {
+    let Some(n) = count.filter(|&n| n > 0) else {
+        return String::new();
+    };
+    let full = format!(" {n} {} ", if n == 1 { "JOB" } else { "JOBS" });
+    if room >= 12 + full.len() {
+        return full;
+    }
+    let short = format!("{n}◆");
+    if room > short.chars().count() {
+        short
+    } else {
+        String::new()
+    }
+}
+
 fn navigation_hint(width: usize) -> &'static str {
     [
         " Enter Open F9 Menu F10 Type / Find q Quit",
@@ -162,6 +178,8 @@ struct Rail {
     editing: bool,
     resume: Option<String>,
     error: Option<String>,
+    read_error: Option<String>,
+    notice: Option<String>,
     zoom_hint: bool,
 }
 
@@ -202,9 +220,9 @@ impl Rail {
             return Action::Redraw;
         }
         self.folded.remove(&self.machines[index].name);
+        self.remember();
         self.query.clear();
         self.editing = false;
-        self.resume = None;
         self.rebuild();
         let name = &self.machines[index].name;
         if let Some(i) = self.visible.iter().position(|&i| {
@@ -249,11 +267,11 @@ impl Rail {
         self.remember();
         self.items = match snapshot {
             Ok(items) => {
-                self.error = None;
+                self.read_error = None;
                 items
             }
             Err(e) => {
-                self.error = Some(format!("Read: {e}"));
+                self.read_error = Some(format!("Read: {e}"));
                 Vec::new()
             }
         };
@@ -528,8 +546,10 @@ impl Rail {
                     put(zoom::BUTTONS, w, HONEY, SLATE, true)?;
                 }
             } else if y >= l.first + l.page {
-                if let Some(error) = &self.error {
+                if let Some(error) = self.read_error.as_ref().or(self.error.as_ref()) {
                     put(error, w, CORAL, SLATE, false)?;
+                } else if let Some(note) = &self.notice {
+                    put(note, w, HONEY, SLATE, false)?;
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
@@ -590,14 +610,6 @@ impl Rail {
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
-                        let badge = match item.jobs {
-                            Some(j) if j > 0 && w >= 26 => {
-                                format!(" {j} {} ", if j == 1 { "JOB" } else { "JOBS" })
-                            }
-                            Some(j) if j > 0 => format!("{j}◆"),
-                            _ => String::new(),
-                        };
-                        let jobs = badge.chars().count();
                         let status = if w >= 29 {
                             13
                         } else if w >= 19 {
@@ -605,6 +617,8 @@ impl Rail {
                         } else {
                             2
                         };
+                        let badge = job_badge(item.jobs, w.saturating_sub(3 + status));
+                        let jobs = badge.chars().count();
                         put(
                             &item.label,
                             w.saturating_sub(3 + jobs + status),
@@ -658,7 +672,7 @@ impl Rail {
                     None if y == l.first => {
                         let msg = if !self.loaded {
                             " Loading terminals…"
-                        } else if self.error.is_some() {
+                        } else if self.read_error.is_some() {
                             " Unavailable"
                         } else if !self.folded.is_empty() && self.query.is_empty() {
                             " a Expand all machines"
@@ -708,7 +722,7 @@ pub(crate) fn run_inner(
     mut activate: impl FnMut(&str) -> io::Result<()>,
     read_only: bool,
     machines: Vec<MachineLink>,
-    fit: Option<&dyn Fn() -> io::Result<()>>,
+    fit: Option<&dyn Fn() -> io::Result<String>>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -784,13 +798,18 @@ pub(crate) fn run_inner(
                 })
         ) {
             rail.zoom_hint = false;
+            rail.error = None;
+            rail.notice = None;
         }
         if let Some(apply_fit) = fit {
             let hit = matches!(&event, Event::Mouse(m) if m.row == 0 && (5..9).contains(&m.column) && m.kind == MouseEventKind::Down(MouseButton::Left))
                 || (!rail.editing
                     && matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Char('f')));
             if hit && layout.zoom_at.is_some() {
-                rail.error = apply_fit().err().map(|e| e.to_string());
+                match apply_fit() {
+                    Ok(note) => rail.notice = Some(note),
+                    Err(e) => rail.error = Some(e.to_string()),
+                }
                 continue;
             }
         }
@@ -921,6 +940,31 @@ mod tests {
         let l = r.layout(30, 7, true);
         r.click(6, 2, l);
         assert_eq!(r.current().unwrap().key, "lab/1");
+    }
+
+    #[test]
+    fn action_feedback_survives_successful_refresh() {
+        let mut r = Rail {
+            error: Some("Open: monitor only".into()),
+            ..Default::default()
+        };
+        r.replace(Ok(vec![item("A", "one", true)]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains("Open: monitor only"));
+        r.error = None;
+        r.notice = Some("121×34 in 121×43".into());
+        r.replace(Ok(vec![item("A", "one", true)]));
+        frame.clear();
+        r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains("121×34 in 121×43"));
+    }
+
+    #[test]
+    fn compact_job_badge_leaves_space_for_the_agent_name() {
+        assert_eq!(job_badge(Some(3), 14), "3◆");
+        assert_eq!(job_badge(Some(3), 20), " 3 JOBS ");
+        assert_eq!(job_badge(Some(0), 20), "");
     }
 
     #[test]
