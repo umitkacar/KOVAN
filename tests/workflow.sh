@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the local workflow on a private server with two real, idle cat panes.
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-workflow.XXXXXX")
 [[ $dir == /* ]] || { echo 'TMPDIR must be absolute' >&2; exit 1; }
@@ -11,7 +12,7 @@ mkdir -m 700 "$XDG_STATE_HOME" "$XDG_CONFIG_HOME"
 if command -v flock >/dev/null && command -v timeout >/dev/null; then
     mkdir -m 700 "$XDG_STATE_HOME/kovan"
     check_lock() {
-        if flock "$XDG_STATE_HOME/kovan" timeout 4 "$bin" "$@" 2>"$dir/locked"; then return 1; fi
+        if flock "$XDG_STATE_HOME/kovan" timeout 15 "$bin" "$@" 2>"$dir/locked"; then return 1; fi
         grep -q 'lock timed out' "$dir/locked"
     }
     check_lock cancel h1
@@ -42,9 +43,9 @@ layout() {
 }
 
 check_panes() {
-    [[ $(layout) == "$initial_layout" ]]
-    [[ $(capture "$src") == SCREEN-ONLY-DESIGN ]]
-    [[ $(capture "$dst") == SCREEN-ONLY-TESTS ]]
+    [[ $(layout) == "$initial_layout" ]] || fail
+    [[ $(capture "$src") == SCREEN-ONLY-DESIGN ]] || fail
+    [[ $(capture "$dst") == SCREEN-ONLY-TESTS ]] || fail
 }
 
 for attempt in {1..80}; do
@@ -72,11 +73,11 @@ kovan wait "$src" --until blocked --timeout-ms 2000 --json |
     jq -e 'any(.. | objects; .state == "blocked")' >/dev/null
 rc=0
 kovan wait "$src" --until working --timeout-ms 200 --json >/dev/null 2>&1 || rc=$?
-[[ $rc == 124 ]]
+[[ $rc == 124 ]] || fail
 rc=0
 kovan wait %999999 --until blocked --timeout-ms 500 --json >/dev/null 2>&1 || rc=$?
-[[ $rc != 0 && $rc != 124 ]]
-[[ $(kovan list) == "$before" ]]
+[[ $rc != 0 && $rc != 124 ]] || fail
+[[ $(kovan list) == "$before" ]] || fail
 check_panes
 
 inbox() {
@@ -91,7 +92,7 @@ transfer=$(kovan handoff "$src" "$dst" --note "Verify both themes" --json)
 id=$(jq -er '.id | select(type == "string" and length > 0)' <<<"$transfer")
 inbox | jq -e --arg id "$id" '[.items[] | select(.id == $id)] | length == 1' >/dev/null
 kovan history --json | jq -e --arg id "$id" 'any(.[]; .id == $id)' >/dev/null
-[[ $(kovan list) == "$before" ]]
+[[ $(kovan list) == "$before" ]] || fail
 check_panes
 
 kovan accept "$id" --json | jq -e --arg id "$id" '.id == $id' >/dev/null
@@ -106,7 +107,7 @@ if kovan accept "$id" --json >/dev/null 2>&1; then
     echo 'The same handoff was accepted twice' >&2
     exit 1
 fi
-[[ $(kovan history --json) == "$accepted" && $(kovan list) == "$after" ]]
+[[ $(kovan history --json) == "$accepted" && $(kovan list) == "$after" ]] || fail
 check_panes
 echo 'PASS  waits, timeout, missing pane, inbox privacy, handoff, history, one-time acceptance and focus'
 
@@ -131,7 +132,7 @@ reject kovan handoff "$src" "$dst" --note $'two\nlines'
 reject kovan handoff "$src" "$dst" --note "Bad stage" --stage publish
 new=$(kovan handoff "$src" "$dst" --note "INTERNAL-NOTE" --stage verify --json |
     jq -er 'select(.stage == "verify") | .id')
-[[ $(inbox) != *INTERNAL-NOTE* ]]
+[[ $(inbox) != *INTERNAL-NOTE* ]] || fail
 "$bin" -S "$socket" inbox --all --json > "$dir/studio.json"
 reject kovan handoff "$src" "$dst" --note "Duplicate"
 reject kovan inbox --all
@@ -153,7 +154,7 @@ kovan accept "$new" >"$dir/second" 2>&1 & b=$!
 wins=0
 if wait "$a"; then wins=$((wins + 1)); fi
 if wait "$b"; then wins=$((wins + 1)); fi
-[[ $wins == 1 ]]
+[[ $wins == 1 ]] || fail
 kovan history "$new" --json | jq -e 'length == 1 and .[0].state == "accepted"' >/dev/null
 check_panes
 echo 'PASS  private storage, stages, conflict, cancellation, concurrent acceptance and no note in inbox'
@@ -173,7 +174,7 @@ kovan history "$stale" --json --notes | jq -e '.[0].note == "Survive restart"' >
 socket="$dir/second.sock"
 fresh=$(tmux -S "$socket" -f /dev/null new-session -d -s studio -P -F '#{pane_id}' /bin/cat)
 same_id=$(tmux -S "$socket" new-window -d -t studio: -P -F '#{pane_id}' /bin/cat)
-[[ $same_id == "$dst" ]]
+[[ $same_id == "$dst" ]] || fail
 reject kovan accept "$stale"
 "$bin" cancel "$stale" --json | jq -e '.state=="cancelled"' >/dev/null
 "$bin" -S "$socket" inbox --all --json | jq -e '.complete and .items == []' >/dev/null
@@ -220,5 +221,5 @@ echo 'PASS  retained exit and exact session targeting'
 printf '{' > "$journal"
 reject kovan history --json
 reject kovan handoff "$fresh" "$same_id" --note "Preserve history"
-[[ $(cat "$journal") == '{' ]]
+[[ $(cat "$journal") == '{' ]] || fail
 echo 'PASS  offline history, stale target on a second server, restore to empty pane and corrupt journal refusal'

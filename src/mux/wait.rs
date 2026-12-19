@@ -1,5 +1,5 @@
 //! Wait for a single observed pane state without focusing or writing to it.
-use super::{lifecycle, parse_inventory, Entry, Mux, PANE_FORMAT};
+use super::{lifecycle, parse_inventory, Entry, Mux, Pane, ReadStatus, PANE_FORMAT};
 use std::{
     io, thread,
     time::{Duration, Instant},
@@ -156,12 +156,11 @@ fn remaining(end: Instant) -> io::Result<Duration> {
 
 /// A failed capture reads `unknown` but proves nothing about the pane (#60):
 /// it never satisfies a wait, even `--until unknown`; the wait keeps polling
-/// and reports the detail if it times out.
-fn satisfied(states: &[&str], state: &str, detail: &str) -> bool {
-    states.contains(&state) && !(state == "unknown" && detail == CAPTURE_FAILED)
+/// and reports the detail if it times out. The typed read status decides;
+/// `detail` is display text only (#65).
+fn satisfied(states: &[&str], pane: &Pane) -> bool {
+    states.contains(&pane.state.as_str()) && pane.read_status != ReadStatus::Unavailable
 }
-
-const CAPTURE_FAILED: &str = "snapshot unavailable";
 
 fn observe(
     mux: &Mux,
@@ -194,9 +193,11 @@ fn observe(
             remaining(end)?,
             &super::home::activity::Feed::load(),
         );
+        // Decide on the typed status before the display fields are moved out (#65).
+        let matched = satisfied(&opts.states, &pane);
         *last = pane.state;
         *last_detail = pane.detail;
-        if satisfied(&opts.states, last, last_detail) {
+        if matched {
             // Capture may have raced a move, exit or respawn. Verify membership
             // after classification without requiring output to stop changing.
             let confirmed = read()?;
@@ -219,8 +220,7 @@ fn observe(
                         remaining(end)?,
                         &super::home::activity::Feed::load(),
                     );
-                    let same = again.state == *last
-                        && satisfied(&opts.states, &again.state, &again.detail);
+                    let same = again.state == *last && satisfied(&opts.states, &again);
                     if !same {
                         // Report the reading that blocked the match, not the first one.
                         *last = again.state;
@@ -272,20 +272,45 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A classified pane as `observe` sees it. `detail` is display text.
+    fn seen(state: &str, detail: &str, read_status: ReadStatus) -> Pane {
+        Pane {
+            activity: Default::default(),
+            id: "%1".into(),
+            name: String::new(),
+            window: String::new(),
+            agent: Some("codex".into()),
+            kind: crate::mux::Kind::Agent,
+            state: state.into(),
+            detail: detail.into(),
+            active: false,
+            task: String::new(),
+            lane: String::new(),
+            read_status,
+        }
+    }
     #[test]
     fn a_failed_capture_never_satisfies_a_wait() {
         // #60: `--until unknown` must not exit 0 because the capture failed.
-        assert!(!satisfied(&["unknown"], "unknown", "snapshot unavailable"));
-        assert!(!satisfied(
-            &["idle", "unknown"],
-            "unknown",
-            "snapshot unavailable"
-        ));
+        // #65: the typed status marks the failed read, whatever the detail says.
+        for detail in ["snapshot unavailable", "hidden-detail", ""] {
+            let failed = seen("unknown", detail, ReadStatus::Unavailable);
+            assert!(!satisfied(&["unknown"], &failed), "{detail:?}");
+            assert!(!satisfied(&["idle", "unknown"], &failed), "{detail:?}");
+        }
         // Other unknown readings still match an explicit request.
-        assert!(satisfied(&["unknown"], "unknown", "unrecognized process"));
-        assert!(satisfied(&["unknown"], "unknown", "pane in mode"));
-        assert!(satisfied(&["idle"], "idle", "prompt"));
-        assert!(!satisfied(&["idle"], "working", "spinner"));
+        let ok = |state: &str, detail: &str| seen(state, detail, ReadStatus::Ok);
+        assert!(satisfied(&["unknown"], &ok("unknown", "unrecognized process")));
+        assert!(satisfied(&["unknown"], &ok("unknown", "pane in mode")));
+        assert!(satisfied(&["idle"], &ok("idle", "prompt")));
+        assert!(!satisfied(&["idle"], &ok("working", "spinner")));
+    }
+    #[test]
+    fn detail_text_alone_does_not_mark_a_read_as_failed() {
+        // #65: before the fix this display text alone kept `--until unknown` from matching.
+        let row = seen("unknown", "snapshot unavailable", ReadStatus::Ok);
+        assert!(satisfied(&["unknown"], &row));
+        assert!(!satisfied(&["idle"], &row));
     }
     #[test]
     fn flags_have_one_unambiguous_meaning() {

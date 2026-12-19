@@ -1,6 +1,6 @@
 //! Read-only attention snapshot. Poll each tmux session independently.
 //! Rendering uses an allowlist of fields shared by text and JSON.
-use super::{journal, valid_id, Mux, Pane};
+use super::{journal, valid_id, Mux, Pane, ReadStatus};
 use serde::Serialize;
 use std::io::{self, Write};
 
@@ -127,9 +127,11 @@ impl Report {
                 self.idle += 1;
                 return;
             }
+            // #44: a drafted composer stays "unknown" in the detector; its rule names it.
+            "unknown" if row.detail == "composer_has_text" => "unsent input",
             _ => {
                 self.unknown += 1;
-                if row.detail == "snapshot unavailable" {
+                if row.read_status == ReadStatus::Unavailable {
                     self.errors.push(format!(
                         "{} {} · pane snapshot unavailable",
                         clean(session),
@@ -158,6 +160,7 @@ impl Report {
         stage: String,
         created: u64,
         expired: bool,
+        assigning: bool,
         reason: Option<&'static str>,
     ) {
         let age_ms = self.captured_ms.saturating_sub(created);
@@ -167,6 +170,9 @@ impl Report {
                 "orphaned"
             } else if expired {
                 "expired"
+            } else if assigning {
+                // A task write was started and never confirmed (#58): not plain pending.
+                "assigning"
             } else {
                 "pending"
             },
@@ -175,8 +181,12 @@ impl Report {
             task: clean(&row.task),
             source: Source::Handoff {
                 age_ms,
-                // Expired and orphaned handoffs always need a decision (--stale keeps them).
-                needs_review: expired || reason.is_some() || age_ms >= 4 * 60 * 60 * 1000,
+                // Expired, orphaned and half-applied handoffs always need a decision
+                // (--stale keeps them).
+                needs_review: expired
+                    || assigning
+                    || reason.is_some()
+                    || age_ms >= 4 * 60 * 60 * 1000,
                 stage,
                 from: clean(&row.from),
                 to: clean(&row.to),
@@ -189,7 +199,7 @@ impl Report {
         let rank = |item: &Item| match item.state {
             "blocked" => 0,
             "down" => 1,
-            "pending" | "expired" | "orphaned" => 2,
+            "pending" | "assigning" | "expired" | "orphaned" => 2,
             _ => 3,
         };
         self.items.sort_by(|a, b| {
@@ -282,7 +292,9 @@ impl Report {
                     "{from} → {to}  ·  {stage}  ·  {}h {}m{}{}",
                     age_ms / 3600000,
                     age_ms / 60000 % 60,
-                    if *needs_review && item.state == "pending" {
+                    if item.state == "assigning" {
+                        " · needs inspection"
+                    } else if *needs_review && item.state == "pending" {
                         " · review overdue"
                     } else {
                         ""
@@ -342,6 +354,7 @@ fn collect(mux: &Mux, all: bool) -> Report {
                 stage,
                 created,
                 expired,
+                assigning,
                 orphan,
             } in rows
             {
@@ -353,7 +366,7 @@ fn collect(mux: &Mux, all: bool) -> Report {
                     }
                     _ => Some(orphan.unwrap_or("session gone")),
                 };
-                report.add_handoff(row, stage, created, expired, reason);
+                report.add_handoff(row, stage, created, expired, assigning, reason);
             }
         }
         Err(_) => report.errors.push("Pending handoffs unavailable.".into()),
@@ -416,6 +429,7 @@ mod tests {
             active: true,
             task: "Layout\u{202e}fix".into(),
             lane: String::new(),
+            read_status: ReadStatus::Ok,
         }
     }
 
@@ -452,6 +466,7 @@ mod tests {
                 },
                 "build".into(),
                 t,
+                false,
                 false,
                 None,
             );
@@ -495,6 +510,7 @@ mod tests {
                 "build".into(),
                 0,
                 expired,
+                false,
                 reason,
             );
         }
@@ -531,6 +547,79 @@ mod tests {
         assert_eq!(review, [false, true, true, true]);
     }
     #[test]
+    fn a_half_applied_handoff_is_not_shown_as_plain_pending() {
+        // #58: an Assigning record (task write started, never confirmed) read "pending".
+        let mut report = Report {
+            captured_ms: 60_000,
+            ..Report::default()
+        };
+        for (id, assigning) in [("h1", true), ("h2", false)] {
+            report.add_handoff(
+                journal::Pending {
+                    id: id.into(),
+                    from: "%0".into(),
+                    to: "%1".into(),
+                    task: "test".into(),
+                    note: "private".into(),
+                    session: "lab".into(),
+                },
+                "build".into(),
+                0,
+                false,
+                assigning,
+                None,
+            );
+        }
+        report.finish();
+        let data = serde_json::to_value(&report.items).unwrap();
+        assert_eq!(data[0]["id"], "h1");
+        assert_eq!(data[0]["state"], "assigning");
+        assert_eq!(data[0]["needs_review"], true);
+        assert_eq!(data[1]["state"], "pending");
+        assert_eq!(data[1]["needs_review"], false);
+        let mut out = Vec::new();
+        report.render(&mut out).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        let line = s.lines().find(|l| l.contains("  h1  ")).unwrap();
+        assert!(line.starts_with("ASSIGNING  lab  h1  "), "{s}");
+        assert!(line.ends_with(" · needs inspection  ·  test"), "{s}");
+        assert_eq!(s.matches("needs inspection").count(), 1, "{s}");
+        assert!(s.contains("PENDING   lab  h2"), "{s}");
+        // Half-applied work survives the --stale filter.
+        report.retain_stale();
+        let ids: Vec<_> = report.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["h1"]);
+    }
+
+    #[test]
+    fn unsent_composer_text_is_listed_for_attention() {
+        // #44: a drafted composer was counted as unknown and never listed.
+        let mut report = Report::default();
+        let mut draft = pane("%3", "unknown");
+        draft.detail = "composer_has_text".into();
+        report.add_pane("east", draft);
+        // Any other unknown pane is still only counted.
+        report.add_pane("east", pane("%4", "unknown"));
+        // The rule alone never overrides a busy pane.
+        let mut busy = pane("%5", "working");
+        busy.detail = "composer_has_text".into();
+        report.add_pane("east", busy);
+        report.finish();
+        assert!(report.complete);
+        assert_eq!((report.unknown, report.working), (1, 1));
+        let listed: Vec<_> = report
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.state))
+            .collect();
+        assert_eq!(listed, [("%3", "unsent input")]);
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains("UNSENT INPUT  east  %3"), "{text}");
+        assert!(!text.contains("composer_has_text"), "{text}");
+    }
+    #[test]
     fn orders_items_and_excludes_notes_and_control_text() {
         let mut report = Report::default();
         for (id, state) in [
@@ -554,6 +643,7 @@ mod tests {
             },
             "verify".into(),
             0,
+            false,
             false,
             None,
         );
@@ -580,7 +670,8 @@ mod tests {
     fn missing_snapshot_cannot_look_like_an_empty_inbox() {
         let mut report = Report::default();
         let mut row = pane("%4", "unknown");
-        row.detail = "snapshot unavailable".into();
+        // #65: the typed status marks the failed read. The detail stays "hidden-detail".
+        row.read_status = ReadStatus::Unavailable;
         report.add_pane("east", row);
         report.finish();
         assert!(!report.complete);
@@ -591,6 +682,19 @@ mod tests {
         assert!(output.contains("INCOMPLETE"));
         assert!(output.contains("east %4"));
         assert!(!output.contains("No blocked"));
+    }
+
+    #[test]
+    fn detail_text_alone_does_not_mark_a_read_as_failed() {
+        // #65: before the fix this display text alone made the report incomplete.
+        let mut report = Report::default();
+        let mut row = pane("%4", "unknown");
+        row.detail = "snapshot unavailable".into();
+        report.add_pane("east", row);
+        report.finish();
+        assert_eq!(report.unknown, 1);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.complete);
     }
 
     #[test]

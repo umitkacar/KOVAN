@@ -67,12 +67,64 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
 
+/// The same commands as HELP, described in Turkish (#175).
+const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
+  kovan                                tmux dışında ana ekran, içinde kenar çubuğu
+  kovan desk [--groups FILE]           İstemci eklemeden izle
+  kovan desk --interactive [--groups FILE]  Yönetilmeyen kişisel sunucuda yaz
+  kovan -S PATH desk --operator --groups FILE  Yönetilen sunucuda yetkili klavye
+  kovan -S PATH desk --groups FILE --monitor   Salt okunur işçi görünümü
+  kovan machines FILE [--json]         Açıkça yapılandırılmış makinelerin canlı envanteri
+  kovan roster [--local] [--json]                İsteğe bağlı, salt okunur mesh-list listesi
+  kovan desk --machines FILE [--mesh]  Makineleri izle; yazmak için makine başına input=true
+  kovan flow PROJECT status          Ajan tazeliği, kapasite ve görev ilerlemesi
+  kovan flow --help                  Dağıt, onayla, izle, yanıtla ve incele
+  kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
+  kovan home [--groups FILE]           Yerel çalışma alanları, önizlemeler ve SSH
+  kovan demo [--detach]                Üç çevrimdışı etkileşimli örnek
+  kovan launch AGENT DIR TASK          Önizle; Claude, Codex veya kabuğu Enter ile başlat
+  kovan report AGENT STATE             Panele özel bir durumu 30 saniye yayınla
+  kovan report clear                   Bu panelin bildirimini temizle
+  kovan start [--detach] [NAME]        Yalıtılmış bir oturum aç (varsayılan: main)
+  kovan [-L NAME | -S SOCKET] [-t SESSION] next     Sıradaki bekleyen veya bitmiş panele odaklan
+  kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
+  kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
+  kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
+  kovan board [--print]                Bu oturumdaki paneller için görev panosu
+  kovan task %ID TITLE                 Bir panele yerel görev başlığı ver
+  kovan task --clear %ID               Görev başlığını kaldır
+  kovan lane %ID LANE                  todo, doing, review, done veya auto
+  kovan review [--staged|--pr N|--prs] Yerel veya GitHub değişikliklerini oku
+  kovan browse [URL]                   İsteğe bağlı Linux WebKit penceresi
+  kovan remote [--print] HOST [NAME]   KOVAN'ı SSH üzerinden başlat veya sürdür
+  kovan inbox [--all] [--stale] [--json]         Dikkat gerektirenler ve bekleyen devirler
+  kovan wait %ID --until STATE[,STATE] [--timeout-ms N] [--json]
+  kovan handoff %FROM %TO --note TEXT [--stage STAGE] [--json]
+  kovan accept ID | cancel ID          Bekleyen bir devri kabul et veya iptal et
+  kovan fleet HOST=FILE... [--html]    Kayıtlı gelen kutusu görüntülerini çevrimdışı birleştir
+  kovan history [ID] [--notes] [--json]  Yerel devir geçmişi, notlar varsayılan olarak gizli
+  kovan restore ID %TO                 Kayıtlı görevi boş bir panele kopyala
+  kovan -L SERVER -t SESSION save-workspace NAME   Özel bir düzen noktası kaydet
+  kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
+  kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
+  kovan --version
+tmux içinde kenar çubuğunu seçin: / ara, a dikkat, Enter odaklan, ? yardım, q çık.
+Sarmalayıcılar ve özel etiketler için @kovan-agent ve @kovan-name panel seçeneklerini ayarlayın.";
+
+/// The help text in the chosen language (#175).
+fn help(lang: crate::i18n::Lang) -> &'static str {
+    match lang {
+        crate::i18n::Lang::En => HELP,
+        crate::i18n::Lang::Tr => HELP_TR,
+    }
+}
+
 /// Commands that print their own `--help`.
 const OWN_HELP: [&str; 6] = ["demo", "inbox", "flow", "machines", "review", "check-up"];
 
 /// The HELP lines whose command word is `command`, for `COMMAND --help`.
 fn command_help(command: &str) -> Option<String> {
-    let lines: Vec<&str> = HELP
+    let lines: Vec<&str> = help(crate::i18n::Lang::from_env())
         .lines()
         .filter(|line| {
             let mut words = line.split_whitespace();
@@ -114,7 +166,7 @@ enum Kind {
 
 // Names, window titles, agents, details and tasks come from tmux and pane programs. JSON output
 // carries them through the display sanitiser (controls, C1 and bidi overrides), like inbox (#49).
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Pane {
     #[serde(flatten)]
     activity: home::activity::Reading,
@@ -134,6 +186,18 @@ struct Pane {
     task: String,
     #[serde(serialize_with = "display")]
     lane: String,
+    /// Outcome of this scan's screen read. `detail` is display text only (#65).
+    #[serde(skip_serializing)]
+    read_status: ReadStatus,
+}
+
+/// Whether a pane's screen could be read. Internal: never serialised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadStatus {
+    /// Read, reused from a fresh classification, or not needed for this pane.
+    Ok,
+    /// The screen capture failed.
+    Unavailable,
 }
 
 pub(in crate::mux) fn display<S: serde::Serializer>(text: &str, out: S) -> Result<S::Ok, S::Error> {
@@ -149,6 +213,20 @@ pub(in crate::mux) fn display_opt<S: serde::Serializer>(
         None => out.serialize_none(),
     }
 }
+
+// The managed status line names `kovan open` while the current window has no
+// live sidebar, however that sidebar went away (#41). Nothing is reopened.
+// A dead pane kept by remain-on-exit still carries the marker and is no sidebar.
+const STATUS_RIGHT: &str = concat!(
+    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+    "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
+    "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
+);
+// The line written before the hint existed. A resumed session is upgraded only from this exact value.
+const STATUS_RIGHT_BEFORE_HINT: &str = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
+const STATUS_RIGHT_LENGTH: &str = "48";
+const STATUS_RIGHT_LENGTH_BEFORE_HINT: &str = "38";
+const CLOSED_HINT: &str = "Sidebar closed. Run kovan open to bring it back";
 
 fn sidebar_width(total: u16) -> u16 {
     ((total as u32 * 2 / 5) as u16)
@@ -196,6 +274,19 @@ fn invisible_format(c: char) -> bool {
 }
 
 impl Mux {
+    /// The short-lived tmux client behind every query.
+    fn client(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(crate::core_path());
+        command.arg("-u").args(&self.socket).args(args);
+        // A detached client with a named socket must not inherit another pane.
+        // Without a socket option the client stays pane-local: tmux finds its
+        // server through TMUX and its current client through TMUX_PANE. The
+        // sidebar's closing hint is sent without -c and relies on that (#41).
+        if !self.socket.is_empty() {
+            command.env_remove("TMUX").env_remove("TMUX_PANE");
+        }
+        command
+    }
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, Duration::from_secs(3))
     }
@@ -208,13 +299,8 @@ impl Mux {
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
-        let mut command = Command::new(crate::core_path());
-        command.arg("-u").args(&self.socket).args(args);
+        let mut command = self.client(args);
         let discover = args.starts_with(&["-N", "list-sessions"]);
-        // A detached client with a named socket must not inherit another pane.
-        if !self.socket.is_empty() {
-            command.env_remove("TMUX").env_remove("TMUX_PANE");
-        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -417,7 +503,9 @@ const PANE_FORMAT:&str = concat!(
     "#{s/[\x01-\x1f\x7f]/ /:window_name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\x1f#{?@kovan-ending,1,0}\x1f#{?@kovan-sample,1,0}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}"
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}\x1f",
+    // OSC 9;4 progress bar as tmux holds it. Optional: last, and absent in older rows.
+    "#{pane_pb_state}:#{pane_pb_progress}"
 );
 struct Entry<'a> {
     session_name: &'a str,
@@ -440,14 +528,36 @@ struct Entry<'a> {
     sample: bool,
     task: &'a str,
     lane: &'a str,
+    /// `pane_pb_state:pane_pb_progress`, or empty when the row carries none.
+    progress: &'a str,
 }
 
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
+    Ok(parse_rows(raw, false)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
+}
+
+// A multi-session scan carries a machine metadata prefix on each row.
+// Check name uniqueness across the full scan, before any filtering.
+fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
     let mut entries = Vec::new();
     let mut found = None;
     let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
-        let fields: Vec<_> = line.split('\x1f').collect();
+        let (prefix, line) = if machine {
+            line.split_once('\x1f')
+                .ok_or_else(|| io::Error::other("missing machine prefix"))?
+        } else {
+            ("", line)
+        };
+        let mut fields: Vec<_> = line.split('\x1f').collect();
+        let progress = if fields.len() == 24 {
+            fields.pop().unwrap_or_default()
+        } else {
+            ""
+        };
         let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
             fields.as_slice()
         else {
@@ -456,7 +566,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if !valid_id(id, '%')
             || !valid_id(window, '@')
             || !valid_id(session, '$')
-            || found.is_some_and(|s| s != session)
+            || (!machine && found.is_some_and(|s| s != session))
             || index.parse::<u32>().is_err()
             || ![active, current, dead, sidebar]
                 .iter()
@@ -478,30 +588,34 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if sidebar == "1" {
             continue;
         }
-        entries.push(Entry {
-            session_name,
-            socket_path,
-            session,
-            window,
-            id,
-            pid: pid.parse().unwrap_or(0),
-            generation,
-            active: active == "1" && current == "1",
-            dead: dead == "1",
-            in_mode: mode != "0",
-            index,
-            window_name,
-            unique_window_name: false,
-            command: if agent.is_empty() { cmd } else { agent },
-            label,
-            title,
-            report,
-            sample: sample == "1",
-            task,
-            lane,
-        });
+        entries.push((
+            prefix,
+            Entry {
+                session_name,
+                socket_path,
+                session,
+                window,
+                id,
+                pid: pid.parse().unwrap_or(0),
+                generation,
+                active: active == "1" && current == "1",
+                dead: dead == "1",
+                in_mode: mode != "0",
+                index,
+                window_name,
+                unique_window_name: false,
+                command: if agent.is_empty() { cmd } else { agent },
+                label,
+                title,
+                report,
+                sample: sample == "1",
+                task,
+                lane,
+                progress,
+            },
+        ));
     }
-    for e in &mut entries {
+    for (_, e) in &mut entries {
         e.unique_window_name = windows[&(e.socket_path, e.session, e.window_name)].is_some();
     }
     Ok(entries)
@@ -606,8 +720,10 @@ impl Mux {
                 entry.id
             )
         };
-        let (state, detail) = if entry.dead {
-            ("down".into(), "pane process exited".into())
+        // Every arm names its read outcome, so a new arm cannot default to `Ok` (#65).
+        // Only the agent arm captures a screen to classify it.
+        let (state, detail, read_status) = if entry.dead {
+            ("down".into(), "pane process exited".into(), ReadStatus::Ok)
         } else if let Some((_, state)) = event {
             (
                 state.to_owned(),
@@ -617,9 +733,10 @@ impl Mux {
                     "pane_report"
                 }
                 .to_owned(),
+                ReadStatus::Ok,
             )
         } else if entry.in_mode {
-            ("unknown".into(), "pane in mode".into())
+            ("unknown".into(), "pane in mode".into(), ReadStatus::Ok)
         } else if let Some(kind) = agent {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
             cache::detect(self, entry, kind, || {
@@ -627,11 +744,11 @@ impl Mux {
                     .ok()
             })
         } else if kind == Kind::Terminal {
-            ("unknown".into(), "terminal process".into())
+            ("unknown".into(), "terminal process".into(), ReadStatus::Ok)
         } else {
-            ("unknown".into(), "unrecognized process".into())
+            ("unknown".into(), "unrecognized process".into(), ReadStatus::Ok)
         };
-        let activity = feed.reading_for(entry, &state, &detail);
+        let activity = feed.reading_for(entry, &state, &detail, read_status);
         let state = activity.effective().to_owned();
         Pane {
             activity,
@@ -643,6 +760,7 @@ impl Mux {
             kind,
             state,
             detail,
+            read_status,
             active: entry.active,
             window: format!("{} {}", entry.index, entry.window_name),
         }
@@ -746,11 +864,8 @@ impl Mux {
                         "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
                     ),
                     ("status-left-length", "36"),
-                    (
-                        "status-right",
-                        "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ",
-                    ),
-                    ("status-right-length", "38"),
+                    ("status-right", STATUS_RIGHT),
+                    ("status-right-length", STATUS_RIGHT_LENGTH),
                     ("window-status-current-style", "fg=colour220,bold"),
                     ("window-status-current-format", " #I #W "),
                     ("window-status-format", " #I #W "),
@@ -806,7 +921,41 @@ impl Mux {
             _ => return Err(io::Error::other("could not identify new tmux session")),
         };
         self.anchor = Some(format!("{sid}:"));
+        // #12: on the first session of a new server, name the checkpoints earlier servers of
+        // this socket left, on stderr and once: at once when detached, otherwise when the
+        // client returns, because the attached screen would cover an earlier copy.
+        let mut earlier = None;
+        if !resumed && !demo {
+            let first_session = self
+                .query(&["list-sessions", "-F", "#{session_id}"])
+                .is_ok_and(|ids| ids.lines().count() == 1);
+            if first_session {
+                earlier = workspace::Instance::of(&self, &sid);
+            }
+        }
+        // Read in both cases: this reading is also where old checkpoints are pruned.
+        let hint = earlier.as_ref().map(workspace::Instance::hint).unwrap_or_default();
+        if detach {
+            for line in &hint {
+                eprintln!("{line}");
+            }
+        }
         if resumed {
+            // Leave a status line the user has edited alone. The text and its
+            // length are two settings and are judged one at a time.
+            let shown = |key: &str| self.query(&["show-options", "-v", "-t", &sid, key]);
+            let length = shown("status-right-length").unwrap_or_default();
+            let ours = length == STATUS_RIGHT_LENGTH_BEFORE_HINT;
+            // A length the user chose is kept. The hint is added only if it fits there.
+            let room = STATUS_RIGHT_LENGTH.parse::<u32>().unwrap_or(u32::MAX);
+            let fits = ours || length.parse::<u32>().is_ok_and(|cells| cells >= room);
+            if fits && shown("status-right").is_ok_and(|value| value == STATUS_RIGHT_BEFORE_HINT) {
+                self.query(&["set-option", "-t", &sid, "status-right", STATUS_RIGHT])?;
+                if ours {
+                    let length = ["status-right-length", STATUS_RIGHT_LENGTH];
+                    self.query(&["set-option", "-t", &sid, length[0], length[1]])?;
+                }
+            }
             if demo {
                 self.query(&["set-option", "-u", "-t", &sid, "@kovan-ending"])?;
             }
@@ -882,8 +1031,15 @@ impl Mux {
             .args(["attach-session", "-t", &sid])
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
-            .status()?;
-        if !result.success() {
+            .status();
+        // #12: the attached screen would have covered the hint, so it is shown here, once, and
+        // read again: its ages are current and a checkpoint recovered meanwhile is not named.
+        if let Some(instance) = &earlier {
+            for line in instance.hint() {
+                eprintln!("{line}");
+            }
+        }
+        if !result?.success() {
             return Err(io::Error::other("could not attach tmux session"));
         }
         Ok(())
@@ -923,6 +1079,11 @@ fn validate_socket(raw: &str) -> io::Result<()> {
         Err(e) => Err(e),
         _ => Err(io::Error::other("expected a socket owned by this user")),
     }
+}
+
+/// The machine desk's right pane before a terminal is chosen, in the desk's language (#175).
+fn machine_welcome(lang: crate::i18n::Lang) -> &'static str {
+    crate::i18n::Msg::Welcome.text(lang)
 }
 
 pub fn run() -> io::Result<()> {
@@ -1007,7 +1168,7 @@ pub fn run() -> io::Result<()> {
         // reaches an arm that would treat `--help` as a name, host or URL.
         [command, "--help" | "-h"] if !OWN_HELP.contains(command) => match command_help(command) {
             Some(text) => println!("{text}"),
-            None => return Err(io::Error::other(HELP)),
+            None => return Err(io::Error::other(help(crate::i18n::Lang::from_env()))),
         },
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
@@ -1021,34 +1182,7 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file])?
         }
         ["machine-welcome"] => {
-            println!(
-                "{}",
-                [
-                    "  KOVAN   /   Machines",
-                    "",
-                    "  Choose a terminal on the left.",
-                    "",
-                    "  1–9    Jump to a machine",
-                    "  ▾ / ▸  Fold or expand a machine",
-                    "  c      Fold selected machine",
-                    "  C / a  Fold all / expand all",
-                    "  /      Find a terminal",
-                    "  Enter  Open selection",
-                    "  F9     Machine list",
-                    "  F10    Terminal",
-                    "  q      Close from the list",
-                    "",
-                    "  Host       Local",
-                    "  External   SSH",
-                    "  RO         Monitor only",
-                    "",
-                    "  Zoom from the list",
-                    "  f   Fit remote view (GNOME)",
-                    "  −   Smaller    +   Larger",
-                    "  =   Reset",
-                ]
-                .join("\r\n")
-            );
+            println!("{}", machine_welcome(crate::i18n::Lang::from_env()));
             loop {
                 thread::park();
             }
@@ -1114,7 +1248,7 @@ pub fn run() -> io::Result<()> {
             journal::run(&mux, action, rest)?
         }
         ["next"] => mux.next()?,
-        ["-h" | "--help" | "help"] => println!("{HELP}"),
+        ["-h" | "--help" | "help"] => println!("{}", help(crate::i18n::Lang::from_env())),
         ["--version" | "-V"] => println!(
             "{}",
             version_line(
@@ -1154,8 +1288,14 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
-            sidebar::run(
+            let mut saver = workspace::Instance::of(&mux, sid)
+                .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
+            let exit = sidebar::run(
                 move || {
+                    // #12: keep a private layout checkpoint; a failure never stops the sidebar.
+                    if let Some(saver) = saver.as_mut() {
+                        let _ = saver.tick();
+                    }
                     Ok(reader
                         .list()?
                         .into_iter()
@@ -1164,7 +1304,7 @@ pub fn run() -> io::Result<()> {
                             name: p.name,
                             window: p.window,
                             agent: p.agent,
-                            state: p.state,
+                            state: home::activity::label(&p.state, p.activity.work_mode).to_owned(),
                             detail: p.detail,
                             active: p.active,
                         })
@@ -1187,8 +1327,16 @@ pub fn run() -> io::Result<()> {
                 },
                 |wake| crate::watch::start(&raw, wake),
             )?;
+            // The pane is about to disappear. Say how to get the sidebar back,
+            // but only after a close the user asked for, never when the session ends.
+            // No -c: this arm runs only without -L/-S (its anchor is TMUX_PANE), so
+            // `Mux::client` keeps TMUX_PANE and tmux shows the message to a client
+            // of this pane's own session, not of the most recently used one.
+            if exit == sidebar::Exit::Closed {
+                let _ = mux.query(&["display-message", "-d", "5000", "-t", id, CLOSED_HINT]);
+            }
         }
-        _ => return Err(io::Error::other(HELP)),
+        _ => return Err(io::Error::other(help(crate::i18n::Lang::from_env()))),
     }
     Ok(())
 }
@@ -1213,6 +1361,41 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn help_lists_the_same_commands_in_both_languages() {
+        // #175 item 1: --help in English and Turkish, the command column identical.
+        use crate::i18n::Lang;
+        let en: Vec<&str> = super::help(Lang::En).lines().collect();
+        let tr: Vec<&str> = super::help(Lang::Tr).lines().collect();
+        assert_eq!(en.len(), tr.len());
+        // Only the description is translated: the two lines share their whole command, so
+        // they first differ right after a space.
+        let mut described = 0;
+        for (e, t) in en.iter().zip(&tr) {
+            if !e.trim_start().starts_with("kovan") || e == t {
+                continue;
+            }
+            let same = e.bytes().zip(t.bytes()).take_while(|(x, y)| x == y).count();
+            // Back to the last space: a description may share its first letters.
+            let cut = e[..same].rfind(' ').map_or(0, |space| space + 1);
+            let command = e[..cut].trim();
+            assert!(command.starts_with("kovan"), "{e}");
+            // The rest is prose: no option or placeholder of the command was translated.
+            assert!(!e[cut..].contains("--") && !e[cut..].contains('['), "{e}");
+            described += 1;
+        }
+        assert!(described > 30, "only {described} command lines are in Turkish");
+        assert!(tr[0].contains("tmux için yerel ajan kenar çubuğu"));
+    }
+    #[test]
+    fn the_machine_welcome_follows_the_language() {
+        // #175: after 12-18 the welcome was English whatever KOVAN_LANGUAGE said.
+        use crate::i18n::Lang;
+        assert!(super::machine_welcome(Lang::En).starts_with("  KOVAN   /   Machines"));
+        assert!(super::machine_welcome(Lang::Tr).starts_with("  KOVAN   /   Makineler"));
+        assert!(super::machine_welcome(Lang::Tr).contains("Soldan bir terminal seç."));
+        assert_ne!(super::machine_welcome(Lang::En), super::machine_welcome(Lang::Tr));
+    }
     #[test]
     fn version_line_adds_an_optional_build_id_inside_the_parentheses() {
         // #75: installs from the same revision printed identical output; a deployment build ID tells them apart.
@@ -1354,6 +1537,31 @@ mod tests {
         );
     }
     #[test]
+    fn only_a_client_with_a_socket_option_drops_its_pane_identity() {
+        // #140 review, defect 2. The sidebar's closing hint is sent without -c, so
+        // tmux picks the client through TMUX_PANE. A pane-local client must keep it.
+        let removed = |mux: &Mux| {
+            let command = mux.client(&["display-message", CLOSED_HINT]);
+            let mut names: Vec<String> = command
+                .get_envs()
+                .filter(|(_, value)| value.is_none())
+                .map(|(key, _)| key.to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let pane = Mux {
+            socket: Vec::new(),
+            anchor: Some("$1:@2.%3".into()),
+        };
+        assert_eq!(removed(&pane), Vec::<String>::new());
+        let named = Mux {
+            socket: vec!["-L".into(), "kovan".into()],
+            anchor: None,
+        };
+        assert_eq!(removed(&named), ["TMUX", "TMUX_PANE"]);
+    }
+    #[test]
     fn only_numeric_tmux_ids() {
         assert!(valid_id("%15", '%'));
         for bad in ["%", "%1\n%10", "@22", "%1.a", "x%2", "%١"] {
@@ -1371,7 +1579,7 @@ mod tests {
         let feed = home::activity::Feed::default();
         // PANE_FORMAT order; "-" stands for an empty field.
         let fields: Vec<&str> =
-            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock"
+            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock -"
                 .split(' ')
                 .map(|field| match field {
                     "-" => "",
@@ -1468,6 +1676,7 @@ mod tests {
             active: false,
             task: String::new(),
             lane: String::new(),
+            read_status: ReadStatus::Ok,
         })
         .unwrap();
         let order = r#""agent":null,"kind":"terminal","state":"idle""#;
@@ -1489,6 +1698,7 @@ mod tests {
             active: false,
             task: dirty.into(),
             lane: dirty.into(),
+            read_status: ReadStatus::Ok,
         };
         let json = serde_json::to_string(&pane).unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -1501,5 +1711,7 @@ mod tests {
             );
         }
         assert_eq!(value["id"], "%1");
+        // The read status is internal: `kovan list` JSON is unchanged (#65).
+        assert!(value.get("read_status").is_none());
     }
 }

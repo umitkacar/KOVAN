@@ -4,10 +4,64 @@ use super::{pretty, read, valid_id, Groups, Mux};
 use crate::rail::{self, Item};
 use std::{
     env,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+/// A launcher recognises an open desk by this window-title prefix. Keep it
+/// stable: the pane shown on the right is only ever appended after it.
+const TITLE: &str = "KOVAN • Desk";
+const TITLE_PART: usize = 40;
+
+/// A launcher that names its windows differently passes its own stable prefix.
+fn title_prefix() -> String {
+    let named = env::var("KOVAN_DESK_TITLE").unwrap_or_default();
+    Some(title_part(&named))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| TITLE.into())
+}
+
+/// Printable text only, single spaced and bounded. A title is never allowed
+/// to carry a pane's escape codes, direction overrides or a tmux separator.
+fn title_part(text: &str) -> String {
+    let printable: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !super::super::invisible_format(*c))
+        .collect();
+    let words = printable.split(' ').filter(|word| !word.is_empty());
+    let mut part = words.collect::<Vec<_>>().join(" ");
+    if part.chars().count() > TITLE_PART {
+        part = part.chars().take(TITLE_PART - 1).collect();
+        part = format!("{}…", part.trim_end());
+    }
+    // tmux reads a trailing semicolon in an argument as a command separator.
+    part.trim_end_matches([';', ' ']).to_owned()
+}
+
+/// The window title for the pane this desk shows: the row that carries the
+/// active marker, which the rail derives from the validated source client.
+fn title(prefix: &str, items: &[Item]) -> String {
+    let Some(shown) = items
+        .iter()
+        .find(|item| item.active && !item.key.is_empty())
+    else {
+        return prefix.into();
+    };
+    let parts = [title_part(&shown.group), title_part(&shown.label)];
+    let pane = parts
+        .iter()
+        .filter(|part| !part.is_empty())
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    if pane.is_empty() {
+        prefix.into()
+    } else {
+        format!("{prefix} — {pane}")
+    }
+}
 
 fn path(mux: &Mux, sid: &str, id: &str) -> io::Result<String> {
     let raw = mux.session_rows()?;
@@ -196,6 +250,7 @@ pub(super) fn launch(
         return Err(io::Error::other("Widen terminal to 60 columns for desk"));
     }
     let width = usize::from(w / 3).clamp(21, 38).to_string();
+    let prefix = title_prefix();
     // The first command attaches the only UI client. All options below
     // belong to its disposable server. The source server receives no options.
     let mut display = Command::new(crate::core_path());
@@ -244,8 +299,17 @@ pub(super) fn launch(
         "None",
         ";",
         "set-option",
+        "@kovan-title",
+        &prefix,
+        ";",
+        // Never the pane's own title: only the sanitised text the rail writes.
+        "set-option",
+        "set-titles-string",
+        "#{@kovan-title}",
+        ";",
+        "set-option",
         "set-titles",
-        "off",
+        "on",
         ";",
         "set-option",
         "mouse",
@@ -286,7 +350,16 @@ pub(super) fn launch(
         // Never put initial keystrokes into another person's existing draft.
         display.args([";", "select-pane", "-L"]);
     }
-    let result = display.status()?;
+    // Save the terminal's own title and put it back when the desk closes, so a
+    // finished desk is not mistaken for an open one. Unsupported terminals ignore both.
+    let restore = |code: &[u8]| {
+        let mut tty = io::stdout();
+        let _ = tty.write_all(code).and_then(|()| tty.flush());
+    };
+    restore(b"\x1b[22;2t");
+    let result = display.status();
+    restore(b"\x1b[23;2t");
+    let result = result?;
     if !result.success() {
         return Err(io::Error::other("KOVAN desk closed unexpectedly"));
     }
@@ -356,6 +429,30 @@ impl Connection {
         self.outside.query(&["select-pane", "-t", &self.right])?;
         Ok(())
     }
+    /// #37: start `agent` in a new pane beside the selected one, in that pane's folder, then show
+    /// it on the terminal side. Only `launch::pane` creates anything.
+    fn start(&self, key: &str, agent: &str) -> io::Result<()> {
+        let (sid, pane) = key
+            .split_once('/')
+            .ok_or_else(|| io::Error::other("Pane unavailable"))?;
+        if !valid_id(sid, '$') || !valid_id(pane, '%') {
+            return Err(io::Error::other("Invalid pane"));
+        }
+        let mut session = self.inside.clone();
+        session.anchor = Some(format!("{sid}:"));
+        let dest = path(&session, sid, pane)?;
+        self.check()?;
+        let folder = self.inside.query(&[
+            "-N",
+            "display-message",
+            "-p",
+            "-t",
+            &dest,
+            "#{pane_current_path}",
+        ])?;
+        let created = super::super::launch::pane(&self.inside, &dest, agent, folder.trim())?;
+        self.activate(&created)
+    }
     fn snapshot(&self, groups: &Groups) -> io::Result<Vec<Item>> {
         let (sid, pane) = self.check()?;
         snapshot(&self.inside, groups, &sid, &pane)
@@ -390,10 +487,13 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
         for p in s.panes {
             let label = pretty(&p);
             let active = s.sid == sid && p.id == pane;
-            let state = if p.agent.is_none() && p.state == "unknown" {
+            let state = if s.stale {
+                // #11: the last good read of a session that missed this scan's budget.
+                "stale".into()
+            } else if p.agent.is_none() && p.state == "unknown" {
                 "shell".into()
             } else {
-                p.state
+                super::activity::label(&p.state, p.activity.work_mode).to_owned()
             };
             let mut item = Item {
                 jobs: None,
@@ -467,11 +567,21 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         tty: fields[1].into(),
         pid: fields[2].into(),
     };
+    // #37: the agent picker follows the existing launch rule (launch::check_server): new panes
+    // only on an unmanaged server. A monitor never reaches this function; an operator desk on a
+    // managed socket gets an empty list, so the key does nothing there.
+    let agents = if managed(source) || env::var_os("KOVAN_OBSERVER").is_some() {
+        Vec::new()
+    } else {
+        super::super::launch::agents()
+    };
     let worker = conn.clone();
     // A newly maximized terminal can report the pre-maximize width at launch.
     // Resize only our own display pane, once per change of the outer window.
     let mut previous_width = 0;
-    let result = rail::run(
+    let prefix = title_prefix();
+    let mut shown = prefix.clone();
+    let result = rail::run_with_agents(
         move || {
             let pane = worker
                 .outside
@@ -502,9 +612,23 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
                     }
                 }
             }
-            worker.snapshot(&config)
+            let items = worker.snapshot(&config)?;
+            // The title names the pane on the right, whoever switched it (#32).
+            let current = title(&prefix, &items);
+            if current != shown {
+                let name = ["set-option", "-t", "desk", "@kovan-title", &current];
+                if worker.outside.query(&name).is_ok() {
+                    shown = current;
+                }
+            }
+            Ok(items)
         },
         |key| conn.activate(key),
+        false,
+        vec![],
+        None,
+        agents,
+        |key, agent| conn.start(key, agent),
     );
     if conn.check().is_ok() {
         let _ = conn.outside.query(&["detach-client", "-s", "desk"]);
@@ -515,6 +639,69 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(group: &str, label: &str, active: bool) -> Item {
+        Item {
+            jobs: None,
+            key: "$1/%1".into(),
+            group: group.into(),
+            label: label.into(),
+            state: "idle".into(),
+            active,
+        }
+    }
+
+    #[test]
+    fn title_names_the_shown_pane_after_a_stable_prefix() {
+        let mut items = vec![
+            item("studio", "first", true),
+            item("other", "second", false),
+        ];
+        assert_eq!(title(TITLE, &items), "KOVAN • Desk — studio / first");
+        items[0].active = false;
+        items[1].active = true;
+        assert_eq!(title(TITLE, &items), "KOVAN • Desk — other / second");
+        // Nothing validated to show: the stable identity alone.
+        items[1].active = false;
+        assert_eq!(title(TITLE, &items), TITLE);
+        assert_eq!(title(TITLE, &[]), TITLE);
+        // An unavailable workspace has no key and is never a shown pane.
+        items[1].active = true;
+        items[1].key.clear();
+        assert_eq!(title(TITLE, &items), TITLE);
+        assert_eq!(
+            title(TITLE, &[item("", "solo", true)]),
+            "KOVAN • Desk — solo"
+        );
+        assert_eq!(title(TITLE, &[item("\x1b\u{7}", "\u{202e}", true)]), TITLE);
+        // A launcher's own prefix is kept in front in the same way.
+        items[1].key = "$2/%2".into();
+        assert_eq!(
+            title("KOVAN • Operator", &items),
+            "KOVAN • Operator — other / second"
+        );
+    }
+
+    #[test]
+    fn title_text_is_printable_single_spaced_and_bounded() {
+        let hostile = "a\x1b]2;owned\u{7}\u{9b}31m\r\n\tb\u{202e}c\u{200b}d";
+        assert_eq!(title_part(hostile), "a]2;owned31m bcd");
+        assert_eq!(title_part("  wide \u{a0} gap  "), "wide gap");
+        assert_eq!(title_part("kill-server;"), "kill-server");
+        assert_eq!(
+            title_part("#{pane_title} %H #[fg=red]"),
+            "#{pane_title} %H #[fg=red]"
+        );
+        let long = title_part(&"é".repeat(200));
+        assert_eq!(long.chars().count(), TITLE_PART);
+        assert!(long.ends_with('…'));
+        for label in [hostile, "x;", &"long ".repeat(60)] {
+            let text = title(TITLE, &[item("team", label, true)]);
+            assert!(text.starts_with("KOVAN • Desk — team / "), "{text}");
+            assert!(text.chars().count() <= TITLE.chars().count() + 6 + 2 * TITLE_PART);
+            assert!(!text.ends_with(';') && !text.chars().any(char::is_control));
+        }
+    }
 
     #[test]
     fn a_second_view_of_the_same_server_is_refused() {
