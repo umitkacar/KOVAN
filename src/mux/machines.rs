@@ -3,7 +3,7 @@
 mod desk;
 mod flow;
 mod roster;
-use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
+use super::{inbox::clean, journal, lifecycle, parse_rows, session_name, Mux};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -18,7 +18,10 @@ use std::{
 use wait_timeout::ChildExt;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-const PROTOCOL: u8 = 1;
+/// Transfer protocol. A bump must keep older journal records reading: Proposal::check(Gate::Stored)
+/// accepts 1..=PROTOCOL, but serde and the field rules still apply to old rows, so a bump that adds a
+/// required field or tightens a rule needs a migration of stored records (#62 follow-up).
+pub(super) const PROTOCOL: u8 = 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -103,14 +106,20 @@ impl Operator {
     fn permits(&self, socket: &str, session: &str) -> bool {
         self.keyboard && self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
+    /// Position of the first `[[group]]` table of the grant that claims this window.
+    fn slot(&self, session: &str, window: &str) -> Option<usize> {
+        self.group.iter().position(|g| {
+            g.session == session && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+        })
+    }
     fn team(&self, session: &str, window: &str) -> Option<String> {
-        self.group
-            .iter()
-            .find(|g| {
-                g.session == session
-                    && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
-            })
-            .map(|g| clean(&g.name))
+        self.slot(session, window)
+            .map(|i| clean(&self.group[i].name))
+    }
+    /// tmux reports sessions by name; the desk reads in grant order (#145).
+    /// Stable: panes keep their tmux order inside a group, ungrouped panes go last.
+    fn arrange(&self, rows: &mut [Row]) {
+        rows.sort_by_key(|r| self.slot(&r.session, &r.window).unwrap_or(usize::MAX));
     }
 }
 
@@ -249,6 +258,14 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
     read_rows(mux, selected, None)
 }
 
+fn remote_state(kind: super::Kind, state: String) -> String {
+    if kind == super::Kind::Terminal && state == "unknown" {
+        "shell".to_owned()
+    } else {
+        state
+    }
+}
+
 fn read_rows(
     mux: &Mux,
     selected: Option<&[&Pin]>,
@@ -263,8 +280,7 @@ fn read_rows(
     let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
-    for line in raw.lines() {
-        let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
+    for (prefix, e) in parse_rows(&raw, true)? {
         let mut head = prefix.splitn(6, ' ');
         let mut number = || head.next().ok_or_else(bad);
         let server = number()?.parse().map_err(|_| bad())?;
@@ -277,9 +293,6 @@ fn read_rows(
             n => n.parse::<u16>().unwrap_or(1).min(5),
         };
         let session = clean(number()?);
-        let Some(e) = parse_inventory(body)?.pop() else {
-            continue;
-        };
         if operator.is_some_and(|o| !o.permits(e.socket_path, e.session_name)) {
             continue;
         }
@@ -300,11 +313,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
-        let state = if p.agent.is_none() && p.state == "unknown" {
-            "shell".to_owned()
-        } else {
-            p.state
-        };
+        let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
         let safe_idle = selected.is_some()
@@ -333,6 +342,9 @@ fn read_rows(
             target: String::new(),
             available: !e.dead && !e.in_mode && e.pid > 0,
         });
+    }
+    if let Some(grant) = operator {
+        grant.arrange(&mut panes);
     }
     Ok(Inventory {
         version: PROTOCOL,
@@ -677,14 +689,41 @@ fn transfer(args: &[&str]) -> io::Result<()> {
     println!("{}", serde_json::to_string(&receipt)?);
     Ok(())
 }
+/// Where a proposal comes from: the wire must speak the current protocol; a record already in the
+/// handoff journal was written under its own version and must still read after a bump (#62).
+#[derive(Clone, Copy)]
+enum Gate {
+    Wire,
+    Stored,
+}
 impl Proposal {
     pub(super) fn validate(&self) -> io::Result<()> {
+        self.check(PROTOCOL, Gate::Wire)
+    }
+    /// For a transfer read back from the handoff journal by a build whose protocol is `current`
+    /// (PROTOCOL in production): any version that build knows (1..=current), with every
+    /// field still checked. A record from a newer build is refused with a message that says so.
+    pub(super) fn validate_stored_at(&self, current: u8) -> io::Result<()> {
+        self.check(current, Gate::Stored)
+    }
+    fn check(&self, current: u8, gate: Gate) -> io::Result<()> {
+        if matches!(gate, Gate::Stored) && self.version > current {
+            return Err(io::Error::other(format!(
+                "a handoff record was written by a newer KOVAN (transfer protocol {}, this build {}); \
+                 run that version or newer",
+                self.version, current
+            )));
+        }
         session_name(&self.origin)?;
         session_name(&self.destination)?;
         session_name(&self.request)?;
         Pin::parse(&self.from)?;
         Pin::parse(&self.to)?;
-        if self.version != PROTOCOL
+        let known = match gate {
+            Gate::Wire => self.version == current,
+            Gate::Stored => (1..=current).contains(&self.version),
+        };
+        if !known
             || self.origin == self.destination
             || !journal::stage(&self.stage)
             || !journal::printable(&self.note, 1000)
@@ -804,6 +843,55 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn proposal(version: u8) -> Proposal {
+        Proposal {
+            version,
+            request: "req-1".into(),
+            origin: "east".into(),
+            from: "2.3.4.5.6.7".into(),
+            destination: "west".into(),
+            to: "2.3.4.5.6.8".into(),
+            title: "build the parser".into(),
+            note: "handed over".into(),
+            stage: "build".into(),
+        }
+    }
+    #[test]
+    fn a_stored_transfer_is_checked_against_its_own_version() {
+        // #62: after a PROTOCOL bump a record written under an older version must still read,
+        // or every journal command fails; the wire still takes the current version only.
+        let next = PROTOCOL.checked_add(1).expect("room for a bump");
+        let old = proposal(PROTOCOL);
+        assert!(old.check(next, Gate::Stored).is_ok());
+        assert!(old.check(next, Gate::Wire).is_err());
+        assert!(old.check(PROTOCOL, Gate::Wire).is_ok());
+        assert!(
+            proposal(next).check(PROTOCOL, Gate::Wire).is_err(),
+            "no newer version on the wire"
+        );
+        assert!(proposal(0).check(next, Gate::Stored).is_err());
+        let newer = proposal(next)
+            .check(PROTOCOL, Gate::Stored)
+            .unwrap_err()
+            .to_string();
+        assert!(newer.contains("newer KOVAN"), "{newer}");
+        let mut bad = proposal(PROTOCOL);
+        bad.stage = "ship".into();
+        assert!(
+            bad.check(next, Gate::Stored).is_err(),
+            "fields are still checked"
+        );
+        assert!(proposal(PROTOCOL).validate_stored_at(PROTOCOL).is_ok());
+        assert!(proposal(PROTOCOL).validate().is_ok());
+    }
+    #[test]
+    fn only_recognised_terminals_are_published_as_shell() {
+        use super::super::Kind;
+        assert_eq!(remote_state(Kind::Terminal, "unknown".into()), "shell");
+        assert_eq!(remote_state(Kind::Unknown, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Agent, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Terminal, "down".into()), "down");
+    }
     #[test]
     fn endpoints_and_pins_are_explicit() {
         let mut host = Machine {
@@ -869,5 +957,47 @@ mod tests {
         assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
         assert_eq!(fault(true, None, slow), io::ErrorKind::Other);
         assert_eq!(fault(false, Some(255), slow), io::ErrorKind::Other);
+    }
+    #[test]
+    fn operator_rows_follow_the_grant_group_order() {
+        // #145: tmux reports sessions by name; the grant lists hpz before a2cc.
+        let grant: Operator = toml::from_str(concat!(
+            "socket = \"/tmp/kovan-test.sock\"\n",
+            "keyboard = true\n",
+            "sessions = [\"a2cc\", \"hpz\", \"mt\"]\n",
+            "[[group]]\nsession = \"hpz\"\nname = \"Vega\"\n",
+            "[[group]]\nsession = \"a2cc\"\nname = \"A2CC\"\n",
+        ))
+        .unwrap();
+        let row = |session: &str, pane: u32| Row {
+            team: None,
+            jobs: None,
+            session: session.into(),
+            name: String::new(),
+            state: "idle".into(),
+            task: String::new(),
+            pin: Pin {
+                server: 2,
+                started: 3,
+                session: 4,
+                window: 5,
+                pane,
+                pid: 7,
+            },
+            active: false,
+            target: String::new(),
+            available: true,
+            source: String::new(),
+            safe_idle: false,
+            window: "main".into(),
+            viewport: None,
+        };
+        let mut rows = vec![row("a2cc", 1), row("hpz", 2), row("hpz", 3), row("mt", 4)];
+        grant.arrange(&mut rows);
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|r| (r.session.as_str(), r.pin.pane))
+            .collect();
+        assert_eq!(seen, [("hpz", 2), ("hpz", 3), ("a2cc", 1), ("mt", 4)]);
     }
 }

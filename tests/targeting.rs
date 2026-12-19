@@ -171,6 +171,56 @@ fn a_server_removes_the_root_it_created_when_dropped() {
 }
 
 #[test]
+fn native_version_requires_the_claude_install_path() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("origin", "base");
+    for (dir, name) in [("claude/versions", "native"), ("unrelated", "control")] {
+        let folder = server.root.join(dir);
+        fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("2.1.220");
+        fs::copy("/bin/cat", &exe).unwrap();
+        server.tmux(&[
+            "new-window",
+            "-d",
+            "-t",
+            "origin:",
+            "-n",
+            name,
+            exe.to_str().unwrap(),
+            "-u",
+        ]);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let text = checked(
+            server
+                .command(KOVAN)
+                .args(["-t", "origin", "list"])
+                .output()
+                .unwrap(),
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let native = rows
+            .iter()
+            .find(|r| r["window"].as_str().unwrap().ends_with(" native"))
+            .unwrap();
+        let control = rows
+            .iter()
+            .find(|r| r["window"].as_str().unwrap().ends_with(" control"))
+            .unwrap();
+        assert!(control["agent"].is_null());
+        if native["agent"] == "claude" && control["name"].as_str().unwrap().starts_with("2.1.220 ")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{text}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[test]
 fn linked_window_keeps_the_original_sidebar_inventory() {
     let Some(mut server) = Server::start() else {
         return;

@@ -30,9 +30,9 @@ fn rail_width(cols: u16) -> u16 {
     (cols / 3).clamp(25, 44).min(cols.saturating_sub(3).max(1))
 }
 
-fn adaptive_width(cols: u16, remote: Option<(u16, u16)>) -> u16 {
+fn adaptive_width(cols: u16, remote: Option<u16>) -> u16 {
     let usual = rail_width(cols);
-    let Some((needed, _)) = remote else {
+    let Some(needed) = remote else {
         return usual;
     };
     // Never resize the shared source. Leave one column for the separator.
@@ -54,6 +54,27 @@ fn remote_size(hosts: &[Host], key: &str) -> Option<(u16, u16)> {
         .find(|r| r.pin == pin)?
         .viewport
         .filter(|&(w, h)| w > 0 && h > 0)
+}
+
+// Retain only a column count while the very same attachment survives a
+// missing probe. Neither a stale pane nor its input permission is cached.
+#[derive(Default)]
+struct AttachedWidth {
+    key: String,
+    width: Option<u16>,
+}
+
+impl AttachedWidth {
+    fn update(&mut self, key: &str, observed: Option<(u16, u16)>) -> Option<u16> {
+        if self.key != key || key.is_empty() {
+            self.key = key.into();
+            self.width = None;
+        }
+        if let Some((width, _)) = observed {
+            self.width = Some(width);
+        }
+        self.width
+    }
 }
 
 pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
@@ -353,8 +374,12 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
         let pane = right.clone();
         let left = anchor.to_owned();
         let mut previous_width = None;
+        let mut attached = AttachedWidth::default();
         let fit = || {
             let key = selected.lock().unwrap().clone();
+            if key.is_empty() {
+                return Err(io::Error::other("Open a remote pane first"));
+            }
             let Some((width, height)) = remote_size(&hosts, &key) else {
                 return Err(io::Error::other("No remote dimensions"));
             };
@@ -380,9 +405,16 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 "-t",
                 anchor,
                 "-x",
-                &adaptive_width(cols, Some((width, height))).to_string(),
+                &adaptive_width(cols, Some(width)).to_string(),
             ])?;
-            Ok(())
+            let actual = view.query(&[
+                "display-message",
+                "-p",
+                "-t",
+                &right,
+                "#{pane_width}×#{pane_height}",
+            ])?;
+            Ok(format!("{width}×{height} in {actual}"))
         };
         crate::rail::run_inner(
             move || {
@@ -408,15 +440,15 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 drop(selection);
                 // Fit the private view on font or window changes. Respect a manual
                 // divider drag until the total number of columns changes again.
-                let remote = remote_size(&worker, &current);
-                let sizing = (cols, remote.map(|(width, _)| width));
+                let width = attached.update(&current, remote_size(&worker, &current));
+                let sizing = (cols, width);
                 if previous_width != Some(sizing) && cols >= 6 {
                     display.query(&[
                         "resize-pane",
                         "-t",
                         &left,
                         "-x",
-                        &adaptive_width(cols, remote).to_string(),
+                        &adaptive_width(cols, width).to_string(),
                     ])?;
                     previous_width = Some(sizing);
                 }
@@ -501,12 +533,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_probe_keeps_only_current_attachment_width() {
+        let mut live = AttachedWidth::default();
+        assert_eq!(live.update("mac/one", Some((121, 34))), Some(121));
+        assert_eq!(live.update("mac/one", None), Some(121));
+        assert_eq!(live.update("mac/two", None), None);
+        assert_eq!(live.update("mac/two", Some((88, 34))), Some(88));
+        assert_eq!(live.update("", None), None);
+        assert_eq!(live.update("mac/two", None), None);
+    }
+
+    #[test]
     fn remote_content_can_reclaim_columns_without_hiding_zoom() {
         assert_eq!(adaptive_width(154, None), 44);
-        assert_eq!(adaptive_width(154, Some((114, 34))), 39);
-        assert_eq!(adaptive_width(132, Some((114, 34))), 25);
-        assert_eq!(adaptive_width(190, Some((114, 34))), 44);
-        assert_eq!(adaptive_width(18, Some((114, 34))), 15);
+        assert_eq!(adaptive_width(154, Some(114)), 39);
+        assert_eq!(adaptive_width(132, Some(114)), 25);
+        assert_eq!(adaptive_width(190, Some(114)), 44);
+        assert_eq!(adaptive_width(18, Some(114)), 15);
     }
 
     #[test]
