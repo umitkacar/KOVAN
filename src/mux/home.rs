@@ -1091,10 +1091,8 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
-            let path = env::temp_dir().join(format!(
-                "kovan-groups-{tag}-{}-{nanos}",
-                std::process::id()
-            ));
+            let path =
+                env::temp_dir().join(format!("kovan-groups-{tag}-{}-{nanos}", std::process::id()));
             std::fs::File::create_new(&path)?.write_all(data)?;
             Ok(Self(path))
         }

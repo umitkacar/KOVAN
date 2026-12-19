@@ -138,32 +138,31 @@ impl Feed {
         // A failed capture stays visible: active jobs must not turn it into "working" (#25).
         let preserve_pane_state = matches!(state, "blocked" | "down")
             || (state == "unknown" && detail == "snapshot unavailable");
-        let (effective, source, reason) =
-            if count.is_some_and(|n| n > 0) && !preserve_pane_state {
-                ("working", "background", "active_background_jobs")
-            } else if enabled && count.is_none() && state == "idle" {
-                (
-                    "unknown",
-                    "activity",
-                    if feed.is_some() {
-                        "unmapped_worker"
-                    } else {
-                        "activity_unavailable"
-                    },
-                )
-            } else if state == "unknown" && detail == "osc_title_idle" {
-                (state, "pane", "idle_title_without_empty_composer")
-            } else {
-                (
-                    state,
-                    if detail == "pane_report" {
-                        "report"
-                    } else {
-                        "pane"
-                    },
-                    detail,
-                )
-            };
+        let (effective, source, reason) = if count.is_some_and(|n| n > 0) && !preserve_pane_state {
+            ("working", "background", "active_background_jobs")
+        } else if enabled && count.is_none() && state == "idle" {
+            (
+                "unknown",
+                "activity",
+                if feed.is_some() {
+                    "unmapped_worker"
+                } else {
+                    "activity_unavailable"
+                },
+            )
+        } else if state == "unknown" && detail == "osc_title_idle" {
+            (state, "pane", "idle_title_without_empty_composer")
+        } else {
+            (
+                state,
+                if detail == "pane_report" {
+                    "report"
+                } else {
+                    "pane"
+                },
+                detail,
+            )
+        };
         Reading {
             pane_state: state.into(),
             codename: window
