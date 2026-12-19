@@ -1012,4 +1012,21 @@ mod tests {
         assert_eq!(fit("北\x1b\u{202e}z", 4), "北 z");
         assert_eq!(Layout::new(30, 8, true).zoom_at, Some(14));
     }
+
+    #[test]
+    fn probe_144_state_words_are_whole_at_40_columns() {
+        for state in [
+            "working", "idle", "done", "shell", "offline", "unknown", "blocked", "down", "empty",
+        ] {
+            let mut it = item("east · main", "east/2.3.4.5.6.7", false);
+            it.state = state.into();
+            let mut r = Rail::default();
+            r.replace(Ok(vec![it]));
+            let mut buf = Vec::new();
+            r.draw(&mut buf, Layout::new(40, 12, false)).unwrap();
+            let frame = String::from_utf8_lossy(&buf);
+            let word = format!(" {} ", state.to_uppercase());
+            assert!(frame.contains(&word), "{state}: state word clipped");
+        }
+    }
 }
