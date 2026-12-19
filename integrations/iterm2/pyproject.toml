@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kovan-iterm2"
+version = "0.1.0"
+description = "Native iTerm2 front end for KOVAN"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.11"
+dependencies = ["iterm2==2.13"]  # the tested version; requirements.lock pins it with hashes
+
+[project.scripts]
+kovan-iterm2 = "kovan_iterm2.cli:main"
+
+[tool.setuptools]
+packages = ["kovan_iterm2"]

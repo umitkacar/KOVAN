@@ -1,0 +1,142 @@
+"""kovan-iterm2's single entry point against the installed KOVAN (no stand-ins).
+
+Every test runs the CLI as a separate process with its own HOME, its own TMUX_TMPDIR (so `-L` servers live in a
+private directory) and its own socket; the user's tmux servers are never touched. Passed-through verbs are compared
+with the same call made to kovan directly.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from kovan_iterm2 import __version__
+from kovan_iterm2 import core_link as cl
+from tests.test_core_link import installed_kovan, private_dir
+
+HERE = Path(__file__).resolve().parents[1]
+KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class Cli(unittest.TestCase):
+    def setUp(self):
+        self.dir = private_dir("kcli-")
+        self.socket = str(self.dir / "s")
+        self.core = str(cl.checked_core(KOVAN))
+        self.env = {"PATH": f"{KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_RUNTIME_DIR": str(self.dir), "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.addCleanup(self.core_cmd, "-S", self.socket, "kill-server")
+
+    def core_cmd(self, *args):
+        return subprocess.run([self.core, *args], env=self.env, capture_output=True, text=True, timeout=10)
+
+    def cli(self, *args, stdin=None):
+        return subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", *args], cwd=HERE, env=self.env,
+                              input=stdin, capture_output=True, text=True, timeout=60)
+
+    def kovan(self, *args, stdin=None):
+        return subprocess.run([str(KOVAN), *args], env=self.env, input=stdin, capture_output=True, text=True,
+                              timeout=60)
+
+    def started(self, name="t1"):
+        out = self.cli("-S", self.socket, "start", name, "--no-attach")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out
+
+    # ------------------------------------------------------------------ verbs that open iTerm2
+    def test_verb_start_l143(self):
+        out = self.started("t1")
+        self.assertEqual(self.core_cmd("-S", self.socket, "has-session", "-t", "=t1").returncode, 0)
+        self.assertIn(self.core, out.stdout)                 # the core next to kovan, never PATH tmux
+        self.assertIn(self.socket, out.stdout)
+        self.assertIn("=t1", out.stdout)                     # exact session name, no prefix match
+        self.assertIn("-CC", out.stdout)
+        dry = self.cli("-S", self.socket, "start", "t2", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn("start --detach t2", dry.stdout)
+        self.assertNotEqual(self.core_cmd("-S", self.socket, "has-session", "-t", "=t2").returncode, 0,
+                            "--dry-run must not create the session")
+        self.assertEqual(self.cli("-S", self.socket, "-t", "t1", "start", "x").returncode, 2)
+        self.assertEqual(self.cli("-S", self.socket, "start", "bad name").returncode, 2)
+
+    def test_verb_demo_l162(self):
+        self.addCleanup(self.core_cmd, "-L", "kovan-demo", "kill-server")
+        out = self.cli("demo", "--no-attach")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(self.core_cmd("-L", "kovan-demo", "has-session", "-t", "=demo").returncode, 0)
+        self.assertIn("kovan-demo", out.stdout)
+        self.assertIn("=demo", out.stdout)
+        self.assertTrue((self.dir / f"tmux-{os.getuid()}" / "kovan-demo").exists(),
+                        "the demo server must live under the test's own TMUX_TMPDIR")
+        self.assertEqual(self.cli("-L", "x", "demo").returncode, 2)
+
+    # ------------------------------------------------------------------ verbs passed through to kovan
+    def test_verb_list_l193(self):
+        self.started("t1")
+        mine = self.cli("-S", self.socket, "list")
+        theirs = self.kovan("-S", self.socket, "list")
+        self.assertEqual(mine.returncode, theirs.returncode)
+        self.assertEqual(self.ids_states(mine.stdout), self.ids_states(theirs.stdout))
+        self.assertTrue(self.ids_states(mine.stdout), "the started session has panes")
+
+    def test_verb_classify_l206(self):
+        screen = "Claude Code\n\n> \n? for shortcuts\n"
+        mine = self.cli("classify", "--agent", "claude", stdin=screen)
+        theirs = self.kovan("classify", "--agent", "claude", stdin=screen)
+        self.assertEqual((mine.returncode, mine.stdout), (theirs.returncode, theirs.stdout))
+
+    def test_verb_report_l219(self):
+        mine = self.cli("report", "codex", "working")
+        theirs = self.kovan("report", "codex", "working")
+        self.assertEqual((mine.returncode, mine.stdout), (theirs.returncode, theirs.stdout))
+
+    def test_verb_wait_l265(self):
+        self.started("t1")
+        pane = self.ids_states(self.kovan("-S", self.socket, "-t", "t1", "list").stdout)[0][0]
+        args = ("wait", pane, "--until", "working,blocked,idle,done,down,unknown", "--timeout-ms", "800", "--json")
+        mine = self.cli("-S", self.socket, "-t", "t1", *args)
+        theirs = self.kovan("-S", self.socket, "-t", "t1", *args)
+        self.assertEqual(mine.returncode, theirs.returncode, mine.stderr)
+        self.assertEqual(json.loads(mine.stdout)["id"], json.loads(theirs.stdout)["id"])
+
+    def test_global_flags_pass_through(self):
+        self.started("t1")
+        mine = self.cli("-S", self.socket, "-t", "t1", "list")
+        theirs = self.kovan("-S", self.socket, "-t", "t1", "list")
+        self.assertEqual(self.ids_states(mine.stdout), self.ids_states(theirs.stdout))
+        attach = self.cli("-t", "t1", "-S", self.socket, "open", "--dry-run")   # any order in, KOVAN's order out
+        self.assertEqual(attach.returncode, 0, attach.stderr)
+        self.assertIn(self.socket, attach.stdout)
+        self.assertIn("=t1", attach.stdout)
+        self.assertEqual(self.cli("-L", "a", "-S", self.socket, "list").returncode, 2)
+        self.assertEqual(self.cli("-S", self.socket, "-S", self.socket, "list").returncode, 2)
+        self.assertEqual(self.cli("-t", "a b", "list").returncode, 2)
+
+    # ------------------------------------------------------------------ version and help
+    def test_version_l565(self):
+        out = self.cli("--version")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        lines = out.stdout.splitlines()
+        self.assertEqual(lines[0], f"kovan-iterm2 {__version__}")
+        self.assertEqual(lines[1], self.kovan("--version").stdout.strip())
+
+    def test_help_l566(self):
+        out = self.cli("--help")
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("kovan-iterm2 [-L SERVER | -S SOCKET] [-t SESSION]", out.stdout)
+        self.assertEqual(self.cli().returncode, 2)
+        self.assertEqual(self.cli("nonsense").returncode, 2)
+
+    @staticmethod
+    def ids_states(text):
+        data = json.loads(text)
+        panes = data if isinstance(data, list) else data.get("panes", [])
+        return sorted((p["id"], p["state"]) for p in panes)
+
+
+if __name__ == "__main__":
+    unittest.main()

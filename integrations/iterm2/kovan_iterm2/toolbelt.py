@@ -1,0 +1,128 @@
+"""Toolbelt: KOVAN's screens as iTerm2 Toolbelt web views, and 'focus this pane' as a native iTerm2 focus.
+
+    kovan-iterm2 [-L SERVER | -S SOCKET] [-t SESSION] [--kovan PATH] toolbelt [--groups FILE]
+
+Starts the local view server (server.py, 127.0.0.1 only, a fresh token per run) fed by KOVAN's own JSON (KovanSource),
+registers one Toolbelt web view per screen (Sidebar, Board, Home, Inbox, Flow) and keeps running while iTerm2 shows them.
+A form post in a view focuses the pane through the iTerm2 tmux integration: only tabs of the tmux connection whose
+gateway session carries this core's identity (core_link.VARIABLE) are searched, so the same %N on another server is
+never focused. Nothing is ever typed into a session.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import re
+import sys
+
+from . import core_link as cl
+
+VIEWS = (("sidebar", "Sidebar"), ("board", "Board"), ("home", "Home"), ("inbox", "Inbox"), ("flow", "Flow"))
+PANE = re.compile(r"%([0-9]{1,9})\Z")
+
+
+def pane_number(pane_id: str) -> int:
+    """'%12' -> 12; anything else is refused (the view server already checks the form field)."""
+    m = PANE.match(pane_id) if isinstance(pane_id, str) else None
+    if not m:
+        raise ValueError(f"not a pane id: {pane_id!r}")
+    return int(m.group(1))
+
+
+def tool_identifier(name: str) -> str:
+    return f"com.github.umitkacar.kovan.{name}"
+
+
+async def focus_pane(connection, identity: str, pane_id: str) -> bool:
+    """Activate the iTerm2 session that shows pane_id of the core attached with `identity`. False when not shown."""
+    import iterm2
+
+    number = pane_number(pane_id)
+    app = await iterm2.async_get_app(connection)
+    connections = await iterm2.async_get_tmux_connections(connection)
+    owned = [c.connection_id for c in connections
+             if c.owning_session is not None and await c.owning_session.async_get_variable(cl.VARIABLE) == identity]
+    if not owned:
+        return False
+    for window in app.windows:
+        for tab in window.tabs:
+            if tab.tmux_connection_id not in owned:
+                continue
+            for session in tab.sessions:
+                if await session.async_get_variable("tmuxWindowPane") == number:
+                    await session.async_activate()
+                    await app.async_activate(raise_all_windows=False)
+                    return True
+    return False
+
+
+async def register(connection, server) -> list[str]:
+    import iterm2
+
+    names = []
+    for name, title in VIEWS:
+        await iterm2.tool.async_register_web_view_tool(connection, f"KOVAN {title}", tool_identifier(name), False,
+                                                       server.url(name))
+        names.append(name)
+    return names
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="kovan-iterm2 toolbelt", description="KOVAN's screens as iTerm2 Toolbelt views.")
+    route = p.add_mutually_exclusive_group()
+    route.add_argument("-L", dest="server", metavar="SERVER")
+    route.add_argument("-S", dest="socket", metavar="SOCKET")
+    p.add_argument("-t", dest="session", metavar="SESSION")
+    p.add_argument("--kovan", metavar="PATH")
+    p.add_argument("--groups", metavar="FILE", help="KOVAN home groups file for the Home view")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = parser().parse_args(argv)
+    try:
+        target = cl.check_target(cl.Target(a.server, a.socket, a.session))
+        kovan = cl.kovan_executable(a.kovan)
+        core = cl.checked_core(kovan)
+    except (cl.LinkError, OSError) as exc:
+        print(f"kovan-iterm2: {exc}", file=sys.stderr)
+        return 2
+    try:
+        import iterm2
+    except ImportError:
+        print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
+        return 2
+    from .server import KovanSource, ViewServer
+
+    base = [str(kovan), *target.route()]
+    scoped = base + (["-t", target.session] if target.session else [])
+    # KOVAN accepts -t before list, inbox and history but not before home (docs/cli.md, global options).
+    session_source, home_source = KovanSource(scoped, a.groups), KovanSource(base, a.groups)
+    identity = cl.identity(cl.attach_argv(core, target))
+    state: dict = {}
+
+    def focus(pane_id: str) -> bool:
+        loop = state["loop"]
+        return asyncio.run_coroutine_threadsafe(focus_pane(state["connection"], identity, pane_id), loop).result(5)
+
+    def source(name: str):
+        return (home_source if name == "home" else session_source)(name)
+
+    server = ViewServer(source, focus)
+
+    async def run(connection):
+        state["connection"], state["loop"] = connection, asyncio.get_running_loop()
+        server.start()
+        names = await register(connection, server)
+        print(f"kovan-iterm2: Toolbelt views registered: {', '.join(names)} (View > Show Toolbelt)", flush=True)
+        await asyncio.Event().wait()           # keep serving while iTerm2 shows the views
+
+    try:
+        iterm2.run_until_complete(run)
+    finally:
+        server.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
