@@ -197,6 +197,19 @@ pub(super) fn final_timer_is_live(line: &str) -> Option<bool> {
         .map(|timer| timer.get(1).is_some())
 }
 
+// Codex's own live status label with a timer and no interrupt hint, as in
+// "• Working (12s)". The hint may be hidden or may not have fit, so this line
+// is never a finished summary that an empty composer could outrank.
+pub(super) fn hintless_working_timer(line: &str) -> bool {
+    static WORKING: OnceLock<Regex> = OnceLock::new();
+    WORKING
+        .get_or_init(|| {
+            Regex::new(r"^(?:[•◦][ \t]+)?Working \((?:[0-9]+[hm] )*[0-9]+s\)(?: · [^\r\n]*)?$")
+                .unwrap()
+        })
+        .is_match(line.trim().trim_end_matches('\r'))
+}
+
 pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'static str) {
     let Some(index) = BUNDLED_MANIFESTS.iter().position(|(name, _)| *name == id) else {
         return ("unknown", "no_manifest");
@@ -216,17 +229,21 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
         // last line of the full screen is usually an unrelated status footer.
         // A duration alone also ends finished summaries ("passed (12s)"), so
         // only the interrupt hint of the live status line counts as working (#48).
-        if id == "codex"
-            && rule.id == "screen_working_fallback"
-            && compiled
+        if id == "codex" && rule.id == "screen_working_fallback" {
+            let line = compiled
                 .gate
                 .regex
                 .first()
                 .and_then(|re| re.find(text))
-                .and_then(|m| m.as_str().lines().next())
-                .is_some_and(|line| final_timer_is_live(line) != Some(true))
-        {
-            return ("unknown", "ambiguous_elapsed_summary");
+                .and_then(|m| m.as_str().lines().next());
+            // "Working (12s)" may be a live status whose hint is hidden or
+            // did not fit: not confirmed working, and never refined to idle.
+            if line.is_some_and(hintless_working_timer) {
+                return ("unknown", "codex_hintless_working_timer");
+            }
+            if line.is_some_and(|line| final_timer_is_live(line) != Some(true)) {
+                return ("unknown", "ambiguous_elapsed_summary");
+            }
         }
         let state = match rule.state {
             _ if rule.skip_state_update => "unknown",

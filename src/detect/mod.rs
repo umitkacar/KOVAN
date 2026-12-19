@@ -284,6 +284,19 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
             if active_hint || timer {
                 return ("working".into(), "codex_active_footer".into());
             }
+            // A queued message directly above the composer exists only while
+            // a turn runs: working under a status timer, otherwise unknown,
+            // and never refined to idle by the empty composer below.
+            if recent.get(prompt + 1).is_some_and(|s| s.starts_with('↳')) {
+                let status_timer = recent[prompt + 1..]
+                    .iter()
+                    .find(|s| !s.starts_with('↳'))
+                    .is_some_and(|s| manifest::final_timer_is_live(s).is_some());
+                if status_timer {
+                    return ("working".into(), "codex_active_footer".into());
+                }
+                return ("unknown".into(), "codex_queued_input".into());
+            }
         }
     }
     if id == "codex" {
@@ -609,21 +622,78 @@ mod tests {
         let screen = "• Working (12s)\n\n› ";
         assert_eq!(
             classify("codex", screen, "host"),
-            ("unknown".into(), "ambiguous_elapsed_summary".into())
+            ("unknown".into(), "codex_hintless_working_timer".into())
         );
         assert_eq!(
             classify("codex", screen, "⠋ project"),
             ("working".into(), "osc_title_working".into())
         );
-        // A fresh empty composer outranks the hintless timer.
+    }
+
+    #[test]
+    fn codex_working_status_or_queued_message_is_never_idle() {
+        // Independent read of #48: both screens read working on main and idle
+        // (codex_empty_composer) on 8a8b363. The hint may not have fit, and a
+        // queued message exists only while a turn runs.
+        let footers = [
+            "gpt-example · 75% left",
+            "──────────\nlocal · project\n· medium\n? for shortcuts",
+            "Goal achieved (1m)",
+        ];
+        for status in [
+            "• Working (12s)",
+            "Working (1m 2s)",
+            "• Working (12s) · 1 background terminal running",
+        ] {
+            for footer in footers {
+                let screen = format!("{status}\n\n›\n{footer}");
+                assert_eq!(
+                    classify("codex", &screen, "host"),
+                    ("unknown".into(), "codex_hintless_working_timer".into()),
+                    "{screen}"
+                );
+                // The title spinner agrees with the screen: no conflict.
+                assert_eq!(
+                    classify("codex", &screen, "⠋ project").0,
+                    "working",
+                    "{screen}"
+                );
+            }
+        }
+        for status in [
+            "• Working (12s)",
+            "• Ran cargo test (12s)",
+            "• Working (12s • esc to interrupt)",
+        ] {
+            for footer in footers {
+                for queued in ["↳ queued: next step", "↳ queued: one\n↳ queued: two"] {
+                    let screen = format!("{status}\n{queued}\n\n›\n{footer}");
+                    assert_eq!(classify("codex", &screen, "host").0, "working", "{screen}");
+                }
+            }
+        }
+        // A queued message without a status timer above it is still not idle.
+        for footer in footers {
+            let screen = format!("• Reading files\n↳ queued: next step\n\n›\n{footer}");
+            assert_eq!(
+                classify("codex", &screen, "host"),
+                ("unknown".into(), "codex_queued_input".into()),
+                "{screen}"
+            );
+        }
+        // The finished summary is unchanged: idle above a fresh composer,
+        // unknown above a bare prompt.
         assert_eq!(
             classify(
                 "codex",
-                "• Working (12s)\n\n›\ngpt-example · 75% left",
+                "• Ran cargo test (12s)\n\n›\ngpt-example · 75% left",
                 "host"
-            )
-            .0,
-            "idle"
+            ),
+            ("idle".into(), "codex_empty_composer".into())
+        );
+        assert_eq!(
+            classify("codex", "• Ran cargo test (12s)\n\n› ", "host"),
+            ("unknown".into(), "ambiguous_elapsed_summary".into())
         );
     }
 
