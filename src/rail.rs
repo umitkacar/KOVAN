@@ -32,6 +32,22 @@ pub struct Item {
     pub active: bool,
 }
 
+fn job_badge(count: Option<usize>, room: usize) -> String {
+    let Some(n) = count.filter(|&n| n > 0) else {
+        return String::new();
+    };
+    let full = format!(" {n} {} ", if n == 1 { "JOB" } else { "JOBS" });
+    if room >= 12 + full.len() {
+        return full;
+    }
+    let short = format!("{n}◆");
+    if room > short.chars().count() {
+        short
+    } else {
+        String::new()
+    }
+}
+
 fn navigation_hint(width: usize) -> &'static str {
     [
         " Enter Open F9 Menu F10 Type / Find q Quit",
@@ -116,12 +132,39 @@ enum Line {
 
 pub(crate) struct MachineLink {
     pub name: String,
+    pub section: Option<&'static str>,
     pub external: bool,
     pub input: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Header {
+    Section(&'static str),
+    Machine(usize),
+}
+
+fn headers(links: &[MachineLink]) -> Vec<Header> {
+    let mut rows = Vec::new();
+    if links.iter().all(|link| link.section.is_none()) {
+        return (0..links.len()).map(Header::Machine).collect();
+    }
+    let mut seen = std::collections::HashSet::new();
+    for link in links {
+        if seen.insert(link.section) {
+            rows.push(Header::Section(link.section.unwrap_or("UNASSIGNED")));
+            for (i, other) in links.iter().enumerate() {
+                if link.section == other.section {
+                    rows.push(Header::Machine(i));
+                }
+            }
+        }
+    }
+    rows
+}
+
 #[derive(Default)]
 struct Rail {
+    can_fit: bool,
     machines: Vec<MachineLink>,
     folded: std::collections::HashSet<String>,
     loaded: bool,
@@ -135,6 +178,8 @@ struct Rail {
     editing: bool,
     resume: Option<String>,
     error: Option<String>,
+    read_error: Option<String>,
+    notice: Option<String>,
     zoom_hint: bool,
 }
 
@@ -149,11 +194,25 @@ impl Rail {
     fn layout(&self, cols: u16, rows: u16, zoomable: bool) -> Layout {
         let mut l = Layout::new(cols, rows, zoomable);
         // Always leave room for a team heading and a selectable member.
-        if self.machines.len() + 2 <= l.page {
-            l.first += self.machines.len();
-            l.page -= self.machines.len();
+        let count = headers(&self.machines).len();
+        let pinned = if count + 2 <= l.page {
+            count
+        } else {
+            self.machines.len()
+        };
+        if pinned + 2 <= l.page {
+            l.first += pinned;
+            l.page -= pinned;
         }
         l
+    }
+
+    fn header(&self, y: usize, l: Layout) -> Header {
+        if l.first == self.machines.len() + 1 {
+            Header::Machine(y - 1)
+        } else {
+            headers(&self.machines)[y - 1]
+        }
     }
 
     fn jump(&mut self, index: usize) -> Action {
@@ -161,9 +220,9 @@ impl Rail {
             return Action::Redraw;
         }
         self.folded.remove(&self.machines[index].name);
+        self.remember();
         self.query.clear();
         self.editing = false;
-        self.resume = None;
         self.rebuild();
         let name = &self.machines[index].name;
         if let Some(i) = self.visible.iter().position(|&i| {
@@ -208,11 +267,11 @@ impl Rail {
         self.remember();
         self.items = match snapshot {
             Ok(items) => {
-                self.error = None;
+                self.read_error = None;
                 items
             }
             Err(e) => {
-                self.error = Some(format!("Read: {e}"));
+                self.read_error = Some(format!("Read: {e}"));
                 Vec::new()
             }
         };
@@ -286,10 +345,13 @@ impl Rail {
 
     fn click(&mut self, x: usize, y: usize, l: Layout) -> Action {
         if (1..l.first).contains(&y) {
+            let Header::Machine(index) = self.header(y, l) else {
+                return Action::Redraw;
+            };
             return if x < 4 {
-                self.fold(y - 1)
+                self.fold(index)
             } else {
-                self.jump(y - 1)
+                self.jump(index)
             };
         }
         if (l.first..l.first + l.page).contains(&y) {
@@ -400,7 +462,14 @@ impl Rail {
                 queue!(out, Print(if bold { part.bold() } else { part }))
             };
             if (1..l.first).contains(&y) {
-                let link = &self.machines[y - 1];
+                let index = match self.header(y, l) {
+                    Header::Section(label) => {
+                        put(&format!("  {label}"), w, HONEY, NIGHT, true)?;
+                        continue;
+                    }
+                    Header::Machine(i) => i,
+                };
+                let link = &self.machines[index];
                 let route = |item: &Item| {
                     item.key
                         .split_once('/')
@@ -433,7 +502,7 @@ impl Rail {
                 } else {
                     "▾"
                 };
-                put(&format!("{arrow}{y:>2} "), 4, HONEY, bg, true)?;
+                put(&format!("{arrow}{:>2} ", index + 1), 4, HONEY, bg, true)?;
                 put(
                     &link.name,
                     w.saturating_sub(4 + tail.chars().count()),
@@ -444,7 +513,12 @@ impl Rail {
                 put(&tail, w, fg, bg, false)?;
             } else if y < l.first {
                 let available = l.zoom_at.unwrap_or(w);
-                put(" ⬢ KOVAN ", 9, 232, HONEY, true)?;
+                if self.can_fit && l.zoom_at.is_some() {
+                    put("KOVAN", 5, 232, HONEY, true)?;
+                    put(" Fit", 4, 231, HOT, true)?;
+                } else {
+                    put(" ⬢ KOVAN ", 9, 232, HONEY, true)?;
+                }
                 let extra = if self.lines.len() > l.page && available < 17 {
                     format!(
                         " {}{}",
@@ -472,8 +546,10 @@ impl Rail {
                     put(zoom::BUTTONS, w, HONEY, SLATE, true)?;
                 }
             } else if y >= l.first + l.page {
-                if let Some(error) = &self.error {
+                if let Some(error) = self.read_error.as_ref().or(self.error.as_ref()) {
                     put(error, w, CORAL, SLATE, false)?;
+                } else if let Some(note) = &self.notice {
+                    put(note, w, HONEY, SLATE, false)?;
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
@@ -534,14 +610,6 @@ impl Rail {
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
-                        let badge = match item.jobs {
-                            Some(j) if j > 0 && w >= 26 => {
-                                format!(" {j} {} ", if j == 1 { "JOB" } else { "JOBS" })
-                            }
-                            Some(j) if j > 0 => format!("{j}◆"),
-                            _ => String::new(),
-                        };
-                        let jobs = badge.chars().count();
                         let status = if w >= 29 {
                             13
                         } else if w >= 19 {
@@ -549,6 +617,8 @@ impl Rail {
                         } else {
                             2
                         };
+                        let badge = job_badge(item.jobs, w.saturating_sub(3 + status));
+                        let jobs = badge.chars().count();
                         put(
                             &item.label,
                             w.saturating_sub(3 + jobs + status),
@@ -602,7 +672,7 @@ impl Rail {
                     None if y == l.first => {
                         let msg = if !self.loaded {
                             " Loading terminals…"
-                        } else if self.error.is_some() {
+                        } else if self.read_error.is_some() {
                             " Unavailable"
                         } else if !self.folded.is_empty() && self.query.is_empty() {
                             " a Expand all machines"
@@ -640,11 +710,11 @@ pub fn run(
     snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
     activate: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
-    run_inner(snapshot, activate, false, vec![])
+    run_inner(snapshot, activate, false, vec![], None)
 }
 
 pub fn monitor(snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
-    run_inner(snapshot, |_| Ok(()), true, vec![])
+    run_inner(snapshot, |_| Ok(()), true, vec![], None)
 }
 
 pub(crate) fn run_inner(
@@ -652,6 +722,7 @@ pub(crate) fn run_inner(
     mut activate: impl FnMut(&str) -> io::Result<()>,
     read_only: bool,
     machines: Vec<MachineLink>,
+    fit: Option<&dyn Fn() -> io::Result<String>>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -678,6 +749,7 @@ pub(crate) fn run_inner(
         }
     });
     let mut rail = Rail {
+        can_fit: fit.is_some(),
         machines,
         read_only,
         ..Rail::default()
@@ -726,8 +798,22 @@ pub(crate) fn run_inner(
                 })
         ) {
             rail.zoom_hint = false;
+            rail.error = None;
+            rail.notice = None;
         }
-        if !rail.editing {
+        if let Some(apply_fit) = fit {
+            let hit = matches!(&event, Event::Mouse(m) if m.row == 0 && (5..9).contains(&m.column) && m.kind == MouseEventKind::Down(MouseButton::Left))
+                || (!rail.editing
+                    && matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Char('f')));
+            if hit && layout.zoom_at.is_some() {
+                match apply_fit() {
+                    Ok(note) => rail.notice = Some(note),
+                    Err(e) => rail.error = Some(e.to_string()),
+                }
+                continue;
+            }
+        }
+        if !rail.editing || matches!(event, Event::Mouse(_)) {
             let change = match event {
                 Event::Mouse(m)
                     if m.kind == MouseEventKind::Down(MouseButton::Left) && m.row == 0 =>
@@ -750,6 +836,7 @@ pub(crate) fn run_inner(
         }
         let action = match event {
             Event::Resize(w, h) => {
+                let _ = wake.try_send(());
                 layout = rail.layout(w, h, zoom::available());
                 last.clear();
                 Action::Redraw
@@ -824,6 +911,63 @@ mod tests {
     }
 
     #[test]
+    fn section_lines_never_activate_or_renumber_a_machine() {
+        let mut r = Rail::default();
+        for (name, section) in [
+            ("desk", "OUR COLONIES"),
+            ("lab", "OUTSIDE COLONIES"),
+            ("mac", "OUR COLONIES"),
+        ] {
+            r.machines.push(MachineLink {
+                name: name.into(),
+                section: Some(section),
+                external: name != "desk",
+                input: false,
+            });
+        }
+        r.replace(Ok(vec![
+            item("desk", "desk/1", true),
+            item("lab", "lab/1", false),
+            item("mac", "mac/1", false),
+        ]));
+        let l = r.layout(44, 20, true);
+        assert!(matches!(r.click(0, 1, l), Action::Redraw));
+        assert!(r.folded.is_empty());
+        r.click(6, 3, l);
+        assert_eq!(r.current().unwrap().key, "mac/1");
+        key(&mut r, KeyCode::Char('2'));
+        assert_eq!(r.current().unwrap().key, "lab/1");
+        let l = r.layout(30, 7, true);
+        r.click(6, 2, l);
+        assert_eq!(r.current().unwrap().key, "lab/1");
+    }
+
+    #[test]
+    fn action_feedback_survives_successful_refresh() {
+        let mut r = Rail {
+            error: Some("Open: monitor only".into()),
+            ..Default::default()
+        };
+        r.replace(Ok(vec![item("A", "one", true)]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains("Open: monitor only"));
+        r.error = None;
+        r.notice = Some("121×34 in 121×43".into());
+        r.replace(Ok(vec![item("A", "one", true)]));
+        frame.clear();
+        r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains("121×34 in 121×43"));
+    }
+
+    #[test]
+    fn compact_job_badge_leaves_space_for_the_agent_name() {
+        assert_eq!(job_badge(Some(3), 14), "3◆");
+        assert_eq!(job_badge(Some(3), 20), " 3 JOBS ");
+        assert_eq!(job_badge(Some(0), 20), "");
+    }
+
+    #[test]
     fn four_hosts_fold_independently_without_opening_a_terminal() {
         let mut r = Rail::default();
         let names = ["desk", "mac", "lab", "build"];
@@ -836,6 +980,7 @@ mod tests {
         r.machines = names
             .iter()
             .map(|name| MachineLink {
+                section: None,
                 name: name.to_string(),
                 external: *name != "desk",
                 input: true,
@@ -870,6 +1015,7 @@ mod tests {
         let mut entries = Vec::new();
         for (index, name) in ["desk", "mac", "lab"].into_iter().enumerate() {
             r.machines.push(MachineLink {
+                section: None,
                 name: name.into(),
                 external: index > 0,
                 input: index < 2,

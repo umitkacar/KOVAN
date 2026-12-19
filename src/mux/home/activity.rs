@@ -366,6 +366,37 @@ mod tests {
     }
 
     #[test]
+    fn a_working_terminal_keeps_its_kind() {
+        // #69: `kind` does not depend on `state`. Background jobs make a tool pane working, not an agent.
+        use crate::mux::{parse_inventory, Mux};
+
+        let raw = [
+            "$1", "@1", "%1", "1", "0:80:24", "0", "0", "0", "0", "0", "0", "T1-agent", "htop", "",
+            "0", "0", "", "", "", "", "", "alpha", "s",
+        ]
+        .join("\x1f");
+        let mux = Mux {
+            socket: vec![],
+            anchor: None,
+        };
+        let list = |feed: &Feed| {
+            let entry = parse_inventory(&raw).unwrap().remove(0);
+            let pane = mux.classify_entry(&entry, 0, std::time::Duration::ZERO, feed);
+            serde_json::to_value(&pane).unwrap()
+        };
+        let busy = list(&sample(2));
+        assert_eq!(busy["agent"], serde_json::Value::Null);
+        assert_eq!(busy["kind"], "terminal", "{busy}");
+        assert_eq!(busy["state"], "working", "{busy}");
+        assert_eq!(busy["pane_state"], "unknown");
+        assert_eq!(busy["state_reason"], "active_background_jobs");
+        // Without jobs the same pane is a terminal that reads unknown.
+        let quiet = list(&sample(0));
+        assert_eq!(quiet["kind"], "terminal", "{quiet}");
+        assert_eq!(quiet["state"], "unknown", "{quiet}");
+    }
+
+    #[test]
     fn same_named_windows_do_not_share_activity() {
         use crate::mux::{parse_inventory, Mux};
 
@@ -393,6 +424,24 @@ mod tests {
         let split = [row("@1", "%1"), row("@1", "%2")].join("\n");
         let raw = format!("{split}\n{}", row("@2", "%3"));
         let mut feed = sample(2);
+        let remote = raw
+            .lines()
+            .map(|s| format!("1 2 80 24 on alpha\x1f{s}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let remote = format!(
+            "{remote}\n1 2 80 24 on beta\x1f{}",
+            row("@3", "%4").replacen("$1", "$2", 1)
+        );
+        let entries = crate::mux::parse_rows(&remote, true).unwrap();
+        assert_eq!(entries.len(), 4);
+        for (_, entry) in &entries[..3] {
+            assert_eq!(
+                feed.reading_for(entry, "idle", "live_prompt_box").job_count,
+                None
+            );
+        }
+        assert!(entries[3].1.unique_window_name);
         for r in read(&raw, &feed) {
             assert_eq!(r.job_count, None);
             assert_eq!(r.activity_status, "unmapped");

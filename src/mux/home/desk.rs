@@ -524,6 +524,20 @@ mod tests {
             .as_nanos();
         let root = env::temp_dir().join(format!("kovan-desk-lock-{}-{nanos}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
+        // #78: the root is removed when the test ends, also after a failed assert.
+        struct Root(std::path::PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let removed = std::fs::remove_dir_all(&self.0);
+                if !std::thread::panicking() {
+                    assert!(
+                        removed.is_ok() || !self.0.exists(),
+                        "test root left: {removed:?}"
+                    );
+                }
+            }
+        }
+        let _teardown = Root(root.clone());
         let first = lock_desk_dir(&root, 4242).unwrap();
         let err = lock_desk_dir(&root, 4242).unwrap_err();
         assert_eq!(

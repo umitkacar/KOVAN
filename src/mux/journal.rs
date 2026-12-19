@@ -125,6 +125,12 @@ pub(super) fn directory() -> io::Result<PathBuf> {
 }
 
 fn read(dir: &Path) -> io::Result<Vec<Record>> {
+    read_at(dir, super::machines::PROTOCOL)
+}
+
+/// `read` for a build whose transfer protocol is `current`; stored transfers are checked against
+/// their own version, so a protocol bump does not lock every journal command (#62).
+fn read_at(dir: &Path, current: u8) -> io::Result<Vec<Record>> {
     let file = dir.join("handoffs.json");
     for (path, is_dir) in [(dir, true), (file.as_path(), false)] {
         match fs::symlink_metadata(path) {
@@ -143,7 +149,7 @@ fn read(dir: &Path) -> io::Result<Vec<Record>> {
     let rows: Vec<Record> = serde_json::from_reader(File::open(file)?)?;
     for r in &rows {
         if let Some(t) = &r.transfer {
-            t.validate()?;
+            t.validate_stored_at(current)?;
         }
         if !valid_id(&r.item.to, '%')
             || !valid_id(&r.item.from, '%')
@@ -864,6 +870,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_stored_transfer_reads_after_a_protocol_bump() {
+        // #62: read() re-checked stored transfers against the current PROTOCOL, so one record from
+        // before a bump made every journal command fail. A record from a newer build is refused.
+        struct Root(std::path::PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0); // also on a failed assert
+            }
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root =
+            Root(env::temp_dir().join(format!("kovan-read-at-{}-{nonce:x}", std::process::id())));
+        let dir = root.0.clone();
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let file = dir.join("handoffs.json");
+        let write = |version: u8| {
+            let mut r = record("h1", "1:1", "$1", State::Pending, 0);
+            r.transfer = Some(super::super::machines::Proposal {
+                version,
+                request: "req-1".into(),
+                origin: "east".into(),
+                from: "2.3.4.5.6.7".into(),
+                destination: "west".into(),
+                to: "2.3.4.5.6.8".into(),
+                title: "build the parser".into(),
+                note: "handed over".into(),
+                stage: "build".into(),
+            });
+            fs::write(&file, serde_json::to_vec(&[r]).unwrap()).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        let now = super::super::machines::PROTOCOL;
+        let next = now.checked_add(1).expect("room for a bump");
+        write(now);
+        assert_eq!(
+            read_at(&dir, next).unwrap().len(),
+            1,
+            "an older record reads after a bump"
+        );
+        assert_eq!(read(&dir).unwrap().len(), 1);
+        write(next);
+        assert_eq!(
+            read_at(&dir, next).unwrap().len(),
+            1,
+            "checked against its own version"
+        );
+        let err = match read(&dir) {
+            Err(e) => e.to_string(),
+            Ok(rows) => panic!("a newer record must not read ({} rows)", rows.len()),
+        };
+        assert!(err.contains("newer KOVAN"), "{err}");
+        drop(root);
+        assert!(!dir.exists());
+    }
     #[test]
     fn history_notes_are_opt_in_for_text_and_json() {
         let rows = [record("h1", "1:1", "$1", State::Accepted, 0)];
