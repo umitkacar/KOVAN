@@ -512,6 +512,50 @@ fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
     ))
 }
 
+/// The pane this process was started in and the process id of the server that owns it,
+/// as that server exported them: `TMUX_PANE`, and the middle field of `TMUX`.
+fn calling_pane() -> Option<(String, u32)> {
+    let pane = std::env::var("TMUX_PANE").ok()?;
+    let server = std::env::var("TMUX")
+        .ok()?
+        .rsplit(',')
+        .nth(1)?
+        .parse::<u32>()
+        .ok()?;
+    Some((pane, server))
+}
+
+/// #43: the verifier is the worker enrolled on the calling pane, not a name typed on the
+/// command line. ACTOR only selects among that pane's own enrollments.
+fn verifier<'a>(
+    workers: &'a [Worker],
+    job: &Job,
+    actor: &str,
+    caller: Option<&(String, u32)>,
+) -> io::Result<&'a Worker> {
+    let (pane, server) =
+        caller.ok_or_else(|| io::Error::other("verify must run in an enrolled pane"))?;
+    let here: Vec<&Worker> = workers
+        .iter()
+        .filter(|w| w.project == job.project && w.pin.server == *server && w.pin.id() == *pane)
+        .collect();
+    // The pane that did the work, or one also enrolled as its worker or origin, is the writer.
+    let worked_here = job
+        .pin
+        .as_ref()
+        .is_some_and(|p| p.server == *server && p.id() == *pane);
+    let alias = here
+        .iter()
+        .any(|w| w.name == job.worker || w.name == job.origin);
+    check(
+        !worked_here && !alias,
+        "a task cannot be verified from its own pane",
+    )?;
+    here.into_iter()
+        .find(|w| w.name == actor)
+        .ok_or_else(|| io::Error::other("verifier is not enrolled on the calling pane"))
+}
+
 /// Actions that address one task: `ACTION ID ...` (see HELP).
 const TASK_ACTIONS: [&str; 13] = [
     "show",
@@ -694,6 +738,12 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                             .ok_or_else(|| io::Error::other("worker changed"))?;
                         check(w.confirm(mux), "worker no longer idle or permitted")?;
                     }
+                    if *op == "verify" {
+                        // #43: identity comes from the calling pane, which must still be
+                        // the enrolled one; the name alone is not trusted.
+                        let w = verifier(&db.workers, j, actor, calling_pane().as_ref())?;
+                        check_target(mux, &w.pin)?;
+                    }
                     j.advance(op, actor, attempt, params, now())?;
                 }
                 _ => return Err(io::Error::other(HELP)),
@@ -845,6 +895,11 @@ pub(super) fn receive(mux: &Mux) -> io::Result<()> {
         return Err(io::Error::other(HELP));
     };
     check(!matches!(cmd.first(), Some(&"jump")), "focus is local only")?;
+    // #43: a relayed request has no calling pane, so it cannot name a verifier.
+    check(
+        !matches!(cmd.first(), Some(&"verify")),
+        "verify is local only",
+    )?;
     let result = execute(mux, project, cmd);
     let mut value = match result {
         Ok(row) => json!({"version":1,"reply":row}),
@@ -980,6 +1035,67 @@ mod tests {
         job.advance("seen", "reader", "1", &[], 3).unwrap();
         job.advance("accept", "reader", "1", &[], 4).unwrap();
         job
+    }
+    fn reviewed() -> Job {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.advance("result", "reader", "1", &["ok", "Reviewed", "ref"], 6)
+            .unwrap();
+        job
+    }
+    #[test]
+    fn a_name_on_the_command_line_is_not_a_verifier() {
+        // #43: any third name used to be accepted. Nobody is enrolled here, so no calling
+        // pane can be the verifier and the socket is never contacted.
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/flow-verify-test".into()],
+            anchor: None,
+        };
+        let mut db = Store::default();
+        db.jobs.push(reviewed());
+        let verify = ["verify", "docs", "checker", "1"];
+        assert!(evaluate(&mux, "studio", &verify, &mut db).is_err());
+        assert_eq!(db.jobs[0].state, Result);
+    }
+    #[test]
+    fn the_verifier_is_the_worker_enrolled_on_the_calling_pane() {
+        fn refusal(workers: &[Worker], job: &Job, actor: &str, pane: &str, server: u32) -> String {
+            verifier(workers, job, actor, Some(&(pane.to_string(), server)))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        }
+        const OWN: &str = "a task cannot be verified from its own pane";
+        const STRANGER: &str = "verifier is not enrolled on the calling pane";
+        let enrolled = |name: &str, pin: &str| Worker {
+            project: "studio".into(),
+            name: name.into(),
+            skill: "review".into(),
+            pin: Pin::parse(pin).unwrap(),
+            enabled: true,
+        };
+        // The work ran on pane %5 of server 1; "checker" is enrolled on %7 of that server.
+        let job = reviewed();
+        let mut workers = vec![
+            enrolled("reader", "1.2.3.4.5.6"),
+            enrolled("checker", "1.2.3.4.7.8"),
+        ];
+        let checker = ("%7".to_string(), 1u32);
+        let verified = verifier(&workers, &job, "checker", Some(&checker));
+        assert_eq!(verified.ok().map(|w| w.name.as_str()), Some("checker"));
+        // No calling pane, a pane that is not enrolled, the same pane id on another server,
+        // or a name the calling pane is not enrolled under.
+        assert!(verifier(&workers, &job, "checker", None).is_err());
+        assert_eq!(refusal(&workers, &job, "checker", "%9", 1), STRANGER);
+        assert_eq!(refusal(&workers, &job, "checker", "%7", 2), STRANGER);
+        assert_eq!(refusal(&workers, &job, "auditor", "%7", 1), STRANGER);
+        // The pane that did the work cannot verify it, under its own or a second name.
+        assert_eq!(refusal(&workers, &job, "checker", "%5", 1), OWN);
+        workers.push(enrolled("auditor", "1.2.3.4.5.6"));
+        assert_eq!(refusal(&workers[1..], &job, "auditor", "%5", 1), OWN);
+        // Nor can a pane that is also enrolled under the origin's name.
+        workers.push(enrolled("author", "1.2.3.4.7.8"));
+        assert_eq!(refusal(&workers, &job, "checker", "%7", 1), OWN);
     }
     #[test]
     fn an_expired_acceptance_cannot_supply_a_result_without_a_start() {
