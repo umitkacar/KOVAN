@@ -81,6 +81,9 @@ def main():
         if not tab or not tab.current_session:
             raise RuntimeError("iTerm2 could not open the KOVAN desk")
         session = tab.current_session
+        # iTerm2 drops profile_customizations when a named profile is given, so the settings are
+        # applied to the new session as well (#149: the title lock was not seen on a real Mac).
+        await session.async_set_profile_properties(custom)
         await session.async_set_variable(variable, identity)
         await tab.async_set_title("KOVAN")
         await session.async_set_name("KOVAN")

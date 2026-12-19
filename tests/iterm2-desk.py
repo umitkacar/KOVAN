@@ -48,6 +48,9 @@ def stand_in(profiles, existing=None):
         async def async_set_name(self, name):
             pass
 
+        async def async_set_profile_properties(self, properties):
+            log["applied"] = properties
+
         async def async_activate(self):
             log["focused"] += 1
 
@@ -131,6 +134,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert setters == {"set_mouse_reporting", "set_mouse_reporting_allow_mouse_wheel",
                        "set_allow_title_setting"}, setters
     assert kwargs["profile_customizations"] is log["custom"]
+    # The same settings reach the session itself: iTerm2 ignores customizations next to a profile.
+    assert log["applied"] is log["custom"]
     assert log["title"] == "KOVAN"
 
     # Without one: no profile is named, and the default font and colours are set.
