@@ -252,6 +252,14 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
     read_rows(mux, selected, None)
 }
 
+fn remote_state(kind: super::Kind, state: String) -> String {
+    if kind == super::Kind::Terminal && state == "unknown" {
+        "shell".to_owned()
+    } else {
+        state
+    }
+}
+
 fn read_rows(
     mux: &Mux,
     selected: Option<&[&Pin]>,
@@ -303,11 +311,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
-        let state = if p.agent.is_none() && p.state == "unknown" {
-            "shell".to_owned()
-        } else {
-            p.state
-        };
+        let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
         let safe_idle = selected.is_some()
@@ -855,6 +859,14 @@ mod tests {
         );
         assert!(proposal(PROTOCOL).validate_stored_at(PROTOCOL).is_ok());
         assert!(proposal(PROTOCOL).validate().is_ok());
+    }
+    #[test]
+    fn only_recognised_terminals_are_published_as_shell() {
+        use super::super::Kind;
+        assert_eq!(remote_state(Kind::Terminal, "unknown".into()), "shell");
+        assert_eq!(remote_state(Kind::Unknown, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Agent, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Terminal, "down".into()), "down");
     }
     #[test]
     fn endpoints_and_pins_are_explicit() {
