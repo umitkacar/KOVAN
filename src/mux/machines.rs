@@ -3,7 +3,7 @@
 mod desk;
 mod flow;
 mod roster;
-use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
+use super::{inbox::clean, journal, lifecycle, parse_rows, session_name, Mux};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -109,12 +109,12 @@ impl Operator {
     /// Position of the first `[[group]]` table of the grant that claims this window.
     fn slot(&self, session: &str, window: &str) -> Option<usize> {
         self.group.iter().position(|g| {
-            g.session == session
-                && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+            g.session == session && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
         })
     }
     fn team(&self, session: &str, window: &str) -> Option<String> {
-        self.slot(session, window).map(|i| clean(&self.group[i].name))
+        self.slot(session, window)
+            .map(|i| clean(&self.group[i].name))
     }
     /// tmux reports sessions by name; the desk reads in grant order (#145).
     /// Stable: panes keep their tmux order inside a group, ungrouped panes go last.
@@ -258,6 +258,14 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
     read_rows(mux, selected, None)
 }
 
+fn remote_state(kind: super::Kind, state: String) -> String {
+    if kind == super::Kind::Terminal && state == "unknown" {
+        "shell".to_owned()
+    } else {
+        state
+    }
+}
+
 fn read_rows(
     mux: &Mux,
     selected: Option<&[&Pin]>,
@@ -272,8 +280,7 @@ fn read_rows(
     let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
-    for line in raw.lines() {
-        let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
+    for (prefix, e) in parse_rows(&raw, true)? {
         let mut head = prefix.splitn(6, ' ');
         let mut number = || head.next().ok_or_else(bad);
         let server = number()?.parse().map_err(|_| bad())?;
@@ -286,9 +293,6 @@ fn read_rows(
             n => n.parse::<u16>().unwrap_or(1).min(5),
         };
         let session = clean(number()?);
-        let Some(e) = parse_inventory(body)?.pop() else {
-            continue;
-        };
         if operator.is_some_and(|o| !o.permits(e.socket_path, e.session_name)) {
             continue;
         }
@@ -309,11 +313,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
-        let state = if p.agent.is_none() && p.state == "unknown" {
-            "shell".to_owned()
-        } else {
-            p.state
-        };
+        let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
         let safe_idle = selected.is_some()
@@ -864,6 +864,14 @@ mod tests {
         );
         assert!(proposal(PROTOCOL).validate_stored_at(PROTOCOL).is_ok());
         assert!(proposal(PROTOCOL).validate().is_ok());
+    }
+    #[test]
+    fn only_recognised_terminals_are_published_as_shell() {
+        use super::super::Kind;
+        assert_eq!(remote_state(Kind::Terminal, "unknown".into()), "shell");
+        assert_eq!(remote_state(Kind::Unknown, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Agent, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Terminal, "down".into()), "down");
     }
     #[test]
     fn endpoints_and_pins_are_explicit() {
