@@ -19,6 +19,8 @@ kovan launch claude "$PWD" "Summarize the changes in this directory"
 
 Claude and Codex receive the task as an initial prompt. They may use credits and can act under their existing permissions. Use a trusted directory and executable. Task text can appear in shell history, process arguments and tmux metadata. Keep secrets out. The limit is 120 printable characters. Leading dashes and trailing semicolons are rejected.
 
+If a live Claude or Codex pane on the personal server is open in the chosen folder, in a folder inside it or in a folder that contains it, the preview names it with a warning: two agents in one folder can overwrite each other's files. Panes started by `kovan launch` carry `@kovan-agent`, so they are recognised whatever process name the agent shows. Enter still launches; q then Enter cancels.
+
 The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work. If attachment fails, check Home before retrying. Running the command again creates a separate session.
 
 ## Checkpoint a workspace
@@ -30,7 +32,21 @@ kovan -L kovan start --detach studio
 kovan -L kovan -t studio save-workspace before-review
 ```
 
-KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout. There is no automatic background snapshot.
+KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout.
+
+## Automatic checkpoint
+
+While a session has a sidebar, its first sidebar (the one in the lowest-numbered window that has one) keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A checkpoint that cannot be taken (for example a missing directory) is skipped silently and tried again 30 seconds later; the last good one stays. A renamed session moves to a file under its new name; the file under the old name is removed unless another session of the server has taken that name. A checkpoint file that disappears while its session lives is written again at the next check.
+
+Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what an earlier one saved. When `kovan start` creates the first session of a new server on a socket whose earlier servers left checkpoints, it prints the command for each, with its age, once on standard error: at once with `--detach`, otherwise when the attached client returns, because the attached screen would cover it:
+
+```sh
+kovan -S SOCKET recover-workspace auto-1a2b3c4d-1766000000-4242-main recovered
+```
+
+A successful recovery retires the automatic checkpoint it used. The same first start of a new server keeps the checkpoints of the three most recent earlier servers per socket and any checkpoint younger than a week; older ones, and partial files older than an hour, are removed. A later `kovan start` on that server removes nothing. Names starting with `auto-` are reserved: `save-workspace` refuses them.
+
+The same limits as a manual checkpoint apply.
 
 ## Recover after losing a server
 
