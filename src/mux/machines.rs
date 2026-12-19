@@ -94,14 +94,20 @@ impl Operator {
     fn permits(&self, socket: &str, session: &str) -> bool {
         self.keyboard && self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
+    /// Position of the first `[[group]]` table of the grant that claims this window.
+    fn slot(&self, session: &str, window: &str) -> Option<usize> {
+        self.group.iter().position(|g| {
+            g.session == session
+                && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+        })
+    }
     fn team(&self, session: &str, window: &str) -> Option<String> {
-        self.group
-            .iter()
-            .find(|g| {
-                g.session == session
-                    && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
-            })
-            .map(|g| clean(&g.name))
+        self.slot(session, window).map(|i| clean(&self.group[i].name))
+    }
+    /// tmux reports sessions by name; the desk reads in grant order (#145).
+    /// Stable: panes keep their tmux order inside a group, ungrouped panes go last.
+    fn arrange(&self, rows: &mut [Row]) {
+        rows.sort_by_key(|r| self.slot(&r.session, &r.window).unwrap_or(usize::MAX));
     }
 }
 
@@ -314,6 +320,9 @@ fn read_rows(
             target: String::new(),
             available: !e.dead && !e.in_mode && e.pid > 0,
         });
+    }
+    if let Some(grant) = operator {
+        grant.arrange(&mut panes);
     }
     Ok(Inventory {
         version: PROTOCOL,
@@ -817,5 +826,46 @@ mod tests {
             "2.3.4.5.6.7",
             "--interactive"
         ]));
+    }
+    #[test]
+    fn operator_rows_follow_the_grant_group_order() {
+        // #145: tmux reports sessions by name; the grant lists hpz before a2cc.
+        let grant: Operator = toml::from_str(concat!(
+            "socket = \"/tmp/kovan-test.sock\"\n",
+            "keyboard = true\n",
+            "sessions = [\"a2cc\", \"hpz\", \"mt\"]\n",
+            "[[group]]\nsession = \"hpz\"\nname = \"Vega\"\n",
+            "[[group]]\nsession = \"a2cc\"\nname = \"A2CC\"\n",
+        ))
+        .unwrap();
+        let row = |session: &str, pane: u32| Row {
+            team: None,
+            jobs: None,
+            session: session.into(),
+            name: String::new(),
+            state: "idle".into(),
+            task: String::new(),
+            pin: Pin {
+                server: 2,
+                started: 3,
+                session: 4,
+                window: 5,
+                pane,
+                pid: 7,
+            },
+            active: false,
+            target: String::new(),
+            available: true,
+            source: String::new(),
+            safe_idle: false,
+            window: "main".into(),
+        };
+        let mut rows = vec![row("a2cc", 1), row("hpz", 2), row("hpz", 3), row("mt", 4)];
+        grant.arrange(&mut rows);
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|r| (r.session.as_str(), r.pin.pane))
+            .collect();
+        assert_eq!(seen, [("hpz", 2), ("hpz", 3), ("a2cc", 1), ("mt", 4)]);
     }
 }
