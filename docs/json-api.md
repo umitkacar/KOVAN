@@ -100,7 +100,7 @@ One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
 | `kind` | `state` | Extra fields |
 | --- | --- | --- |
 | `pane` | `blocked`, `down`, `done` or `unsent input` (text typed in the composer and not sent; sorted with `done`) | `window` (string), `name` (string), `active` (bool) |
-| `handoff` | `pending` (open handoff, including `assigning`) | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
+| `handoff` | `pending` (open handoff), `assigning` (half-applied: the target was being assigned when the record stopped), `expired` or `orphaned`; `assigning`, `expired` and `orphaned` always set `needs_review` | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
 
 For a handoff item `id` is the journal ID and `session` the session name. Notes and `detail` are never included. With `--stale`, `items` holds only handoffs with `needs_review: true`, while the counts and `complete` are unchanged. `needs_review` is advisory and never closes a request.
 
