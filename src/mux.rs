@@ -67,6 +67,38 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
 
+/// Commands that print their own `--help`.
+const OWN_HELP: [&str; 6] = ["demo", "inbox", "flow", "machines", "review", "check-up"];
+
+/// The HELP lines whose command word is `command`, for `COMMAND --help`.
+fn command_help(command: &str) -> Option<String> {
+    let lines: Vec<&str> = HELP
+        .lines()
+        .filter(|line| {
+            let mut words = line.split_whitespace();
+            if words.next() != Some("kovan") {
+                return false;
+            }
+            let mut in_option = false;
+            while let Some(word) = words.next() {
+                if in_option || word.starts_with('[') {
+                    in_option = !word.ends_with(']');
+                } else if matches!(word, "-L" | "-S" | "-t") {
+                    words.next();
+                } else if word.starts_with('-') {
+                    return false;
+                } else {
+                    // `kovan accept ID | cancel ID` documents two commands on one line.
+                    let rest: Vec<&str> = words.collect();
+                    return word == command || rest.windows(2).any(|pair| pair == ["|", command]);
+                }
+            }
+            false
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 // Names, window titles, agents, details and tasks come from tmux and pane programs. JSON output
 // carries them through the display sanitiser (controls, C1 and bidi overrides), like inbox (#49).
 #[derive(Serialize)]
@@ -947,6 +979,12 @@ pub fn run() -> io::Result<()> {
     let opts: Vec<_> = args.iter().map(String::as_str).collect();
     match opts.as_slice() {
         ["doctor" | "check-up", flags @ ..] => crate::doctor::run(flags)?,
+        // `COMMAND --help` prints that command's usage and exits 0 (#68). It never
+        // reaches an arm that would treat `--help` as a name, host or URL.
+        [command, "--help" | "-h"] if !OWN_HELP.contains(command) => match command_help(command) {
+            Some(text) => println!("{text}"),
+            None => return Err(io::Error::other(HELP)),
+        },
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
@@ -1108,6 +1146,19 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn command_help_selects_the_lines_of_one_command() {
+        let desk = command_help("desk").unwrap();
+        assert_eq!(desk.lines().count(), 5, "{desk}");
+        assert!(desk.lines().all(|l| l.contains(" desk")), "{desk}");
+        assert!(command_help("start").unwrap().contains("kovan start [--detach] [NAME]"));
+        assert!(command_help("board").unwrap().contains("kovan board [--print]"));
+        assert!(command_help("list").unwrap().contains("[-t SESSION] list"));
+        assert!(command_help("save-workspace").unwrap().contains("save-workspace NAME"));
+        assert!(command_help("cancel").unwrap().contains("accept ID | cancel ID"));
+        assert_eq!(command_help("--version"), None);
+        assert_eq!(command_help("nosuch"), None);
+    }
     #[test]
     fn a_tmux_failure_names_the_command_and_its_diagnostic() {
         // #76: a leading global flag was reported as the operation ("tmux -N failed").

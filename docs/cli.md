@@ -65,6 +65,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `flow` | Personal task queue | JSON (except `desk`, `watch`, `serve`) |
 | `review`, `browse`, `remote` | Optional git/GitHub, WebKit and SSH helpers | — |
 | `--version`, `-V`, `--help`, `-h`, `help` | Version and help | — |
+| `COMMAND --help`, `COMMAND -h` | That command's usage lines from the global help, exit 0. `demo`, `inbox`, `flow`, `machines`, `review` and `doctor` print their own help | — |
 
 ---
 
