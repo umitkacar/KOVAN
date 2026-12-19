@@ -25,6 +25,7 @@ test: core
 KOVAN_BIN ?= $(OUT)/debug/kovan
 
 integration: core
+	bash tests/assertions.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh

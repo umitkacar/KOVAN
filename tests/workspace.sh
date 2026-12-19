@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 base=${TMPDIR:-/tmp}
@@ -25,7 +26,7 @@ record "$old" studio > "$root/original"
 if "$bin" -S "$old" -t studio save-workspace first 2>/dev/null; then exit 1; fi
 tmux -S "$old" kill-session -t '=studio'
 if KOVAN_ACTIVITY_FILE="$root/managed" "$bin" -S "$new" recover-workspace first review 2>/dev/null; then exit 1; fi
-[[ ! -S $new ]]
+[[ ! -S $new ]] || fail
 "$bin" -S "$new" recover-workspace first review
 if "$bin" -S "$new" recover-workspace first review 2>/dev/null; then exit 1; fi
 record "$new" review > "$root/restored"

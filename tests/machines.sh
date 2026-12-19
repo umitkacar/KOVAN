@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise independent servers with deliberately overlapping pane IDs.
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-host.XXXXXX")
@@ -43,14 +44,14 @@ inventory=$("$bin" machines "$file")
 echo "$inventory"
 a=$(awk '$1 ~ /^east\//{print $1}' <<<"$inventory")
 b=$(awk '$1 ~ /^west\//{print $1}' <<<"$inventory")
-[[ -n "$a" && -n "$b" ]]
+[[ -n "$a" && -n "$b" ]] || fail
 reject "$bin" -S "$east" machine-join "${a#east/}"
 grep -q "explicit input" "$root/rejected.log"
 propose() {
     "$bin" transfer "$file" "$a" "$b" --id job-01 --note "$1" --stage verify
 }
 id=$(propose 'Compare results' | jq -er 'select(.state=="pending") | .id')
-[[ $(propose 'Compare results' | jq -er '.id') == "$id" ]]
+[[ $(propose 'Compare results' | jq -er '.id') == "$id" ]] || fail
 reject propose 'Conflicting replay'
 "$bin" -S "$west" -t studio list | jq -e '.[0].task==""' >/dev/null
 "$bin" -S "$west" -t studio inbox --json | jq -e --arg id "$id" 'any(.items[]; .id==$id and .from=="east/%0" and .to=="west/%0" and .stage=="verify" and (has("note")|not))' >/dev/null
@@ -93,7 +94,7 @@ wait_text Beta
 input Enter
 sleep .2
 for sock in "$east" "$west"; do
-    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]]
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]] || fail
 done
 input q
 for try in {1..100}; do
@@ -150,13 +151,13 @@ for pair in 75:25 105:35 140:44; do
         [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
         sleep .05
     done
-    [[ ${line:${pair#*:}:1} == '│' ]]
+    [[ ${line:${pair#*:}:1} == '│' ]] || fail
 done
 input 3
 input Enter
 wait_text 'monitor only'
 for sock in "$east" "$west" "$north"; do
-    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]]
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]] || fail
 done
 echo 'PASS  machine shortcuts and adaptive rail at 75, 105 and 140 columns'
 for name in east west east; do
@@ -166,18 +167,18 @@ for name in east west east; do
     esac
     choose "$name" "$sock"
     sleep .15
-    [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]]
+    [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]] || fail
     input -l "typed-$name"
     wait_text "typed-$name"
     wait_text KOVAN
 done
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
-[[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]]
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]] || fail
+[[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]] || fail
 echo 'PASS  alternating real clients, rail retained, typing isolated'
 input F9
 input C
 wait_text 'Expand all machines'
-[[ -n $(tmux -S "$east" list-clients -F '#{client_pid}') ]]
+[[ -n $(tmux -S "$east" list-clients -F '#{client_pid}') ]] || fail
 input F10
 input -l 'still-connected'
 wait_text 'typed-easttyped-eaststill-connected'
@@ -194,8 +195,8 @@ for attempt in {1..65}; do
     if [[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]; then break; fi
     sleep .05
 done
-[[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]
-[[ -z $(tmux -S "$east" capture-pane -pt "$other") ]]
+[[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]] || fail
+[[ -z $(tmux -S "$east" capture-pane -pt "$other") ]] || fail
 echo 'PASS  reselect restores the requested source after an external window change'
 tmux -S "$west" kill-session -t '=studio'
 # A previously reachable machine shows its last successful poll (#148).
@@ -217,6 +218,6 @@ for try in {1..80}; do
     [[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] && break
     sleep .05
 done
-[[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]]
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connected ]]
+[[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] || fail
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connected ]] || fail
 echo 'PASS  offline isolation, reconnect, stale target refusal and source survival'
