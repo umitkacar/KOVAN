@@ -14,6 +14,10 @@ flag with `switch-client -r` (measured on the shipped core), so `-r` is not a bo
 with `-f /dev/null` so it never starts a server from ~/.tmux.conf, and names the session as `=NAME` so tmux does not
 pick another session by prefix.
 
+A window is reused only when its process really is that client. The session variable is a hint and nothing more: any
+program's output can set a `user.` variable (OSC 1337 SetUserVar). So the session's process arguments, read from the
+system by its pid, must equal the client command; otherwise a new window is opened.
+
 Everything except `open_window` is plain logic and runs without iTerm2.
 """
 from __future__ import annotations
@@ -203,6 +207,24 @@ def identity(argv: list[str]) -> str:
     return hashlib.sha256("\0".join(argv).encode()).hexdigest()
 
 
+def process_args(pid) -> str | None:
+    """The full argument list of a running process as the system reports it, or None."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        run = subprocess.run(["/bin/ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return run.stdout.strip() if run.returncode == 0 and run.stdout.strip() else None
+
+
+def runs_client(args: str | None, argv: list[str]) -> bool:
+    """True when a session's process is exactly this client. The window starts `/usr/bin/env -u TMUX -u TMUX_PANE argv`
+    and env replaces itself with argv, so the process shows argv itself."""
+    return args is not None and args == " ".join(argv)
+
+
 async def open_window(connection, argv: list[str], title: str) -> str:
     """Bring the window attached with this exact command to the front, or open one. Returns 'reused' or 'opened'.
     The front end starts the client and names its window; it never types into a session."""
@@ -213,10 +235,13 @@ async def open_window(connection, argv: list[str], title: str) -> str:
     for window in app.windows:
         for tab in window.tabs:
             for session in tab.sessions:
-                if await session.async_get_variable(VARIABLE) == wanted:
-                    await session.async_activate()
-                    await app.async_activate(raise_all_windows=False)
-                    return "reused"
+                if await session.async_get_variable(VARIABLE) != wanted:
+                    continue
+                if not runs_client(process_args(await session.async_get_variable("pid")), argv):
+                    continue        # a marker without the client behind it (forged or stale): never type into it
+                await session.async_activate()
+                await app.async_activate(raise_all_windows=False)
+                return "reused"
     window = await iterm2.Window.async_create(connection, command=window_command(argv))
     if window is None or window.current_tab is None or window.current_tab.current_session is None:
         raise LinkError("iTerm2 could not open a window")

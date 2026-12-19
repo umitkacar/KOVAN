@@ -305,5 +305,33 @@ class RealControlMode(unittest.TestCase):
         self.assertIn("-CC attach-session -t =t1", run.stdout)
 
 
+class Reuse(unittest.TestCase):
+    """A window is reused only when its process is the client itself: the session marker alone can be set by any
+    program's output (OSC 1337 SetUserVar), so it never decides on its own."""
+
+    def test_only_the_exact_client_process_counts(self):
+        child = subprocess.Popen(["/bin/sleep", "30"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        args = cl.process_args(child.pid)
+        self.assertTrue(cl.runs_client(args, ["/bin/sleep", "30"]))
+        self.assertFalse(cl.runs_client(args, ["/bin/sleep", "3"]))
+        self.assertFalse(cl.runs_client(args, ["/bin/sleep"]))
+
+    def test_a_marker_on_a_foreign_process_is_not_the_client(self):
+        # What a forged window shows: the right marker, but a shell or any other program behind it.
+        shell = subprocess.Popen(["/bin/sh", "-c", "sleep 30"])
+        self.addCleanup(shell.wait)
+        self.addCleanup(shell.kill)
+        argv = cl.attach_argv("/opt/k/lib/kovan/tmux", cl.Target(server="kovan"))
+        self.assertFalse(cl.runs_client(cl.process_args(shell.pid), argv))
+
+    def test_no_pid_or_a_gone_process_is_not_the_client(self):
+        argv = ["/bin/sleep", "30"]
+        for pid in (None, 0, -1, "42", 2 ** 31 - 2):
+            self.assertIsNone(cl.process_args(pid), pid)
+            self.assertFalse(cl.runs_client(cl.process_args(pid), argv), pid)
+
+
 if __name__ == "__main__":
     unittest.main()

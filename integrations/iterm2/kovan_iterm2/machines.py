@@ -136,13 +136,17 @@ def remote_core_layout(program: str) -> tuple[str, str | None]:
     return str(directory / "core/tmux"), str(directory.parent / "core/tmux")
 
 
-def _probe(m: Machine, run, *test: str, command: str = "test") -> bool:
+def _probe_code(m: Machine, run, *test: str, command: str = "test") -> int:
     argv = ssh_prefix(m.ssh, tty=False) + [command, *test]
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
     code = run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, env=env).returncode
     if code == SSH_UNREACHABLE:
         raise LinkError(f"{m.name}: cannot reach {m.ssh} over ssh")
-    return code == 0
+    return code
+
+
+def _probe(m: Machine, run, *test: str, command: str = "test") -> bool:
+    return _probe_code(m, run, *test, command=command) == 0
 
 
 def remote_core(m: Machine, run=subprocess.run) -> str:
@@ -162,8 +166,10 @@ def remote_core(m: Machine, run=subprocess.run) -> str:
 def remote_managed(m: Machine, run=subprocess.run) -> bool:
     """KOVAN's activity feed on the remote side: its environment variable, or an activity.toml in the remote prefix."""
     config = str(PurePosixPath(m.program).parent.parent / "lib/kovan/activity.toml")
-    return (_probe(m, run, "KOVAN_ACTIVITY_FILE", command="printenv")
-            or _probe(m, run, "-e", config, "-o", "-L", config))
+    # Only exit 1 means "absent". Any other answer (a missing printenv, a test error) cannot rule the feed out: managed,
+    # failing closed like the local rule.
+    return (_probe_code(m, run, "KOVAN_ACTIVITY_FILE", command="printenv") != 1
+            or _probe_code(m, run, "-e", config, "-o", "-L", config) != 1)
 
 
 def machine_argv(m: Machine, kovan: Path | str, local_core: Path | str, session: str | None = None,

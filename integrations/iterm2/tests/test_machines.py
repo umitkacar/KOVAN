@@ -211,6 +211,28 @@ class Commands(unittest.TestCase):
         self.addCleanup(os.environ.pop, "KOVAN_ACTIVITY_FILE", None)
         self.assertEqual(mm.machine_argv(m, "", "", run=local_probe)[12:], [program, "-L", "kovan", "desk"])
 
+    def test_a_remote_probe_that_cannot_tell_counts_as_managed(self):
+        # Only exit 1 means "absent". A missing printenv (127) or a failing test (2) cannot rule the feed out.
+        program = self.exe("/opt/lab/bin/kovan")
+        self.exe("/opt/lab/lib/kovan/tmux")
+        m = mm.Machine(name="east", ssh="lab-east", program=program, input=True)
+        os.environ.pop("KOVAN_ACTIVITY_FILE", None)
+
+        def answering(printenv=None, activity=None):
+            def run(argv, **kwargs):
+                words = argv[argv.index("--") + 2:]
+                if words[0] == "printenv" and printenv is not None:
+                    return subprocess.CompletedProcess(argv, printenv)
+                if words[:2] == ["test", "-e"] and activity is not None:
+                    return subprocess.CompletedProcess(argv, activity)
+                return local_probe(argv, **kwargs)
+            return run
+
+        monitor = [program, "-L", "kovan", "desk"]
+        self.assertEqual(mm.machine_argv(m, "", "", run=answering(printenv=127))[12:], monitor)
+        self.assertEqual(mm.machine_argv(m, "", "", run=answering(activity=2))[12:], monitor)
+        self.assertIn("-CC", mm.machine_argv(m, "", "", run=answering(printenv=1, activity=1)), "both absent: control")
+
     def test_ssh_config_is_honoured_like_kovan(self):
         config = write(self.root / "ssh_config", "")
         os.environ["KOVAN_SSH_CONFIG"] = str(config)
