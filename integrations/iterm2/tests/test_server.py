@@ -742,6 +742,22 @@ class ViewServerTests(unittest.TestCase):
         self.assertEqual(status, 200)
 
 
+class NavigationKeyTests(unittest.TestCase):
+    """The server keeps only the fixed navigation keys, independent of the views' own filter."""
+
+    def test_only_fixed_navigation_keys_pass(self) -> None:
+        from urllib.parse import parse_qs
+
+        from kovan_iterm2.server import NAVIGATION_KEYS, _navigation
+
+        self.assertEqual(NAVIGATION_KEYS, {"q", "attention", "workspace", "at", "lane", "rail"})
+        query = "q=a&attention=1&workspace=0&at=T1&lane=review&rail=open&evil=1&focus=%251&q=second"
+        self.assertEqual(
+            _navigation(parse_qs(query, keep_blank_values=True)),
+            {"q": "a", "attention": "1", "workspace": "0", "at": "T1", "lane": "review", "rail": "open"},
+        )
+
+
 class KovanSourceTests(unittest.TestCase):
     """Exercise KovanSource with real subprocesses and no patched objects."""
 
@@ -759,6 +775,29 @@ class KovanSourceTests(unittest.TestCase):
             [sys.executable, "-c", program],
             groups_file,
         )
+
+    def test_flow_refuses_a_thread_not_in_the_report_before_show(self) -> None:
+        # A real child process answers `flow P status` and logs every call; `show` must never run
+        # for a well-formed id that the report does not list.
+        log = self.directory / "calls.log"
+        program = (
+            "import json, sys\n"
+            "args = sys.argv[2:]\n"
+            "open(sys.argv[1], 'a').write(' '.join(args) + '\\n')\n"
+            "if args[-1] == 'status':\n"
+            "    json.dump({'project': 'demo', 'jobs': [{'id': 'T1'}]}, sys.stdout)\n"
+            "else:\n"
+            "    json.dump({'id': args[-1], 'project': 'demo'}, sys.stdout)\n"
+        )
+        source = KovanSource([sys.executable, "-c", program, str(log)], None)
+
+        with self.assertRaisesRegex(ValueError, "Unknown task"):
+            source.flow("demo", None, "T9")
+        self.assertEqual(log.read_text().split("\n")[:-1], ["flow demo status"])
+
+        snapshot = source.flow("demo", None, "T1")
+        self.assertEqual(snapshot["thread"]["id"], "T1")
+        self.assertIn("flow demo show T1", log.read_text())
 
     def test_command_dispatch_and_closed_standard_input(self) -> None:
         # A real child process reports its arguments and stdin as JSON.

@@ -108,6 +108,14 @@ class KovanSource:
         return json.loads(result.stdout)
 
 
+NAVIGATION_KEYS = frozenset({"q", "attention", "workspace", "at", "lane", "rail"})
+
+
+def _navigation(parameters: dict[str, list[str]]) -> dict[str, str]:
+    """Keep only the fixed navigation keys; their first value each. Anything else never reaches a view."""
+    return {key: values[0] for key, values in parameters.items() if key in NAVIGATION_KEYS}
+
+
 def _render(
     name: str,
     snapshot: Any,
@@ -116,7 +124,7 @@ def _render(
 ) -> str:
     """Dispatch a snapshot to its corresponding pure HTML renderer."""
     parameters = parse_qs(query_string, keep_blank_values=True)
-    navigation = {k: v[0] for k, v in parameters.items() if k in {"q", "attention", "workspace", "at", "lane", "rail"}}
+    navigation = _navigation(parameters)
     if name == "sidebar":
         return views.render_sidebar(
             snapshot,
