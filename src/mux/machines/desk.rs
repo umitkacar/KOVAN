@@ -285,6 +285,9 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
         crate::rail::run_inner(
             move || {
                 let mut items = vec![];
+                // A refresh started before a reconnect must never clear the
+                // selection committed by that reconnect.
+                let mut selection = active.lock().unwrap();
                 let geometry = display.query(&[
                     "display-message",
                     "-p",
@@ -296,6 +299,11 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                     .split_once(' ')
                     .ok_or_else(|| io::Error::other("invalid desk geometry"))?;
                 let cols = cols.parse::<u16>().map_err(io::Error::other)?;
+                if dead != "0" {
+                    selection.clear();
+                }
+                let current = selection.clone();
+                drop(selection);
                 // Fit the private view on font or window changes. Respect a manual
                 // divider drag until the total number of columns changes again.
                 if previous_width != Some(cols) && cols >= 6 {
@@ -307,10 +315,6 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                         &rail_width(cols).to_string(),
                     ])?;
                     previous_width = Some(cols);
-                }
-                let mut current = active.lock().unwrap();
-                if dead != "0" {
-                    current.clear();
                 }
                 for host in worker.iter() {
                     host.append(&mut items, &current);
