@@ -315,7 +315,7 @@ impl Host {
                 jobs: row.jobs,
                 group: format!("{machine} · {}", row.team.as_ref().unwrap_or(&row.session)),
                 label: row.name.clone(),
-                state: row.state.clone(),
+                state: crate::mux::home::activity::label(&row.state, row.work_mode).to_owned(),
                 active: row.active
                     && context.as_ref().is_some_and(|pin| {
                         pin.server == row.pin.server

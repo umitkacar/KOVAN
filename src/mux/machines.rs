@@ -222,6 +222,8 @@ impl Pin {
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_mode: Option<super::home::activity::WorkMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     viewport: Option<(u16, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
@@ -327,6 +329,7 @@ fn read_rows(
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            work_mode: p.activity.work_mode,
             viewport: Some((width, height.saturating_add(status))),
             team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
             jobs: operator.and(p.activity.job_count),
@@ -447,7 +450,10 @@ impl Machine {
             serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
         if snap.version != PROTOCOL {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "incompatible endpoint"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "incompatible endpoint",
+            ));
         }
         for row in &mut snap.panes {
             if !seen.insert((row.pin.session, row.pin.pane))
@@ -515,7 +521,7 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                     p.pin.encode(),
                     p.session,
                     p.name,
-                    p.state
+                    super::home::activity::label(&p.state, p.work_mode)
                 );
             }
         }
@@ -951,7 +957,10 @@ mod tests {
         // #148: every non-zero exit was the same opaque error.
         let quick = Duration::from_secs(1);
         let slow = Duration::from_secs(4);
-        assert_eq!(fault(true, Some(255), quick), io::ErrorKind::ConnectionRefused);
+        assert_eq!(
+            fault(true, Some(255), quick),
+            io::ErrorKind::ConnectionRefused
+        );
         assert_eq!(fault(true, Some(255), slow), io::ErrorKind::TimedOut);
         assert_eq!(fault(true, Some(127), quick), io::ErrorKind::NotFound);
         assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
@@ -970,6 +979,7 @@ mod tests {
         ))
         .unwrap();
         let row = |session: &str, pane: u32| Row {
+            work_mode: None,
             team: None,
             jobs: None,
             session: session.into(),

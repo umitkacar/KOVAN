@@ -1182,7 +1182,7 @@ pub fn run() -> io::Result<()> {
                             name: p.name,
                             window: p.window,
                             agent: p.agent,
-                            state: p.state,
+                            state: home::activity::label(&p.state, p.activity.work_mode).to_owned(),
                             detail: p.detail,
                             active: p.active,
                         })

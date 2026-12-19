@@ -626,7 +626,11 @@ mod tests {
             "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
             "• Working (9s • esc to interrupt)\n› draft\nsample · 72% left",
         ] {
-            assert_ne!(classify("codex", screen, "host").1, "composer_has_text", "{screen}");
+            assert_ne!(
+                classify("codex", screen, "host").1,
+                "composer_has_text",
+                "{screen}"
+            );
         }
     }
     #[test]
