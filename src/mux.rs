@@ -1149,7 +1149,8 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
     let revision = revision.filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let build = build.filter(|s| {
         (1..=64).contains(&s.len())
-            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
     });
     match (revision, build) {
         (None, None) => format!("kovan {version}"),
@@ -1166,18 +1167,41 @@ mod tests {
         // #75: installs from the same revision printed identical output; a deployment build ID tells them apart.
         let rev = "0123456789abcdef0123456789abcdef01234567";
         assert_eq!(version_line("0.9.0", None, None), "kovan 0.9.0");
-        assert_eq!(version_line("0.9.0", Some(rev), None), format!("kovan 0.9.0 ({rev})"));
-        assert_eq!(version_line("0.9.0", Some(rev), Some("ci-42")), format!("kovan 0.9.0 ({rev}, build ci-42)"));
-        assert_eq!(version_line("0.9.0", None, Some("2026.12.19+hpz")), "kovan 0.9.0 (build 2026.12.19+hpz)");
+        assert_eq!(
+            version_line("0.9.0", Some(rev), None),
+            format!("kovan 0.9.0 ({rev})")
+        );
+        assert_eq!(
+            version_line("0.9.0", Some(rev), Some("ci-42")),
+            format!("kovan 0.9.0 ({rev}, build ci-42)")
+        );
+        assert_eq!(
+            version_line("0.9.0", None, Some("2026.12.19+hpz")),
+            "kovan 0.9.0 (build 2026.12.19+hpz)"
+        );
     }
     #[test]
     fn version_line_drops_an_invalid_revision_or_build_id() {
         let rev = "0123456789abcdef0123456789abcdef01234567";
         assert_eq!(version_line("0.9.0", Some("abc"), None), "kovan 0.9.0");
-        for bad in ["", "has space", "paren)", "x".repeat(65).as_str(), "semi;colon", "new\nline"] {
-            assert_eq!(version_line("0.9.0", Some(rev), Some(bad)), format!("kovan 0.9.0 ({rev})"), "{bad:?}");
+        for bad in [
+            "",
+            "has space",
+            "paren)",
+            "x".repeat(65).as_str(),
+            "semi;colon",
+            "new\nline",
+        ] {
+            assert_eq!(
+                version_line("0.9.0", Some(rev), Some(bad)),
+                format!("kovan 0.9.0 ({rev})"),
+                "{bad:?}"
+            );
         }
-        assert_eq!(version_line("0.9.0", None, Some(&"x".repeat(64))), format!("kovan 0.9.0 (build {})", "x".repeat(64)));
+        assert_eq!(
+            version_line("0.9.0", None, Some(&"x".repeat(64))),
+            format!("kovan 0.9.0 (build {})", "x".repeat(64))
+        );
     }
     use super::*;
     #[test]
