@@ -5,6 +5,7 @@
 - Check the bundled runtime and optional tools with `kovan doctor` or `kovan check-up`. Add `--smoke` for an isolated terminal check or `--json` for a path-free report.
 - Build an Apple Silicon DMG, a Debian package, native archives and a two-platform npm package. Generate a Homebrew formula and pinned bootstrap script. [Availability and release checks](docs/distribution.md).
 - Link libevent into the private tmux core and include its license. The Mac runtime uses system libraries.
+- The interactive desk's window title follows the pane on the right after a stable `KOVAN • Desk` prefix (`KOVAN_DESK_TITLE` overrides it) and is restored on close (#32).
 
 - Install from source or a native archive with `Install.command`. Build Linux and macOS archives with `make package` and an Ubuntu package with `make deb`.
 ## 0.9.0-alpha.2 · desktop candidate

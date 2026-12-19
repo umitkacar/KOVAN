@@ -56,6 +56,8 @@ kovan -L kovan desk --interactive --groups teams.toml   # options in this order
 
 The interactive desk starts a temporary tmux server. Its source client requests `ignore-size`. A first or last client can still affect the window size. Closing the desk leaves the source session running.
 
+The terminal's window title names the pane on the right, for example `KOVAN • Desk — studio / api-tests`, and changes when you switch. The part before the dash stays the same. See [window title](cli.md#desk) for a custom prefix.
+
 | Mode | Right side | Typing on the right |
 | --- | --- | --- |
 | `kovan desk` | Rail only, regardless of other clients | No input to the source |

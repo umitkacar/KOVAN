@@ -1,0 +1,223 @@
+//! Real tmux regression for the desk window title (#32): it names the pane
+//! shown on the right after a stable prefix, and is restored on close.
+#![cfg(unix)]
+
+use std::{
+    env, fs,
+    io::ErrorKind,
+    os::unix::fs::{DirBuilderExt, FileTypeExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const KOVAN: &str = env!("CARGO_BIN_EXE_kovan");
+const PREFIX: &str = "KOVAN • Desk";
+
+/// Three test-only servers, as in tests/desk.sh: `screen` plays the terminal
+/// emulator, `work` is the source and the desk starts its own private layout.
+/// The source runs only `cat`. Keys go to the desk rail, never to a source pane.
+struct Studio {
+    dir: PathBuf,
+}
+
+impl Studio {
+    fn start() -> Option<Self> {
+        let mut base = env::temp_dir();
+        if !base.is_absolute() || base.as_os_str().len() > 55 {
+            base = PathBuf::from("/tmp");
+        }
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = base.join(format!("kd-{}-{stamp:x}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let studio = Self { dir };
+        let version = studio.command("work").arg("-V").output();
+        if matches!(&version, Err(e) if e.kind() == ErrorKind::NotFound) {
+            eprintln!("SKIP desk title integration: tmux unavailable");
+            return None;
+        }
+        Some(studio)
+    }
+
+    fn socket(&self, server: &str) -> String {
+        self.dir.join(server).to_str().unwrap().to_owned()
+    }
+
+    fn command(&self, server: &str) -> Command {
+        let core = Path::new(KOVAN)
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("core");
+        let path = env::var_os("PATH").unwrap_or_default();
+        let search = env::join_paths(std::iter::once(core).chain(env::split_paths(&path))).unwrap();
+        let mut command = Command::new("tmux");
+        command
+            .current_dir(&self.dir)
+            .stdin(Stdio::null())
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("KOVAN_OBSERVER")
+            .env("HOME", &self.dir)
+            .env("XDG_CONFIG_HOME", &self.dir)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("TMPDIR", &self.dir)
+            .env("SHELL", "/bin/sh")
+            .env("TERM", "xterm-256color")
+            .env("PATH", search)
+            .arg("-S")
+            .arg(self.socket(server));
+        command
+    }
+
+    fn tmux(&self, server: &str, args: &[&str]) -> String {
+        let output = self.command(server).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "tmux {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim_end().into()
+    }
+
+    /// The title the desk asked the terminal emulator to show.
+    fn title(&self) -> String {
+        self.tmux(
+            "screen",
+            &["display-message", "-p", "-t", "=screen:", "#{pane_title}"],
+        )
+    }
+
+    fn screen(&self) -> String {
+        self.tmux("screen", &["capture-pane", "-p", "-t", "=screen:"])
+    }
+
+    fn keys(&self, keys: &[&str]) {
+        let mut args = vec!["send-keys", "-t", "=screen:"];
+        args.extend(keys);
+        self.tmux("screen", &args);
+    }
+
+    fn eventually(&self, what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}; title {:?}; screen:\n{}",
+                self.title(),
+                self.screen()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        for (server, sessions) in [
+            ("screen", &["=screen"][..]),
+            ("work", &["=studio", "=other"]),
+        ] {
+            if !fs::symlink_metadata(self.socket(server)).is_ok_and(|m| m.file_type().is_socket()) {
+                continue;
+            }
+            for session in sessions {
+                let _ = self
+                    .command(server)
+                    .args(["kill-session", "-t", session])
+                    .output();
+            }
+        }
+    }
+}
+
+#[test]
+fn desk_title_follows_the_shown_pane_and_is_restored_on_close() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let cat = ["-x", "100", "-y", "24", "/bin/cat", "-u"];
+    let mut first = vec!["-f", "/dev/null", "new-session", "-d", "-s", "studio"];
+    first.extend(["-n", "first"]);
+    first.extend(cat);
+    studio.tmux("work", &first);
+    // A window name is free text: tmux formats and a separator must stay literal.
+    let mut second = vec!["new-session", "-d", "-s", "other", "-n", "100%H ##{pid}\\;"];
+    second.extend(cat);
+    studio.tmux("work", &second);
+    let name = studio.tmux(
+        "work",
+        &["display-message", "-p", "-t", "=other:", "#{window_name}"],
+    );
+    assert_eq!(name, "100%H #{pid};");
+
+    let work = studio.socket("work");
+    let mut desk = vec!["-f", "/dev/null", "new-session", "-d", "-s", "screen"];
+    desk.extend(["-x", "140", "-y", "32"]);
+    desk.extend(["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", KOVAN]);
+    desk.extend(["-S", &work, "-t", "studio", "desk", "--interactive"]);
+    studio.tmux("screen", &desk);
+    studio.tmux(
+        "screen",
+        &["set-option", "-t", "=screen:", "remain-on-exit", "on"],
+    );
+    let before = studio.title();
+    assert!(!before.starts_with(PREFIX), "{before}");
+
+    studio.eventually("the rail", || studio.screen().contains("KOVAN"));
+    let shown = format!("{PREFIX} — studio / first");
+    studio.eventually(&shown, || studio.title() == shown);
+
+    // Choose the pane of the other session from the rail.
+    studio.keys(&["F9"]);
+    thread::sleep(Duration::from_millis(150));
+    studio.keys(&["/", "100"]);
+    studio.eventually("the search", || studio.screen().contains("/ 100"));
+    studio.keys(&["Enter"]);
+    let shown = format!("{PREFIX} — other / 100%H #{{pid}}");
+    studio.eventually(&shown, || studio.title() == shown);
+
+    // The source client is moved by someone else: the title still follows.
+    let client = studio.tmux("work", &["list-clients", "-F", "#{client_name}"]);
+    assert_eq!(client.lines().count(), 1, "{client}");
+    studio.tmux("work", &["switch-client", "-c", &client, "-t", "=studio:"]);
+    let shown = format!("{PREFIX} — studio / first");
+    studio.eventually(&shown, || studio.title() == shown);
+
+    // Closing the desk gives the terminal its own title back.
+    studio.keys(&["F9"]);
+    thread::sleep(Duration::from_millis(150));
+    studio.keys(&["q"]);
+    studio.eventually("the restored title", || studio.title() == before);
+    assert!(studio
+        .tmux("work", &["list-clients", "-F", "#{client_name}"])
+        .is_empty());
+}
+
+#[test]
+fn a_launcher_can_name_the_stable_prefix() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let mut first = vec!["-f", "/dev/null", "new-session", "-d", "-s", "studio"];
+    first.extend(["-n", "first", "-x", "100", "-y", "24", "/bin/cat", "-u"]);
+    studio.tmux("work", &first);
+    let work = studio.socket("work");
+    let mut desk = vec!["-f", "/dev/null", "new-session", "-d", "-s", "screen"];
+    desk.extend(["-x", "140", "-y", "32", "/usr/bin/env", "-u", "TMUX"]);
+    desk.extend([
+        "-u",
+        "TMUX_PANE",
+        "KOVAN_DESK_TITLE=KOVAN • Operator\x1b]2;x",
+        KOVAN,
+    ]);
+    desk.extend(["-S", &work, "-t", "studio", "desk", "--interactive"]);
+    studio.tmux("screen", &desk);
+    let shown = "KOVAN • Operator]2;x — studio / first";
+    studio.eventually(shown, || studio.title() == shown);
+}

@@ -127,6 +127,8 @@ Run outside tmux. The default source is the `default` server. With `-t`, the cho
 
 One desk per tmux server and user: a lock directory `$XDG_RUNTIME_DIR/kovan/desk-PID` (or `~/.cache/kovan/desk-PID`, where PID is the source server's PID) is held while a desk runs. A second desk fails with `A KOVAN desk is already open for this server`. <!-- src/mux/home/desk.rs:27-60, 87-120 -->
 
+**Window title.** The interactive and operator layouts set the terminal's window title to `KOVAN • Desk — GROUP / PANE`, naming the pane shown on the right. It follows the rail selection and any other switch of the source client. `KOVAN • Desk` is a stable prefix, so a launcher can find an open desk by it. Set `KOVAN_DESK_TITLE` to use another prefix. Group and pane names are reduced to printable text and to 40 characters each. The pane's own title is never passed through. The title the terminal had before is restored when the desk closes, on terminals with a title stack. The rail-only monitor sets no title.
+
 Errors: `Run desk from a regular terminal outside tmux`, `Widen terminal to 60 columns for desk`, `No live pane. Start a shell first.`, `Exit copy mode first`, `A KOVAN desk is already open for this server`, `Managed desks are read-only. Use the authorized input client.`
 
 Example: `kovan -L kovan -t studio desk --groups workspaces.toml`
