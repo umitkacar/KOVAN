@@ -138,13 +138,16 @@ pub(in crate::mux) fn display_opt<S: serde::Serializer>(
 
 // The managed status line names `kovan open` while the current window has no
 // live sidebar, however that sidebar went away (#41). Nothing is reopened.
+// A dead pane kept by remain-on-exit still carries the marker and is no sidebar.
 const STATUS_RIGHT: &str = concat!(
-    "#{?#{P:#{?@kovan-sidebar,1,}},,#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
+    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+    "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
     "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
 );
 // The line written before the hint existed. A resumed session is upgraded only from this exact value.
 const STATUS_RIGHT_BEFORE_HINT: &str = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
 const STATUS_RIGHT_LENGTH: &str = "48";
+const STATUS_RIGHT_LENGTH_BEFORE_HINT: &str = "38";
 const CLOSED_HINT: &str = "Sidebar closed. Run kovan open to bring it back";
 
 fn sidebar_width(total: u16) -> u16 {
@@ -791,14 +794,19 @@ impl Mux {
         };
         self.anchor = Some(format!("{sid}:"));
         if resumed {
-            // Leave a status line the user has edited alone.
-            let shown = self.query(&["show-options", "-v", "-t", &sid, "status-right"]);
-            if shown.is_ok_and(|value| value == STATUS_RIGHT_BEFORE_HINT) {
-                for (key, value) in [
-                    ("status-right", STATUS_RIGHT),
-                    ("status-right-length", STATUS_RIGHT_LENGTH),
-                ] {
-                    self.query(&["set-option", "-t", &sid, key, value])?;
+            // Leave a status line the user has edited alone. The text and its
+            // length are two settings and are judged one at a time.
+            let shown = |key: &str| self.query(&["show-options", "-v", "-t", &sid, key]);
+            let length = shown("status-right-length").unwrap_or_default();
+            let ours = length == STATUS_RIGHT_LENGTH_BEFORE_HINT;
+            // A length the user chose is kept. The hint is added only if it fits there.
+            let room = STATUS_RIGHT_LENGTH.parse::<u32>().unwrap_or(u32::MAX);
+            let fits = ours || length.parse::<u32>().is_ok_and(|cells| cells >= room);
+            if fits && shown("status-right").is_ok_and(|value| value == STATUS_RIGHT_BEFORE_HINT) {
+                self.query(&["set-option", "-t", &sid, "status-right", STATUS_RIGHT])?;
+                if ours {
+                    let length = ["status-right-length", STATUS_RIGHT_LENGTH];
+                    self.query(&["set-option", "-t", &sid, length[0], length[1]])?;
                 }
             }
             if demo {

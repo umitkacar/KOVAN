@@ -248,3 +248,79 @@ fn resuming_adds_the_hint_only_to_an_untouched_status_line() {
     studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
     assert_eq!(option(), "mine");
 }
+
+/// Review round 2: the text and the length of the status line are separate
+/// settings. A length the user chose survives a resume.
+#[test]
+fn resuming_keeps_a_status_length_the_user_chose() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let option = |key: &str| studio.tmux(&["show-options", "-v", "-t", "=garden:", key]);
+    let set = |key: &str, value: &str| studio.tmux(&["set-option", "-t", "=garden:", key, value]);
+    let resume = || studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    let before = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
+    resume();
+
+    // Wide enough for the hint: the hint is added and 60 stays 60.
+    set("status-right", before);
+    set("status-right-length", "60");
+    resume();
+    assert_eq!(option("status-right-length"), "60");
+    assert!(option("status-right").contains("kovan open"));
+
+    // Too narrow for the hint: neither setting is touched.
+    set("status-right", before);
+    set("status-right-length", "30");
+    resume();
+    assert_eq!(option("status-right-length"), "30");
+    // The helper drops the trailing space of tmux's answer.
+    assert_eq!(option("status-right"), before.trim_end());
+
+    // Still exactly what KOVAN wrote: both move together, as before.
+    set("status-right-length", "38");
+    resume();
+    assert_eq!(option("status-right-length"), "48");
+    assert!(option("status-right").contains("kovan open"));
+
+    // The user's own text with KOVAN's old length: nothing is theirs to lose.
+    set("status-right", "mine");
+    set("status-right-length", "38");
+    resume();
+    assert_eq!(option("status-right"), "mine");
+    assert_eq!(option("status-right-length"), "38");
+}
+
+/// Review round 2: a sidebar pane kept on screen after its process died
+/// (remain-on-exit) still carries the marker. It is not a sidebar.
+#[test]
+fn a_dead_sidebar_pane_does_not_hide_the_hint() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    let side = studio.sidebars();
+    assert_eq!(side.len(), 1, "{side:?}");
+    let pane = side[0].as_str();
+    let dead = || studio.tmux(&["display-message", "-p", "-t", pane, "#{pane_dead}"]);
+    // KOVAN switches remain-on-exit off for its sidebar pane. Someone turned it on.
+    studio.tmux(&["set-option", "-p", "-t", pane, "remain-on-exit", "on"]);
+    let pid = studio.tmux(&["display-message", "-p", "-t", pane, "#{pane_pid}"]);
+    assert!(pid.parse::<u32>().is_ok_and(|pid| pid > 1), "{pid}");
+    let killed = Command::new("kill").args(["-9", &pid]).status().unwrap();
+    assert!(killed.success());
+    studio.eventually("the sidebar process to die", || dead() == "1");
+    // The marker is still there, on a pane that shows nothing.
+    assert_eq!(studio.sidebars(), side);
+    let status = studio.status();
+    assert!(status.contains("kovan open"), "no hint in: {status}");
+
+    // The named command opens a live sidebar and the hint goes away.
+    studio.run(KOVAN, "work", &["-t", "garden", "open"]);
+    assert_eq!(studio.sidebars().len(), 2);
+    assert!(
+        !studio.status().contains("kovan open"),
+        "{}",
+        studio.status()
+    );
+}

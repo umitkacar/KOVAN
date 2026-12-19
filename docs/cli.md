@@ -154,7 +154,7 @@ Creates or resumes session `NAME` (default `main`) and opens a sidebar in its fi
 - Without a server option the session lives on the dedicated `kovan` server, started with an empty configuration (`-f /dev/null`). With `-L` or `-S` it uses that server and its normal configuration. <!-- src/mux.rs:552-570 -->
 - Refused inside tmux unless a server option is given (`already inside tmux; use kovan open in this window`).
 - Without `--detach` both stdin and stdout must be terminals. KOVAN then attaches to the session.
-- The session's status bar shows `kovan open  Sidebar` while the current window has no sidebar, whether it was closed or its pane was killed. The hint disappears when a sidebar is back. Resuming with `kovan start NAME` reopens the sidebar in the current window. It adds the hint to an older session only when that session still has KOVAN's original status line.
+- The session's status bar shows `kovan open  Sidebar` while the current window has no sidebar, whether it was closed or its pane was killed. The hint disappears when a sidebar is back. Resuming with `kovan start NAME` reopens the sidebar in the current window. It adds the hint to an older session only when that session still has KOVAN's original `status-right`. A `status-right-length` you changed is kept. The hint is then added only if that length is at least 48 cells. A sidebar pane that is dead but still on screen does not count as a sidebar.
 - A name already used by a session that KOVAN did not create fails with `name already in use by an unmanaged session`. Resuming a managed session whose panes have all exited adds a new shell pane. <!-- src/mux.rs:639-718 -->
 
 Output with `--detach`: `KOVAN session NAME ready`.
