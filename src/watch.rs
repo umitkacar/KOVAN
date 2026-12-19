@@ -14,6 +14,8 @@ const CANCEL_CHECK: Duration = Duration::from_millis(75);
 const COALESCE: Duration = Duration::from_millis(18);
 const MAX_WINDOW_BYTES: usize = 96 * 1024;
 const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
+const MAX_BACKOFF: Duration = Duration::from_secs(3);
+const READER_GRACE: Duration = Duration::from_millis(500);
 
 pub struct Watch {
     cancel: mpsc::Sender<()>,
@@ -117,19 +119,21 @@ fn resolve_filter(anchor: &str, stop: &Receiver<()>) -> Result<String, Wait> {
 // pipe, and the watcher then stopped for good. Output over the bound is refused, never truncated.
 fn read_bounded(mut query: Client, stop: &Receiver<()>, deadline: Instant) -> Result<String, Wait> {
     let stdout = query.0.stdout.take().ok_or(Wait::Failed)?;
-    let reader = thread::Builder::new()
+    let (done, read) = mpsc::channel();
+    thread::Builder::new()
         .spawn(move || {
             let mut windows = String::new();
-            stdout
+            let ok = stdout
                 .take(MAX_WINDOW_BYTES as u64 + 1)
                 .read_to_string(&mut windows)
-                .ok()?;
-            (windows.len() <= MAX_WINDOW_BYTES).then_some(windows)
+                .is_ok();
+            let _ = done.send((ok && windows.len() <= MAX_WINDOW_BYTES).then_some(windows));
         })
         .map_err(|_| Wait::Failed)?;
     let status = query.wait(stop, Some(deadline));
-    drop(query); // Kill and reap before joining a reader that may still need EOF.
-    let windows = reader.join();
+    drop(query); // Kill and reap; the reader then sees EOF unless another process holds the pipe.
+                 // Never wait for the reader without a bound: a pipe held open elsewhere must not stop the listener.
+    let windows = read.recv_timeout(READER_GRACE);
     if status != Wait::Completed {
         return Err(status);
     }
@@ -140,6 +144,12 @@ fn listen(anchor: &str, wake: SyncSender<()>, stop: Receiver<()>) {
     let mut filter = String::new();
     let mut renew = Instant::now();
     let mut backoff = INITIAL_BACKOFF;
+    // A transient failure waits (interruptibly) and retries; only cancellation ends the listener (#36).
+    let pause = |backoff: &mut Duration| {
+        let go_on = stop.recv_timeout(*backoff) == Err(mpsc::RecvTimeoutError::Timeout);
+        *backoff = (*backoff * 2).min(MAX_BACKOFF);
+        go_on
+    };
     loop {
         // Resolve a new set of window IDs periodically, including after a join or move.
         if Instant::now() >= renew {
@@ -147,26 +157,35 @@ fn listen(anchor: &str, wake: SyncSender<()>, stop: Receiver<()>) {
                 Ok(updated) => updated,
                 Err(Wait::Cancelled) => return,
                 Err(_) => {
-                    if stop.recv_timeout(backoff) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    if !pause(&mut backoff) {
                         return;
                     }
-                    backoff = (backoff * 2).min(Duration::from_secs(3));
                     continue;
                 }
             };
-            backoff = INITIAL_BACKOFF;
             renew = Instant::now() + Duration::from_secs(3);
         }
         let Ok(child) = tmux()
             .args(["wait-for", "-E", "-F", &filter, "pane-title-changed"])
             .spawn()
         else {
-            return;
+            if !pause(&mut backoff) {
+                return;
+            }
+            renew = Instant::now();
+            continue;
         };
         match Client(child).wait(&stop, Some(renew)) {
             Wait::TimedOut => continue,
-            Wait::Cancelled | Wait::Failed => return,
-            Wait::Completed => {}
+            Wait::Cancelled => return,
+            Wait::Failed => {
+                if !pause(&mut backoff) {
+                    return;
+                }
+                renew = Instant::now();
+                continue;
+            }
+            Wait::Completed => backoff = INITIAL_BACKOFF,
         }
         if let Err(TrySendError::Disconnected(_)) = wake.try_send(()) {
             return;
@@ -220,9 +239,18 @@ mod tests {
     #[test]
     fn output_over_the_bound_is_refused_not_truncated() {
         let (_tx, stop) = std::sync::mpsc::channel();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let read = super::read_bounded(writer(super::MAX_WINDOW_BYTES + 4096), &stop, deadline);
-        assert!(read.is_err(), "an oversized list must not become a truncated filter");
+        let deadline = || std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let max = super::MAX_WINDOW_BYTES;
+        let read = super::read_bounded(writer(max), &stop, deadline()).unwrap();
+        assert_eq!(read.len(), max);
+        for over in [max + 1, max + 4096] {
+            let read = super::read_bounded(writer(over), &stop, deadline());
+            assert_eq!(
+                read,
+                Err(super::Wait::Failed),
+                "{over} bytes must be refused, not truncated"
+            );
+        }
     }
 
     use super::*;
