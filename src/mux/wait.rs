@@ -33,7 +33,7 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
     while !flags.is_empty() {
         match flags {
             ["--until", list, rest @ ..] if states.is_empty() => {
-                // Unknown can also mean an unreadable capture; it cannot prove success.
+                // Unknown cannot prove success; a failed capture never matches (see `satisfied`).
                 for state in list.split(',') {
                     if !matches!(
                         state,
@@ -154,7 +154,22 @@ fn remaining(end: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
-fn observe(mux: &Mux, opts: &Options<'_>, end: Instant, last: &mut String) -> io::Result<()> {
+/// A failed capture reads `unknown` but proves nothing about the pane (#60):
+/// it never satisfies a wait, even `--until unknown`; the wait keeps polling
+/// and reports the detail if it times out.
+fn satisfied(states: &[&str], state: &str, detail: &str) -> bool {
+    states.contains(&state) && !(state == "unknown" && detail == CAPTURE_FAILED)
+}
+
+const CAPTURE_FAILED: &str = "snapshot unavailable";
+
+fn observe(
+    mux: &Mux,
+    opts: &Options<'_>,
+    end: Instant,
+    last: &mut String,
+    last_detail: &mut String,
+) -> io::Result<()> {
     // Filtering in tmux avoids fetching other panes' labels, titles or screens.
     let filter = format!("#{{==:#{{pane_id}},{}}}", opts.id);
     let template = format!("#{{pid}}:#{{start_time}}:#{{session_created}} {PANE_FORMAT}");
@@ -173,15 +188,15 @@ fn observe(mux: &Mux, opts: &Options<'_>, end: Instant, last: &mut String) -> io
             return Err(io::Error::other("wait target was replaced or moved"));
         }
         pin = Some(identity);
-        *last = mux
-            .classify_entry(
-                &entry,
-                lifecycle::now(),
-                remaining(end)?,
-                &super::home::activity::Feed::load(),
-            )
-            .state;
-        if opts.states.contains(&last.as_str()) {
+        let pane = mux.classify_entry(
+            &entry,
+            lifecycle::now(),
+            remaining(end)?,
+            &super::home::activity::Feed::load(),
+        );
+        *last = pane.state;
+        *last_detail = pane.detail;
+        if satisfied(&opts.states, last, last_detail) {
             // Capture may have raced a move, exit or respawn. Verify membership
             // after classification without requiring output to stop changing.
             let confirmed = read()?;
@@ -197,15 +212,22 @@ fn observe(mux: &Mux, opts: &Options<'_>, end: Instant, last: &mut String) -> io
                 && entry.window_name == row.window_name
                 && entry.session_name == row.session_name
                 && entry.generation == row.generation
-                && mux
-                    .classify_entry(
+                && {
+                    let again = mux.classify_entry(
                         &row,
                         lifecycle::now(),
                         remaining(end)?,
                         &super::home::activity::Feed::load(),
-                    )
-                    .state
-                    == *last
+                    );
+                    let same = again.state == *last
+                        && satisfied(&opts.states, &again.state, &again.detail);
+                    if !same {
+                        // Report the reading that blocked the match, not the first one.
+                        *last = again.state;
+                        *last_detail = again.detail;
+                    }
+                    same
+                }
             {
                 remaining(end)?;
                 return Ok(());
@@ -222,7 +244,8 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
         .checked_add(opts.timeout)
         .ok_or_else(|| invalid("timeout out of range"))?;
     let mut state = String::from("unknown");
-    let matched = match observe(mux, &opts, end, &mut state) {
+    let mut detail = String::new();
+    let matched = match observe(mux, &opts, end, &mut state, &mut detail) {
         Ok(()) => true,
         Err(e) if e.kind() == io::ErrorKind::TimedOut => false,
         Err(e) => return Err(e),
@@ -230,13 +253,18 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
     if opts.json {
         println!(
             "{}",
-            serde_json::json!({"id":opts.id,"state":state,"matched":matched,
+            serde_json::json!({"id":opts.id,"state":state,"detail":detail,"matched":matched,
             "timed_out":!matched,"elapsed_ms":start.elapsed().as_millis()})
         );
     } else if matched {
         println!("{} {}", opts.id, state);
-    } else {
+    } else if detail.is_empty() {
         eprintln!("{} timed out (last observation: {state})", opts.id);
+    } else {
+        eprintln!(
+            "{} timed out (last observation: {state}, {detail})",
+            opts.id
+        );
     }
     Ok(if matched { 0 } else { 124 })
 }
@@ -244,6 +272,21 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failed_capture_never_satisfies_a_wait() {
+        // #60: `--until unknown` must not exit 0 because the capture failed.
+        assert!(!satisfied(&["unknown"], "unknown", "snapshot unavailable"));
+        assert!(!satisfied(
+            &["idle", "unknown"],
+            "unknown",
+            "snapshot unavailable"
+        ));
+        // Other unknown readings still match an explicit request.
+        assert!(satisfied(&["unknown"], "unknown", "unrecognized process"));
+        assert!(satisfied(&["unknown"], "unknown", "pane in mode"));
+        assert!(satisfied(&["idle"], "idle", "prompt"));
+        assert!(!satisfied(&["idle"], "working", "spinner"));
+    }
     #[test]
     fn flags_have_one_unambiguous_meaning() {
         let opts = parse(&[
