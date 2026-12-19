@@ -648,7 +648,11 @@ impl Rail {
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
-                        let status = if w >= 29 {
+                        // An offline placeholder keeps the bullet and lends the badge
+                        // cells to its label, which carries the last-seen time (#148).
+                        let status = if item.state == "offline" && item.key.ends_with("/-") {
+                            2
+                        } else if w >= 29 {
                             13
                         } else if w >= 19 {
                             9
@@ -1221,6 +1225,22 @@ mod tests {
         assert_eq!(r.current().unwrap().key, "two");
         assert_eq!(fit("北\x1b\u{202e}z", 4), "北 z");
         assert_eq!(Layout::new(30, 8, true).zoom_at, Some(14));
+    }
+
+    #[test]
+    fn an_offline_placeholder_shows_the_last_seen_time_in_full() {
+        // #148: at the widest desk rail the badge cut the label after 28 cells.
+        let mut r = Rail::default();
+        let mut gone = item("mac · timeout", "mac/-", false);
+        gone.label = "No connection · last seen 03:41Z".into();
+        gone.state = "offline".into();
+        r.replace(Ok(vec![gone, item("desk", "desk/0", false)]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(44, 12, false)).unwrap();
+        let text = String::from_utf8_lossy(&frame);
+        assert!(text.contains("mac · timeout"));
+        assert!(text.contains("No connection · last seen 03:41Z"));
+        assert!(!text.contains("OFFLINE") && text.contains("WORKING"));
     }
 
     #[test]
