@@ -444,7 +444,9 @@ class ViewTests(unittest.TestCase):
 
         self.assert_focus_forms(document, ["%0", "%3", "%2"])
 
-    def test_board_lane_is_exact_and_independent_of_state(self):
+    def test_board_lane_is_manual_or_follows_the_state_like_kovan_board(self):
+        # src/mux/tasks.rs:7-33: an exact manual lane wins; otherwise working -> doing, blocked/down -> review,
+        # done -> done, anything else -> todo. Measured live: an unlaned working pane is DOING in `kovan board --print`.
         source = fixture("list.json")[0]
         cases = [
             ("done", "working"),
@@ -455,6 +457,7 @@ class ViewTests(unittest.TestCase):
             ("unknown-lane", "done"),
             ("", "working"),
             (" doing ", "unknown"),
+            ("", "down"),
         ]
         panes = [
             dict(source, id=f"%{index}", lane=lane, state=state)
@@ -473,10 +476,10 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(
             actual,
             {
-                "todo": ["%3", "%4", "%5", "%6", "%7"],
-                "doing": ["%1"],
-                "review": ["%2"],
-                "done": ["%0"],
+                "todo": ["%3", "%7"],
+                "doing": ["%1", "%6"],
+                "review": ["%2", "%4", "%8"],
+                "done": ["%0", "%5"],
             },
         )
 

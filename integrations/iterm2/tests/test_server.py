@@ -139,9 +139,11 @@ class ViewServerTests(unittest.TestCase):
             self.loaded.append(name)
             return self.snapshots[name]
 
+        self.focus_result = True
+
         def focus(pane_id: str) -> bool:
             self.focused.append(pane_id)
-            return True
+            return self.focus_result
 
         self.server = ViewServer(source, focus, port=0)
         self.addCleanup(self.server.stop)
@@ -438,6 +440,14 @@ class ViewServerTests(unittest.TestCase):
         self.assertEqual(body, b"")
         self.assertEqual(self.focused, ["%17"])
         self.assertEqual(self.loaded, [])
+
+    def test_focus_of_a_pane_not_shown_is_404_not_a_redirect(self) -> None:
+        self.focus_result = False
+        status, headers, _ = self._post("%99", referer=self.server.url("sidebar"))
+
+        self.assertEqual(status, 404)
+        self.assertIsNone(headers.get("Location"))
+        self.assertEqual(self.focused, ["%99"])
 
     def test_focus_preserves_sidebar_query(self) -> None:
         query = urlencode({"attention": "1", "q": "task A+B"})

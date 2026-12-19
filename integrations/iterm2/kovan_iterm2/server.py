@@ -52,6 +52,7 @@ _CSP = (
 
 _SOURCE_ERROR = b"Unable to load view.\n"
 _FOCUS_ERROR = b"Unable to focus pane.\n"
+_NOT_SHOWN = b"Pane is not shown in iTerm2.\n"
 
 
 class KovanSource:
@@ -393,9 +394,14 @@ class _RequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            self.server.owner._focus(pane_id)
+            shown = self.server.owner._focus(pane_id)
         except Exception:
             self._reply(502, _FOCUS_ERROR)
+            return
+
+        if shown is False:
+            # No tab of this core shows the pane (closed window, other server): say so, do not pretend.
+            self._reply(404, _NOT_SHOWN)
             return
 
         self._reply(303, location=self._return_path())

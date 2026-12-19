@@ -457,15 +457,24 @@ def render_sidebar(
     return _document("PANES", "".join(rows))
 
 
+_AUTOMATIC_LANE = {"working": "doing", "blocked": "review", "down": "review", "done": "done"}
+
+
+def board_lane(pane: Pane) -> str:
+    """KOVAN's card lane (src/mux/tasks.rs:7-33): a manual lane when the pane option holds one of the four exact
+    names, otherwise the lane that follows the combined state (working -> doing, blocked/down -> review,
+    done -> done, anything else -> todo)."""
+    return pane.lane if pane.lane in _LANES else _AUTOMATIC_LANE.get(pane.state, "todo")
+
+
 def render_board(panes: Any, *, focus_url: str) -> str:
-    """Render the four task lanes independently of live pane state."""
+    """Render the four task lanes as `kovan board` does: a manual lane, else the lane of the state."""
     action = _focus_action(focus_url)
     snapshot = _panes(panes)
     columns: dict[str, list[Pane]] = {lane: [] for lane in _LANES}
 
     for pane in snapshot:
-        lane = pane.lane if pane.lane in _LANES else "todo"
-        columns[lane].append(pane)
+        columns[board_lane(pane)].append(pane)
 
     sections = []
 
