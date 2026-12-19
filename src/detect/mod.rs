@@ -698,6 +698,121 @@ mod tests {
     }
 
     #[test]
+    fn codex_two_timers_on_one_screen_never_read_idle() {
+        // Claude API review of #48, D3: the first timer line of the matched block
+        // decided, so a finished summary above a live status hid it.
+        let footers = [
+            "gpt-example · 75% left",
+            "──────────\nlocal · project\n· medium\n? for shortcuts",
+        ];
+        for block in [
+            // Reduced-motion status (no bullet) under a finished summary.
+            "passed (12s)\nRunning tests (1m 2s • ctrl+x to interrupt)",
+            "passed (12s)\nsome output\nRunning tests (1m 2s • ctrl+x to interrupt) · 1 job",
+            // A live status with a later line that ends in a bare duration.
+            "Working (12s • ctrl+x to interrupt)\nretry the build (3s)",
+            "• Working (12s • esc to interrupt)\nretry the build (3s)",
+        ] {
+            for footer in footers {
+                let screen = format!("{block}\n\n›\n{footer}");
+                assert_eq!(
+                    classify("codex", &screen, "host"),
+                    ("working".into(), "screen_working_fallback".into()),
+                    "{screen}"
+                );
+            }
+            assert_eq!(
+                classify("codex", &format!("{block}\n\n› "), "host").0,
+                "working",
+                "{block}"
+            );
+        }
+        // A bulleted summary cannot continue into a later bulleted status: the
+        // bundled rule matches the status alone.
+        let screen = "• Ran cargo test (12s)\n• Running tests (1m 2s • ctrl+x to interrupt)\n\n›\ngpt-example · 75% left";
+        assert_eq!(
+            classify("codex", screen, "host"),
+            ("working".into(), "screen_working_fallback".into())
+        );
+        // A hintless Working status anywhere in the block is never idle.
+        for footer in footers {
+            let screen = format!("passed (12s)\nWorking (1m 2s)\n\n›\n{footer}");
+            assert_eq!(
+                classify("codex", &screen, "host"),
+                ("unknown".into(), "codex_hintless_working_timer".into()),
+                "{screen}"
+            );
+        }
+        // Two finished summaries stay a summary: the composer decides (#48).
+        assert_eq!(
+            classify("codex", "passed (12s)\nok (3s)\n\n› ", "host"),
+            ("unknown".into(), "ambiguous_elapsed_summary".into())
+        );
+        assert_eq!(
+            classify(
+                "codex",
+                "passed (12s)\nok (3s)\n\n›\ngpt-example · 75% left",
+                "host"
+            ),
+            ("idle".into(), "codex_empty_composer".into())
+        );
+    }
+
+    #[test]
+    fn codex_live_timer_survives_trailing_whitespace_and_names_its_rule() {
+        // Review D4: a status row padded with spaces was not parsed, read
+        // unknown and was then refined to idle. D5: the working path is pinned.
+        for live in [
+            "• Running tests (1m 2s • ctrl+x to interrupt)",
+            "• Running tests (1m 2s • ctrl+x to interrupt)   ",
+            "Working (12s • ctrl+x to interrupt) \t",
+            "• Working (12s • esc to interrupt) · 1 background terminal running  ",
+        ] {
+            for tail in [
+                "› ",
+                "›\ngpt-example · 75% left",
+                "›\n──────────\nlocal · project\n· medium\n? for shortcuts",
+            ] {
+                assert_eq!(
+                    classify("codex", &format!("{live}\n\n{tail}"), "host"),
+                    ("working".into(), "screen_working_fallback".into()),
+                    "{live:?} {tail:?}"
+                );
+            }
+        }
+        // A padded summary is still a summary.
+        assert_eq!(
+            classify("codex", "passed (12s)   \n\n› ", "host"),
+            ("unknown".into(), "ambiguous_elapsed_summary".into())
+        );
+    }
+
+    #[test]
+    fn codex_unsure_timer_readings_are_unknown_never_idle() {
+        // Review D1: every reading that is not a confirmed summary keeps a rule
+        // id that the empty-composer refinement does not accept.
+        let footers = [
+            "gpt-example · 75% left",
+            "──────────\nlocal · project\n· medium\n? for shortcuts",
+            "Goal achieved (1m)",
+        ];
+        for status in [
+            "• Working (12s)",
+            "◦ Working (2h 1m 3s)",
+            "Working (12s)   ",
+            "• Working (12s) · 1 background terminal running",
+            "passed (12s)\nWorking (12s)",
+        ] {
+            for footer in footers {
+                let screen = format!("{status}\n\n›\n{footer}");
+                let (state, rule) = classify("codex", &screen, "host");
+                assert_eq!(state, "unknown", "{screen}");
+                assert_eq!(rule, "codex_hintless_working_timer", "{screen}");
+            }
+        }
+    }
+
+    #[test]
     fn cline_fallback_and_gemini_drafts_are_inconclusive() {
         assert_eq!(
             classify("cline", "Error: configuration unavailable", "host").0,
