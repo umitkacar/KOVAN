@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, DirBuilder, File},
     io::{self, IsTerminal, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -323,16 +323,12 @@ fn store_at(dir: &Path) -> io::Result<(File, Store)> {
     Ok((lock, db))
 }
 fn save(dir: &Path, lock: &File, db: &Store) -> io::Result<()> {
-    let temp = dir.join(format!(".flow-{}-{}", std::process::id(), now()));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    serde_json::to_writer(&mut f, db)?;
-    f.write_all(b"\n")?;
-    f.sync_all()?;
-    fs::rename(temp, dir.join("flow-v1.json"))?;
+    let temp = format!(".flow-{}-{}", std::process::id(), now());
+    // The temporary file is removed on any failure (#64).
+    journal::replace_file(dir, &temp, "flow-v1.json", |f| {
+        serde_json::to_writer(&mut *f, db)?;
+        f.write_all(b"\n")
+    })?;
     lock.sync_all()
 }
 fn muted(hours: [u8; 2], hour: u8) -> bool {
