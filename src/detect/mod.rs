@@ -74,8 +74,7 @@ fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-// Amp's legacy rule scans the entire transcript. A stale sentence about a
-// command must not outrank a busy title. Require a current prompt or controls.
+// Amp's approval rule scans the entire transcript, so require a live prompt or controls.
 fn amp_approval_live(screen: &str) -> bool {
     let mut tail = screen
         .lines()
@@ -177,9 +176,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 osc_progress: "",
             },
         );
-        if screen_rule == "transcript_viewer"
-            || (screen_state == "blocked" && (id != "amp" || amp_approval_live(screen)))
-        {
+        if screen_rule == "transcript_viewer" || screen_state == "blocked" {
             return (screen_state.into(), screen_rule.into());
         }
     }
@@ -425,6 +422,22 @@ mod tests {
         ] {
             assert_eq!(classify("amp", history, "⠋ amp").0, "working");
         }
+    }
+
+    #[test]
+    fn amp_ignores_stale_approvals_without_a_busy_title() {
+        let history = "I wrote Run this command? in the guide.\nCompleted.";
+        let title = "project - amp - session";
+        assert_eq!(
+            classify("amp", history, title),
+            ("idle".into(), "osc_title_idle".into())
+        );
+        assert_eq!(classify("amp", history, "").0, "unknown");
+        assert_eq!(
+            classify("amp", &format!("{history}\n╰ amp thinking ─"), title),
+            ("working".into(), "status_footer_working".into())
+        );
+        assert_eq!(classify("amp", "Run this command?", title).0, "blocked");
     }
 
     #[test]
