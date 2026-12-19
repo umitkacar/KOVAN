@@ -6,7 +6,15 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
 };
+
+/// #12: the automatic checkpoint is replaced at most this often.
+const AUTO_EVERY: Duration = Duration::from_secs(30);
+/// #12: checkpoints of this many earlier servers per socket are kept; older ones are removed
+/// only once they are also older than AUTO_KEEP_AGE.
+const AUTO_KEEP: usize = 3;
+const AUTO_KEEP_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,8 +104,8 @@ fn validate(windows: &[Window]) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
-    let file = path(mux, name)?;
+/// The session's windows as a validated checkpoint document.
+fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
     let target = mux
         .anchor
         .as_deref()
@@ -146,6 +154,16 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
     validate(&windows)?;
     let data = serde_json::to_vec(&windows)?;
     require(data.len() <= 4 * 1024 * 1024, "checkpoint exceeds 4 MiB")?;
+    Ok((windows.len(), data))
+}
+
+pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
+    require(
+        !name.starts_with("auto-"),
+        "names starting with auto- are kept for automatic checkpoints",
+    )?;
+    let file = path(mux, name)?;
+    let (count, data) = snapshot(mux)?;
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -154,8 +172,236 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
     output.write_all(&data)?;
     output.sync_all()?;
     File::open(file.parent().unwrap())?.sync_all()?;
-    println!("Saved {} windows to {}", windows.len(), file.display());
+    println!("Saved {count} windows to {}", file.display());
     Ok(())
+}
+
+/// #12: identity of one tmux server instance and its sessions' automatic checkpoints.
+/// Every name is `auto-HASH-START-PID-SESSION`: HASH is FNV-1a of the full socket path, START
+/// and PID are the server's `start_time` and `pid`. A new server of the same socket therefore
+/// never writes the file of one that stopped; no clock comparison or rename is involved.
+pub(super) struct Instance {
+    server: Mux,
+    prefix: String,
+    own: String,
+}
+
+impl Instance {
+    /// Read `socket_path`, `start_time` and `pid` of the server that holds session `sid`.
+    pub(super) fn of(mux: &Mux, sid: &str) -> Option<Self> {
+        let place = mux
+            .query(&[
+                "display-message",
+                "-p",
+                "-t",
+                sid,
+                "#{socket_path}\x1f#{start_time}\x1f#{pid}",
+            ])
+            .ok()?;
+        let [socket, start, pid] = place.split('\x1f').collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let (start, pid) = (start.parse::<u64>().ok()?, pid.parse::<u32>().ok()?);
+        let server = Mux {
+            socket: vec!["-S".into(), socket.into()],
+            anchor: Some(sid.to_owned()),
+        };
+        let prefix = format!("auto-{:08x}-", fnv1a(socket.as_bytes()));
+        let own = format!("{prefix}{start}-{pid}-");
+        Some(Self {
+            server,
+            prefix,
+            own,
+        })
+    }
+
+    pub(super) fn socket(&self) -> &str {
+        &self.server.socket[1]
+    }
+
+    /// The checkpoint name of `session` on this server instance, within the 48-byte limit.
+    /// A session name that had to be cleaned or cut ends in `_` and 8 hex digits of its own
+    /// hash, so two sessions never share a file.
+    fn name(&self, session: &str) -> String {
+        let clean: String = session
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let room = 48 - self.own.len();
+        if clean == session && clean.len() <= room {
+            return format!("{}{clean}", self.own);
+        }
+        let tag = format!("_{:08x}", fnv1a(session.as_bytes()));
+        let keep = room.saturating_sub(tag.len()).min(clean.len());
+        format!("{}{}{tag}", self.own, &clean[..keep])
+    }
+
+    /// Checkpoints of earlier servers on this socket, newest server first (by START, then by
+    /// file time). Checkpoints of servers beyond the AUTO_KEEP newest that are also older than
+    /// AUTO_KEEP_AGE, and partial files older than an hour, are removed best-effort: one
+    /// regular file at a time, only names this socket's servers write, never a directory.
+    pub(super) fn previous(&self) -> io::Result<Vec<String>> {
+        let dir = path(&self.server, "probe")?
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| io::Error::other("no state directory"))?;
+        let mut found: Vec<(u64, SystemTime, String, PathBuf)> = vec![];
+        let mut stale = vec![];
+        for entry in fs::read_dir(&dir)?.flatten() {
+            let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let Some(name) = file
+                .strip_prefix("workspace-v1-")
+                .filter(|n| n.starts_with(&self.prefix))
+            else {
+                continue;
+            };
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            let Ok(modified) = meta.modified() else {
+                continue;
+            };
+            let age = modified.elapsed().unwrap_or_default();
+            if !meta.is_file() {
+                continue;
+            }
+            if name.ends_with(".tmp") {
+                if age > Duration::from_secs(3600) {
+                    stale.push(entry.path());
+                }
+                continue;
+            }
+            let Some(name) = name.strip_suffix(".json") else {
+                continue;
+            };
+            let mut parts = name[self.prefix.len()..].splitn(3, '-');
+            let (Some(start), Some(pid), Some(_)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if start.parse::<u64>().is_err()
+                || pid.parse::<u32>().is_err()
+                || session_name(name).is_err()
+            {
+                continue;
+            }
+            if !name.starts_with(&self.own) {
+                let server = format!("{}{start}-{pid}-", self.prefix);
+                found.push((start.parse().unwrap_or(0), modified, server, entry.path()));
+            }
+        }
+        // Order servers by START, then by their newest file (PIDs are not chronological).
+        let mut servers: Vec<(u64, SystemTime, String)> = vec![];
+        for (start, modified, server, _) in &found {
+            match servers.iter_mut().find(|s| &s.2 == server) {
+                Some(s) => s.1 = s.1.max(*modified),
+                None => servers.push((*start, *modified, server.clone())),
+            }
+        }
+        servers.sort_unstable_by_key(|s| std::cmp::Reverse((s.0, s.1)));
+        let keep: Vec<&String> = servers.iter().take(AUTO_KEEP).map(|s| &s.2).collect();
+        let mut names = vec![];
+        for server in servers.iter().map(|s| &s.2) {
+            for (_, modified, owner, file) in found.iter().filter(|f| &f.2 == server) {
+                let name = file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_prefix("workspace-v1-"))
+                    .and_then(|n| n.strip_suffix(".json"))
+                    .unwrap_or_default()
+                    .to_owned();
+                let old = modified.elapsed().unwrap_or_default() > AUTO_KEEP_AGE;
+                if keep.contains(&owner) || !old {
+                    names.push(name);
+                } else {
+                    stale.push(file.clone());
+                }
+            }
+        }
+        for file in stale {
+            let _ = fs::remove_file(file);
+        }
+        Ok(names)
+    }
+
+    /// True while the server behind the socket is still the one this instance was read from.
+    fn current(&self) -> bool {
+        let sid = self.server.anchor.as_deref().unwrap_or_default();
+        self.server
+            .query(&["display-message", "-p", "-t", sid, "#{start_time}-#{pid}-"])
+            .is_ok_and(|id| self.own.ends_with(&format!("-{id}")))
+    }
+}
+
+/// #12: FNV-1a, 32 bits: a stable short tag of the socket path in checkpoint names.
+fn fnv1a(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5, |h, b| {
+        (h ^ u32::from(*b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// #12: the sidebar's automatic checkpoint of one session. `tick` does nothing until
+/// AUTO_EVERY has passed since its last attempt (no syscall), then replaces the file
+/// atomically if the session's layout or task metadata changed.
+pub(super) struct AutoCheckpoint {
+    instance: Instance,
+    session: String,
+    last: Option<Instant>,
+    saved: Option<Vec<u8>>,
+}
+
+impl AutoCheckpoint {
+    pub(super) fn new(instance: Instance, session: &str) -> Self {
+        Self {
+            instance,
+            session: session.to_owned(),
+            last: None,
+            saved: None,
+        }
+    }
+
+    pub(super) fn tick(&mut self) -> io::Result<bool> {
+        if self.last.is_some_and(|t| t.elapsed() < AUTO_EVERY) {
+            return Ok(false);
+        }
+        self.last = Some(Instant::now());
+        // Another server on the same socket is never written under this server's name.
+        require(
+            self.instance.current(),
+            "the server behind the socket changed",
+        )?;
+        let (_, data) = snapshot(&self.instance.server)?;
+        if self.saved.as_ref() == Some(&data) {
+            return Ok(false);
+        }
+        let file = path(&self.instance.server, &self.instance.name(&self.session))?;
+        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+        let written = (|| {
+            let mut output = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            output.write_all(&data)?;
+            output.sync_all()?;
+            fs::rename(&tmp, &file)?;
+            File::open(file.parent().unwrap())?.sync_all()
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        written?;
+        self.saved = Some(data);
+        Ok(true)
+    }
 }
 
 pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
@@ -308,4 +554,44 @@ fn restore_windows(
     mux.query(&["set-option", "-t", sid, "@kovan-session", "1"])?;
     mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn instance(socket: &str, start: u64, pid: u32) -> Instance {
+        let prefix = format!("auto-{:08x}-", fnv1a(socket.as_bytes()));
+        Instance {
+            server: Mux {
+                socket: vec!["-S".into(), socket.into()],
+                anchor: Some("$0".into()),
+            },
+            own: format!("{prefix}{start}-{pid}-"),
+            prefix,
+        }
+    }
+    #[test]
+    fn checkpoint_names_are_valid_and_unique_per_socket_and_server() {
+        let a = instance("/tmp/tmux-501/kovan", 1_766_000_000, 4242).name("main");
+        assert!(session_name(&a).is_ok(), "{a}");
+        // the same socket file name in another directory is another server
+        assert_ne!(
+            a,
+            instance("/other/kovan", 1_766_000_000, 4242).name("main")
+        );
+        // a later server of the same socket never writes the earlier one's file
+        assert_ne!(
+            a,
+            instance("/tmp/tmux-501/kovan", 1_766_000_000, 4243).name("main")
+        );
+        let long = instance("/x", 1_766_000_000, 4_194_304).name(&"s.s".repeat(30));
+        assert!(long.len() <= 48 && session_name(&long).is_ok(), "{long}");
+        let i = instance("/x", 1_766_000_000, 4_194_304);
+        assert_ne!(
+            i.name("customer-frontend-api"),
+            i.name("customer-frontend-web")
+        );
+        assert_ne!(i.name("a b"), i.name("a_b"));
+        assert!(i.name("main").ends_with("-main"));
+    }
 }

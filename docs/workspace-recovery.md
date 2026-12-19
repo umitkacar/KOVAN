@@ -30,7 +30,21 @@ kovan -L kovan start --detach studio
 kovan -L kovan -t studio save-workspace before-review
 ```
 
-KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout. There is no automatic background snapshot.
+KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout.
+
+## Automatic checkpoint
+
+While a session has a sidebar, the sidebar keeps an automatic checkpoint of that session in the same private directory. The sidebar replaces it atomically when the layout, a directory, a task label or a lane changed, checking at most every 30 seconds, so a server crash loses at most the last 30 seconds of changes. A checkpoint that cannot be taken (for example a missing directory) is skipped silently and tried again 30 seconds later.
+
+Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what a stopped one saved. When `kovan start` creates a session on a socket whose earlier server left checkpoints, it prints the command for each:
+
+```sh
+kovan -S SOCKET recover-workspace auto-1a2b3c4d-1766000000-4242-main recovered
+```
+
+Checkpoints of the three most recent earlier servers per socket are kept; `kovan start` removes older ones.
+
+The same limits as a manual checkpoint apply.
 
 ## Recover after losing a server
 

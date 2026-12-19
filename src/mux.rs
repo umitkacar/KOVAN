@@ -782,6 +782,23 @@ impl Mux {
             _ => return Err(io::Error::other("could not identify new tmux session")),
         };
         self.anchor = Some(format!("{sid}:"));
+        if !resumed && !demo {
+            // #12: name the newest automatic checkpoint of an earlier server on this socket.
+            if let Some(instance) = workspace::Instance::of(&self, &sid) {
+                let previous = instance.previous().unwrap_or_default();
+                if let Some(first) = previous.first() {
+                    // the newest earlier server: every session it checkpointed
+                    let server: String = first.splitn(5, '-').take(4).collect::<Vec<_>>().join("-");
+                    let socket = instance.socket();
+                    println!("Layouts saved automatically before this server stopped:");
+                    let ours = format!("{server}-");
+                    let socket = format!("'{}'", socket.replace('\'', "'\\''"));
+                    for name in previous.iter().filter(|n| n.starts_with(&ours)) {
+                        println!("  kovan -S {socket} recover-workspace {name} NEW-NAME");
+                    }
+                }
+            }
+        }
         if resumed {
             if demo {
                 self.query(&["set-option", "-u", "-t", &sid, "@kovan-ending"])?;
@@ -1103,8 +1120,17 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
+            let session = mux
+                .query(&["display-message", "-p", "-t", sid, "#{session_name}"])
+                .unwrap_or_default();
+            let mut saver = workspace::Instance::of(&mux, sid)
+                .map(|instance| workspace::AutoCheckpoint::new(instance, &session));
             sidebar::run(
                 move || {
+                    // #12: keep a private layout checkpoint; a failure never stops the sidebar.
+                    if let Some(saver) = saver.as_mut() {
+                        let _ = saver.tick();
+                    }
                     Ok(reader
                         .list()?
                         .into_iter()
