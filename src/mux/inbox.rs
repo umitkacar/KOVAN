@@ -127,6 +127,8 @@ impl Report {
                 self.idle += 1;
                 return;
             }
+            // #44: a drafted composer stays "unknown" in the detector; its rule names it.
+            "unknown" if row.detail == "composer_has_text" => "unsent input",
             _ => {
                 self.unknown += 1;
                 if row.detail == "snapshot unavailable" {
@@ -529,6 +531,34 @@ mod tests {
         assert_eq!(s.matches("review overdue").count(), 0, "{s}");
         let review: Vec<_> = (0..4).map(|i| data[i]["needs_review"].clone()).collect();
         assert_eq!(review, [false, true, true, true]);
+    }
+    #[test]
+    fn unsent_composer_text_is_listed_for_attention() {
+        // #44: a drafted composer was counted as unknown and never listed.
+        let mut report = Report::default();
+        let mut draft = pane("%3", "unknown");
+        draft.detail = "composer_has_text".into();
+        report.add_pane("east", draft);
+        // Any other unknown pane is still only counted.
+        report.add_pane("east", pane("%4", "unknown"));
+        // The rule alone never overrides a busy pane.
+        let mut busy = pane("%5", "working");
+        busy.detail = "composer_has_text".into();
+        report.add_pane("east", busy);
+        report.finish();
+        assert!(report.complete);
+        assert_eq!((report.unknown, report.working), (1, 1));
+        let listed: Vec<_> = report
+            .items
+            .iter()
+            .map(|i| (i.id.as_str(), i.state))
+            .collect();
+        assert_eq!(listed, [("%3", "unsent input")]);
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains("UNSENT INPUT  east  %3"), "{text}");
+        assert!(!text.contains("composer_has_text"), "{text}");
     }
     #[test]
     fn orders_items_and_excludes_notes_and_control_text() {

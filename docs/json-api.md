@@ -79,7 +79,7 @@ A server named with `-L` or `-S` that is absent or fails is an error (exit 1), n
 
 ## `classify`
 
-`{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
+`{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched, `composer_has_text` when the agent's composer holds unsent text). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
 
 ## `inbox --json`
 
@@ -99,7 +99,7 @@ One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
 
 | `kind` | `state` | Extra fields |
 | --- | --- | --- |
-| `pane` | `blocked`, `down` or `done` | `window` (string), `name` (string), `active` (bool) |
+| `pane` | `blocked`, `down`, `done` or `unsent input` (text typed in the composer and not sent; sorted with `done`) | `window` (string), `name` (string), `active` (bool) |
 | `handoff` | `pending` (open handoff, including `assigning`) | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
 
 For a handoff item `id` is the journal ID and `session` the session name. Notes and `detail` are never included. With `--stale`, `items` holds only handoffs with `needs_review: true`, while the counts and `complete` are unchanged. `needs_review` is advisory and never closes a request.
