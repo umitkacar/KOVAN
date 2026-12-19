@@ -834,6 +834,16 @@ impl Mux {
     }
 }
 
+/// Flags that contradict `-t SESSION` for the command that follows it.
+fn targeted_option_conflict(rest: &[String]) -> Option<&'static str> {
+    match rest.split_first() {
+        Some((command, flags)) if command == "inbox" && flags.iter().any(|f| f == "--all") => {
+            Some("choose either -t SESSION or --all")
+        }
+        _ => None,
+    }
+}
+
 fn validate_socket(raw: &str) -> io::Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let socket = std::path::Path::new(raw);
@@ -915,6 +925,10 @@ pub fn run() -> io::Result<()> {
             )
         ) {
             return Err(io::Error::other("this command does not take -t SESSION"));
+        }
+        // An argument conflict needs no server: report it before any lookup (#77).
+        if let Some(conflict) = targeted_option_conflict(&args.clone().collect::<Vec<_>>()) {
+            return Err(io::Error::other(conflict));
         }
         lookup_name(&name)?;
         if args.peek().is_some_and(|v| v == "wait" || v == "history") {
