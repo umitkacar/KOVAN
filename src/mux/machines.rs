@@ -950,6 +950,7 @@ mod tests {
             source: String::new(),
             safe_idle: false,
             window: "main".into(),
+            viewport: None,
         };
         let mut rows = vec![row("a2cc", 1), row("hpz", 2), row("hpz", 3), row("mt", 4)];
         grant.arrange(&mut rows);
