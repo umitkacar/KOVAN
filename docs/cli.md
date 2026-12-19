@@ -10,6 +10,10 @@ Notation: brackets mark optional parts and `A | B` means one of the two. Upperca
 
 ## Global form
 
+For a read-only provider snapshot, pipe `claude agents --json` to
+`kovan observe claude`, or send one App Server notification to
+`kovan observe codex`. See the [twenty-label trigger map](agent-state-v2.md).
+
 ```text
 kovan [-L NAME | -S SOCKET] [-t SESSION] VERB [ARGS...]
 ```

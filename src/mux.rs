@@ -46,6 +46,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
   kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
+  kovan observe claude|codex            Project provider JSON from stdin without attaching
   kovan board [--print]                Task board for panes in this session
   kovan task %ID TITLE                 Assign a local task title to a pane
   kovan task --clear %ID               Remove a task title
@@ -90,6 +91,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
   kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
+  kovan observe claude|codex            Standart girdiden sağlayıcı durumlarını oku
   kovan board [--print]                Bu oturumdaki paneller için görev panosu
   kovan task %ID TITLE                 Bir panele yerel görev başlığı ver
   kovan task --clear %ID               Görev başlığını kaldır
@@ -1301,6 +1303,9 @@ pub fn run() -> io::Result<()> {
             let (state, detail) =
                 detect::classify(agent, &screen, opts.get(4).copied().unwrap_or_default());
             println!("{}", serde_json::json!({"state":state,"detail":detail}));
+        }
+        ["observe", provider @ ("claude" | "codex")] if mux.socket.is_empty() => {
+            crate::observe::run(provider)?
         }
         ["open"] => mux.open()?,
         ["list"] => println!("{}", serde_json::to_string(&mux.list()?)?),

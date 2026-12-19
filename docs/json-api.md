@@ -20,6 +20,12 @@ This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.3, field by fi
 
 ## Versioning
 
+`kovan observe claude|codex` reads one JSON document up to 2 MiB. The
+preview returns `version: 1`, `provider`, `dispatch: false` and an ordered
+`observations` array. Claude rows have `kind`, `process`, `job` and
+`attention`. Codex returns one row with `scope` and `signal`. Missing or
+unknown fields never imply readiness. See [provider semantics](agent-state-v2.md).
+
 | Interface | Version marker | Notes |
 | --- | --- | --- |
 | `list`, `classify`, `inbox`, `wait`, `home --json` | none | Covered by the KOVAN release version (`kovan --version`). |

@@ -4,6 +4,7 @@ mod doctor;
 mod extras;
 mod i18n;
 mod mux;
+mod observe;
 mod rail;
 mod review;
 mod sample;
