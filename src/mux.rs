@@ -486,16 +486,22 @@ impl Mux {
         // The split runs only if no pane of the window is a sidebar, by option or by the
         // command it was started with (an opener that has not marked its pane yet). The words
         // are quoted for tmux's own parser; a path it could not quote is refused.
-        if [exe, win.as_str()].iter().any(|w| w.contains('\'') || w.contains('\\')) {
-            return Err(io::Error::other("executable or window name needs quoting"));
-        }
         let split = format!(
-            "split-window -bfhdP -l {panel_width} -F '#{{pane_id}}' -t '{win}' '{exe}' sidebar '{win}'"
+            "split-window -bfhdP -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
+            tmux_quote(&win),
+            tmux_quote(exe),
+            tmux_quote(&win)
         );
-        let side = self.query(&["if-shell", "-F", "-t", &win, NO_SIDEBAR, &split])?;
+        let side = self.query(&["if-shell", "-F", "-t", &win, &no_sidebar(&win), &split])?;
         if side.is_empty() {
-            // Another opener's sidebar is already in this window.
-            return Ok(());
+            // Another opener's sidebar is in this window: confirm it, briefly, as it marks itself.
+            for _ in 0..50 {
+                if self.has_sidebar(&win)? {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            return Err(io::Error::other("no sidebar appeared in this window; retry kovan open"));
         }
         if !valid_id(&side, '%') {
             return Err(io::Error::other("expected sidebar pane ID"));
@@ -508,10 +514,21 @@ impl Mux {
     }
 }
 
-/// True for a window with no live sidebar pane: no live pane carries @kovan-sidebar or was
-/// started as `kovan sidebar` (#72: an opener's pane counts before it is marked). A dead pane
-/// kept on screen is not a sidebar, as in `has_sidebar`.
-const NO_SIDEBAR: &str = "#{==:#{P:#{?pane_dead,,#{?@kovan-sidebar,x,}#{?#{m:* sidebar *,#{pane_start_command}},x,}}},}";
+/// The `if-shell -F` condition: true for a window with no live sidebar pane. A live pane
+/// marked @kovan-sidebar counts, and so does one started as `kovan sidebar WIN` for this window
+/// (#72: an opener's pane counts before it is marked). A dead pane kept on screen does not.
+fn no_sidebar(win: &str) -> String {
+    let started = format!(
+        "#{{||:#{{m:* sidebar {win},#{{pane_start_command}}}},#{{m:* sidebar ?{win}?,#{{pane_start_command}}}}}}"
+    );
+    format!("#{{==:#{{P:#{{?pane_dead,,#{{?@kovan-sidebar,x,}}#{{?{started},x,}}}}}},}}")
+}
+
+/// One word for tmux's command parser: single quotes, an apostrophe as '"'"'.
+fn tmux_quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "'\"'\"'"))
+}
+
 
 // Session membership is resolved on each scan. All free-text values are
 // stripped of record separators by tmux before crossing the process boundary.
@@ -1379,6 +1396,16 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tmux_words_keep_spaces_apostrophes_and_backslashes() {
+        // #72 review N2: an install path with an apostrophe worked on main and must still work.
+        assert_eq!(super::tmux_quote("/opt/my tools/kovan"), "'/opt/my tools/kovan'");
+        assert_eq!(super::tmux_quote("/home/O'Brien/kovan"), "'/home/O'\"'\"'Brien/kovan'");
+        assert_eq!(super::tmux_quote("a\\b"), "'a\\b'");
+        // The predicate names this window, so another pane's "sidebar" argument is not a match.
+        let cond = super::no_sidebar("$1:@2");
+        assert!(cond.contains("* sidebar $1:@2,") && cond.contains("* sidebar ?$1:@2?,"), "{cond}");
+    }
     #[test]
     fn help_lists_the_same_commands_in_both_languages() {
         // #175 item 1: --help in English and Turkish, the command column identical.

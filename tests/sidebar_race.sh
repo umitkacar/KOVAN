@@ -27,6 +27,8 @@ for round in 1 2 3 4 5 6 7 8 9 10; do
     for pid in "${pids[@]}"; do wait "$pid" || failed=$((failed + 1)); done
     count=$(sidebars "r$round")
     [[ $count == 1 ]] || fail "round $round: $count sidebars"
+    panes=$(tmux -L "$server" list-panes -t "=r$round:" -F x | grep -c x || true)
+    [[ $panes == 2 ]] || fail "round $round: $panes panes, an unmarked extra sidebar"
     # Every open succeeds: the losers find the winner's sidebar and change nothing.
     [[ $failed == 0 ]] || fail "round $round: $failed opens failed: $(cat "$root"/r"$round"-c*/out)"
 done
