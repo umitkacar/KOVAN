@@ -1029,6 +1029,11 @@ fn validate_socket(raw: &str) -> io::Result<()> {
     }
 }
 
+/// The machine desk's right pane before a terminal is chosen, in the desk's language (#175).
+fn machine_welcome(lang: crate::i18n::Lang) -> &'static str {
+    crate::i18n::Msg::Welcome.text(lang)
+}
+
 pub fn run() -> io::Result<()> {
     let mut args = Vec::new();
     for arg in env::args_os().skip(1) {
@@ -1125,7 +1130,7 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file])?
         }
         ["machine-welcome"] => {
-            println!("{}", crate::i18n::Msg::Welcome.text(crate::i18n::Lang::from_env()));
+            println!("{}", machine_welcome(crate::i18n::Lang::from_env()));
             loop {
                 thread::park();
             }
@@ -1304,6 +1309,15 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_machine_welcome_follows_the_language() {
+        // #175: after 12-18 the welcome was English whatever KOVAN_LANGUAGE said.
+        use crate::i18n::Lang;
+        assert!(super::machine_welcome(Lang::En).starts_with("  KOVAN   /   Machines"));
+        assert!(super::machine_welcome(Lang::Tr).starts_with("  KOVAN   /   Makineler"));
+        assert!(super::machine_welcome(Lang::Tr).contains("Soldan bir terminal seç."));
+        assert_ne!(super::machine_welcome(Lang::En), super::machine_welcome(Lang::Tr));
+    }
     #[test]
     fn version_line_adds_an_optional_build_id_inside_the_parentheses() {
         // #75: installs from the same revision printed identical output; a deployment build ID tells them apart.

@@ -19,7 +19,7 @@ kovan doctor
 kovan demo
 ```
 
-Ayrıntılar İngilizce belgelerde: [kurulum](../install.md), [ilk oturum](../getting-started.md), [klavye](../keyboard.md), [masa](../desk.md), [SSH ve makineler](../machines.md).
+Türkçe sayfalar: [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md). Kurulum ayrıntıları İngilizce: [install](../install.md).
 
 ## Panelde durum kelimeleri
 
