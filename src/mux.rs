@@ -1125,34 +1125,7 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file])?
         }
         ["machine-welcome"] => {
-            println!(
-                "{}",
-                [
-                    "  KOVAN   /   Machines",
-                    "",
-                    "  Choose a terminal on the left.",
-                    "",
-                    "  1–9    Jump to a machine",
-                    "  ▾ / ▸  Fold or expand a machine",
-                    "  c      Fold selected machine",
-                    "  C / a  Fold all / expand all",
-                    "  /      Find a terminal",
-                    "  Enter  Open selection",
-                    "  F9     Machine list",
-                    "  F10    Terminal",
-                    "  q      Close from the list",
-                    "",
-                    "  Host       Local",
-                    "  External   SSH",
-                    "  RO         Monitor only",
-                    "",
-                    "  Zoom from the list",
-                    "  f   Fit remote view (GNOME)",
-                    "  −   Smaller    +   Larger",
-                    "  =   Reset",
-                ]
-                .join("\r\n")
-            );
+            println!("{}", crate::i18n::Msg::Welcome.text(crate::i18n::Lang::from_env()));
             loop {
                 thread::park();
             }
