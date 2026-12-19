@@ -182,9 +182,9 @@ mod tests {
             ("working".into(), "osc_progress_working".into())
         );
         assert_eq!(read("hidden:0", Some("")).0, "unknown");
-        assert_eq!(read("hidden:40", None).0, "unknown");
-        assert_eq!(read("normal:101", None).0, "unknown");
-        assert_eq!(read(":", None).0, "unknown");
+        assert_eq!(read("hidden:40", None), ("unknown".into(), "no_match".into()));
+        assert_eq!(read("normal:101", None), ("unknown".into(), "no_match".into()));
+        assert_eq!(read(":", None), ("unknown".into(), "no_match".into()));
         // A different payload is a change and needs a fresh capture.
         assert_eq!(read("indeterminate:0", None).1, "snapshot unavailable");
     }
