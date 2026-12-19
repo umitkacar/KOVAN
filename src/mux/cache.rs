@@ -1,5 +1,5 @@
 //! Reuse only a classification, never screen text. The worker owns the cache.
-use super::{Entry, Mux};
+use super::{Entry, Mux, ReadStatus};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -31,7 +31,7 @@ pub(super) fn detect(
     row: &Entry<'_>,
     agent: &str,
     read: impl FnOnce() -> Option<String>,
-) -> ResultPair {
+) -> (String, String, ReadStatus) {
     let key = Key {
         socket: mux.socket.clone(),
         session: row.session.into(),
@@ -57,13 +57,18 @@ pub(super) fn detect(
                 })
                 .map(|v| v.pair.clone())
         });
-        if let Some(pair) = hit {
-            return pair;
+        if let Some((state, detail)) = hit {
+            return (state, detail, ReadStatus::Ok);
         }
     }
     let Some(screen) = read() else {
         CACHE.with(|cache| cache.borrow_mut().remove(&key));
-        return ("unknown".into(), "snapshot unavailable".into());
+        // The status carries the failure. The detail is display text only (#65).
+        return (
+            "unknown".into(),
+            "snapshot unavailable".into(),
+            ReadStatus::Unavailable,
+        );
     };
     let pair = crate::detect::classify(agent, &screen, row.title);
     if valid {
@@ -83,7 +88,7 @@ pub(super) fn detect(
             );
         });
     }
-    pair
+    (pair.0, pair.1, ReadStatus::Ok)
 }
 
 #[cfg(test)]
@@ -141,5 +146,22 @@ mod tests {
         e.generation = ":84:30";
         let _ = detect(&mux, &e, "codex", || Some(String::new()));
         assert_eq!(detect(&mux, &e, "codex", || None).0, "unknown");
+        // #65: a failed read, a fresh read and a cache hit each report a typed status.
+        e.generation = "3:84:30";
+        assert_eq!(
+            detect(&mux, &e, "codex", || None).2,
+            ReadStatus::Unavailable
+        );
+        assert_eq!(
+            detect(&mux, &e, "codex", || Some(String::new())).2,
+            ReadStatus::Ok
+        );
+        assert_eq!(
+            detect(&mux, &e, "codex", || panic!(
+                "unchanged output was read again"
+            ))
+            .2,
+            ReadStatus::Ok
+        );
     }
 }

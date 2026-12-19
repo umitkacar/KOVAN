@@ -1,6 +1,6 @@
 //! Read-only attention snapshot. Poll each tmux session independently.
 //! Rendering uses an allowlist of fields shared by text and JSON.
-use super::{journal, valid_id, Mux, Pane};
+use super::{journal, valid_id, Mux, Pane, ReadStatus};
 use serde::Serialize;
 use std::io::{self, Write};
 
@@ -129,7 +129,7 @@ impl Report {
             }
             _ => {
                 self.unknown += 1;
-                if row.detail == "snapshot unavailable" {
+                if row.read_status == ReadStatus::Unavailable {
                     self.errors.push(format!(
                         "{} {} · pane snapshot unavailable",
                         clean(session),
@@ -416,6 +416,7 @@ mod tests {
             active: true,
             task: "Layout\u{202e}fix".into(),
             lane: String::new(),
+            read_status: ReadStatus::Ok,
         }
     }
 
@@ -580,7 +581,8 @@ mod tests {
     fn missing_snapshot_cannot_look_like_an_empty_inbox() {
         let mut report = Report::default();
         let mut row = pane("%4", "unknown");
-        row.detail = "snapshot unavailable".into();
+        // #65: the typed status marks the failed read. The detail stays "hidden-detail".
+        row.read_status = ReadStatus::Unavailable;
         report.add_pane("east", row);
         report.finish();
         assert!(!report.complete);
@@ -591,6 +593,19 @@ mod tests {
         assert!(output.contains("INCOMPLETE"));
         assert!(output.contains("east %4"));
         assert!(!output.contains("No blocked"));
+    }
+
+    #[test]
+    fn detail_text_alone_does_not_mark_a_read_as_failed() {
+        // #65: before the fix this display text alone made the report incomplete.
+        let mut report = Report::default();
+        let mut row = pane("%4", "unknown");
+        row.detail = "snapshot unavailable".into();
+        report.add_pane("east", row);
+        report.finish();
+        assert_eq!(report.unknown, 1);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.complete);
     }
 
     #[test]

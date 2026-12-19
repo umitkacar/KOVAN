@@ -134,6 +134,18 @@ struct Pane {
     task: String,
     #[serde(serialize_with = "display")]
     lane: String,
+    /// Outcome of this scan's screen read. `detail` is display text only (#65).
+    #[serde(skip_serializing)]
+    read_status: ReadStatus,
+}
+
+/// Whether a pane's screen could be read. Internal: never serialised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadStatus {
+    /// Read, reused from a fresh classification, or not needed for this pane.
+    Ok,
+    /// The screen capture failed.
+    Unavailable,
 }
 
 pub(in crate::mux) fn display<S: serde::Serializer>(text: &str, out: S) -> Result<S::Ok, S::Error> {
@@ -606,6 +618,8 @@ impl Mux {
                 entry.id
             )
         };
+        // Only the capture below can fail to read a screen (#65).
+        let mut read_status = ReadStatus::Ok;
         let (state, detail) = if entry.dead {
             ("down".into(), "pane process exited".into())
         } else if let Some((_, state)) = event {
@@ -622,10 +636,12 @@ impl Mux {
             ("unknown".into(), "pane in mode".into())
         } else if let Some(kind) = agent {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
-            cache::detect(self, entry, kind, || {
+            let (state, detail, status) = cache::detect(self, entry, kind, || {
                 self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
                     .ok()
-            })
+            });
+            read_status = status;
+            (state, detail)
         } else if kind == Kind::Terminal {
             ("unknown".into(), "terminal process".into())
         } else {
@@ -643,6 +659,7 @@ impl Mux {
             kind,
             state,
             detail,
+            read_status,
             active: entry.active,
             window: format!("{} {}", entry.index, entry.window_name),
         }
@@ -1468,6 +1485,7 @@ mod tests {
             active: false,
             task: String::new(),
             lane: String::new(),
+            read_status: ReadStatus::Ok,
         })
         .unwrap();
         let order = r#""agent":null,"kind":"terminal","state":"idle""#;
@@ -1489,6 +1507,7 @@ mod tests {
             active: false,
             task: dirty.into(),
             lane: dirty.into(),
+            read_status: ReadStatus::Ok,
         };
         let json = serde_json::to_string(&pane).unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -1501,5 +1520,7 @@ mod tests {
             );
         }
         assert_eq!(value["id"], "%1");
+        // The read status is internal: `kovan list` JSON is unchanged (#65).
+        assert!(value.get("read_status").is_none());
     }
 }
