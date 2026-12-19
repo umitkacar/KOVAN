@@ -181,10 +181,14 @@ mod tests {
             read("indeterminate:40", None),
             ("working".into(), "osc_progress_working".into())
         );
-        assert_eq!(read("hidden:0", Some("")).0, "unknown");
-        assert_eq!(read("hidden:40", None).0, "unknown");
-        assert_eq!(read("normal:101", None).0, "unknown");
-        assert_eq!(read(":", None).0, "unknown");
+        let quiet = read("hidden:0", Some(""));
+        assert_eq!(quiet, ("unknown".into(), "no_match".into()));
+        // Each of these maps to the empty payload: a cache hit returns the stored
+        // reading. A miss would report the failed capture as "snapshot unavailable".
+        for bar in ["hidden:40", "normal:101", ":"] {
+            assert_eq!(read(bar, None), quiet, "{bar}");
+            assert_ne!(read(bar, None).1, "snapshot unavailable", "{bar}");
+        }
         // A different payload is a change and needs a fresh capture.
         assert_eq!(read("indeterminate:0", None).1, "snapshot unavailable");
     }

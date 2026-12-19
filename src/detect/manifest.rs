@@ -178,6 +178,11 @@ fn load(id: &str, content: &str) -> Result<Engine, String> {
     Ok(Engine { rules })
 }
 
+#[cfg(test)]
+pub(super) fn bundled_ids() -> Vec<&'static str> {
+    BUNDLED_MANIFESTS.iter().map(|(id, _)| *id).collect()
+}
+
 pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'static str) {
     let Some(index) = BUNDLED_MANIFESTS.iter().position(|(name, _)| *name == id) else {
         return ("unknown", "no_manifest");
