@@ -26,6 +26,32 @@ fn program(agent: &str) -> io::Result<String> {
         .ok_or_else(|| io::Error::other(format!("Install {agent} and check PATH")))
 }
 
+/// #39: live agent panes on the personal server whose working directory is `folder`, as
+/// "AGENT in SESSION PANE". An unreachable server or an unreadable path counts as none.
+fn sharing(mux: &Mux, folder: &Path) -> Vec<String> {
+    let format = concat!(
+        "#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f",
+        "#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f",
+        "#{pane_id}\x1f#{pane_current_path}"
+    );
+    let Ok(rows) = mux.query(&["-N", "list-panes", "-a", "-F", format]) else {
+        return vec![];
+    };
+    rows.lines()
+        .filter_map(|row| {
+            let [dead, sidebar, agent, command, session, pane, path] =
+                row.splitn(7, '\x1f').collect::<Vec<_>>()[..]
+            else {
+                return None;
+            };
+            let kind = if agent.is_empty() { command } else { agent };
+            let live_agent = dead == "0" && sidebar == "0" && matches!(kind, "codex" | "claude");
+            let same = Path::new(path).canonicalize().is_ok_and(|p| p == folder);
+            (live_agent && same).then(|| format!("{kind} in {session} {pane}"))
+        })
+        .collect()
+}
+
 pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
     let task = title.trim();
     if !journal::printable(task, 120) || task.ends_with(';') || task.starts_with('-') {
@@ -52,6 +78,18 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
         anchor: None,
     };
     println!("\nKOVAN  /  New task\n\n  Program  {exe}\n  Folder   {dir}\n  Task     {task}\n");
+    let shared = if agent == "shell" {
+        vec![]
+    } else {
+        sharing(&mux, &folder)
+    };
+    if !shared.is_empty() {
+        println!(
+            "Warning: an agent already works in this folder: {}.\n\
+             Two agents in one folder can overwrite each other's files.\n",
+            shared.join(", ")
+        );
+    }
     if agent == "shell" {
         println!("The shell opens with a task label only.");
     } else {

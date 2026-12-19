@@ -19,6 +19,8 @@ kovan launch claude "$PWD" "Summarize the changes in this directory"
 
 Claude and Codex receive the task as an initial prompt. They may use credits and can act under their existing permissions. Use a trusted directory and executable. Task text can appear in shell history, process arguments and tmux metadata. Keep secrets out. The limit is 120 printable characters. Leading dashes and trailing semicolons are rejected.
 
+If a live Claude or Codex pane on the personal server already works in the chosen folder, the preview names it with a warning: two agents in one folder can overwrite each other's files. Enter still launches; type q to choose another folder.
+
 The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work. If attachment fails, check Home before retrying. Running the command again creates a separate session.
 
 ## Checkpoint a workspace
