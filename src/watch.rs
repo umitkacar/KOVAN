@@ -12,6 +12,8 @@ use wait_timeout::ChildExt;
 
 const CANCEL_CHECK: Duration = Duration::from_millis(75);
 const COALESCE: Duration = Duration::from_millis(18);
+const MAX_WINDOW_BYTES: usize = 96 * 1024;
+const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 
 pub struct Watch {
     cancel: mpsc::Sender<()>,
@@ -99,38 +101,60 @@ fn title_filter(anchor: &str, windows: &str) -> Option<String> {
     Some(format!("#{{&&:{match_window},#{{!=:#{{pane}},{anchor}}}}}"))
 }
 
-fn resolve_filter(anchor: &str, stop: &Receiver<()>) -> Option<String> {
-    let mut query = Client(
+fn resolve_filter(anchor: &str, stop: &Receiver<()>) -> Result<String, Wait> {
+    let query = Client(
         tmux()
             .args(["list-panes", "-s", "-t", anchor, "-F", "#{window_id}"])
             .stdout(Stdio::piped())
             .spawn()
-            .ok()?,
+            .map_err(|_| Wait::Failed)?,
     );
-    if query.wait(stop, Some(Instant::now() + Duration::from_secs(2))) != Wait::Completed {
-        return None;
+    let windows = read_bounded(query, stop, Instant::now() + Duration::from_secs(2))?;
+    title_filter(anchor, windows.trim_end_matches('\n')).ok_or(Wait::Failed)
+}
+
+// Read the client's stdout while it runs (#36): waiting first deadlocks once the output fills the
+// pipe, and the watcher then stopped for good. Output over the bound is refused, never truncated.
+fn read_bounded(mut query: Client, stop: &Receiver<()>, deadline: Instant) -> Result<String, Wait> {
+    let stdout = query.0.stdout.take().ok_or(Wait::Failed)?;
+    let reader = thread::Builder::new()
+        .spawn(move || {
+            let mut windows = String::new();
+            stdout
+                .take(MAX_WINDOW_BYTES as u64 + 1)
+                .read_to_string(&mut windows)
+                .ok()?;
+            (windows.len() <= MAX_WINDOW_BYTES).then_some(windows)
+        })
+        .map_err(|_| Wait::Failed)?;
+    let status = query.wait(stop, Some(deadline));
+    drop(query); // Kill and reap before joining a reader that may still need EOF.
+    let windows = reader.join();
+    if status != Wait::Completed {
+        return Err(status);
     }
-    let mut window = String::new();
-    query
-        .0
-        .stdout
-        .take()?
-        .take(4096)
-        .read_to_string(&mut window)
-        .ok()?;
-    title_filter(anchor, window.trim_end_matches('\n'))
+    windows.ok().flatten().ok_or(Wait::Failed)
 }
 
 fn listen(anchor: &str, wake: SyncSender<()>, stop: Receiver<()>) {
     let mut filter = String::new();
     let mut renew = Instant::now();
+    let mut backoff = INITIAL_BACKOFF;
     loop {
         // Resolve a new set of window IDs periodically, including after a join or move.
         if Instant::now() >= renew {
-            let Some(updated) = resolve_filter(anchor, &stop) else {
-                return;
+            filter = match resolve_filter(anchor, &stop) {
+                Ok(updated) => updated,
+                Err(Wait::Cancelled) => return,
+                Err(_) => {
+                    if stop.recv_timeout(backoff) != Err(mpsc::RecvTimeoutError::Timeout) {
+                        return;
+                    }
+                    backoff = (backoff * 2).min(Duration::from_secs(3));
+                    continue;
+                }
             };
-            filter = updated;
+            backoff = INITIAL_BACKOFF;
             renew = Instant::now() + Duration::from_secs(3);
         }
         let Ok(child) = tmux()
@@ -174,6 +198,33 @@ pub fn start(anchor: &str, wake: SyncSender<()>) -> Watch {
 
 #[cfg(test)]
 mod tests {
+    fn writer(bytes: usize) -> super::Client {
+        // A real child process writing more than a pipe holds (64 KiB on Linux), as tmux does for a large session.
+        super::Client(
+            std::process::Command::new("sh")
+                .args(["-c", &format!("head -c {bytes} /dev/zero | tr '\\0' x")])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn output_larger_than_a_pipe_is_read_while_the_client_runs() {
+        let (_tx, stop) = std::sync::mpsc::channel();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let read = super::read_bounded(writer(80 * 1024), &stop, deadline).unwrap();
+        assert_eq!(read.len(), 80 * 1024);
+    }
+
+    #[test]
+    fn output_over_the_bound_is_refused_not_truncated() {
+        let (_tx, stop) = std::sync::mpsc::channel();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let read = super::read_bounded(writer(super::MAX_WINDOW_BYTES + 4096), &stop, deadline);
+        assert!(read.is_err(), "an oversized list must not become a truncated filter");
+    }
+
     use super::*;
 
     #[test]
