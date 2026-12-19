@@ -306,13 +306,39 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 if !side && !matches!(tail[pos], "›" | "› Ask Codex to do anything") {
                     return (state.into(), rule.into());
                 }
-                // The compact UI omits the separator rule. Require the exact
-                // untouched placeholder, a model marker and the shortcuts line.
-                if (2..=5).contains(&pos)
-                    && (tail[pos] == "› Ask Codex to do anything" || side)
-                    && (footer.contains("? for shortcuts")
-                        || (side && footer == "← for agents · ^/ for side"))
-                    && tail[1..pos].iter().any(|line| {
+                // Preserve the existing single-row footer rules and their identifiers.
+                if pos == 1 && !side {
+                    let footer = tail[0];
+                    if footer.split_once(" · ").is_some_and(|(name, progress)| {
+                        !name.trim().is_empty()
+                            && progress.split_whitespace().any(|part| {
+                                part.strip_suffix('%')
+                                    .and_then(|v| v.parse::<u8>().ok())
+                                    .is_some_and(|n| n <= 100)
+                            })
+                            && progress.contains(" left")
+                    }) {
+                        return ("idle".into(), "codex_empty_composer".into());
+                    }
+                    if footer == "Goal achieved"
+                        || (footer.starts_with("Goal achieved (") && footer.ends_with(')'))
+                    {
+                        return ("done".into(), "codex_goal_achieved".into());
+                    }
+                }
+
+                // With shortcuts hidden, the model must be the only footer row.
+                let model_rows = match pos {
+                    1 => &tail[..1],
+                    2..=5 if footer.contains("? for shortcuts")
+                        || (side && footer == "← for agents · ^/ for side") =>
+                    {
+                        &tail[1..pos]
+                    }
+                    _ => &[],
+                };
+                if (tail[pos] == "› Ask Codex to do anything" || side)
+                    && model_rows.iter().any(|line| {
                         line.contains('·')
                             && line.split_whitespace().any(|word| {
                                 word.strip_prefix("GPT-").is_some_and(|rest| {
@@ -346,31 +372,6 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                         return ("done".into(), "codex_goal_achieved".into());
                     }
                     return ("idle".into(), "codex_footer_ready".into());
-                }
-            }
-            let mut lines = screen
-                .lines()
-                .rev()
-                .map(str::trim)
-                .filter(|line| !line.is_empty());
-            let footer = lines.next().unwrap_or_default();
-            let prompt = lines.next().unwrap_or_default();
-            if matches!(prompt, "›" | "› Ask Codex to do anything") {
-                if footer.split_once(" · ").is_some_and(|(name, progress)| {
-                    !name.trim().is_empty()
-                        && progress.split_whitespace().any(|part| {
-                            part.strip_suffix('%')
-                                .and_then(|v| v.parse::<u8>().ok())
-                                .is_some_and(|n| n <= 100)
-                        })
-                        && progress.contains(" left")
-                }) {
-                    return ("idle".into(), "codex_empty_composer".into());
-                }
-                if footer == "Goal achieved"
-                    || (footer.starts_with("Goal achieved (") && footer.ends_with(')'))
-                {
-                    return ("done".into(), "codex_goal_achieved".into());
                 }
             }
         }
@@ -666,6 +667,31 @@ mod tests {
             format!("• Working (1m 4s • esc to interrupt)\n{frame}"),
         ] {
             assert_ne!(classify("codex", &changed, "").0, "idle", "{changed}");
+        }
+    }
+
+    #[test]
+    fn codex_compact_model_footer_without_shortcuts() {
+        let frame = "› Ask Codex to do anything\nGPT-6.x Astra · demo · medium";
+        assert_eq!(
+            classify("codex", frame, "host"),
+            ("idle".into(), "codex_compact_ready".into())
+        );
+        assert_eq!(
+            classify("codex", "› Ask Codex to do anything\nGPT-6 · 75% left", "").1,
+            "codex_empty_composer"
+        );
+        let busy = format!("• Working (4s • esc to interrupt)\n{frame}");
+        assert_eq!(classify("codex", &busy, "").0, "working");
+        let blocked = format!("{frame}\nAllow command?");
+        assert_eq!(classify("codex", &blocked, "").0, "blocked");
+        for invalid in [
+            frame.replace("Ask Codex to do anything", "draft"),
+            frame.replace("GPT-6.x", "example"),
+            frame.replace("medium", "queued"),
+            format!("{frame}\nunknown"),
+        ] {
+            assert_ne!(classify("codex", &invalid, "").0, "idle", "{invalid}");
         }
     }
 
