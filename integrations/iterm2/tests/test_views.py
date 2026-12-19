@@ -1063,6 +1063,23 @@ class ViewTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     views.render_home(data, focus_url=_FOCUS)
 
+    def test_inbox_renders_real_pane_items_without_age(self):
+        # A real `kovan inbox --json` capture: pane items carry no age_ms (docs/json-api.md item table).
+        inbox = fixture("inbox-panes.json")
+        self.assertTrue(all("age_ms" not in item for item in inbox["items"]))
+        document = Document(views.render_inbox(inbox))
+        self.assertEqual([r["attrs"]["data-kind"] for r in document.records], ["pane", "pane"])
+        texts = [" ".join(r["text"]) for r in document.records]
+        self.assertIn("1 inbox", texts[0])
+        self.assertIn("2 archive", texts[1])
+
+    def test_a_handoff_still_needs_its_age(self):
+        inbox = fixture("inbox.json")
+        handoff = deepcopy(inbox["items"][0])
+        del handoff["age_ms"]
+        with self.assertRaisesRegex(ValueError, "age_ms"):
+            views.render_inbox(dict(inbox, items=[handoff]))
+
     def test_invalid_inbox_records_raise_value_error(self):
         inbox = fixture("inbox.json")
         item = inbox["items"][0]

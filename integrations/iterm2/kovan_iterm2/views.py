@@ -670,7 +670,8 @@ def _inbox_item(value: Any, index: int) -> str:
     item_id = _text(row, "id", where)
     state = _text(row, "state", where)
     session = _text(row, "session", where)
-    age_ms = _number(row, "age_ms", where)
+    # docs/json-api.md: only a handoff carries age_ms; a pane item may omit it (a real `kovan inbox --json` does).
+    age_ms = _number(row, "age_ms", where) if kind == "handoff" or "age_ms" in row else None
     task = _optional_text(row, "task", where)
     name = _optional_text(row, "name", where)
 
@@ -684,8 +685,9 @@ def _inbox_item(value: Any, index: int) -> str:
         _html(kind),
         _html(item_id),
         _html(session),
-        _html(_age(age_ms)),
     ]
+    if age_ms is not None:
+        metadata.append(_html(_age(age_ms)))
 
     if kind == "handoff":
         metadata.append(_html(_text(row, "stage", where)))
