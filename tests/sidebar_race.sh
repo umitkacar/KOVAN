@@ -23,10 +23,11 @@ for round in 1 2 3 4 5 6 7 8 9 10; do
             >"$dir/out" 2>&1 &
         pids+=("$!")
     done
-    for pid in "${pids[@]}"; do wait "$pid" || true; done
+    failed=0
+    for pid in "${pids[@]}"; do wait "$pid" || failed=$((failed + 1)); done
     count=$(sidebars "r$round")
     [[ $count == 1 ]] || fail "round $round: $count sidebars"
-    [[ -z $(tmux -L "$server" show-options -w -v -t "=r$round:" @kovan-open 2>/dev/null) ]] ||
-        fail "round $round: the window claim was not released"
+    # Every open succeeds: the losers find the winner's sidebar and change nothing.
+    [[ $failed == 0 ]] || fail "round $round: $failed opens failed: $(cat "$root"/r"$round"-c*/out)"
 done
 echo 'PASS  six concurrent opens from separate clients leave one sidebar, ten rounds'

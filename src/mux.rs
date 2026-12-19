@@ -461,39 +461,14 @@ impl Mux {
     }
 
     /// #72: the launch lock is per client (XDG_RUNTIME_DIR, HOME), so two clients of one
-    /// server could both add a sidebar. The server decides instead: `set-option -o` sets the
-    /// window's @kovan-open claim only if it is not set, and tmux runs one command at a time.
+    /// server could both add a sidebar. `add_sidebar` lets the server decide: the check and the
+    /// split are one `if-shell -F` command, and tmux runs a client's queued commands in order.
     fn open_locked(&self) -> io::Result<()> {
         let win = self.window()?;
         if self.has_sidebar(&win)? {
             return Ok(());
         }
-        let token = format!("{} {}", std::process::id(), lifecycle::now());
-        let claim = ["set-option", "-w", "-o", "-t", &win, "@kovan-open", &token];
-        if self.query(&claim).is_err() {
-            // Another opener holds the window: its sidebar is coming.
-            for _ in 0..100 {
-                if self.has_sidebar(&win)? {
-                    return Ok(());
-                }
-                thread::sleep(Duration::from_millis(20));
-            }
-            // A claim left by an opener that died is taken over after CLAIM_STALE_MS.
-            let held = self.query(&["show-options", "-w", "-v", "-t", &win, "@kovan-open"])?;
-            if !claim_is_stale(&held, lifecycle::now()) {
-                return Err(io::Error::other(
-                    "another kovan open is adding a sidebar to this window; retry",
-                ));
-            }
-            self.query(&["set-option", "-w", "-t", &win, "@kovan-open", &token])?;
-            if self.has_sidebar(&win)? {
-                let _ = self.query(&["set-option", "-w", "-u", "-t", &win, "@kovan-open"]);
-                return Ok(());
-            }
-        }
-        let added = self.add_sidebar(&win);
-        let _ = self.query(&["set-option", "-w", "-u", "-t", &win, "@kovan-open"]);
-        added
+        self.add_sidebar(&win)
     }
 
     fn add_sidebar(&self, win: &str) -> io::Result<()> {
@@ -508,19 +483,20 @@ impl Mux {
             .parse::<u16>()
             .unwrap_or(90);
         let panel_width = sidebar_width(width).to_string();
-        let side = self.query(&[
-            "split-window",
-            "-bfhdP",
-            "-l",
-            &panel_width,
-            "-F",
-            "#{pane_id}",
-            "-t",
-            &win,
-            exe,
-            "sidebar",
-            &win,
-        ])?;
+        // The split runs only if no pane of the window is a sidebar, by option or by the
+        // command it was started with (an opener that has not marked its pane yet). The words
+        // are quoted for tmux's own parser; a path it could not quote is refused.
+        if [exe, win.as_str()].iter().any(|w| w.contains('\'') || w.contains('\\')) {
+            return Err(io::Error::other("executable or window name needs quoting"));
+        }
+        let split = format!(
+            "split-window -bfhdP -l {panel_width} -F '#{{pane_id}}' -t '{win}' '{exe}' sidebar '{win}'"
+        );
+        let side = self.query(&["if-shell", "-F", "-t", &win, NO_SIDEBAR, &split])?;
+        if side.is_empty() {
+            // Another opener's sidebar is already in this window.
+            return Ok(());
+        }
         if !valid_id(&side, '%') {
             return Err(io::Error::other("expected sidebar pane ID"));
         }
@@ -532,17 +508,10 @@ impl Mux {
     }
 }
 
-/// A window claim older than this belongs to an opener that died (#72).
-const CLAIM_STALE_MS: u64 = 10_000;
-
-/// Whether a window's `@kovan-open` claim ("PID MILLISECONDS") is stale. An unreadable claim
-/// is stale: nothing could ever release it.
-fn claim_is_stale(held: &str, now: u64) -> bool {
-    held.split_whitespace()
-        .nth(1)
-        .and_then(|at| at.parse::<u64>().ok())
-        .is_none_or(|at| now.saturating_sub(at) > CLAIM_STALE_MS)
-}
+/// True for a window with no live sidebar pane: no live pane carries @kovan-sidebar or was
+/// started as `kovan sidebar` (#72: an opener's pane counts before it is marked). A dead pane
+/// kept on screen is not a sidebar, as in `has_sidebar`.
+const NO_SIDEBAR: &str = "#{==:#{P:#{?pane_dead,,#{?@kovan-sidebar,x,}#{?#{m:* sidebar *,#{pane_start_command}},x,}}},}";
 
 // Session membership is resolved on each scan. All free-text values are
 // stripped of record separators by tmux before crossing the process boundary.
@@ -1410,14 +1379,6 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_window_claim_expires_only_when_old_or_unreadable() {
-        // #72: a claim from a live opener holds; one left by a dead opener is taken over.
-        assert!(!super::claim_is_stale("4242 1000000", 1_005_000));
-        assert!(super::claim_is_stale("4242 1000000", 1_010_001));
-        assert!(super::claim_is_stale("", 1_000_000));
-        assert!(super::claim_is_stale("4242 soon", 1_000_000));
-    }
     #[test]
     fn help_lists_the_same_commands_in_both_languages() {
         // #175 item 1: --help in English and Turkish, the command column identical.
