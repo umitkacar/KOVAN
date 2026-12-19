@@ -127,7 +127,18 @@ Run outside tmux. The default source is the `default` server. With `-t`, the cho
 
 One desk per tmux server and user: a lock directory `$XDG_RUNTIME_DIR/kovan/desk-PID` (or `~/.cache/kovan/desk-PID`, where PID is the source server's PID) is held while a desk runs. A second desk fails with `A KOVAN desk is already open for this server`. <!-- src/mux/home/desk.rs:27-60, 87-120 -->
 
-**Window title.** The interactive and operator layouts set the terminal's window title to `KOVAN • Desk — GROUP / PANE`, naming the pane shown on the right. It follows the rail selection and any other switch of the source client. `KOVAN • Desk` is a stable prefix, so a launcher can find an open desk by it. Set `KOVAN_DESK_TITLE` to use another prefix. Group and pane names are reduced to printable text and to 40 characters each. The pane's own title is never passed through. The title the terminal had before is restored when the desk closes, on terminals with a title stack. The rail-only monitor sets no title.
+**Window title.** The interactive and operator layouts set the terminal's window title to `KOVAN • Desk — GROUP / PANE`, naming the pane shown on the right. It follows the rail selection and any other switch of the source client. Group and pane names are reduced to printable text and to 40 characters each. The pane's own title is never passed through. The title the terminal had before is restored when the desk closes, on terminals with a title stack. The rail-only monitor sets no title.
+
+**`KOVAN_DESK_TITLE`.** The part before ` — ` is a stable prefix, `KOVAN • Desk` by default. Set the environment variable `KOVAN_DESK_TITLE` for the `kovan desk` process to use another prefix, in both the interactive and the operator layout. The value is reduced to printable text and to 40 characters. An empty value means the default.
+
+A desk replaces the title its launcher gave the window, for example with `gnome-terminal --title`. A launcher that finds an open desk by window title, to raise it instead of starting a second one, must therefore pass the text it matches as `KOVAN_DESK_TITLE`. Otherwise the window is renamed to `KOVAN • Desk — …`, the match fails and a second launch is attempted. Match the prefix only, since the pane part changes.
+
+```sh
+# Raise the open desk, or start one under the same name.
+wmctrl -a 'KOVAN • Teams' ||
+    gnome-terminal --title='KOVAN • Teams' -- env KOVAN_DESK_TITLE='KOVAN • Teams' \
+        kovan -S /absolute/path/to/your/socket desk --operator --groups teams.toml
+```
 
 Errors: `Run desk from a regular terminal outside tmux`, `Widen terminal to 60 columns for desk`, `No live pane. Start a shell first.`, `Exit copy mode first`, `A KOVAN desk is already open for this server`, `Managed desks are read-only. Use the authorized input client.`
 

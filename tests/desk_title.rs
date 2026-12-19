@@ -93,6 +93,28 @@ impl Studio {
         )
     }
 
+    /// Starts `command` in the `screen` terminal and returns the title that
+    /// terminal had before. The command is held back until that title has been
+    /// read, so a fast desk can never be mistaken for the original (#32 r2).
+    fn launch(&self, command: &[&str]) -> String {
+        let go = self.dir.join("go");
+        let go = go.to_str().unwrap();
+        let mut held = vec!["-f", "/dev/null", "new-session", "-d", "-s", "screen"];
+        held.extend(["-x", "140", "-y", "32", "/bin/sh", "-c"]);
+        held.extend([r#"until [ -e "$0" ]; do sleep 0.05; done; exec "$@""#, go]);
+        held.extend(["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE"]);
+        held.extend(command);
+        self.tmux("screen", &held);
+        self.tmux(
+            "screen",
+            &["set-option", "-t", "=screen:", "remain-on-exit", "on"],
+        );
+        let before = self.title();
+        assert!(!before.starts_with("KOVAN"), "{before}");
+        fs::write(go, "").unwrap();
+        before
+    }
+
     fn screen(&self) -> String {
         self.tmux("screen", &["capture-pane", "-p", "-t", "=screen:"])
     }
@@ -157,17 +179,7 @@ fn desk_title_follows_the_shown_pane_and_is_restored_on_close() {
     assert_eq!(name, "100%H #{pid};");
 
     let work = studio.socket("work");
-    let mut desk = vec!["-f", "/dev/null", "new-session", "-d", "-s", "screen"];
-    desk.extend(["-x", "140", "-y", "32"]);
-    desk.extend(["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", KOVAN]);
-    desk.extend(["-S", &work, "-t", "studio", "desk", "--interactive"]);
-    studio.tmux("screen", &desk);
-    studio.tmux(
-        "screen",
-        &["set-option", "-t", "=screen:", "remain-on-exit", "on"],
-    );
-    let before = studio.title();
-    assert!(!before.starts_with(PREFIX), "{before}");
+    let before = studio.launch(&[KOVAN, "-S", &work, "-t", "studio", "desk", "--interactive"]);
 
     studio.eventually("the rail", || studio.screen().contains("KOVAN"));
     let shown = format!("{PREFIX} — studio / first");
@@ -208,16 +220,94 @@ fn a_launcher_can_name_the_stable_prefix() {
     first.extend(["-n", "first", "-x", "100", "-y", "24", "/bin/cat", "-u"]);
     studio.tmux("work", &first);
     let work = studio.socket("work");
-    let mut desk = vec!["-f", "/dev/null", "new-session", "-d", "-s", "screen"];
-    desk.extend(["-x", "140", "-y", "32", "/usr/bin/env", "-u", "TMUX"]);
-    desk.extend([
-        "-u",
-        "TMUX_PANE",
+    studio.launch(&[
         "KOVAN_DESK_TITLE=KOVAN • Operator\x1b]2;x",
         KOVAN,
+        "-S",
+        &work,
+        "-t",
+        "studio",
+        "desk",
+        "--interactive",
     ]);
-    desk.extend(["-S", &work, "-t", "studio", "desk", "--interactive"]);
-    studio.tmux("screen", &desk);
     let shown = "KOVAN • Operator]2;x — studio / first";
     studio.eventually(shown, || studio.title() == shown);
+}
+
+/// A launcher that finds its window by title keeps its own name on the
+/// operator desk: `KOVAN_DESK_TITLE` replaces the product prefix there too.
+#[test]
+fn the_operator_desk_keeps_a_launcher_prefix_and_restores_the_title() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let mut first = vec!["-f", "/dev/null", "new-session", "-d", "-s", "studio"];
+    first.extend(["-n", "first", "-x", "100", "-y", "24", "/bin/cat", "-u"]);
+    studio.tmux("work", &first);
+    let work = studio.socket("work");
+
+    // Operator keyboard access needs an installation with a grant for this
+    // exact socket, as in tests/desk.sh.
+    let core = Path::new(KOVAN).parent().unwrap().parent().unwrap();
+    let core = core.join("core/tmux");
+    if !core.is_file() {
+        eprintln!("SKIP operator desk title: no bundled tmux core");
+        return;
+    }
+    let prefix = studio.dir.join("install");
+    let lib = prefix.join("lib/kovan");
+    fs::create_dir_all(prefix.join("bin")).unwrap();
+    fs::create_dir_all(&lib).unwrap();
+    let bin = prefix.join("bin/kovan");
+    fs::copy(KOVAN, &bin).unwrap();
+    fs::copy(core, lib.join("tmux")).unwrap();
+    let feed = studio.dir.join("observations.json");
+    fs::write(
+        lib.join("activity.toml"),
+        format!("socket = \"{work}\"\nfile = \"{}\"\n", feed.display()),
+    )
+    .unwrap();
+    let grant = lib.join("operator.toml");
+    fs::write(&grant, format!("socket = \"{work}\"\nkeyboard = true\n")).unwrap();
+    fs::set_permissions(&grant, fs::Permissions::from_mode(0o600)).unwrap();
+    let groups = studio.dir.join("groups.toml");
+    fs::write(&groups, "[[group]]\nname=\"Local\"\nsession=\"studio\"\n").unwrap();
+
+    let before = studio.launch(&[
+        "KOVAN_DESK_TITLE=KOVAN • Teams",
+        bin.to_str().unwrap(),
+        "-S",
+        &work,
+        "-t",
+        "studio",
+        "desk",
+        "--operator",
+        "--groups",
+        groups.to_str().unwrap(),
+    ]);
+    studio.eventually("the rail", || studio.screen().contains("KOVAN"));
+    studio.eventually("the operator title", || {
+        studio.title().starts_with("KOVAN • Teams — ")
+    });
+    let title = studio.title();
+    assert!(title.ends_with(" / first"), "{title}");
+    assert!(!title.contains("Desk"), "{title}");
+    assert_eq!(
+        studio
+            .tmux("work", &["list-clients", "-F", "#{client_name}"])
+            .lines()
+            .count(),
+        1
+    );
+
+    // The operator layout starts on the rail, so `q` goes to the rail. F9
+    // from the rail would wrap to the terminal on the right.
+    studio.keys(&["q"]);
+    studio.eventually("the restored title", || studio.title() == before);
+    let typed = studio.tmux("work", &["capture-pane", "-p", "-t", "=studio:"]);
+    assert!(typed.is_empty(), "{typed}");
+    assert!(studio
+        .tmux("work", &["list-clients", "-F", "#{client_name}"])
+        .is_empty());
 }

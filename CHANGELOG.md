@@ -6,6 +6,7 @@
 - Build an Apple Silicon DMG, a Debian package, native archives and a two-platform npm package. Generate a Homebrew formula and pinned bootstrap script. [Availability and release checks](docs/distribution.md).
 - Link libevent into the private tmux core and include its license. The Mac runtime uses system libraries.
 - The interactive desk's window title follows the pane on the right after a stable `KOVAN • Desk` prefix (`KOVAN_DESK_TITLE` overrides it) and is restored on close (#32).
+- **Deployment note.** `desk --interactive` and `desk --operator` now replace the window title set by a launcher. A launcher that finds its desk window by title must start the desk with `KOVAN_DESK_TITLE` set to the text it matches, for example `KOVAN_DESK_TITLE='KOVAN • Teams'`. Otherwise it no longer recognises the open desk (#32).
 
 - Install from source or a native archive with `Install.command`. Build Linux and macOS archives with `make package` and an Ubuntu package with `make deb`.
 ## 0.9.0-alpha.2 · desktop candidate
