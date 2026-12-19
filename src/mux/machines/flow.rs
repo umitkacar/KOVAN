@@ -430,7 +430,8 @@ impl Store {
             .collect();
         let jobs:Vec<_>=self.jobs.iter().filter(|j|j.project==project).map(|j|
             json!({"id":j.id,"title":j.title,"worker":j.worker,"attempt":j.attempt,"state":j.state,
-            "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome})
+            "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome,
+            "server":j.pin.as_ref().map(|p|p.server)})
         ).collect();
         json!({"project":project,"workers":workers,"jobs":jobs})
     }
@@ -796,7 +797,9 @@ fn monitor(mux: &Mux, project: &str, mode: &str, name: &str, seconds: &str) -> i
     Ok(())
 }
 fn display(data: &Value) -> io::Result<()> {
-    let mut out = io::stdout().lock();
+    render(&mut io::stdout().lock(), data)
+}
+fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
     let s = |v: &Value| super::clean(v.as_str().unwrap_or(""));
     writeln!(
         out,
@@ -817,7 +820,7 @@ fn display(data: &Value) -> io::Result<()> {
             s(&w["skill"])
         )?;
     }
-    writeln!(out, "\n  TASK          STATE         OWNER          TITLE")?;
+    writeln!(out, "\n  TASK          STATE         OWNER          SERVER     TITLE")?;
     for j in data["jobs"]
         .as_array()
         .ok_or_else(|| io::Error::other("no task list"))?
@@ -827,12 +830,17 @@ fn display(data: &Value) -> io::Result<()> {
         } else {
             s(&j["state"])
         };
+        // #42: a task with no recorded server prints "-", never a guessed one.
+        let server = j["server"]
+            .as_u64()
+            .map_or_else(|| "-".to_string(), |n| n.to_string());
         writeln!(
             out,
-            "  {:<13} {:<13} {:<14} {}",
+            "  {:<13} {:<13} {:<14} {:<10} {}",
             s(&j["id"]),
             state,
             s(&j["worker"]),
+            server,
             s(&j["title"])
         )?;
     }
@@ -1169,6 +1177,54 @@ mod tests {
         assert_eq!(job.state, Cancelled);
         assert_eq!(job.events.last().unwrap().kind, "late_result");
         assert!(!job.holds_slot());
+    }
+    fn two_tasks() -> Store {
+        let reader = Worker {
+            project: "studio".into(),
+            name: "reader".into(),
+            skill: "review".into(),
+            pin: Pin::parse("7.2.3.4.5.6").unwrap(),
+            enabled: true,
+        };
+        let mut assigned = Job::new("studio", "docs", "author", "review", "Docs", 1);
+        assigned.assign(&reader, 2);
+        let mut db = Store::default();
+        db.jobs.push(assigned);
+        db.jobs.push(Job::new("studio", "notes", "author", "review", "Notes", 1));
+        db
+    }
+    fn no_live_panes() -> Scan {
+        Scan {
+            at: 0,
+            rows: vec![],
+        }
+    }
+    #[test]
+    fn every_reported_task_carries_its_server() {
+        // #42: task rows carried no server, so another server's tasks looked local.
+        let report = two_tasks().report("studio", &no_live_panes());
+        assert_eq!(report["jobs"][0]["server"].as_u64(), Some(7));
+        // Not assigned yet: the server is unknown and is reported as unknown.
+        assert!(report["jobs"][1]["server"].is_null());
+    }
+    #[test]
+    fn every_task_row_prints_a_server_label() {
+        let report = two_tasks().report("studio", &no_live_panes());
+        let mut out = Vec::<u8>::new();
+        render(&mut out, &report).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let row = |id: &str| {
+            text.lines()
+                .find(|l| l.trim_start().starts_with(id))
+                .unwrap()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert!(text.contains("SERVER"), "{text}");
+        assert_eq!(row("docs"), ["docs", "recorded", "reader", "7", "Docs"]);
+        // No worker and no server yet: the label is "-", not a guess.
+        assert_eq!(row("notes"), ["notes", "waiting", "-", "Notes"]);
     }
     #[test]
     fn quiet_hours_wrap_utc_midnight() {
