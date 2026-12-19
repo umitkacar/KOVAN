@@ -190,7 +190,13 @@ fn hidden_shortcuts_model_row(row: &str) -> bool {
 // `esc to interrupt` hint, the markers `codex_active_footer` reads. The bare words "queued"
 // or "interrupt" in an answer are not such a row.
 fn codex_turn_row(row: &str) -> bool {
-    row.starts_with('↳') || row.contains("esc to interrupt")
+    // The hint counts only in the timer that ends the row, as in `refine` (#48): a finished
+    // summary that quotes the hint earlier on its line is not a turn in progress.
+    row.starts_with('↳')
+        || match manifest::final_timer_is_live(row) {
+            Some(live) => live || manifest::hintless_working_timer(row),
+            None => row.contains("esc to interrupt"),
+        }
 }
 
 // A pending turn in the eight non-empty rows above the composer. `below` counts the composer
