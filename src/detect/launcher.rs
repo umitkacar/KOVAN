@@ -1,5 +1,7 @@
 //! A name-only fallback for Node launchers. This is a display hint, never
 //! proof of identity. Never read argv, environ, file descriptors or terminals.
+//! A version name (`2.1.220`) is Claude only when the executable also resolves
+//! to `.../claude/versions/<version>` (#154).
 
 #[cfg(not(target_os = "linux"))]
 pub fn identify(_pane_pid: u32, _command: &str) -> Option<&'static str> {
@@ -8,7 +10,11 @@ pub fn identify(_pane_pid: u32, _command: &str) -> Option<&'static str> {
 
 #[cfg(target_os = "linux")]
 pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
-    if pane_pid == 0 || !linux::supported(command.rsplit('/').next()?) {
+    let name = command.rsplit('/').next()?;
+    if pane_pid != 0 && linux::version(name) {
+        return linux::native(pane_pid);
+    }
+    if pane_pid == 0 || !linux::supported(name) {
         return None;
     }
     linux::lookup(pane_pid)
@@ -16,7 +22,7 @@ pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::{fs, io::Read};
+    use std::{fs, io::Read, path::Path};
 
     const MAX_TASKS: usize = 32;
     const MAX_CHILDREN: usize = 32;
@@ -28,6 +34,47 @@ mod linux {
 
     pub(super) fn supported(name: &str) -> bool {
         node(name) || matches!(name, "bash" | "-bash")
+    }
+
+    // The native Claude install runs `.../claude/versions/<version>`, so the
+    // process name is the release number, for example `2.1.220` (#154).
+    pub(super) fn version(name: &str) -> bool {
+        let parts: Vec<&str> = name.split('.').collect();
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    // Never the version alone: the resolved executable must carry the same
+    // version under a `claude/versions` directory.
+    fn native_path(name: &str, exe: &Path) -> bool {
+        let mut tail = exe.components().rev().map(|c| c.as_os_str().to_str());
+        version(name)
+            && exe.is_absolute()
+            && tail.next() == Some(Some(name))
+            && tail.next() == Some(Some("versions"))
+            && tail.next() == Some(Some("claude"))
+    }
+
+    fn native_exe(name: &str, pid: u32) -> bool {
+        fs::canonicalize(format!("/proc/{pid}/exe")).is_ok_and(|exe| native_path(name, &exe))
+    }
+
+    // The foreground job of the pane's own terminal. Name and path are read
+    // from that one process, and it must be unchanged afterwards.
+    pub(super) fn native(pid: u32) -> Option<&'static str> {
+        let pane = process(pid)?;
+        let leader = process(pane.foreground)?;
+        if leader.group != leader.pid
+            || !same_terminal(&pane, &leader)
+            || !native_exe(&leader.name, leader.pid)
+            || process(leader.pid)? != leader
+            || process(pid)? != pane
+        {
+            return None;
+        }
+        Some("claude")
     }
 
     fn agent(name: &str) -> Option<&'static str> {
@@ -306,6 +353,97 @@ mod linux {
                 let data = format!("2 (node) {fields} 0 0 0 0 0 0 0 0 0 0 0 0 0 9");
                 assert!(parse(2, &data).is_none());
             }
+        }
+
+        #[test]
+        fn a_version_is_claude_only_with_its_versions_path() {
+            for name in ["2.1.220", "2.1.332", "10.0.1"] {
+                assert!(version(name), "{name}");
+            }
+            for name in [
+                "2.1",
+                "2.1.220.4",
+                "2..220",
+                "v2.1.220",
+                "2.1.x",
+                "2.1.220 ",
+                "",
+            ] {
+                assert!(!version(name), "{name:?}");
+            }
+            let installed = "/home/server/.local/share/claude/versions/2.1.220";
+            assert!(native_path("2.1.220", Path::new(installed)));
+            for (name, exe) in [
+                ("2.1.220", "/usr/local/bin/2.1.220"),
+                (
+                    "2.1.220",
+                    "/home/server/.local/share/claude/versions/2.1.332",
+                ),
+                ("2.1.220", "/home/server/.local/share/claude/2.1.220"),
+                ("2.1.220", "/home/server/.local/share/versions/2.1.220"),
+                ("2.1.220", "claude/versions/2.1.220"),
+                ("claude", "/home/server/.local/share/claude/versions/claude"),
+            ] {
+                assert!(!native_path(name, Path::new(exe)), "{name} {exe}");
+            }
+            // The version string alone never selects an agent.
+            assert_eq!(super::super::identify(0, "2.1.220"), None);
+            assert_eq!(super::super::identify(std::process::id(), "2.1.220"), None);
+        }
+
+        // Stand-in for a seat: the next test runs a copy of this test binary
+        // with this test as its filter. It does nothing in a normal run.
+        #[test]
+        fn native_seat_stand_in() {
+            if std::env::var_os("KOVAN_TEST_NATIVE_SEAT").is_some() {
+                std::thread::sleep(std::time::Duration::from_secs(20));
+            }
+        }
+
+        fn observe(binary: &Path) -> (String, bool) {
+            let mut tries = 0;
+            let mut child = loop {
+                let spawned = std::process::Command::new(binary)
+                    .arg("native_seat_stand_in")
+                    .env("KOVAN_TEST_NATIVE_SEAT", "1")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                match spawned {
+                    Ok(child) => break child,
+                    // Another test thread may fork while the copy is open for writing.
+                    Err(_) if tries < 50 => {
+                        tries += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(e) => panic!("{}: {e}", binary.display()),
+                }
+            };
+            let name = fs::read_to_string(format!("/proc/{}/comm", child.id())).unwrap_or_default();
+            let name = name.trim_end().to_owned();
+            let found = native_exe(&name, child.id());
+            let _ = child.kill();
+            let _ = child.wait();
+            (name, found)
+        }
+
+        #[test]
+        fn a_copy_named_by_version_is_claude_only_under_claude_versions() {
+            let own = std::env::current_exe().unwrap();
+            let root = own.with_file_name(format!("kovan-issue-154-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let installed = root.join("claude/versions/2.1.220");
+            let elsewhere = root.join("elsewhere/2.1.220");
+            fs::create_dir_all(installed.parent().unwrap()).unwrap();
+            fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+            fs::copy(&own, &installed).unwrap();
+            let inside = observe(&installed);
+            fs::rename(&installed, &elsewhere).unwrap();
+            let outside = observe(&elsewhere);
+            let _ = fs::remove_dir_all(&root);
+            assert_eq!(inside, ("2.1.220".to_owned(), true));
+            assert_eq!(outside, ("2.1.220".to_owned(), false));
         }
     }
 }
