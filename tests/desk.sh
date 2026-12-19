@@ -2,6 +2,7 @@
 # Three test-only servers: terminal emulator, source, and Kovan's private layout.
 # The source contains only cat processes and never receives targeted input.
 set -euo pipefail
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-rail.XXXXXX")
 source_socket="$root/source.sock"
@@ -37,7 +38,7 @@ if [[ ${1:-} == operator ]]; then
             sleep .05
         done
         if tmux -S "$display" has-session -t '=display' 2>/dev/null; then exit 1; fi
-        [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]]
+        [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] || fail "desk.sh:40"
     }
     deny "${args[@]}"
     printf 'socket = "%s"\nkeyboard = true\n' "$root/wrong.sock" > "$grant"
@@ -68,13 +69,13 @@ wait_text KOVAN
 # Only the rail can show the window in the other session.
 wait_text second
 client=$(tmux -S "$source_socket" list-clients -F '#{client_pid}')
-[[ -n "$client" ]]
+[[ -n "$client" ]] || fail "desk.sh:71"
 flags=$(tmux -S "$source_socket" list-clients -F '#{client_flags}')
-[[ $flags == *ignore-size* && $flags != *read-only* ]]
+[[ $flags == *ignore-size* && $flags != *read-only* ]] || fail "desk.sh:73"
 if [[ ${1:-} == operator ]]; then
     input / first
     wait_text "/ first"
-    [[ -z $(tmux -S "$source_socket" capture-pane -p -t studio:first) ]]
+    [[ -z $(tmux -S "$source_socket" capture-pane -p -t studio:first) ]] || fail "desk.sh:77"
     input Enter
     sleep .15
 fi
@@ -91,20 +92,20 @@ for i in first second third; do
         [[ "$now" == "$client $i" ]] && break
         sleep .05
     done
-    [[ "$now" == "$client $i" ]]
+    [[ "$now" == "$client $i" ]] || fail "desk.sh:94"
     sleep .1
     input -l "typed-$i"
     wait_text "typed-$i"
     wait_text KOVAN
 done
 for item in studio:first studio:third other:second; do
-    [[ $(tmux -S "$source_socket" capture-pane -p -t "$item") == "typed-${item#*:}" ]]
+    [[ $(tmux -S "$source_socket" capture-pane -p -t "$item") == "typed-${item#*:}" ]] || fail "desk.sh:101"
 done
 input C-b d
 for try in {1..100}; do
     [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] && break
     sleep .05
 done
-[[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]]
-[[ $(ids) == "$before" ]]
+[[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] || fail "desk.sh:108"
+[[ $(ids) == "$before" ]] || fail "desk.sh:109"
 echo "PASS  persistent rail, three distinct input paths, same client and preserved sources"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Requires bash, jq, tmux and a built Kovan binary. Run from the project root.
 set -euo pipefail
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-./target/debug/kovan}
 name="kovan-smoke-$$-${RANDOM}-${RANDOM}"
@@ -57,17 +58,17 @@ sidebar_id() {
 tmux -L "$name" set-option -w -t "$session" remain-on-exit on
 "$bin" -L "$name" open
 side=$(sidebar_id)
-[[ -n $side && $side != "$pane" ]]
+[[ -n $side && $side != "$pane" ]] || fail "smoke.sh:60"
 wait_for_text "$side" 'Test agent'
 "$bin" -L "$name" open
-[[ $(sidebar_id) == "$side" ]]
+[[ $(sidebar_id) == "$side" ]] || fail "smoke.sh:63"
 [[ $(tmux -L "$name" display-message -p -t "$pane" \
-    '#{window_panes} #{pane_active} #{pane_pid}') == "2 1 $pid" ]]
+    '#{window_panes} #{pane_active} #{pane_pid}') == "2 1 $pid" ]] || fail "smoke.sh:64"
 assert_agent
-[[ $(contents "$pane") == original-pane ]]
+[[ $(contents "$pane") == original-pane ]] || fail "smoke.sh:67"
 wait_for_text "$side" BLOCKED
-[[ $(tmux -L "$name" show-options -p -v -t "$side" remain-on-exit) == off ]]
-[[ $(tmux -L "$name" show-options -w -v -t "$session" remain-on-exit) == on ]]
+[[ $(tmux -L "$name" show-options -p -v -t "$side" remain-on-exit) == off ]] || fail "smoke.sh:69"
+[[ $(tmux -L "$name" show-options -w -v -t "$session" remain-on-exit) == on ]] || fail "smoke.sh:70"
 start=${EPOCHREALTIME:-}
 tmux -L "$name" select-pane -t "$pane" -T '⠋ running'
 wait_for_text "$side" WORKING
@@ -76,5 +77,5 @@ if [[ -n $start ]]; then
 fi
 tmux -L "$name" select-pane -t "$pane" -T 'ambiguous'
 wait_for_text "$side" UNKNOWN
-[[ $(contents "$pane") == original-pane ]]
+[[ $(contents "$pane") == original-pane ]] || fail "smoke.sh:79"
 echo 'PASS  classification, isolated tmux, sidebar transitions, idempotence, focus and original pane'

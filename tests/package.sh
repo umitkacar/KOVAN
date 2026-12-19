@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Only disposable homes, files and tmux sessions. Never install into the host.
 set -euo pipefail
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 out=${1:?build directory}
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
@@ -17,8 +18,8 @@ check_pair() {
     local prefix=$1
     cmp "$out/release/kovan" "$prefix/bin/kovan"
     cmp "$core" "$prefix/lib/kovan/tmux"
-    [[ $("$prefix/lib/kovan/tmux" -V) == 'tmux 3.8a' ]]
-    [[ $("$prefix/bin/kovan" --version) == "$("$out/release/kovan" --version)" ]]
+    [[ $("$prefix/lib/kovan/tmux" -V) == 'tmux 3.8a' ]] || fail "package.sh:20"
+    [[ $("$prefix/bin/kovan" --version) == "$("$out/release/kovan" --version)" ]] || fail "package.sh:21"
     "$prefix/bin/kovan" -S "$socket" -t lab list | jq -e 'length == 1' >/dev/null
     cmp LICENSE "$prefix/share/doc/kovan/$version/LICENSE"
     cmp vendor/tmux/COPYING "$prefix/share/doc/kovan/$version/vendor/tmux/COPYING"
@@ -36,11 +37,11 @@ check_pair "$HOME/.local"
 grep -q '=== crossterm ' "$prefix/share/doc/kovan/$version/licenses/Cargo-notices.txt"
 printf 'changed' >> "$bundle/release/kovan"
 if "$bundle/Install.command" "$testroot/bad" > "$testroot/log" 2>&1; then exit 1; fi
-[[ ! -e $testroot/bad ]]
+[[ ! -e $testroot/bad ]] || fail "package.sh:39"
 printf 'unsupported-architecture\n' > "$bundle/PLATFORM"
 if "$bundle/Install.command" "$testroot/wrong" > "$testroot/log" 2>&1; then exit 1; fi
 grep -q 'unsupported-architecture' "$testroot/log"
-[[ ! -e $testroot/wrong ]]
+[[ ! -e $testroot/wrong ]] || fail "package.sh:43"
 echo 'PASS archive, notices, installed client, repeat installation and corrupt payload refusal'
 if [[ ${2:-} == deb ]]; then
     file="kovan_${version/-/\~}-1_$(dpkg --print-architecture).deb"
@@ -50,6 +51,6 @@ if [[ ${2:-} == deb ]]; then
     grep -qi libevent "$testroot/deb/usr/share/doc/kovan/copyright"
     check_pair "$testroot/deb/usr"
     grep -q '=== crossterm ' "$testroot/deb/usr/share/doc/kovan/copyright"
-    [[ -z $(find "$testroot/deb" -perm -0022 -print -quit) ]]
+    [[ -z $(find "$testroot/deb" -perm -0022 -print -quit) ]] || fail "package.sh:53"
     echo 'PASS deb metadata, extracted executable pair and directory permissions'
 fi
