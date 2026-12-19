@@ -190,6 +190,9 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
         if !compiled_rule_matches(compiled, text) {
             continue;
         }
+        if id == "amp" && rule.id == "approval_footer" && !super::amp_approval_live(input.screen) {
+            continue;
+        }
         // Inspect the actual timer match above the current composer. The
         // last line of the full screen is usually an unrelated status footer.
         if id == "codex"

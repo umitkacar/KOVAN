@@ -74,8 +74,24 @@ fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 
-// Amp's legacy rule scans the entire transcript. A stale sentence about a
-// command must not outrank a busy title. Require a current prompt or controls.
+// The option rows of Amp's "approve" dialog, as amp.toml's approval_footer lists them.
+const AMP_APPROVAL_OPTIONS: [&str; 4] = [
+    "allow all for this session",
+    "allow all for every session",
+    "allow file for every session",
+    "deny with feedback",
+];
+
+// An option row of the dialog: the phrase starts the line once a selection marker is removed, so
+// prose that only mentions an option does not count.
+fn amp_option_row(line: &str) -> bool {
+    let row = line.trim_start_matches(|c: char| {
+        matches!(c, '>' | '❯' | '›' | '•' | '*') || c.is_whitespace()
+    });
+    AMP_APPROVAL_OPTIONS.iter().any(|o| row.starts_with(o))
+}
+
+// Amp's approval rule scans the entire transcript, so require a live prompt or controls.
 fn amp_approval_live(screen: &str) -> bool {
     let mut tail = screen
         .lines()
@@ -92,9 +108,11 @@ fn amp_approval_live(screen: &str) -> bool {
     ) || line.starts_with("allow editing file:")
         || line.starts_with("allow creating file:")
         || (line.contains("approve") && (line.contains("deny") || line.contains("allow all")))
+        || (line.starts_with("approve") && AMP_APPROVAL_OPTIONS.iter().any(|o| line.contains(o)))
         || ((line.contains("esc to cancel")
             || line.contains("deny")
-            || line.contains("enter to confirm"))
+            || line.contains("enter to confirm")
+            || amp_option_row(&line))
             && tail.take(5).any(|s| {
                 let s = s.to_ascii_lowercase();
                 matches!(
@@ -177,9 +195,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 osc_progress: "",
             },
         );
-        if screen_rule == "transcript_viewer"
-            || (screen_state == "blocked" && (id != "amp" || amp_approval_live(screen)))
-        {
+        if screen_rule == "transcript_viewer" || screen_state == "blocked" {
             return (screen_state.into(), screen_rule.into());
         }
     }
@@ -450,6 +466,38 @@ mod tests {
             "I wrote Run this command? in the guide.",
         ] {
             assert_eq!(classify("amp", history, "⠋ amp").0, "working");
+        }
+    }
+
+    #[test]
+    fn amp_ignores_stale_approvals_without_a_busy_title() {
+        let history = "I wrote Run this command? in the guide.\nCompleted.";
+        let title = "project - amp - session";
+        assert_eq!(
+            classify("amp", history, title),
+            ("idle".into(), "osc_title_idle".into())
+        );
+        assert_eq!(classify("amp", history, "").0, "unknown");
+        assert_eq!(
+            classify("amp", &format!("{history}\n╰ amp thinking ─"), title),
+            ("working".into(), "status_footer_working".into())
+        );
+        assert_eq!(classify("amp", "Run this command?", title).0, "blocked");
+        // Every live "approve" dialog the manifest names stays blocked without a busy title (review of #117).
+        for screen in [
+            "approve    allow file for every session",
+            "approve\nallow all for this session",
+            "approve\nallow all for every session",
+            "approve\ndeny with feedback",
+        ] {
+            assert_eq!(classify("amp", screen, title).0, "blocked", "{screen}");
+        }
+        // Prose that only mentions an option is not a dialog (round-2 review of #117).
+        for screen in [
+            "The guide explains how to approve and allow file for every session.",
+            "approve\nThe guide documents allow all for this session.",
+        ] {
+            assert_ne!(classify("amp", screen, title).0, "blocked", "{screen}");
         }
     }
 
