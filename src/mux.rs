@@ -99,6 +99,19 @@ fn command_help(command: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
+/// What runs in a pane (#69). It is recognised from the process, never derived from `state`, and
+/// `state` keeps its six values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    /// A recognised agent; `agent` carries its name.
+    Agent,
+    /// A recognised shell, terminal tool or dashboard (`detect::terminal_command`).
+    Terminal,
+    /// Neither: the process is not classified. An agent behind a wrapper lands here, not in `terminal`.
+    Unknown,
+}
+
 // Names, window titles, agents, details and tasks come from tmux and pane programs. JSON output
 // carries them through the display sanitiser (controls, C1 and bidi overrides), like inbox (#49).
 #[derive(Serialize)]
@@ -112,6 +125,7 @@ struct Pane {
     window: String,
     #[serde(serialize_with = "display_opt")]
     agent: Option<String>,
+    kind: Kind,
     state: String,
     #[serde(serialize_with = "display")]
     detail: String,
@@ -451,10 +465,25 @@ struct Entry<'a> {
 }
 
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
+    Ok(parse_rows(raw, false)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
+}
+
+// A multi-session scan carries a machine metadata prefix on each row.
+// Check name uniqueness across the full scan, before any filtering.
+fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
     let mut entries = Vec::new();
     let mut found = None;
     let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
+        let (prefix, line) = if machine {
+            line.split_once('\x1f')
+                .ok_or_else(|| io::Error::other("missing machine prefix"))?
+        } else {
+            ("", line)
+        };
         let fields: Vec<_> = line.split('\x1f').collect();
         let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
             fields.as_slice()
@@ -464,7 +493,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if !valid_id(id, '%')
             || !valid_id(window, '@')
             || !valid_id(session, '$')
-            || found.is_some_and(|s| s != session)
+            || (!machine && found.is_some_and(|s| s != session))
             || index.parse::<u32>().is_err()
             || ![active, current, dead, sidebar]
                 .iter()
@@ -486,30 +515,33 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if sidebar == "1" {
             continue;
         }
-        entries.push(Entry {
-            session_name,
-            socket_path,
-            session,
-            window,
-            id,
-            pid: pid.parse().unwrap_or(0),
-            generation,
-            active: active == "1" && current == "1",
-            dead: dead == "1",
-            in_mode: mode != "0",
-            index,
-            window_name,
-            unique_window_name: false,
-            command: if agent.is_empty() { cmd } else { agent },
-            label,
-            title,
-            report,
-            sample: sample == "1",
-            task,
-            lane,
-        });
+        entries.push((
+            prefix,
+            Entry {
+                session_name,
+                socket_path,
+                session,
+                window,
+                id,
+                pid: pid.parse().unwrap_or(0),
+                generation,
+                active: active == "1" && current == "1",
+                dead: dead == "1",
+                in_mode: mode != "0",
+                index,
+                window_name,
+                unique_window_name: false,
+                command: if agent.is_empty() { cmd } else { agent },
+                label,
+                title,
+                report,
+                sample: sample == "1",
+                task,
+                lane,
+            },
+        ));
     }
-    for e in &mut entries {
+    for (_, e) in &mut entries {
         e.unique_window_name = windows[&(e.socket_path, e.session, e.window_name)].is_some();
     }
     Ok(entries)
@@ -592,6 +624,13 @@ impl Mux {
             .map(|(kind, _)| kind)
             .or_else(|| detect::canonical_agent(entry.command))
             .or_else(|| detect::launcher::identify(entry.pid, entry.command));
+        let kind = if agent.is_some() {
+            Kind::Agent
+        } else if detect::terminal_command(entry.command) {
+            Kind::Terminal
+        } else {
+            Kind::Unknown
+        };
         let name = if !entry.label.is_empty() {
             entry.label.to_owned()
         } else if let Some(agent) = agent {
@@ -627,6 +666,8 @@ impl Mux {
                 self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
                     .ok()
             })
+        } else if kind == Kind::Terminal {
+            ("unknown".into(), "terminal process".into())
         } else {
             ("unknown".into(), "unrecognized process".into())
         };
@@ -639,6 +680,7 @@ impl Mux {
             lane: entry.lane.to_owned(),
             name,
             agent: agent.map(str::to_owned),
+            kind,
             state,
             detail,
             active: entry.active,
@@ -1031,7 +1073,34 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file])?
         }
         ["machine-welcome"] => {
-            println!("KOVAN   /   Machines\r\n\r\nChoose a terminal on the left.\r\nF9   Machine list     F10   Terminal     q   Close from the list");
+            println!(
+                "{}",
+                [
+                    "  KOVAN   /   Machines",
+                    "",
+                    "  Choose a terminal on the left.",
+                    "",
+                    "  1–9    Jump to a machine",
+                    "  ▾ / ▸  Fold or expand a machine",
+                    "  c      Fold selected machine",
+                    "  C / a  Fold all / expand all",
+                    "  /      Find a terminal",
+                    "  Enter  Open selection",
+                    "  F9     Machine list",
+                    "  F10    Terminal",
+                    "  q      Close from the list",
+                    "",
+                    "  Host       Local",
+                    "  External   SSH",
+                    "  RO         Monitor only",
+                    "",
+                    "  Zoom from the list",
+                    "  f   Fit remote view (GNOME)",
+                    "  −   Smaller    +   Larger",
+                    "  =   Reset",
+                ]
+                .join("\r\n")
+            );
             loop {
                 thread::park();
             }
@@ -1098,15 +1167,14 @@ pub fn run() -> io::Result<()> {
         }
         ["next"] => mux.next()?,
         ["-h" | "--help" | "help"] => println!("{HELP}"),
-        ["--version" | "-V"] => {
-            let revision = option_env!("KOVAN_BUILD_REVISION")
-                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
-            println!(
-                "kovan {}{}",
+        ["--version" | "-V"] => println!(
+            "{}",
+            version_line(
                 env!("CARGO_PKG_VERSION"),
-                revision.map(|s| format!(" ({s})")).unwrap_or_default()
+                option_env!("KOVAN_BUILD_REVISION"),
+                option_env!("KOVAN_BUILD_ID"),
             )
-        }
+        ),
         ["classify", "--agent", agent] | ["classify", "--agent", agent, "--title", _] => {
             let mut screen = String::new();
             io::stdin().take(1_048_577).read_to_string(&mut screen)?;
@@ -1185,19 +1253,86 @@ pub fn run() -> io::Result<()> {
     Ok(())
 }
 
+/// `kovan --version`: the package version, then the 40-hex build revision and an optional deployment
+/// build ID (#75) inside one pair of parentheses, so `install.sh` still matches `kovan VERSION (...)`.
+/// A value that fails its check is left out rather than printed.
+fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> String {
+    let revision = revision.filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let build = build.filter(|s| {
+        (1..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+    });
+    match (revision, build) {
+        (None, None) => format!("kovan {version}"),
+        (Some(r), None) => format!("kovan {version} ({r})"),
+        (Some(r), Some(b)) => format!("kovan {version} ({r}, build {b})"),
+        (None, Some(b)) => format!("kovan {version} (build {b})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn version_line_adds_an_optional_build_id_inside_the_parentheses() {
+        // #75: installs from the same revision printed identical output; a deployment build ID tells them apart.
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(version_line("0.9.0", None, None), "kovan 0.9.0");
+        assert_eq!(
+            version_line("0.9.0", Some(rev), None),
+            format!("kovan 0.9.0 ({rev})")
+        );
+        assert_eq!(
+            version_line("0.9.0", Some(rev), Some("ci-42")),
+            format!("kovan 0.9.0 ({rev}, build ci-42)")
+        );
+        assert_eq!(
+            version_line("0.9.0", None, Some("2026.12.19+hpz")),
+            "kovan 0.9.0 (build 2026.12.19+hpz)"
+        );
+    }
+    #[test]
+    fn version_line_drops_an_invalid_revision_or_build_id() {
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(version_line("0.9.0", Some("abc"), None), "kovan 0.9.0");
+        for bad in [
+            "",
+            "has space",
+            "paren)",
+            "x".repeat(65).as_str(),
+            "semi;colon",
+            "new\nline",
+        ] {
+            assert_eq!(
+                version_line("0.9.0", Some(rev), Some(bad)),
+                format!("kovan 0.9.0 ({rev})"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            version_line("0.9.0", None, Some(&"x".repeat(64))),
+            format!("kovan 0.9.0 (build {})", "x".repeat(64))
+        );
+    }
     use super::*;
     #[test]
     fn command_help_selects_the_lines_of_one_command() {
         let desk = command_help("desk").unwrap();
         assert_eq!(desk.lines().count(), 5, "{desk}");
         assert!(desk.lines().all(|l| l.contains(" desk")), "{desk}");
-        assert!(command_help("start").unwrap().contains("kovan start [--detach] [NAME]"));
-        assert!(command_help("board").unwrap().contains("kovan board [--print]"));
+        assert!(command_help("start")
+            .unwrap()
+            .contains("kovan start [--detach] [NAME]"));
+        assert!(command_help("board")
+            .unwrap()
+            .contains("kovan board [--print]"));
         assert!(command_help("list").unwrap().contains("[-t SESSION] list"));
-        assert!(command_help("save-workspace").unwrap().contains("save-workspace NAME"));
-        assert!(command_help("cancel").unwrap().contains("accept ID | cancel ID"));
+        assert!(command_help("save-workspace")
+            .unwrap()
+            .contains("save-workspace NAME"));
+        assert!(command_help("cancel")
+            .unwrap()
+            .contains("accept ID | cancel ID"));
         assert_eq!(command_help("--version"), None);
         assert_eq!(command_help("nosuch"), None);
     }
@@ -1220,7 +1355,10 @@ mod tests {
         let text = failure_message(&["has-session"], &long);
         assert!(!text.contains('\x1b'));
         let hidden = failure_message(&["has-session"], "can't find \u{202E}session\u{200B}: x");
-        assert!(hidden.ends_with("(tmux: can't find session: x)"), "{hidden}");
+        assert!(
+            hidden.ends_with("(tmux: can't find session: x)"),
+            "{hidden}"
+        );
         assert!(text.len() < 200, "{text}");
         assert_eq!(
             failure_message(&["-N"], ""),
@@ -1308,6 +1446,119 @@ mod tests {
         }
     }
 
+    /// One `list` element for a pane running `command`; `dead` is tmux's `pane_dead` flag.
+    fn listed(command: &str, dead: &str) -> serde_json::Value {
+        // `:` is not a usable socket, so a capture cannot reach a real tmux server.
+        let mux = Mux {
+            socket: vec!["-S".into(), ":".into()],
+            anchor: None,
+        };
+        let feed = home::activity::Feed::default();
+        // PANE_FORMAT order; "-" stands for an empty field.
+        let fields: Vec<&str> =
+            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock"
+                .split(' ')
+                .map(|field| match field {
+                    "-" => "",
+                    "DEAD" => dead,
+                    "CMD" => command,
+                    other => other,
+                })
+                .collect();
+        // The two substituted fields sit where PANE_FORMAT has pane_dead and pane_current_command.
+        // (The control-character class of the sanitising substitutions contains the separator.)
+        let format = PANE_FORMAT.replace("[\x01-\x1f\x7f]", "");
+        let format: Vec<&str> = format.split('\x1f').collect();
+        assert_eq!(format.len(), fields.len());
+        assert_eq!(format[7], "#{pane_dead}");
+        assert_eq!(format[12], "#{s// /:pane_current_command}");
+        let raw = fields.join("\x1f");
+        let entry = parse_inventory(&raw).unwrap().remove(0);
+        assert_eq!((entry.dead, entry.command), (dead == "1", command));
+        let pane = mux.classify_entry(&entry, 0, Duration::from_millis(1), &feed);
+        serde_json::to_value(&pane).unwrap()
+    }
+
+    #[test]
+    fn list_reports_a_terminal_kind_for_a_recognised_terminal_pane() {
+        // #69: a tool or dashboard pane had no kind in list JSON, only state "unknown".
+        for command in ["htop", "bash", "-zsh", "/usr/bin/less", "cat", "k9s", "VIM"] {
+            let pane = listed(command, "0");
+            assert_eq!(pane["agent"], serde_json::Value::Null);
+            assert_eq!(pane["kind"], "terminal", "{command}: {pane}");
+            // The six-state contract of wait, inbox and fleet is unchanged.
+            assert_eq!(pane["state"], "unknown", "{command}");
+            // The detail agrees with the kind: the process was recognised.
+            assert_eq!(pane["detail"], "terminal process", "{command}");
+            assert_eq!(pane["state_reason"], "terminal process", "{command}");
+        }
+    }
+
+    #[test]
+    fn kind_is_a_recognition_not_an_alias_of_a_missing_agent() {
+        // A process that is neither an agent nor a known shell or tool is not called a terminal:
+        // an agent behind a wrapper (`node`, `python3`) must not be published as one.
+        for command in ["node", "python3", "ssh", "my-agent", "bashful", "htop2", ""] {
+            assert!(!detect::terminal_command(command), "{command}");
+            let pane = listed(command, "0");
+            assert_eq!(pane["agent"], serde_json::Value::Null);
+            assert_eq!(pane["kind"], "unknown", "{command}: {pane}");
+            assert_eq!(pane["state"], "unknown", "{command}");
+            assert_eq!(pane["detail"], "unrecognized process", "{command}");
+        }
+        // No agent name is also a terminal name, so `agent` always wins.
+        for command in ["claude", "codex", "gemini", "cursor-agent", "amp", "pi"] {
+            assert!(detect::canonical_agent(command).is_some(), "{command}");
+            assert!(!detect::terminal_command(command), "{command}");
+        }
+        // The three values of the contract, as serialised.
+        let kinds = serde_json::to_value([Kind::Agent, Kind::Terminal, Kind::Unknown]).unwrap();
+        assert_eq!(kinds, serde_json::json!(["agent", "terminal", "unknown"]));
+    }
+
+    #[test]
+    fn a_dead_pane_is_down_and_keeps_its_kind() {
+        // A dead pane needs no capture: state and detail come from pane_dead alone.
+        let agent = listed("codex", "1");
+        assert_eq!(agent["agent"], "codex");
+        assert_eq!(agent["kind"], "agent", "{agent}");
+        assert_eq!(agent["state"], "down", "{agent}");
+        assert_eq!(agent["detail"], "pane process exited", "{agent}");
+        let tool = listed("htop", "1");
+        assert_eq!(tool["agent"], serde_json::Value::Null);
+        assert_eq!(tool["kind"], "terminal", "{tool}");
+        assert_eq!(tool["state"], "down", "{tool}");
+        assert_eq!(tool["detail"], "pane process exited", "{tool}");
+        let other = listed("node", "1");
+        assert_eq!(other["kind"], "unknown", "{other}");
+        assert_eq!(other["state"], "down", "{other}");
+        assert_eq!(other["detail"], "pane process exited", "{other}");
+    }
+
+    #[test]
+    fn every_serialised_pane_carries_kind_in_one_place() {
+        // `Pane` is written by `list` and inside `home --groups FILE --json`; nothing in the crate
+        // parses it back. The key sits between `agent` and `state`, once.
+        let json = serde_json::to_string(&listed("htop", "0")).unwrap();
+        assert_eq!(json.matches("\"kind\":").count(), 1, "{json}");
+        let pane = serde_json::to_string(&Pane {
+            activity: Default::default(),
+            id: "%1".into(),
+            name: String::new(),
+            window: String::new(),
+            agent: None,
+            kind: Kind::Terminal,
+            state: "idle".into(),
+            detail: String::new(),
+            active: false,
+            task: String::new(),
+            lane: String::new(),
+        })
+        .unwrap();
+        let order = r#""agent":null,"kind":"terminal","state":"idle""#;
+        assert!(pane.contains(order), "{pane}");
+    }
+
     #[test]
     fn pane_json_carries_display_text_only() {
         let dirty = "a\x1b]2;x\u{7}\u{9b}b\u{202e}c";
@@ -1317,6 +1568,7 @@ mod tests {
             name: dirty.into(),
             window: dirty.into(),
             agent: Some(dirty.into()),
+            kind: Kind::Agent,
             state: "idle".into(),
             detail: dirty.into(),
             active: false,

@@ -200,11 +200,11 @@ Example: `kovan next`
 kovan [-L NAME | -S SOCKET] [-t SESSION] list
 ```
 
-Prints the non-sidebar panes of one session as one JSON array (there is no `--json` flag). Each element: `id`, `name`, `window`, `agent`, `state`, `detail`, `active`, `task`, `lane`, plus the activity fields `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source` and `state_reason`. See [json-api.md](json-api.md#list) and [Activity and the read-only desk](#activity-and-the-read-only-desk). <!-- src/mux.rs:63-76, 424-433, 930 -->
+Prints the non-sidebar panes of one session as one JSON array (there is no `--json` flag). Each element: `id`, `name`, `window`, `agent`, `kind`, `state`, `detail`, `active`, `task`, `lane`, plus the activity fields `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source` and `state_reason`. See [json-api.md](json-api.md#list) and [Activity and the read-only desk](#activity-and-the-read-only-desk). <!-- src/mux.rs:102-137 (Kind, Pane), 575-649 (classify_entry), 1111 (list) -->
 
 ```sh
 $ kovan -L kovan -t studio list
-[{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"unrecognized process","id":"%0","name":"bash %0","window":"0 work","agent":null,"state":"unknown","detail":"unrecognized process","active":true,"task":"","lane":""}]
+[{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"terminal process","id":"%0","name":"bash %0","window":"0 work","agent":null,"kind":"terminal","state":"unknown","detail":"terminal process","active":true,"task":"","lane":""}]
 ```
 
 ### `classify`
@@ -294,7 +294,7 @@ Scope: with `-t`, that session. Inside tmux without options, the calling pane's 
 
 ```sh
 $ kovan -L kovan -t studio wait %0 --until idle --timeout-ms 300 --json
-{"detail":"unrecognized process","elapsed_ms":300,"id":"%0","matched":false,"state":"unknown","timed_out":true}
+{"detail":"terminal process","elapsed_ms":300,"id":"%0","matched":false,"state":"unknown","timed_out":true}
 $ echo $?
 124
 ```
@@ -571,6 +571,8 @@ JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each it
 
 ```text
 kovan --version | -V      # prints "kovan 0.9.0-alpha.3", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+                          # and " (COMMIT, build ID)" when KOVAN_BUILD_ID is also set, or " (build ID)" without
+                          # a revision; ID = 1-64 of A-Z a-z 0-9 . _ + -, anything else is left out
 kovan --help | -h | help  # prints the overview to stdout, exit 0
 ```
 
