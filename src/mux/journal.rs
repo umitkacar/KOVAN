@@ -268,6 +268,8 @@ pub(super) struct OpenHandoff {
     /// Older than KOVAN_HANDOFF_EXPIRE_HOURS: shown, never accepted; a Pending one no longer
     /// holds its pane (an Assigning one does until cancelled).
     pub expired: bool,
+    /// State::Assigning: a task write was started and never confirmed. Needs inspection.
+    pub assigning: bool,
     /// Set when the record's tmux server is gone, so its session can never be found.
     pub orphan: Option<&'static str>,
 }
@@ -306,6 +308,7 @@ fn select(
                 return None;
             };
             let expired = expired(&r, now, limit);
+            let assigning = r.state == State::Assigning;
             if let Some(t) = r.transfer {
                 r.item.from = format!("{}/{}", t.origin, r.item.from);
                 r.item.to = format!("{}/{}", t.destination, r.item.to);
@@ -316,6 +319,7 @@ fn select(
                 stage: r.stage,
                 created: r.created,
                 expired,
+                assigning,
                 orphan,
             })
         })
@@ -1007,6 +1011,26 @@ mod tests {
         let one = select(rows, &s, false, 1_000, 500, gone);
         let ids: Vec<_> = one.iter().map(|h| h.item.id.as_str()).collect();
         assert_eq!(ids, ["live", "old"]);
+    }
+
+    #[test]
+    fn select_keeps_the_half_applied_state() {
+        // #58: the Assigning state was dropped, so the inbox showed plain pending.
+        let s = Scope {
+            server: "100:1".into(),
+            sid: "$1".into(),
+            name: "lab".into(),
+        };
+        let rows = vec![
+            record("h1", "100:1", "$1", State::Pending, 900),
+            record("h2", "100:1", "$1", State::Assigning, 900),
+        ];
+        let open = select(rows, &s, false, 1_000, 500, |_: &str| false);
+        let seen: Vec<_> = open
+            .iter()
+            .map(|h| (h.item.id.as_str(), h.assigning))
+            .collect();
+        assert_eq!(seen, [("h1", false), ("h2", true)]);
     }
 
     #[test]
