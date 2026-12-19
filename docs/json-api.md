@@ -199,7 +199,7 @@ Receipt (stdout of `transfer`):
 | `to` | string | Encoded destination pin. |
 | `state` | string | State of that handoff record (`pending` for a new proposal). |
 
-A refusal (`refused` on the destination) or a missing or mismatched receipt makes `transfer` exit 1 without JSON.
+A refusal or a missing or mismatched receipt makes `transfer` exit 1 without JSON. The destination writes `refused CODE`: `conflict` (the same ID was used with different content: do not retry with that ID), `busy` (the destination is already assigned or in use: retry the same command later), `unavailable` (the target pane is gone or no longer matches its pin: choose another target). A destination older than 0.9.0-alpha.3 writes a bare `refused`; a newer caller reads that as code `refused`. An older caller that meets `refused CODE` from a newer destination reports a JSON parse error instead of "refused" and still accepts no receipt, so upgrade both ends together.
 
 ### `roster --json`
 
@@ -245,7 +245,7 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 
 Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 
-**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is a generic error category, not the message. <!-- src/mux/machines/flow.rs:772-787 -->
+**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is `conflict` (do not retry it unchanged), `busy` (retry the same command) or `unavailable` (check the pane first) when the coordinator knows the reason, otherwise a generic error category; never the message. <!-- src/mux/machines/flow.rs:772-787 -->
 
 ## Files written by KOVAN
 
