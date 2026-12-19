@@ -782,21 +782,20 @@ impl Mux {
             _ => return Err(io::Error::other("could not identify new tmux session")),
         };
         self.anchor = Some(format!("{sid}:"));
+        let mut hint: Vec<String> = vec![];
         if !resumed && !demo {
-            // #12: name the newest automatic checkpoint of an earlier server on this socket.
-            if let Some(instance) = workspace::Instance::of(&self, &sid) {
-                let previous = instance.previous().unwrap_or_default();
-                if let Some(first) = previous.first() {
-                    // the newest earlier server: every session it checkpointed
-                    let server: String = first.splitn(5, '-').take(4).collect::<Vec<_>>().join("-");
-                    let socket = instance.socket();
-                    println!("Layouts saved automatically before this server stopped:");
-                    let ours = format!("{server}-");
-                    let socket = format!("'{}'", socket.replace('\'', "'\\''"));
-                    for name in previous.iter().filter(|n| n.starts_with(&ours)) {
-                        println!("  kovan -S {socket} recover-workspace {name} NEW-NAME");
-                    }
+            // #12: on the first session of a new server, name the checkpoints earlier servers of
+            // this socket left (stderr; shown again after an interactive attach ends).
+            let first_session = self
+                .query(&["list-sessions", "-F", "#{session_id}"])
+                .is_ok_and(|ids| ids.lines().count() == 1);
+            if first_session {
+                if let Some(instance) = workspace::Instance::of(&self, &sid) {
+                    hint = instance.hint();
                 }
+            }
+            for line in &hint {
+                eprintln!("{line}");
             }
         }
         if resumed {
@@ -876,6 +875,10 @@ impl Mux {
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .status()?;
+        // #12: the attached screen covered the hint; repeat it once the client returns.
+        for line in &hint {
+            eprintln!("{line}");
+        }
         if !result.success() {
             return Err(io::Error::other("could not attach tmux session"));
         }
@@ -1120,11 +1123,8 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
-            let session = mux
-                .query(&["display-message", "-p", "-t", sid, "#{session_name}"])
-                .unwrap_or_default();
             let mut saver = workspace::Instance::of(&mux, sid)
-                .map(|instance| workspace::AutoCheckpoint::new(instance, &session));
+                .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
             sidebar::run(
                 move || {
                     // #12: keep a private layout checkpoint; a failure never stops the sidebar.
