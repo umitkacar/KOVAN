@@ -130,16 +130,19 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if !fs::symlink_metadata(&self.socket).is_ok_and(|m| m.file_type().is_socket()) {
-            return;
-        }
         let mut ok = true;
-        for session in self.sessions.iter().rev() {
-            let result = self
-                .command("tmux")
-                .args(["kill-session", "-t", &format!("={session}")])
-                .output();
-            ok &= result.is_ok_and(|o| o.status.success());
+        if fs::symlink_metadata(&self.socket).is_ok_and(|m| m.file_type().is_socket()) {
+            for session in self.sessions.iter().rev() {
+                let result = self
+                    .command("tmux")
+                    .args(["kill-session", "-t", &format!("={session}")])
+                    .output();
+                ok &= result.is_ok_and(|o| o.status.success());
+            }
+        }
+        // #78: the private root goes on every path (also a skip without tmux, or a failed test).
+        if let Some(dir) = self.socket.parent() {
+            let _ = fs::remove_dir_all(dir);
         }
         if !thread::panicking() {
             assert!(ok, "private test session teardown failed");

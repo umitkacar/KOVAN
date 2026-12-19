@@ -65,10 +65,10 @@ fn identical_clock_ticks_get_distinct_roots() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_micros();
-    let first = private_root(stamp);
-    let second = private_root(stamp);
-    assert_ne!(first, second);
-    for dir in [first, second] {
+    let first = Root(private_root(stamp));
+    let second = Root(private_root(stamp));
+    assert_ne!(first.0, second.0);
+    for dir in [&first.0, &second.0] {
         assert!(dir.join("sock").as_os_str().len() < 104);
     }
 }
@@ -194,18 +194,28 @@ impl Studio {
 
 impl Drop for Studio {
     fn drop(&mut self) {
+        let mut ok = true;
         if fs::symlink_metadata(&self.socket).is_ok_and(|m| m.file_type().is_socket()) {
             let teardown = self
                 .command("tmux")
                 .args(["kill-session", "-t", "=studio"])
                 .output();
-            if !std::thread::panicking() {
-                assert!(
-                    teardown.is_ok_and(|out| out.status.success()),
-                    "test session teardown failed"
-                );
-            }
+            ok = teardown.is_ok_and(|out| out.status.success());
         }
+        // #78: the private root (socket, HOME, TMPDIR of the test) goes on every path, also after a
+        // skipped or failed test, before the teardown result is asserted.
+        let _ = fs::remove_dir_all(&self.root);
+        if !std::thread::panicking() {
+            assert!(ok, "test session teardown failed");
+        }
+    }
+}
+
+/// A root made by `private_root` outside a Studio; removed when dropped (#78).
+struct Root(PathBuf);
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
