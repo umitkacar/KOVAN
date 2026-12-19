@@ -278,19 +278,19 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 
 The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 
-The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. Never treat that match as permission to dispatch work. <!-- src/mux/wait.rs:79-216 -->
+The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. A failed capture (`snapshot unavailable`) never matches, not even `--until unknown`: the wait keeps polling and, at the deadline, reports that detail. Never treat an `unknown` match as permission to dispatch work. <!-- src/mux/wait.rs:79-216 -->
 
 Scope: with `-t`, that session. Inside tmux without options, the calling pane's session. Otherwise, every session on the server.
 
 | Exit | Output |
 | ---: | --- |
 | 0 | Text `%ID STATE` on stdout, or the JSON object. |
-| 124 | Text `%ID timed out (last observation: STATE)` on stderr, or the JSON object on stdout. |
+| 124 | Text `%ID timed out (last observation: STATE)` on stderr, with `, DETAIL` when the pane reported one, or the JSON object on stdout. |
 | 1 | Bad arguments, missing pane, sidebar pane, replaced target. No JSON. |
 
 ```sh
 $ kovan -L kovan -t studio wait %0 --until idle --timeout-ms 300 --json
-{"elapsed_ms":300,"id":"%0","matched":false,"state":"unknown","timed_out":true}
+{"detail":"unrecognized process","elapsed_ms":300,"id":"%0","matched":false,"state":"unknown","timed_out":true}
 $ echo $?
 124
 ```

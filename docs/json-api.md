@@ -120,6 +120,7 @@ For a handoff item `id` is the journal ID and `session` the session name. Notes 
 | --- | --- | --- |
 | `id` | string | The pane argument. |
 | `state` | string | Last observed state (`unknown` if nothing was classified). |
+| `detail` | string | Why the pane has that state, for example `snapshot unavailable` when the capture failed. Empty if nothing was classified. A failed capture never matches. |
 | `matched` | bool | A requested state was observed and confirmed. Exit 0. |
 | `timed_out` | bool | Always `!matched`. Exit 124. |
 | `elapsed_ms` | integer | Time since the command started. |
