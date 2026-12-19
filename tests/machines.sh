@@ -162,6 +162,18 @@ done
 [[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
 [[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]]
 echo 'PASS  alternating real clients, rail retained, typing isolated'
+input F9
+input C
+wait_text 'Expand all machines'
+[[ -n $(tmux -S "$east" list-clients -F '#{client_pid}') ]]
+input F10
+input -l 'still-connected'
+wait_text 'typed-easttyped-eaststill-connected'
+input F9
+input a
+wait_text Gamma
+wait_text Beta
+echo 'PASS  folding every machine retains the attached terminal and input route'
 # Another attached client changes the session's active window.
 other=$(tmux -S "$east" new-window -t studio: -n Elsewhere -P -F '#{pane_id}' /bin/cat -u)
 wait_text Elsewhere
@@ -191,5 +203,5 @@ for try in {1..80}; do
     sleep .05
 done
 [[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]]
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connected ]]
 echo 'PASS  offline isolation, reconnect, stale target refusal and source survival'

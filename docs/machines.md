@@ -59,6 +59,13 @@ in configuration order to jump to its first row. This clears the search and
 leaves the right terminal connected. Choose a writable pane with **Enter**.
 Use **F10** to return to the terminal. Search accepts digits literally.
 
+Click the **▾** or **▸** beside a machine to collapse or expand its teams.
+Click its name or use its number to expand and jump to it. Press **c** to
+collapse the selected machine, **C** to collapse all, or **a** to expand all.
+Search covers expanded teams. Collapsing only changes the list. Counts keep
+updating, the right terminal stays attached, and refreshes and zoom preserve
+the folds until you close the desk.
+
 Use the terminal's zoom shortcuts to change the font. The private divider
 adjusts on the next refresh when the column count changes. A manual divider
 position lasts until the next width change. Very short windows hide the

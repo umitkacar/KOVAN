@@ -123,6 +123,7 @@ pub(crate) struct MachineLink {
 #[derive(Default)]
 struct Rail {
     machines: Vec<MachineLink>,
+    folded: std::collections::HashSet<String>,
     loaded: bool,
     read_only: bool,
     items: Vec<Item>,
@@ -159,6 +160,7 @@ impl Rail {
         if index >= self.machines.len() {
             return Action::Redraw;
         }
+        self.folded.remove(&self.machines[index].name);
         self.query.clear();
         self.editing = false;
         self.resume = None;
@@ -178,6 +180,16 @@ impl Rail {
                 .unwrap_or(0)
                 .saturating_sub(1);
         }
+        Action::Redraw
+    }
+
+    fn fold(&mut self, index: usize) -> Action {
+        let name = &self.machines[index].name;
+        if !self.folded.insert(name.clone()) {
+            return self.jump(index);
+        }
+        self.remember();
+        self.rebuild();
         Action::Redraw
     }
 
@@ -216,6 +228,13 @@ impl Rail {
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut positions = std::collections::HashMap::new();
         for (i, item) in self.items.iter().enumerate() {
+            if item
+                .key
+                .split_once('/')
+                .is_some_and(|(host, _)| self.folded.contains(host))
+            {
+                continue;
+            }
             if !needle.is_empty()
                 && ![&item.group, &item.label, &item.state]
                     .iter()
@@ -265,9 +284,13 @@ impl Rail {
             .min(self.lines.len().saturating_sub(page));
     }
 
-    fn click(&mut self, y: usize, l: Layout) -> Action {
+    fn click(&mut self, x: usize, y: usize, l: Layout) -> Action {
         if (1..l.first).contains(&y) {
-            return self.jump(y - 1);
+            return if x < 4 {
+                self.fold(y - 1)
+            } else {
+                self.jump(y - 1)
+            };
         }
         if (l.first..l.first + l.page).contains(&y) {
             if let Some(&Line::Member(i)) = self.lines.get(self.top + y - l.first) {
@@ -313,6 +336,23 @@ impl Rail {
                 self.edit("");
             }
             Char(c) if self.editing => self.edit(&c.to_string()),
+            Char('c') if !self.machines.is_empty() && k.kind == KeyEventKind::Press => {
+                if let Some((host, _)) = self.current().and_then(|i| i.key.split_once('/')) {
+                    if let Some(index) = self.machines.iter().position(|m| m.name == host) {
+                        return self.fold(index);
+                    }
+                }
+            }
+            Char('a' | 'C') if !self.machines.is_empty() => {
+                self.remember();
+                self.folded.clear();
+                if k.code == Char('C') {
+                    self.folded
+                        .extend(self.machines.iter().map(|m| m.name.clone()));
+                }
+                self.query.clear();
+                self.rebuild();
+            }
             Char(c @ '1'..='9') if !self.machines.is_empty() => {
                 return self.jump(c as usize - '1' as usize)
             }
@@ -388,7 +428,12 @@ impl Rail {
                 let mode = if link.input { "" } else { " RO" };
                 let tail = format!(" {role:<8}{mode} {suffix:>3} ");
                 let fg = if link.external { 117 } else { 121 };
-                put(&format!(" {y:>2} "), 4, HONEY, bg, true)?;
+                let arrow = if self.folded.contains(&link.name) {
+                    "▸"
+                } else {
+                    "▾"
+                };
+                put(&format!("{arrow}{y:>2} "), 4, HONEY, bg, true)?;
                 put(
                     &link.name,
                     w.saturating_sub(4 + tail.chars().count()),
@@ -559,6 +604,8 @@ impl Rail {
                             " Loading terminals…"
                         } else if self.error.is_some() {
                             " Unavailable"
+                        } else if !self.folded.is_empty() && self.query.is_empty() {
+                            " a Expand all machines"
                         } else if self.query.is_empty() {
                             " No terminals"
                         } else {
@@ -713,7 +760,9 @@ pub(crate) fn run_inner(
                 Action::Redraw
             }
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) => rail.click(m.row.into(), layout),
+                MouseEventKind::Down(MouseButton::Left) => {
+                    rail.click(m.column.into(), m.row.into(), layout)
+                }
                 MouseEventKind::ScrollUp => rail.key(KeyEvent::from(KeyCode::Up), layout.page),
                 MouseEventKind::ScrollDown => rail.key(KeyEvent::from(KeyCode::Down), layout.page),
                 _ => {
@@ -775,6 +824,47 @@ mod tests {
     }
 
     #[test]
+    fn four_hosts_fold_independently_without_opening_a_terminal() {
+        let mut r = Rail::default();
+        let names = ["desk", "mac", "lab", "build"];
+        let snapshot = || {
+            names
+                .iter()
+                .map(|name| item(name, &format!("{name}/0"), *name == "mac"))
+                .collect()
+        };
+        r.machines = names
+            .iter()
+            .map(|name| MachineLink {
+                name: name.to_string(),
+                external: *name != "desk",
+                input: true,
+            })
+            .collect();
+        r.replace(Ok(snapshot()));
+        let layout = r.layout(44, 16, true);
+        assert!(matches!(r.click(0, 3, layout), Action::Redraw));
+        assert_eq!(r.current().unwrap().key, "mac/0");
+        assert!(matches!(key(&mut r, KeyCode::Char('c')), Action::Redraw));
+        r.replace(Ok(snapshot()));
+        let narrow = r.layout(25, 9, true);
+        let mut frame = vec![];
+        r.draw(&mut frame, narrow).unwrap();
+        assert_eq!(r.visible, [0, 3]);
+        assert_eq!(String::from_utf8_lossy(&frame).matches('▸').count(), 2);
+        assert!(matches!(r.click(1, 3, narrow), Action::Redraw));
+        assert_eq!(r.current().unwrap().key, "lab/0");
+        assert_eq!(r.visible, [0, 2, 3]);
+        key(&mut r, KeyCode::Char('C'));
+        assert!(r.current().is_none());
+        key(&mut r, KeyCode::Char('4'));
+        assert_eq!(r.visible, [3]);
+        key(&mut r, KeyCode::Char('a'));
+        assert_eq!(r.visible.len(), 4);
+        assert_eq!(r.current().unwrap().key, "build/0");
+    }
+
+    #[test]
     fn three_machine_shortcuts_survive_zoom_and_never_attach() {
         let mut r = Rail::default();
         let mut entries = Vec::new();
@@ -800,12 +890,12 @@ mod tests {
             let frame = String::from_utf8_lossy(&buf);
             assert!(frame.contains("Host") && frame.contains("External RO"));
             assert!(frame.contains("desk") && frame.contains("mac") && frame.contains("lab"));
-            assert!(matches!(r.click(2, l), Action::Redraw));
+            assert!(matches!(r.click(5, 2, l), Action::Redraw));
             assert_eq!(r.current().unwrap().key, "mac/0");
             key(&mut r, KeyCode::Char('/'));
             key(&mut r, KeyCode::Char('1'));
             assert_eq!(r.query, "1");
-            assert!(matches!(r.click(1, l), Action::Redraw));
+            assert!(matches!(r.click(5, 1, l), Action::Redraw));
             assert_eq!(r.current().unwrap().key, "desk/0");
         }
         assert_eq!(r.layout(25, 4, true).first, 1);
@@ -869,13 +959,13 @@ mod tests {
         let mut buf = Vec::new();
         r.draw(&mut buf, l).unwrap();
         assert!(String::from_utf8_lossy(&buf).contains("WORKING"));
-        assert!(matches!(r.click(1, l), Action::Redraw));
-        assert!(matches!(r.click(3, l), Action::Open));
+        assert!(matches!(r.click(5, 1, l), Action::Redraw));
+        assert!(matches!(r.click(5, 3, l), Action::Open));
         assert_eq!(r.current().unwrap().key, "three");
-        assert!(matches!(r.click(4, l), Action::Redraw));
-        assert!(matches!(r.click(5, l), Action::Open));
+        assert!(matches!(r.click(5, 4, l), Action::Redraw));
+        assert!(matches!(r.click(5, 5, l), Action::Open));
         assert_eq!(r.current().unwrap().key, "two");
-        assert!(matches!(r.click(9, l), Action::Redraw));
+        assert!(matches!(r.click(5, 9, l), Action::Redraw));
     }
 
     #[test]
@@ -917,7 +1007,7 @@ mod tests {
         let l = Layout::new(12, 3, true);
         r.draw(&mut Vec::new(), l).unwrap();
         assert_eq!(l.zoom_at, None);
-        assert!(matches!(r.click(1, l), Action::Open));
+        assert!(matches!(r.click(5, 1, l), Action::Open));
         assert_eq!(r.current().unwrap().key, "two");
         assert_eq!(fit("北\x1b\u{202e}z", 4), "北 z");
         assert_eq!(Layout::new(30, 8, true).zoom_at, Some(14));
