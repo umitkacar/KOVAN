@@ -568,6 +568,8 @@ JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each it
 
 ```text
 kovan --version | -V      # prints "kovan 0.9.0-alpha.3", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+                          # and " (COMMIT, build ID)" when KOVAN_BUILD_ID is also set, or " (build ID)" without
+                          # a revision; ID = 1-64 of A-Z a-z 0-9 . _ + -, anything else is left out
 kovan --help | -h | help  # prints the overview to stdout, exit 0
 ```
 

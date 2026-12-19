@@ -1064,15 +1064,14 @@ pub fn run() -> io::Result<()> {
         }
         ["next"] => mux.next()?,
         ["-h" | "--help" | "help"] => println!("{HELP}"),
-        ["--version" | "-V"] => {
-            let revision = option_env!("KOVAN_BUILD_REVISION")
-                .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
-            println!(
-                "kovan {}{}",
+        ["--version" | "-V"] => println!(
+            "{}",
+            version_line(
                 env!("CARGO_PKG_VERSION"),
-                revision.map(|s| format!(" ({s})")).unwrap_or_default()
+                option_env!("KOVAN_BUILD_REVISION"),
+                option_env!("KOVAN_BUILD_ID"),
             )
-        }
+        ),
         ["classify", "--agent", agent] | ["classify", "--agent", agent, "--title", _] => {
             let mut screen = String::new();
             io::stdin().take(1_048_577).read_to_string(&mut screen)?;
@@ -1143,8 +1142,67 @@ pub fn run() -> io::Result<()> {
     Ok(())
 }
 
+/// `kovan --version`: the package version, then the 40-hex build revision and an optional deployment
+/// build ID (#75) inside one pair of parentheses, so `install.sh` still matches `kovan VERSION (...)`.
+/// A value that fails its check is left out rather than printed.
+fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> String {
+    let revision = revision.filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let build = build.filter(|s| {
+        (1..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+    });
+    match (revision, build) {
+        (None, None) => format!("kovan {version}"),
+        (Some(r), None) => format!("kovan {version} ({r})"),
+        (Some(r), Some(b)) => format!("kovan {version} ({r}, build {b})"),
+        (None, Some(b)) => format!("kovan {version} (build {b})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn version_line_adds_an_optional_build_id_inside_the_parentheses() {
+        // #75: installs from the same revision printed identical output; a deployment build ID tells them apart.
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(version_line("0.9.0", None, None), "kovan 0.9.0");
+        assert_eq!(
+            version_line("0.9.0", Some(rev), None),
+            format!("kovan 0.9.0 ({rev})")
+        );
+        assert_eq!(
+            version_line("0.9.0", Some(rev), Some("ci-42")),
+            format!("kovan 0.9.0 ({rev}, build ci-42)")
+        );
+        assert_eq!(
+            version_line("0.9.0", None, Some("2026.12.19+hpz")),
+            "kovan 0.9.0 (build 2026.12.19+hpz)"
+        );
+    }
+    #[test]
+    fn version_line_drops_an_invalid_revision_or_build_id() {
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(version_line("0.9.0", Some("abc"), None), "kovan 0.9.0");
+        for bad in [
+            "",
+            "has space",
+            "paren)",
+            "x".repeat(65).as_str(),
+            "semi;colon",
+            "new\nline",
+        ] {
+            assert_eq!(
+                version_line("0.9.0", Some(rev), Some(bad)),
+                format!("kovan 0.9.0 ({rev})"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            version_line("0.9.0", None, Some(&"x".repeat(64))),
+            format!("kovan 0.9.0 (build {})", "x".repeat(64))
+        );
+    }
     use super::*;
     #[test]
     fn command_help_selects_the_lines_of_one_command() {
