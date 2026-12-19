@@ -190,7 +190,7 @@ done
 [[ -z $(tmux -S "$east" capture-pane -pt "$other") ]]
 echo 'PASS  reselect restores the requested source after an external window change'
 tmux -S "$west" kill-session -t '=studio'
-wait_text OFFLINE
+wait_text 'No connection'
 wait_text Alpha
 if "$bin" machines "$file" --json >"$root/partial.json"; then exit 1; fi
 jq -e '(.complete|not) and .machines[0].online and (.machines[1].online|not)' "$root/partial.json" >/dev/null

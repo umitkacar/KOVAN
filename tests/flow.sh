@@ -18,6 +18,12 @@ t set-option -pt %0 @kovan-agent codex
 f() { "$bin" -S "$socket" flow studio "$@"; }
 reject() { if "$@" >"$root/out" 2>&1; then echo "unexpected success $*"; exit 1; fi; }
 f enroll alice verify %0 >/dev/null
+# verify runs inside the verifier's own enrolled pane (#43): a second pane for the supervisor, enrolled for a skill no
+# job asks for, and a helper that sets TMUX and TMUX_PANE the way tmux does for a process in that pane.
+supervisor=$(t new-window -d -P -F '#{pane_id}' -t review: /bin/cat)
+f enroll supervisor review "$supervisor" >/dev/null
+server=$(t display-message -p '#{pid}')
+in_pane() { local pane=$1; shift; TMUX="$socket,$server,0" TMUX_PANE=$pane "$@"; }
 f submit job1 owner verify "Review docs" |jq -e '.state=="waiting"' >/dev/null
 f tick |jq -e '.workers[0].state=="working" and .jobs[0].state=="waiting"' >/dev/null
 start=$(python3 -c 'import time; print(time.monotonic_ns()//1000000)')
@@ -52,9 +58,10 @@ f result job1 alice 1 ok "Reviewed" "docs.md" >/dev/null
 f result job1 alice 1 ok "Reviewed" "docs.md" >/dev/null
 reject f result job1 alice 1 ok "Changed" "docs.md"
 f show job1 | jq -e '[.events[].kind]==["submitted","recorded","seen","accepted","started","question","answer","result"]' >/dev/null
-reject f verify job1 alice 1
+reject f verify job1 supervisor 1
+reject in_pane %0 f verify job1 alice 1
 reject "$bin" -S "$socket" flow other show job1
-f verify job1 supervisor 1 | jq -e '.state=="verified"' >/dev/null
+in_pane "$supervisor" f verify job1 supervisor 1 | jq -e '.state=="verified"' >/dev/null
 f tick | jq -e '.jobs[1].state=="recorded"' >/dev/null
 f cancel job2 owner 1 >/dev/null
 echo 'PASS  capacity, scoped inbox, single start, conversation, result replay, review'
