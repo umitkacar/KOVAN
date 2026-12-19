@@ -5,8 +5,9 @@
 Starts the local view server (server.py, 127.0.0.1 only, a fresh token per run) fed by KOVAN's own JSON (KovanSource),
 registers one Toolbelt web view per screen (Sidebar, Board, Home, Inbox, Flow) and keeps running while iTerm2 shows them.
 A form post in a view focuses the pane through the iTerm2 tmux integration: only tabs of the tmux connection whose
-gateway session carries this core's identity (core_link.VARIABLE) are searched, so the same %N on another server is
-never focused. Nothing is ever typed into a session.
+gateway session carries this core's identity (core_link.VARIABLE) AND whose process is exactly this client
+(core_link.runs_client) are searched, so neither the same %N on another server nor a session that merely set the
+marker is ever focused. Nothing is ever typed into a session.
 """
 from __future__ import annotations
 
@@ -33,15 +34,36 @@ def tool_identifier(name: str) -> str:
     return f"com.github.umitkacar.kovan.{name}"
 
 
-async def focus_pane(connection, identity: str, pane_id: str) -> bool:
-    """Activate the iTerm2 session that shows pane_id of the core attached with `identity`. False when not shown."""
+def is_gateway(marker: str | None, process: str | None, argv: list[str]) -> bool:
+    """A tmux gateway session is ours only when it carries this client's identity and its process is this client.
+    Any program can set a user variable, so the marker alone is never enough (same rule as core_link.open_window)."""
+    return marker == cl.identity(argv) and cl.runs_client(process, argv)
+
+
+async def owned_connections(connection, argv: list[str]) -> list[str]:
+    """Connection ids of the iTerm2 tmux connections whose gateway session is this exact client."""
+    import iterm2
+
+    owned = []
+    for c in await iterm2.async_get_tmux_connections(connection):
+        gateway = c.owning_session
+        if gateway is None:
+            continue
+        marker = await gateway.async_get_variable(cl.VARIABLE)
+        process = cl.process_args(await gateway.async_get_variable("pid"))
+        if is_gateway(marker, process, argv):
+            owned.append(c.connection_id)
+    return owned
+
+
+async def focus_pane(connection, argv: list[str], pane_id: str) -> bool:
+    """Activate the iTerm2 session that shows pane_id of the core attached with the client `argv`. False when not
+    shown."""
     import iterm2
 
     number = pane_number(pane_id)
     app = await iterm2.async_get_app(connection)
-    connections = await iterm2.async_get_tmux_connections(connection)
-    owned = [c.connection_id for c in connections
-             if c.owning_session is not None and await c.owning_session.async_get_variable(cl.VARIABLE) == identity]
+    owned = await owned_connections(connection, argv)
     if not owned:
         return False
     for window in app.windows:
@@ -98,12 +120,12 @@ def main(argv: list[str] | None = None) -> int:
     scoped = base + (["-t", target.session] if target.session else [])
     # KOVAN accepts -t before list, inbox and history but not before home (docs/cli.md, global options).
     session_source, home_source = KovanSource(scoped, a.groups), KovanSource(base, a.groups)
-    identity = cl.identity(cl.attach_argv(core, target))
+    client = cl.attach_argv(core, target)
     state: dict = {}
 
     def focus(pane_id: str) -> bool:
         loop = state["loop"]
-        return asyncio.run_coroutine_threadsafe(focus_pane(state["connection"], identity, pane_id), loop).result(5)
+        return asyncio.run_coroutine_threadsafe(focus_pane(state["connection"], client, pane_id), loop).result(5)
 
     def source(name: str):
         return (home_source if name == "home" else session_source)(name)

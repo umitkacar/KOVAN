@@ -1,20 +1,10 @@
 # integrations/iterm2/kovan_iterm2/server.py
 """Local HTTP server for KOVAN's native iTerm2 Toolbelt views.
 
-MEASURED:
-- views.py:1-2 identifies the supplied module as the HTML renderer:
-  "Pure HTML renderers for KOVAN's iTerm2 Toolbelt views."
-- views.py:12-13 describes the home snapshot as flat records with
-  "group", "session", "panes", and "unavailable".
-- views.py:14-15 identifies "def parse_list(document: str | bytes)"
-  as the snapshot validation entry point.
-
-HYPOTHESIS:
-- A threaded loopback server is appropriate for concurrent Toolbelt views.
-- A false focus result is a completed focus attempt, not an HTTP failure.
-- Retaining a same-origin view's query string preserves sidebar filters.
-
-This implementation has not been executed.
+Serves the views.py renderers on 127.0.0.1 only, behind a fresh per-run token compared in constant time. The pages
+carry no script; a same-origin form POST asks the front end to focus a pane (toolbelt.focus_pane), and a pane that is
+not shown answers 404. Concurrent views are served by a threaded loopback server. Exercised by tests/test_server.py
+and by the end-to-end Toolbelt run in a real iTerm2 window.
 """
 
 from __future__ import annotations

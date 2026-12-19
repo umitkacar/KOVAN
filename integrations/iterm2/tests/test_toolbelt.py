@@ -21,6 +21,18 @@ class Toolbelt(unittest.TestCase):
         for n in names:
             self.assertTrue(hasattr(views, f"render_{n}"), n)    # every tool has a view that renders it
 
+    def test_gateway_needs_the_marker_and_the_client_process(self):
+        argv = ["/opt/kovan/lib/kovan/tmux", "-L", "kovan", "-CC", "attach", "-t", "work"]
+        marker = tb.cl.identity(argv)
+        process = " ".join(argv)
+        self.assertTrue(tb.is_gateway(marker, process, argv))
+        self.assertFalse(tb.is_gateway(marker, "/bin/zsh", argv))           # a forged marker on another process
+        self.assertFalse(tb.is_gateway(marker, None, argv))                 # process gone or unreadable
+        self.assertFalse(tb.is_gateway("0" * 64, process, argv))            # the client without our marker
+        self.assertFalse(tb.is_gateway(None, process, argv))
+        other = argv[:-1] + ["other"]
+        self.assertFalse(tb.is_gateway(tb.cl.identity(other), " ".join(other), argv))  # another session's client
+
     def test_cli_dispatches_toolbelt_with_the_route(self):
         from kovan_iterm2 import cli
         self.assertIn("toolbelt", cli.OWN)
