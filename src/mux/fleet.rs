@@ -10,6 +10,7 @@ use std::{
 
 #[derive(Deserialize)]
 struct Snapshot {
+    scope: Option<String>,
     captured_ms: u64,
     complete: bool,
     #[serde(default, rename = "filter", deserialize_with = "reject_filter")]
@@ -40,6 +41,8 @@ struct Attention {
     to: String,
     #[serde(default)]
     stage: String,
+    age_ms: Option<u64>,
+    needs_review: Option<bool>,
 }
 fn snapshot(file: &str) -> io::Result<Snapshot> {
     const LIMIT: u64 = 4 * 1024 * 1024;
@@ -108,8 +111,13 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
             Some(ms) => format!("{}s old at export", ms / 1000),
             None => "check clock".to_owned(),
         };
+        let scope = match s.scope.as_deref() {
+            Some("all") => "all",
+            Some("session") => "session",
+            _ => "unknown",
+        };
         let summary = format!(
-            "{}{} item{} · {} working · {} idle · {} unknown · {age}",
+            "{}{} item{} · {} working · {} idle · {} unknown · {age} · scope={scope}",
             if s.complete { "" } else { "INCOMPLETE · " },
             s.items.len(),
             if s.items.len() == 1 { "" } else { "s" },
@@ -124,7 +132,18 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
         }
         for i in s.items {
             let label = if i.state == "pending" {
-                format!("{} → {} · {}", i.from, i.to, i.stage)
+                let age_ms = i
+                    .age_ms
+                    .map_or_else(|| "unknown".to_owned(), |ms| ms.to_string());
+                let needs_review = match i.needs_review {
+                    Some(true) => "true",
+                    Some(false) => "false",
+                    None => "unknown",
+                };
+                format!(
+                    "{} → {} · {} · age_ms={age_ms} · needs_review={needs_review}",
+                    i.from, i.to, i.stage
+                )
             } else {
                 i.name
             };

@@ -94,7 +94,10 @@ pub(in crate::mux) fn display<S: serde::Serializer>(text: &str, out: S) -> Resul
     out.serialize_str(&inbox::clean(text))
 }
 
-pub(in crate::mux) fn display_opt<S: serde::Serializer>(text: &Option<String>, out: S) -> Result<S::Ok, S::Error> {
+pub(in crate::mux) fn display_opt<S: serde::Serializer>(
+    text: &Option<String>,
+    out: S,
+) -> Result<S::Ok, S::Error> {
     match text {
         Some(text) => display(text, out),
         None => out.serialize_none(),
@@ -1069,12 +1072,33 @@ mod tests {
     use super::*;
     #[test]
     fn lookup_accepts_existing_names_that_creation_refuses() {
-        for name in ["studio room", "Ünlü", "a+b", "dev_2", "-x", "=x", "$1", "@a", "%9", "~a", "!b", &"x".repeat(1024)] {
+        for name in [
+            "studio room",
+            "Ünlü",
+            "a+b",
+            "dev_2",
+            "-x",
+            "=x",
+            "$1",
+            "@a",
+            "%9",
+            "~a",
+            "!b",
+            &"x".repeat(1024),
+        ] {
             assert!(lookup_name(name).is_ok(), "{name}");
         }
         assert!(session_name("studio room").is_err());
         assert!(session_name("dev_2").is_ok());
-        for bad in ["", "a:b", "a.b", "a\tb", "a\u{1b}b", "a\u{202e}b", &"x".repeat(1025)] {
+        for bad in [
+            "",
+            "a:b",
+            "a.b",
+            "a\tb",
+            "a\u{1b}b",
+            "a\u{202e}b",
+            &"x".repeat(1025),
+        ] {
             assert!(lookup_name(bad).is_err(), "{bad:?}");
         }
     }
@@ -1122,7 +1146,10 @@ mod tests {
         for key in ["name", "window", "agent", "detail", "task", "lane"] {
             let text = value[key].as_str().unwrap();
             assert_eq!(text, inbox::clean(dirty), "{key}");
-            assert!(!text.chars().any(|c| c.is_control() || c == '\u{202e}'), "{key}");
+            assert!(
+                !text.chars().any(|c| c.is_control() || c == '\u{202e}'),
+                "{key}"
+            );
         }
         assert_eq!(value["id"], "%1");
     }

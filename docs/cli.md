@@ -337,6 +337,10 @@ kovan -L kovan inbox --all --json > studio.json
 kovan fleet studio=studio.json
 ```
 
+Each host shows the snapshot scope (`all` or `session`). Pending handoffs
+show `age_ms` and `needs_review` as recorded at capture time. Missing metadata
+in older snapshots appears as `unknown`.
+
 ## Handoff journal
 
 These commands record task metadata in a private local journal. They never type into a pane. Accepting writes only the `@kovan-task` pane option. `--json`, when used, must be the **last** argument. Mutations print the one changed record. `history` prints an array. The text form prints `ID STATE STAGE SESSION FROM → TO TASK`, then the note on an indented second line. The state machine is described in [architecture.md](architecture.md#handoff-states). <!-- src/mux/journal.rs:250-282, 366-532 -->
