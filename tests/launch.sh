@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 base=${TMPDIR:-/tmp}
@@ -24,7 +24,7 @@ for action in cancel launch; do
         if [[ $frame == *'Press Enter to launch'* ]]; then break; fi
         sleep .04
     done
-    [[ $frame == *"$task"* && $frame == *'project files'* ]] || fail "launch.sh:26"
+    [[ $frame == *"$task"* && $frame == *'project files'* ]] || fail
     if tmux -N -L kovan list-sessions >/dev/null 2>&1; then exit 1; fi
     if [[ $action == cancel ]]; then
         tmux -S "$display" send-keys -t '=view:' q Enter
@@ -42,9 +42,9 @@ for i in {1..100}; do
     if [[ $session == task-* ]] && [[ $(tmux -L kovan list-panes -t "=$session:" -F '#{pane_id}'|wc -l) -eq 2 ]]; then break; fi
     sleep .04
 done
-[[ $session == task-* && $session != *$'\n'* ]] || fail "launch.sh:44"
+[[ $session == task-* && $session != *$'\n'* ]] || fail
 "$bin" -L kovan -t "$session" list |jq -e --arg task "$task" 'length==1 and .[0].task==$task' >/dev/null
 folder=$(tmux -L kovan display-message -pt "=$session:" '#{pane_current_path}')
-[[ $folder -ef "$root/project files" ]] || fail "launch.sh:47"
-[[ $(tmux -L kovan list-panes -t "=$session:" -F '#{pane_id}' |wc -l) -eq 2 ]] || fail "launch.sh:48"
+[[ $folder -ef "$root/project files" ]] || fail
+[[ $(tmux -L kovan list-panes -t "=$session:" -F '#{pane_id}' |wc -l) -eq 2 ]] || fail
 echo 'PASS  cancel, one Enter, private session, exact task label, working directory and sidebar'

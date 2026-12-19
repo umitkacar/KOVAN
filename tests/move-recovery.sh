@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test recovery without killing a shell or disturbing a live server.
 set -euo pipefail
-fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 root=$(mktemp -d "${TMPDIR:-/tmp}/kovan-resume.XXXXXX")
 export HOME="$root" SHELL=/bin/sh
@@ -29,6 +29,6 @@ tmux -S "$socket" join-pane -d -s "$example" -t parked:
 "$bin" -S "$socket" demo --detach
 "$bin" -S "$socket" -t demo list | jq -e --arg old "$example" '
   length==3 and all(.[]; .id!=$old) and ([.[].name]|sort)==["api-tests","design-system","release-notes"]' >/dev/null
-[[ $(tmux -S "$socket" list-panes -s -t demo: -F '#{pane_id}' | wc -l) -eq 6 ]] || fail "move-recovery.sh:31"
-[[ $(tmux -S "$socket" list-panes -s -t parked: -F '#{pane_id}' | wc -l) -eq 3 ]] || fail "move-recovery.sh:32"
+[[ $(tmux -S "$socket" list-panes -s -t demo: -F '#{pane_id}' | wc -l) -eq 6 ]] || fail
+[[ $(tmux -S "$socket" list-panes -s -t parked: -F '#{pane_id}' | wc -l) -eq 3 ]] || fail
 echo "PASS  resume replaces only missing work and example panes and preserves parked panes"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the real CLI from two different panes with no inherited live socket.
 set -euo pipefail
-fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-state.XXXXXX")
 socket="$dir/session.sock"
@@ -31,7 +31,7 @@ tmux -S "$socket" copy-mode -t "$pane"
     length==2 and any(.[]; .id==$p and .state=="blocked" and .agent=="claude" and .detail=="pane_report")
 ' >/dev/null
 "$bin" -S "$socket" -t states next
-[[ $(tmux -S "$socket" display-message -pt states: '#{pane_id}') == "$pane" ]] || fail "report.sh:33"
+[[ $(tmux -S "$socket" display-message -pt states: '#{pane_id}') == "$pane" ]] || fail
 tmux -S "$socket" send-keys -t "$pane" -X cancel
 touch "$dir/continue"
 wait_line CLEARED

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end tests against a private tmux server. No live agents or prompts.
 set -euo pipefail
-fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-flow.XXXXXX")
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
@@ -44,7 +44,7 @@ f started job1 alice 1 >"$root/a2" 2>"$root/e2" & two=$!
 wins=0
 if wait "$one"; then wins=$((wins+1)); fi
 if wait "$two"; then wins=$((wins+1)); fi
-[[ $wins == 1 ]] || fail "flow.sh:46"
+[[ $wins == 1 ]] || fail
 f heartbeat job1 alice 1 >/dev/null
 f ask job1 alice 1 "Which scope?" >/dev/null
 reject f answer job1 stranger 1 "All"

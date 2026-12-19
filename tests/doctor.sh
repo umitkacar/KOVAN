@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Real binaries only. Checks run in a private directory without live agents.
 set -euo pipefail
-fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 root=$(mktemp -d /tmp/kv-doctor.XXXXXX)
 export HOME="$root" TMPDIR="$root" XDG_STATE_HOME="$root/state"
@@ -12,7 +12,7 @@ cmp "$root/check" "$root/alias"
 jq -e '.ready and .schema==1 and any(.checks[]; .id=="core" and .status=="pass")' "$root/check" >/dev/null
 if grep -Fq "$HOME" "$root/check"; then exit 1; fi
 "$bin" doctor --smoke --json | jq -e '.ready and any(.checks[]; .id=="smoke" and .status=="pass")' >/dev/null
-[[ -z $(find "$root" -type s -print -quit) ]] || fail "doctor.sh:14"
+[[ -z $(find "$root" -type s -print -quit) ]] || fail
 mkdir -p "$root/bin" "$root/lib/kovan"
 client="$root/bin/kovan"
 cat "$bin" > "$client"

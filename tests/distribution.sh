@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the generated assets without publishing, changing shell files or contacting a registry.
 set -euo pipefail
-fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 assets=$(cd "${1:?pass the assembled distribution directory}" && pwd -P)
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
@@ -23,7 +23,7 @@ if KOVAN_ARCHIVE_DIR="$root/bad" KOVAN_PREFIX="$root/rejected" sh "$assets/insta
     echo 'Unexpected success with wrong digest' >&2
     exit 1
 fi
-[[ ! -e $root/rejected ]] || fail "distribution.sh:25"
+[[ ! -e $root/rejected ]] || fail
 echo 'PASS  corrupted archive refused before installation'
 mkdir "$root/npm"
 npm install --prefix "$root/npm" --no-audit --no-fund --ignore-scripts --no-bin-links --offline "$assets/kovan-$version.tgz"
