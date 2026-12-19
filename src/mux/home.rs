@@ -18,7 +18,7 @@ use std::{
     io::{self, IsTerminal, Write},
     process::Command,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use unicode_width::UnicodeWidthChar;
 const NIGHT: u8 = 234;
@@ -660,6 +660,47 @@ impl Drop for Reset {
         let _ = terminal::disable_raw_mode();
     }
 }
+/// Input that arrives right after the picker chose a pane (a second Enter,
+/// the rest of a paste) is dropped before tmux attaches, so it never reaches
+/// the agent (#74 review). Drain until this long passes with no input ...
+const SETTLE_QUIET: Duration = Duration::from_millis(150);
+/// ... but never for longer than this.
+const SETTLE_LIMIT: Duration = Duration::from_millis(500);
+
+/// Read and drop pending input until `quiet` passes with none, or `limit`
+/// is reached. Returns how many events were dropped.
+fn drain_input(
+    mut poll: impl FnMut(Duration) -> io::Result<bool>,
+    mut read: impl FnMut() -> io::Result<()>,
+    quiet: Duration,
+    limit: Duration,
+) -> io::Result<usize> {
+    let start = Instant::now();
+    let mut dropped = 0;
+    loop {
+        let left = limit.saturating_sub(start.elapsed());
+        if left.is_zero() || !poll(quiet.min(left))? {
+            return Ok(dropped);
+        }
+        read()?;
+        dropped += 1;
+    }
+}
+
+/// Every pane the picker opens passes here: pending input is drained first.
+fn settle(
+    open: Option<Open>,
+    poll: impl FnMut(Duration) -> io::Result<bool>,
+    read: impl FnMut() -> io::Result<()>,
+) -> io::Result<Option<Open>> {
+    // Red: round-2 behaviour, the picker returns at once without draining.
+    let _ = (poll, read);
+    Ok(open)
+}
+fn settle_terminal(open: Option<Open>) -> io::Result<Option<Open>> {
+    settle(open, event::poll, || event::read().map(drop))
+}
+
 enum Open {
     Quit,
     Shell,
@@ -865,7 +906,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             continue;
         }
         if home.editing {
-            if let Some(open) = home.search_key(code) {
+            if let Some(open) = settle_terminal(home.search_key(code))? {
                 return Ok(open);
             }
             continue;
@@ -898,7 +939,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             K::Char('s') => home.ssh = Some(String::new()),
             K::Char('?') => home.help = true,
             K::Char('o') | K::Enter => {
-                if let Some(open) = home.open_current() {
+                if let Some(open) = settle_terminal(home.open_current())? {
                     return Ok(open);
                 }
             }
@@ -1110,6 +1151,40 @@ mod tests {
         assert!(view.search_opens());
         assert!(view.search_key(K::Esc).is_none());
         assert!(view.query.is_empty() && !view.editing);
+    }
+
+    // #74 review: a second Enter or the rest of a paste must not reach the
+    // attached pane. Opening drains the queued input; not opening keeps it.
+    #[test]
+    fn opening_a_pane_drains_queued_input_first() -> io::Result<()> {
+        use std::cell::RefCell;
+        let queue = RefCell::new(vec!["Enter", "x", "Enter"]);
+        let poll = |_: Duration| Ok(!queue.borrow().is_empty());
+        let read = || {
+            queue.borrow_mut().pop();
+            Ok(())
+        };
+        let mut view = Home::default();
+        view.replace(vec![coder("$2", "%7")]);
+        let open = settle(view.open_current(), poll, read)?;
+        assert_eq!(opened(open).as_deref(), Some("$2 %7"));
+        assert!(queue.borrow().is_empty(), "queued keys must be dropped before attach");
+
+        // Nothing opened: the keys stay for the picker.
+        *queue.borrow_mut() = vec!["Enter"];
+        assert!(settle(None, poll, read)?.is_none());
+        assert_eq!(queue.borrow().len(), 1);
+
+        // Endless input cannot hold the picker past the limit.
+        let start = Instant::now();
+        let n = drain_input(|_| Ok(true), || Ok(()), SETTLE_QUIET, Duration::from_millis(40))?;
+        assert!(n > 0 && start.elapsed() < Duration::from_millis(400));
+
+        // A search of only spaces counts as empty and opens nothing.
+        typed(&mut view, "   ");
+        assert!(!view.search_opens());
+        assert!(view.search_key(K::Enter).is_none());
+        Ok(())
     }
 
     #[test]
