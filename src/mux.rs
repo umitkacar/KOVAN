@@ -455,10 +455,25 @@ struct Entry<'a> {
 }
 
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
+    Ok(parse_rows(raw, false)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
+}
+
+// A multi-session scan carries a machine metadata prefix on each row.
+// Check name uniqueness across the full scan, before any filtering.
+fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
     let mut entries = Vec::new();
     let mut found = None;
     let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
+        let (prefix, line) = if machine {
+            line.split_once('\x1f')
+                .ok_or_else(|| io::Error::other("missing machine prefix"))?
+        } else {
+            ("", line)
+        };
         let fields: Vec<_> = line.split('\x1f').collect();
         let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
             fields.as_slice()
@@ -468,7 +483,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if !valid_id(id, '%')
             || !valid_id(window, '@')
             || !valid_id(session, '$')
-            || found.is_some_and(|s| s != session)
+            || (!machine && found.is_some_and(|s| s != session))
             || index.parse::<u32>().is_err()
             || ![active, current, dead, sidebar]
                 .iter()
@@ -490,30 +505,33 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if sidebar == "1" {
             continue;
         }
-        entries.push(Entry {
-            session_name,
-            socket_path,
-            session,
-            window,
-            id,
-            pid: pid.parse().unwrap_or(0),
-            generation,
-            active: active == "1" && current == "1",
-            dead: dead == "1",
-            in_mode: mode != "0",
-            index,
-            window_name,
-            unique_window_name: false,
-            command: if agent.is_empty() { cmd } else { agent },
-            label,
-            title,
-            report,
-            sample: sample == "1",
-            task,
-            lane,
-        });
+        entries.push((
+            prefix,
+            Entry {
+                session_name,
+                socket_path,
+                session,
+                window,
+                id,
+                pid: pid.parse().unwrap_or(0),
+                generation,
+                active: active == "1" && current == "1",
+                dead: dead == "1",
+                in_mode: mode != "0",
+                index,
+                window_name,
+                unique_window_name: false,
+                command: if agent.is_empty() { cmd } else { agent },
+                label,
+                title,
+                report,
+                sample: sample == "1",
+                task,
+                lane,
+            },
+        ));
     }
-    for e in &mut entries {
+    for (_, e) in &mut entries {
         e.unique_window_name = windows[&(e.socket_path, e.session, e.window_name)].is_some();
     }
     Ok(entries)
@@ -1180,7 +1198,7 @@ pub fn run() -> io::Result<()> {
                             name: p.name,
                             window: p.window,
                             agent: p.agent,
-                            state: p.state,
+                            state: home::activity::label(&p.state, p.activity.work_mode).to_owned(),
                             detail: p.detail,
                             active: p.active,
                         })

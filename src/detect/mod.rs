@@ -328,7 +328,8 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 let side = side_placeholder(tail[pos]);
                 let footer = tail[0].trim_end_matches('│').trim_end();
                 if !side && !matches!(tail[pos], "›" | "› Ask Codex to do anything") {
-                    return (state.into(), rule.into());
+                    // #44: a draft is never ready; name it so attention reports can list it.
+                    return (state.into(), "composer_has_text".into());
                 }
                 // The compact UI omits the separator rule. Require the exact
                 // untouched placeholder, a model marker and the shortcuts line.
@@ -605,6 +606,32 @@ mod tests {
             classify("codex", "› draft\nsample · 72% left", "host").0,
             "unknown"
         );
+    }
+    #[test]
+    fn codex_draft_is_named_without_becoming_ready() {
+        // #44: a draft stays unknown but carries a rule the inbox can surface.
+        for screen in [
+            "› draft\nsample · 72% left",
+            "› unfinished text\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts",
+        ] {
+            assert_eq!(
+                classify("codex", screen, "host"),
+                ("unknown".into(), "composer_has_text".into()),
+                "{screen}"
+            );
+        }
+        // An empty composer and a busy screen keep their own rules.
+        for screen in [
+            "›\nsample · 72% left",
+            "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
+            "• Working (9s • esc to interrupt)\n› draft\nsample · 72% left",
+        ] {
+            assert_ne!(
+                classify("codex", screen, "host").1,
+                "composer_has_text",
+                "{screen}"
+            );
+        }
     }
     #[test]
     fn codex_live_approval_precedes_a_busy_title_and_goal() {
