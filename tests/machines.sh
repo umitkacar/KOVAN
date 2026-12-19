@@ -19,10 +19,12 @@ trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
 cat >"$file" <<EOF
 [[machine]]
 name = "east"
+colony = "ours"
 socket = "$east"
 input = true
 [[machine]]
 name = "west"
+colony = "outside"
 socket = "$west"
 input = true
 EOF
@@ -129,12 +131,14 @@ wait_text Alpha
 wait_text Beta
 wait_text Gamma
 wait_text Host
+wait_text 'OUR COLONIES'
+wait_text 'OUTSIDE COLONIES'
 # Resize the outer terminal as a font zoom would. The separator follows the
 # private desk width, without connecting a client to either source.
 for pair in 75:25 105:35 140:44; do
     tmux -S "$display" resize-window -t '=display:' -x "${pair%:*}"
     for try in {1..100}; do
-        line=$(screen | sed -n '2p')
+        line=$(screen | sed -n '3p')
         [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
         sleep .05
     done

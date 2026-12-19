@@ -103,13 +103,49 @@ fn focus() -> io::Result<String> {
     Ok(win)
 }
 pub fn apply(change: Change) -> io::Result<()> {
+    apply_to(change, &focus()?)
+}
+
+// Only after a user clicks Fit. Stay in the original local window. Each
+// native zoom step must produce a larger grid before another is attempted.
+pub fn fit(
+    width: u16,
+    height: u16,
+    dimensions: impl Fn() -> io::Result<(u16, u16)>,
+) -> io::Result<u16> {
+    let window = focus()?;
+    let mut size = dimensions()?;
+    for _ in 0..4 {
+        if size.0 >= width && size.1 >= height {
+            return Ok(size.0);
+        }
+        apply_to(Change::Smaller, &window)?;
+        let before = size;
+        for _ in 0..12 {
+            std::thread::sleep(Duration::from_millis(40));
+            size = dimensions()?;
+            if size.0 > before.0 || size.1 > before.1 {
+                break;
+            }
+        }
+        if size == before {
+            break;
+        }
+    }
+    if size.0 >= width && size.1 >= height {
+        Ok(size.0)
+    } else {
+        Err(io::Error::other("Widen window or zoom out"))
+    }
+}
+
+fn apply_to(change: Change, win: &str) -> io::Result<()> {
     let dest = service().ok_or_else(|| io::Error::other(HINT))?;
-    let win = focus()?;
     let props = query(
         "/usr/bin/xprop",
         &[
             "-id",
-            &win,
+            win,
             "_GTK_APPLICATION_ID",
             "_GTK_UNIQUE_BUS_NAME",
             "_GTK_WINDOW_OBJECT_PATH",

@@ -1019,6 +1019,7 @@ pub fn run() -> io::Result<()> {
                     "  RO         Monitor only",
                     "",
                     "  Zoom from the list",
+                    "  f   Fit remote view (GNOME)",
                     "  −   Smaller    +   Larger",
                     "  =   Reset",
                 ]
