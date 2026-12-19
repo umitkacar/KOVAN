@@ -238,7 +238,7 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | --- | --- | --- |
 | `project` | string | Project. |
 | `workers[]` | object | `name`, `server` (tmux server PID of the bound pane), `pane` (`%N`), `skill`, `enabled`, `source` (`state_source` of the pane: `pane`, `report`, `background`, `activity`, or `disconnected`), `sampled_ms`, `age_ms`, `stale` (no live observation, or older than 5 s), `eligible` (would receive work now), `state` (Row state or `offline`), `unread` (integer). |
-| `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`, `server` (number or null: the tmux server pid recorded when the job was assigned; null before assignment). Flow marks a job whose server is not the reading server. |
+| `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`, `server` (number or null: the tmux server pid recorded when the job was assigned; null before assignment). The text view prints it in a SERVER column, `-` when unknown. |
 
 **Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "items": [{id, attempt, title, event, state}]}`. `quiet` reports whether `NAME` is muted at the current UTC hour. `watch` and `serve` print each new item once, as its own line, while not muted.
 
