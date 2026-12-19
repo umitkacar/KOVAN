@@ -47,6 +47,23 @@ Start with at least 60 columns. The example enables input only on east. Use **F9
 
 An unavailable endpoint stays listed. The desk refreshes endpoints independently. After a disconnect, select an available row explicitly. It never routes keystrokes to the next host by itself. Reopen the desk to read a changed configuration.
 
+## Navigate across machines
+
+The machine list pins one row per endpoint above the scrolling teams when
+there is room. **Host** means a local connection and **External** means SSH.
+**RO** marks a monitor-only route. Counts are terminal panes, including shells.
+An ellipsis indicates a pending probe and **OFF** indicates a failed probe.
+
+Press **F9** to focus the list. Click a machine or press **1** through **9**
+in configuration order to jump to its first row. This clears the search and
+leaves the right terminal connected. Choose a writable pane with **Enter**.
+Use **F10** to return to the terminal. Search accepts digits literally.
+
+Use the terminal's zoom shortcuts to change the font. The private divider
+adjusts on the next refresh when the column count changes. A manual divider
+position lasts until the next width change. Very short windows hide the
+pinned rows to preserve navigation.
+
 ## Open the rail in iTerm2
 
 Use the [iTerm2 launcher](../examples/iterm2-desk.py) with the iTerm2 Python API enabled on your Mac and the `iterm2` package installed in the interpreter. Run it from a regular terminal. Give the window at least 60 columns.

@@ -997,7 +997,30 @@ pub fn run() -> io::Result<()> {
             machines::run(&mux, "desk", &[file])?
         }
         ["machine-welcome"] => {
-            println!("KOVAN   /   Machines\r\n\r\nChoose a terminal on the left.\r\nF9   Machine list     F10   Terminal     q   Close from the list");
+            println!(
+                "{}",
+                [
+                    "  KOVAN   /   Machines",
+                    "",
+                    "  Choose a terminal on the left.",
+                    "",
+                    "  1–9    Jump to a machine",
+                    "  /      Find a terminal",
+                    "  Enter  Open selection",
+                    "  F9     Machine list",
+                    "  F10    Terminal",
+                    "  q      Close from the list",
+                    "",
+                    "  Host       Local",
+                    "  External   SSH",
+                    "  RO         Monitor only",
+                    "",
+                    "  Zoom from the list",
+                    "  −   Smaller    +   Larger",
+                    "  =   Reset",
+                ]
+                .join("\r\n")
+            );
             loop {
                 thread::park();
             }
@@ -1209,11 +1232,19 @@ mod tests {
         let desk = command_help("desk").unwrap();
         assert_eq!(desk.lines().count(), 5, "{desk}");
         assert!(desk.lines().all(|l| l.contains(" desk")), "{desk}");
-        assert!(command_help("start").unwrap().contains("kovan start [--detach] [NAME]"));
-        assert!(command_help("board").unwrap().contains("kovan board [--print]"));
+        assert!(command_help("start")
+            .unwrap()
+            .contains("kovan start [--detach] [NAME]"));
+        assert!(command_help("board")
+            .unwrap()
+            .contains("kovan board [--print]"));
         assert!(command_help("list").unwrap().contains("[-t SESSION] list"));
-        assert!(command_help("save-workspace").unwrap().contains("save-workspace NAME"));
-        assert!(command_help("cancel").unwrap().contains("accept ID | cancel ID"));
+        assert!(command_help("save-workspace")
+            .unwrap()
+            .contains("save-workspace NAME"));
+        assert!(command_help("cancel")
+            .unwrap()
+            .contains("accept ID | cancel ID"));
         assert_eq!(command_help("--version"), None);
         assert_eq!(command_help("nosuch"), None);
     }
@@ -1236,7 +1267,10 @@ mod tests {
         let text = failure_message(&["has-session"], &long);
         assert!(!text.contains('\x1b'));
         let hidden = failure_message(&["has-session"], "can't find \u{202E}session\u{200B}: x");
-        assert!(hidden.ends_with("(tmux: can't find session: x)"), "{hidden}");
+        assert!(
+            hidden.ends_with("(tmux: can't find session: x)"),
+            "{hidden}"
+        );
         assert!(text.len() < 200, "{text}");
         assert_eq!(
             failure_message(&["-N"], ""),

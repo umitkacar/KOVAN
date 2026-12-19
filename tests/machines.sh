@@ -119,6 +119,23 @@ echo 'PASS  scoped operator inventory, group, wrong-session and file-mode checks
 start_desk "$file"
 wait_text Alpha
 wait_text Beta
+wait_text Host
+# Resize the outer terminal as a font zoom would. The separator follows the
+# private desk width, without connecting a client to either source.
+for pair in 75:25 105:35 140:44; do
+    tmux -S "$display" resize-window -t '=display:' -x "${pair%:*}"
+    for try in {1..100}; do
+        line=$(screen | sed -n '2p')
+        [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
+        sleep .05
+    done
+    [[ ${line:${pair#*:}:1} == '│' ]]
+done
+input 2
+for sock in "$east" "$west"; do
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]]
+done
+echo 'PASS  machine shortcuts and adaptive rail at 75, 105 and 140 columns'
 for name in east west east; do
     case "$name" in
         east) sock=$east ;;
