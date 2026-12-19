@@ -10,8 +10,26 @@ struct Config {
     file: String,
 }
 
+/// Additional display evidence. Never turns a busy pane into an idle one.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(in crate::mux) enum WorkMode {
+    Background,
+    Waiting,
+}
+
+pub(in crate::mux) fn label(state: &str, mode: Option<WorkMode>) -> &str {
+    match (state, mode) {
+        ("working", Some(WorkMode::Background)) => "background",
+        ("working", Some(WorkMode::Waiting)) => "waiting",
+        _ => state,
+    }
+}
+
 #[derive(Default, Serialize, Debug)]
 pub(in crate::mux) struct Reading {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::mux) work_mode: Option<WorkMode>,
     pub(in crate::mux) pane_state: String,
     #[serde(serialize_with = "crate::mux::display_opt")]
     codename: Option<String>,
@@ -163,7 +181,18 @@ impl Feed {
                 detail,
             )
         };
+        let work_mode = match (effective, detail) {
+            ("working", "background_agents_working") => Some(WorkMode::Waiting),
+            ("working", "background_footer_working" | "background_mcp_task_working") => {
+                Some(WorkMode::Background)
+            }
+            ("working", _) if source == "background" && state != "working" => {
+                Some(WorkMode::Background)
+            }
+            _ => None,
+        };
         Reading {
+            work_mode,
             pane_state: state.into(),
             codename: window
                 .split_once('-')
@@ -394,6 +423,29 @@ mod tests {
         let quiet = list(&sample(0));
         assert_eq!(quiet["kind"], "terminal", "{quiet}");
         assert_eq!(quiet["state"], "unknown", "{quiet}");
+    }
+
+    #[test]
+    fn background_is_not_a_live_turn_or_proof_of_availability() {
+        let feed = sample(2);
+        for (state, reason, expected) in [
+            ("idle", "live_prompt_box", "background"),
+            ("working", "live_turn_working", "working"),
+            ("working", "background_agents_working", "waiting"),
+            ("blocked", "permission", "blocked"),
+            ("down", "pane process exited", "down"),
+            ("unknown", "snapshot unavailable", "unknown"),
+        ] {
+            let reading = feed.reading("s", "alpha", "T1-agent", state, reason);
+            assert_eq!(label(reading.effective(), reading.work_mode), expected);
+            assert!(!reading.permits_idle());
+        }
+        let screen = "──────\n❯\n──────\n  ⏵⏵ accept edits on · 2 background tasks · ↓ to view";
+        let (state, reason) = crate::detect::classify("claude", screen, "✳ waiting");
+        let r = Feed::default().reading("s", "alpha", "T1-agent", &state, &reason);
+        assert_eq!(r.effective(), "working");
+        assert_eq!(label(r.effective(), r.work_mode), "background");
+        assert!(!r.permits_idle());
     }
 
     #[test]

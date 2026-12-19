@@ -417,7 +417,7 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
             let state = if p.agent.is_none() && p.state == "unknown" {
                 "shell".into()
             } else {
-                p.state
+                super::activity::label(&p.state, p.activity.work_mode).to_owned()
             };
             let mut item = Item {
                 jobs: None,

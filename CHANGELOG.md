@@ -3,6 +3,7 @@
 ## 0.9.0-alpha.3 · distribution candidate
 
 - Check the bundled runtime and optional tools with `kovan doctor` or `kovan check-up`. Add `--smoke` for an isolated terminal check or `--json` for a path-free report.
+- The sidebar selection returns to the active pane when focus goes back from the sidebar to the pane it left (#45).
 - Build an Apple Silicon DMG, a Debian package, native archives and a two-platform npm package. Generate a Homebrew formula and pinned bootstrap script. [Availability and release checks](docs/distribution.md).
 - Name `kovan open` after a sidebar goes away: a status bar hint in sessions made by `kovan start` and a message when the sidebar is closed. Nothing reopens on its own (#41).
 - Link libevent into the private tmux core and include its license. The Mac runtime uses system libraries.

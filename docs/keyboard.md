@@ -59,9 +59,10 @@ The preview is passive. Ordinary keys are ignored and never reach the pane.
 
 | Key | In search | In the SSH prompt |
 | --- | --- | --- |
-| Printable characters | Add to the search | Add to the destination (letters, digits and `. _ - @` only) |
+| Printable characters | Add to the search and select the first match | Add to the destination (letters, digits and `. _ - @` only) |
 | **Backspace** | Delete one character | Delete one character |
-| **Enter** | Apply the search | Connect with `ssh -t -- HOST kovan start main` |
+| **↑ ↓** | Move among the matches | — |
+| **Enter** | Open the selected match; with no match or nothing typed, apply the search | Connect with `ssh -t -- HOST kovan start main` |
 | **Esc** | Clear the search | Cancel |
 
 ## Sidebar
@@ -85,7 +86,7 @@ The sidebar lists every pane in the current tmux session. It only changes focus 
 | **Esc** | Clear the search, then turn off Needs You, then close the sidebar |
 | **q** | Close this sidebar. Other windows keep theirs |
 
-**▌** marks the selection and **▸** marks the active pane. If **Tab** has no previous pane to return to, the sidebar asks you to choose one with **Enter**.
+**▌** marks the selection and **▸** marks the active pane. When the focus moves to a pane, including back from the sidebar to the pane you left, the selection moves to that row. While you browse in the sidebar, search or use Needs You, the selection stays where you put it. If **Tab** has no previous pane to return to, the sidebar asks you to choose one with **Enter**.
 
 ## Desk rail
 
