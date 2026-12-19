@@ -34,11 +34,19 @@
 
 **Try it without an API key.** The offline demo opens three example terminals on a dedicated tmux server. It uses local sample conversations and never contacts a model provider.
 
-From a regular terminal outside tmux, install the [Ubuntu or macOS build tools](docs/install.md#install-from-source) first. You need Rust 1.89 or newer. The [source installer](install.sh) checks a pinned archive before building.
+### One-command install on Ubuntu and macOS
+
+Install the [build tools](docs/install.md#install-from-source) once, including Rust 1.89+ and Cargo. Run this in a regular terminal outside tmux.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
 ```
+
+The [installer](install.sh) checks prerequisites before downloading the pinned
+source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+Use the **Verified installation** path it prints. If an older installation
+occupies the default location, the new build goes alongside it and your
+existing command stays unchanged.
 
 For a manual checkout, use the following commands.
 
