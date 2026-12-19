@@ -178,6 +178,25 @@ fn load(id: &str, content: &str) -> Result<Engine, String> {
     Ok(Engine { rules })
 }
 
+// For a line that ends in a Codex timer: whether that final timer carries the
+// interrupt hint. None when the line has no such timer. The hint counts only
+// inside the final timer: text earlier on the line, as in
+// "Read (esc to interrupt) passed (12s)", is not chrome.
+pub(super) fn final_timer_is_live(line: &str) -> Option<bool> {
+    static TIMER: OnceLock<Regex> = OnceLock::new();
+    // The same timer and suffix as the bundled rule; the greedy prefix selects
+    // the last timer on the line, as the rule's own match does.
+    TIMER
+        .get_or_init(|| {
+            Regex::new(
+                r"^.* \((?:[0-9]+[hm] )*[0-9]+s( • [^\r\n]+? to interrupt)?\)(?: · [^\r\n]*)?$",
+            )
+            .unwrap()
+        })
+        .captures(line.trim_end_matches('\r'))
+        .map(|timer| timer.get(1).is_some())
+}
+
 pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'static str) {
     let Some(index) = BUNDLED_MANIFESTS.iter().position(|(name, _)| *name == id) else {
         return ("unknown", "no_manifest");
@@ -205,7 +224,7 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
                 .first()
                 .and_then(|re| re.find(text))
                 .and_then(|m| m.as_str().lines().next())
-                .is_some_and(|line| !line.contains(" to interrupt)"))
+                .is_some_and(|line| final_timer_is_live(line) != Some(true))
         {
             return ("unknown", "ambiguous_elapsed_summary");
         }

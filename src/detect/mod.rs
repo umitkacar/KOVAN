@@ -275,7 +275,11 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                     !s.starts_with('↳') && !(s.starts_with("────") && s.chars().all(|c| c == '─'))
                 })
                 .is_some_and(|s| {
-                    s.starts_with("• ") && s.contains(" (") && s.contains("esc to interrupt)")
+                    // A finished summary may quote the hint before its own duration (#48).
+                    s.starts_with("• ")
+                        && s.contains(" (")
+                        && s.contains("esc to interrupt)")
+                        && manifest::final_timer_is_live(s) != Some(false)
                 });
             if active_hint || timer {
                 return ("working".into(), "codex_active_footer".into());
@@ -526,7 +530,8 @@ mod tests {
 
     #[test]
     fn codex_duration_summary_without_live_chrome_is_not_working() {
-        // #48: only four completion verbs were exempt, so any other finished
+        // #48: five completion verbs were exempt, each only after a label and a
+        // space (" passed"), so a bare "passed (12s)" and any other finished
         // summary with a duration matched the active-timer rule.
         for summary in [
             "passed (12s)",
@@ -565,6 +570,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn codex_interrupt_hint_counts_only_inside_the_final_timer() {
+        // Review of #48: the hint was searched on the whole line.
+        for summary in [
+            "• Read (esc to interrupt) passed (12s)",
+            "• Read docs (5s • esc to interrupt) passed (12s)",
+            "• Explained how (press esc to interrupt) works (1m 2s) · 2 files",
+        ] {
+            assert_eq!(
+                classify("codex", &format!("{summary}\n\n› "), "host"),
+                ("unknown".into(), "ambiguous_elapsed_summary".into()),
+                "{summary}"
+            );
+            let ready = format!("{summary}\n\n›\ngpt-example · 75% left");
+            assert_eq!(classify("codex", &ready, "host").0, "idle", "{ready}");
+        }
+        // The hint in the final timer is live, with or without a status suffix.
+        for live in [
+            "• Read (esc to interrupt) again (12s • esc to interrupt)",
+            "• Working (1h 2m 3s • esc to interrupt) · 1 background terminal running",
+            "Working (12s • ctrl+x to interrupt)\r",
+        ] {
+            assert_eq!(
+                classify("codex", &format!("{live}\n\n› "), "host").0,
+                "working",
+                "{live}"
+            );
+        }
+    }
+
+    #[test]
+    fn codex_hintless_timer_needs_other_live_chrome() {
+        // #48 asks for live activity chrome. A timer without the interrupt hint is
+        // not chrome on its own; the spinner Codex puts in the title still is.
+        let screen = "• Working (12s)\n\n› ";
+        assert_eq!(
+            classify("codex", screen, "host"),
+            ("unknown".into(), "ambiguous_elapsed_summary".into())
+        );
+        assert_eq!(
+            classify("codex", screen, "⠋ project"),
+            ("working".into(), "osc_title_working".into())
+        );
+        // A fresh empty composer outranks the hintless timer.
+        assert_eq!(
+            classify(
+                "codex",
+                "• Working (12s)\n\n›\ngpt-example · 75% left",
+                "host"
+            )
+            .0,
+            "idle"
+        );
     }
 
     #[test]
