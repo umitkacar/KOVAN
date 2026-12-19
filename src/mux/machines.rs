@@ -18,7 +18,10 @@ use std::{
 use wait_timeout::ChildExt;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-const PROTOCOL: u8 = 1;
+/// Transfer protocol. A bump must keep older journal records reading: Proposal::check(Gate::Stored)
+/// accepts 1..=PROTOCOL, but serde and the field rules still apply to old rows, so a bump that adds a
+/// required field or tightens a rule needs a migration of stored records (#62 follow-up).
+pub(super) const PROTOCOL: u8 = 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -677,14 +680,41 @@ fn transfer(args: &[&str]) -> io::Result<()> {
     println!("{}", serde_json::to_string(&receipt)?);
     Ok(())
 }
+/// Where a proposal comes from: the wire must speak the current protocol; a record already in the
+/// handoff journal was written under its own version and must still read after a bump (#62).
+#[derive(Clone, Copy)]
+enum Gate {
+    Wire,
+    Stored,
+}
 impl Proposal {
     pub(super) fn validate(&self) -> io::Result<()> {
+        self.check(PROTOCOL, Gate::Wire)
+    }
+    /// For a transfer read back from the handoff journal by a build whose protocol is `current`
+    /// (PROTOCOL in production): any version that build knows (1..=current), with every
+    /// field still checked. A record from a newer build is refused with a message that says so.
+    pub(super) fn validate_stored_at(&self, current: u8) -> io::Result<()> {
+        self.check(current, Gate::Stored)
+    }
+    fn check(&self, current: u8, gate: Gate) -> io::Result<()> {
+        if matches!(gate, Gate::Stored) && self.version > current {
+            return Err(io::Error::other(format!(
+                "a handoff record was written by a newer KOVAN (transfer protocol {}, this build {}); \
+                 run that version or newer",
+                self.version, current
+            )));
+        }
         session_name(&self.origin)?;
         session_name(&self.destination)?;
         session_name(&self.request)?;
         Pin::parse(&self.from)?;
         Pin::parse(&self.to)?;
-        if self.version != PROTOCOL
+        let known = match gate {
+            Gate::Wire => self.version == current,
+            Gate::Stored => (1..=current).contains(&self.version),
+        };
+        if !known
             || self.origin == self.destination
             || !journal::stage(&self.stage)
             || !journal::printable(&self.note, 1000)
@@ -785,6 +815,47 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn proposal(version: u8) -> Proposal {
+        Proposal {
+            version,
+            request: "req-1".into(),
+            origin: "east".into(),
+            from: "2.3.4.5.6.7".into(),
+            destination: "west".into(),
+            to: "2.3.4.5.6.8".into(),
+            title: "build the parser".into(),
+            note: "handed over".into(),
+            stage: "build".into(),
+        }
+    }
+    #[test]
+    fn a_stored_transfer_is_checked_against_its_own_version() {
+        // #62: after a PROTOCOL bump a record written under an older version must still read,
+        // or every journal command fails; the wire still takes the current version only.
+        let next = PROTOCOL.checked_add(1).expect("room for a bump");
+        let old = proposal(PROTOCOL);
+        assert!(old.check(next, Gate::Stored).is_ok());
+        assert!(old.check(next, Gate::Wire).is_err());
+        assert!(old.check(PROTOCOL, Gate::Wire).is_ok());
+        assert!(
+            proposal(next).check(PROTOCOL, Gate::Wire).is_err(),
+            "no newer version on the wire"
+        );
+        assert!(proposal(0).check(next, Gate::Stored).is_err());
+        let newer = proposal(next)
+            .check(PROTOCOL, Gate::Stored)
+            .unwrap_err()
+            .to_string();
+        assert!(newer.contains("newer KOVAN"), "{newer}");
+        let mut bad = proposal(PROTOCOL);
+        bad.stage = "ship".into();
+        assert!(
+            bad.check(next, Gate::Stored).is_err(),
+            "fields are still checked"
+        );
+        assert!(proposal(PROTOCOL).validate_stored_at(PROTOCOL).is_ok());
+        assert!(proposal(PROTOCOL).validate().is_ok());
+    }
     #[test]
     fn endpoints_and_pins_are_explicit() {
         let mut host = Machine {
