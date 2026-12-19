@@ -375,6 +375,26 @@ impl Mux {
 
     fn open_locked(&self) -> io::Result<()> {
         let win = self.window()?;
+        // #72: the client-side launch lock is per runtime directory, so two opens that do not
+        // share it could both pass the check below and both split. A tmux wait-for channel per
+        // window serializes the check and the split on the server itself. A holder that died
+        // with the channel locked is cleared after 2 s, and the reconcile step after the split
+        // still leaves one sidebar.
+        let channel = format!("kovan-open-{}", win.rsplit(':').next().unwrap_or(&win));
+        if self
+            .query_with_timeout(&["wait-for", "-L", &channel], Duration::from_secs(2))
+            .is_err()
+        {
+            let _ = self.query(&["wait-for", "-U", &channel]);
+            return self.open_window(&win);
+        }
+        let result = self.open_window(&win);
+        let _ = self.query(&["wait-for", "-U", &channel]);
+        result
+    }
+
+    fn open_window(&self, win: &str) -> io::Result<()> {
+        let win = win.to_owned();
         if self.inventory(&win)?.lines().any(|s| {
             matches!(
                 s.split_whitespace().collect::<Vec<_>>().as_slice(),
@@ -420,29 +440,40 @@ impl Mux {
         // resource: once our pane exists, the lowest live sidebar pane ID stays and a later
         // one closes itself. A pane counts as a sidebar by its marker or, before the other
         // open has set the marker, by its start command.
-        let panes = self.query(&[
+        // The reconcile step is best-effort: our sidebar already exists, so a failure here never
+        // turns a completed open into an error.
+        let Ok(panes) = self.query(&[
             "list-panes",
             "-t",
             &win,
             "-F",
             "#{pane_id}\x1f#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{pane_start_command}",
-        ])?;
+        ]) else {
+            return Ok(());
+        };
         let first = panes
             .lines()
             .filter_map(|row| live_sidebar(row, &win))
             .min();
         let ours = own[1..].parse::<u64>().ok();
         if let Some(first) = first.filter(|first| Some(*first) != ours) {
-            self.query(&["kill-pane", "-t", &side])?;
-            // Our pane's columns went to its neighbour, the sidebar that stays: give it the
-            // width a single open would have given it.
-            self.query(&[
-                "resize-pane",
-                "-t",
-                &format!("%{first}"),
-                "-x",
-                &panel_width,
-            ])?;
+            let keep = format!("%{first}");
+            // The pane that stays may have been found by its start command only (its opener
+            // stopped before marking it): mark it first, so a sidebar always carries the marker.
+            if self
+                .query(&["set-option", "-p", "-t", &keep, "@kovan-sidebar", "1"])
+                .and_then(|_| {
+                    self.query(&["set-option", "-p", "-t", &keep, "remain-on-exit", "off"])
+                })
+                .is_err()
+            {
+                return Ok(());
+            }
+            if self.query(&["kill-pane", "-t", &side]).is_ok() {
+                // Our pane's columns went to its neighbour, the sidebar that stays: give it the
+                // width a single open would have given it.
+                let _ = self.query(&["resize-pane", "-t", &keep, "-x", &panel_width]);
+            }
         }
         Ok(())
     }
@@ -1257,6 +1288,26 @@ mod tests {
         );
     }
     use super::*;
+    #[test]
+    fn live_sidebar_reads_only_live_sidebars_of_the_window() {
+        let win = "$0:@1";
+        let row = |id: &str, dead: &str, mark: &str, start: &str| {
+            format!("{id}\x1f{dead}\x1f{mark}\x1f{start}")
+        };
+        assert_eq!(live_sidebar(&row("%4", "0", "1", ""), win), Some(4));
+        assert_eq!(
+            live_sidebar(&row("%5", "0", "0", "/k sidebar \"$0:@1\""), win),
+            Some(5)
+        );
+        assert_eq!(live_sidebar(&row("%6", "1", "1", ""), win), None);
+        assert_eq!(live_sidebar(&row("%7", "0", "0", "/bin/cat"), win), None);
+        assert_eq!(
+            live_sidebar(&row("%8", "0", "0", "/k sidebar \"$0:@2\""), win),
+            None
+        );
+        assert_eq!(live_sidebar(&row("x9", "0", "1", ""), win), None);
+        assert_eq!(live_sidebar("%3\x1f0", win), None);
+    }
     #[test]
     fn sidebar_start_matches_only_this_windows_sidebar() {
         let win = "$0:@1";
