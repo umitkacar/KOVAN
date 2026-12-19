@@ -40,7 +40,7 @@ This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.3, field by fi
 | `name` | string | `@kovan-name` if set, otherwise `AGENT %N`, otherwise `COMMAND %N` (`shell %N` without a command). |
 | `window` | string | `WINDOW_INDEX WINDOW_NAME`. |
 | `agent` | string or null | Canonical agent name (`claude`, `codex`, `gemini`, …), or null. |
-| `kind` | string | `agent` when `agent` is set, otherwise `terminal` (a shell, tool or dashboard pane). A `terminal` pane still reads `unknown` in `state`. |
+| `kind` | string | `agent` when `agent` is set, otherwise `terminal` (a shell, tool or dashboard pane). `kind` is independent of `state`: a `terminal` pane normally reads `unknown` (`unrecognized process`), and still reads `working` with background jobs or `down` once its process exits. |
 | `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
 | `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `unrecognized process`, `snapshot unavailable`, or a detection rule ID. |
 | `active` | bool | Active pane of the active window. |
