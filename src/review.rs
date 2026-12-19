@@ -16,7 +16,7 @@ use std::{
     thread,
     time::Duration,
 };
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wait_timeout::ChildExt;
 
 const HELP: &str = "kovan review                     Unstaged changes to tracked files
@@ -310,12 +310,55 @@ impl Review {
     }
 }
 
-// Use terminal columns for both edges. An intersected wide glyph leaves a
-// blank cell on the left so the following columns keep their alignment.
+fn regional_indicator(c: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
+}
+
+/// User-perceived characters, close to extended grapheme clusters: a base with its
+/// combining marks, variation selectors and skin tones, a ZWJ sequence, or a pair of
+/// regional indicators (a flag) (#79). Not covered: conjoining Hangul L+L jamo.
+fn clusters(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut prev, mut indicators) = (0, None, 0);
+    for (i, c) in s.char_indices() {
+        let joins = prev.is_some()
+            && (c.width() == Some(0)
+                || prev == Some('\u{200D}')
+                || ('\u{1F3FB}'..='\u{1F3FF}').contains(&c)
+                || (regional_indicator(c) && indicators % 2 == 1));
+        if !joins && i > start {
+            out.push(&s[start..i]);
+            start = i;
+        }
+        indicators = match (regional_indicator(c), joins) {
+            (true, true) => indicators + 1,
+            (true, false) => 1,
+            _ => 0,
+        };
+        prev = Some(c);
+    }
+    if start < s.len() {
+        out.push(&s[start..]);
+    }
+    out
+}
+
+/// Terminal columns of one cluster. A control character counts zero columns, as before.
+fn columns(glyph: &str) -> usize {
+    if glyph.chars().any(|c| c.width().is_none()) {
+        glyph.chars().filter_map(|c| c.width()).sum()
+    } else {
+        glyph.width()
+    }
+}
+
+// Use terminal columns for both edges and never split a user-perceived character.
+// An intersected wide glyph leaves a blank cell on the left so the following
+// columns keep their alignment.
 fn clip(s: &str, mut skip: usize, mut width: usize) -> String {
     let mut out = String::new();
-    for c in s.chars() {
-        let size = c.width().unwrap_or(0);
+    for glyph in clusters(s) {
+        let size = columns(glyph);
         if skip > 0 {
             if size > skip && width > 0 {
                 out.push(' ');
@@ -325,7 +368,7 @@ fn clip(s: &str, mut skip: usize, mut width: usize) -> String {
         } else if size > width {
             break;
         } else if size != 0 || !out.is_empty() {
-            out.push(c);
+            out.push_str(glyph);
             width -= size;
         }
     }
@@ -373,7 +416,7 @@ fn interactive(view: Review) -> io::Result<()> {
     let longest = view
         .lines
         .iter()
-        .map(|s| s.chars().filter_map(|c| c.width()).sum::<usize>())
+        .map(|s| clusters(s).iter().map(|g| columns(g)).sum::<usize>())
         .max()
         .unwrap_or(0);
     loop {
@@ -595,5 +638,21 @@ mod tests {
         assert_eq!(clip("a界ç", 3, 2), "ç");
         assert_eq!(clip("e\u{301}çi", 0, 2), "e\u{301}ç");
         assert_eq!(clip("日", 0, 0), "");
+        // #79: a ZWJ family, a flag and an emoji with VS16 stay whole at the edge.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        assert_eq!(clusters(&format!("a{family}b")), ["a", family, "b"]);
+        assert_eq!(clip(&format!("a{family}b"), 0, 3), format!("a{family}"));
+        assert_eq!(clip(&format!("a{family}b"), 0, 2), "a");
+        assert_eq!(clip(&format!("a{family}b"), 1, 2), family);
+        assert_eq!(clip(&format!("a{family}b"), 2, 2), " b");
+        let flag = "\u{1F1F9}\u{1F1F7}";
+        assert_eq!(clusters(&format!("{flag}{flag}")), [flag, flag]);
+        assert_eq!(clip(&format!("{flag}{flag}"), 0, 3), flag);
+        let heart = "\u{2764}\u{FE0F}";
+        assert_eq!(clip(&format!("x{heart}y"), 0, 3), format!("x{heart}"));
+        assert_eq!(clip("\u{1F44D}\u{1F3FD}z", 0, 2), "\u{1F44D}\u{1F3FD}");
+        // A control character keeps its old zero width and stays apart.
+        assert_eq!(clusters("a\tb"), ["a", "\t", "b"]);
+        assert_eq!(clip("a\tb", 0, 1), "a\t");
     }
 }
