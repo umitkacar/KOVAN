@@ -27,6 +27,7 @@ def local_probe(argv, **kwargs):
     return subprocess.run(command, **kwargs)
 
 
+
 class Load(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="km-"))
@@ -61,6 +62,7 @@ program = "/opt/lab/bin/kovan"
             "input not a bool": '[[machine]]\nname = "a"\ninput = "yes"\n',
             "bad name": '[[machine]]\nname = "a b"\n',
             "bad server": '[[machine]]\nname = "a"\nserver = "-x"\n',
+            "empty server": '[[machine]]\nname = "a"\nserver = ""\n',
             "duplicate name, any case": one + '[[machine]]\nname = "A"\nssh = "h"\n',
             "duplicate route": '[[machine]]\nname = "a"\n[[machine]]\nname = "b"\n',
             "operator without input": '[[machine]]\nname = "a"\noperator = true\n',
@@ -105,78 +107,98 @@ class Commands(unittest.TestCase):
         if self.env_before is not None:
             os.environ["KOVAN_SSH_CONFIG"] = self.env_before
 
-    def remote_tree(self, program):
-        """Lay out a 'remote' kovan and its core under self.root; return the program path as the file names it."""
-        target = self.root / program.lstrip("/")
-        target.parent.mkdir(parents=True)
-        target.write_text("")
-        return str(target)
+    def exe(self, relative, executable=True):
+        path = self.root / relative.lstrip("/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755 if executable else 0o644)
+        return str(path)
 
-    def test_local_machines_use_the_local_core_and_honour_input(self):
-        sock = mm.Machine(name="local", socket="/s/x.sock", input=True)
+    def test_local_machines_use_the_local_core_or_kovans_monitor(self):
+        sock = mm.Machine(name="local", socket=str(self.root / "x.sock"), input=True)
         named = mm.Machine(name="lab", server="lab")
-        self.assertEqual(mm.machine_argv(sock, "/core/tmux"),
-                         ["/core/tmux", "-S", "/s/x.sock", "-CC", "attach-session"])
-        self.assertEqual(mm.machine_argv(named, "/core/tmux", "main"),
-                         ["/core/tmux", "-L", "lab", "-CC", "attach-session", "-t", "main", "-r"])
+        self.assertEqual(mm.machine_argv(sock, "/i/bin/kovan", "/core/tmux"),
+                         ["/core/tmux", "-f", "/dev/null", "-S", str(self.root / "x.sock"), "-CC", "attach-session"])
+        self.assertEqual(mm.machine_argv(named, "/i/bin/kovan", "/core/tmux", "main"),
+                         ["/i/bin/kovan", "-L", "lab", "desk"], "input = false opens KOVAN's read-only monitor")
 
-    def test_remote_bin_layout_probes_lib_kovan_tmux(self):
-        program = self.remote_tree("/opt/lab/bin/kovan")
-        core = Path(program).parent.parent / "lib/kovan/tmux"
-        core.parent.mkdir(parents=True)
-        core.write_text("#!/bin/sh\n")
-        core.chmod(0o755)
-        m = mm.Machine(name="east", ssh="lab-east", server="qa-east-01", program=program, input=True)
-        argv = mm.machine_argv(m, "", run=local_probe)
-        self.assertEqual(argv[:2], ["ssh", "-tt"])
-        self.assertEqual(argv[2:10], mm.SSH_OPTIONS)
-        self.assertEqual(argv[10:12], ["--", "lab-east"])
-        self.assertEqual(argv[12:], [str(core), "-L", "qa-east-01", "-CC", "attach-session"])
-
-    def test_remote_checkout_layout_falls_back_and_read_only_without_input(self):
-        program = self.remote_tree("/srv/kovan/release/kovan")
-        above = Path(program).parent.parent / "core/tmux"
-        above.parent.mkdir(parents=True)
-        above.write_text("#!/bin/sh\n")
-        above.chmod(0o755)
-        m = mm.Machine(name="west", ssh="lab-west", program=program)
-        argv = mm.machine_argv(m, "", "main", run=local_probe)
-        self.assertEqual(argv[12:], [str(above), "-L", "kovan", "-CC", "attach-session", "-t", "main", "-r"])
-
-    def test_remote_without_program_or_core_is_refused(self):
-        with self.assertRaises(LinkError) as caught:
-            mm.machine_argv(mm.Machine(name="x", ssh="h"), "", run=local_probe)
-        self.assertIn("program", str(caught.exception))
-        program = self.remote_tree("/opt/empty/bin/kovan")
+    def test_a_local_socket_gets_the_full_socket_rule(self):
+        shared = self.root / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)
         with self.assertRaises(LinkError):
-            mm.machine_argv(mm.Machine(name="y", ssh="h", program=program), "", run=local_probe)
+            mm.machine_argv(mm.Machine(name="l", socket=str(shared / "s"), input=True), "/k", "/c")
+
+    def test_remote_bin_layout(self):
+        program = self.exe("/opt/lab/bin/kovan")
+        core = self.exe("/opt/lab/lib/kovan/tmux")
+        m = mm.Machine(name="east", ssh="lab-east", server="qa-east-01", program=program, input=True)
+        argv = mm.machine_argv(m, "", "", run=local_probe)
+        self.assertEqual(argv, ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
+                                "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", "lab-east",
+                                core, "-f", "/dev/null", "-L", "qa-east-01", "-CC", "attach-session"])
+
+    def test_remote_checkout_layout_follows_core_path_order(self):
+        program = self.exe("/srv/kovan/release/kovan")
+        above = self.exe("/srv/kovan/core/tmux")
+        m = mm.Machine(name="west", ssh="lab-west", program=program, input=True)
+        self.assertEqual(mm.machine_argv(m, "", "", "main", run=local_probe)[12:],
+                         [above, "-f", "/dev/null", "-L", "kovan", "-CC", "attach-session", "-t", "=main"])
+        self.exe("/srv/kovan/release/core/tmux", executable=False)      # beside wins, as in core_path, then fails
+        with self.assertRaises(LinkError):
+            mm.machine_argv(m, "", "", run=local_probe)
+
+    def test_a_directory_is_not_a_core_and_the_program_must_exist(self):
+        program = self.exe("/opt/d/bin/kovan")
+        (self.root / "opt/d/lib/kovan/tmux").mkdir(parents=True)
+        with self.assertRaises(LinkError):
+            mm.machine_argv(mm.Machine(name="d", ssh="h", program=program, input=True), "", "", run=local_probe)
+        missing = str(self.root / "opt/none/bin/kovan")
+        with self.assertRaises(LinkError) as caught:
+            mm.machine_argv(mm.Machine(name="n", ssh="h", program=missing, input=True), "", "", run=local_probe)
+        self.assertIn("not an executable file", str(caught.exception))
+        with self.assertRaises(LinkError) as caught:
+            mm.machine_argv(mm.Machine(name="x", ssh="h", input=True), "", "", run=local_probe)
+        self.assertIn("program", str(caught.exception))
+
+    def test_an_unreachable_host_is_named_as_such(self):
+        program = self.exe("/opt/u/bin/kovan")
+        unreachable = lambda argv, **kw: subprocess.CompletedProcess(argv, 255)
+        with self.assertRaises(LinkError) as caught:
+            mm.machine_argv(mm.Machine(name="u", ssh="h", program=program, input=True), "", "", run=unreachable)
+        self.assertIn("cannot reach", str(caught.exception))
+
+    def test_a_remote_monitor_runs_the_remote_kovan_without_probing(self):
+        m = mm.Machine(name="m", ssh="lab", program="/opt/lab/bin/kovan")
+        never = lambda *a, **k: self.fail("a monitor needs no probe")
+        self.assertEqual(mm.machine_argv(m, "", "", run=never)[12:], ["/opt/lab/bin/kovan", "-L", "kovan", "desk"])
 
     def test_ssh_config_is_honoured_like_kovan(self):
         config = write(self.root / "ssh_config", "")
         os.environ["KOVAN_SSH_CONFIG"] = str(config)
         self.assertEqual(mm.ssh_prefix("h", tty=True)[:3], ["ssh", "-F", str(config)])
-        os.environ["KOVAN_SSH_CONFIG"] = "relative"
-        with self.assertRaises(LinkError):
-            mm.ssh_prefix("h", tty=True)
+        for bad in ("relative", ""):
+            os.environ["KOVAN_SSH_CONFIG"] = bad
+            with self.subTest(bad=bad), self.assertRaises(LinkError):
+                mm.ssh_prefix("h", tty=True)
 
-    def test_dry_run_lists_one_window_per_machine(self):
+    def test_dry_run_lists_one_window_per_machine_without_network(self):
         cfg = write(self.root / "m.toml", f'[[machine]]\nname = "local"\ninput = true\nsocket = "{self.root}/s"\n'
-                                          '[[machine]]\nname = "lab"\nserver = "lab"\n')
-        kovan = self.root / "inst/bin/kovan"
-        kovan.parent.mkdir(parents=True)
-        kovan.write_text("#!/bin/sh\n")
-        kovan.chmod(0o755)
-        core = self.root / "inst/lib/kovan/tmux"
-        core.parent.mkdir(parents=True)
-        core.write_text("#!/bin/sh\n")
-        core.chmod(0o755)
-        run = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.machines", str(cfg), "--kovan", str(kovan),
+                                          '[[machine]]\nname = "lab"\nserver = "lab"\n'
+                                          '[[machine]]\nname = "far"\ninput = true\nssh = "far.invalid"\n'
+                                          'program = "/opt/far/bin/kovan"\n')
+        kovan = self.exe("/inst/bin/kovan")
+        core = self.exe("/inst/lib/kovan/tmux")
+        run = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.machines", str(cfg), "--kovan", kovan,
                               "--dry-run"], capture_output=True, text=True, cwd=HERE, timeout=20,
                              env={"PATH": "/usr/bin:/bin", "HOME": str(self.root), "PYTHONPATH": str(HERE)})
         self.assertEqual(run.returncode, 0, run.stderr)
         lines = run.stdout.splitlines()
-        self.assertEqual([line.split("\t")[:2] for line in lines], [["local", "input"], ["lab", "read-only"]])
-        self.assertTrue(lines[1].endswith(f"{core} -L lab -CC attach-session -r"))
+        self.assertEqual([line.split("\t")[:2] for line in lines],
+                         [["local", "input"], ["lab", "monitor"], ["far", "input"]])
+        self.assertTrue(lines[0].endswith(f"{core} -f /dev/null -S {self.root}/s -CC attach-session"))
+        self.assertTrue(lines[1].endswith(f"{kovan} -L lab desk"))
+        self.assertIn("probed when opened", lines[2], "a dry run makes no ssh connection")
 
 
 if __name__ == "__main__":

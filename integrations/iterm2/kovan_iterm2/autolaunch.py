@@ -14,7 +14,9 @@ async def main(connection):
     for name in MODULES:
         try:
             module = importlib.import_module(f"kovan_iterm2.{name}")
-        except ModuleNotFoundError:
+        except ModuleNotFoundError as exc:
+            if exc.name != f"kovan_iterm2.{name}":
+                raise          # the module exists but a dependency of it is missing: say so, do not hide it
             continue
         start = getattr(module, "autolaunch", None)
         if start is not None:

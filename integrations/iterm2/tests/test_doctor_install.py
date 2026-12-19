@@ -45,10 +45,12 @@ class Doctor(unittest.TestCase):
         self.assertFalse(results["AutoLaunch entry"])
         launcher = self.home / doctor.AUTOLAUNCH
         launcher.parent.mkdir(parents=True)
-        launcher.write_text("")
+        launcher.write_text("print('someone else')\n")
         results = self.by_name(doctor.checks(self.home, str(kovan), read_pref=lambda key: "1"))
         self.assertTrue(results["iTerm2 Python API"])
-        self.assertTrue(results["AutoLaunch entry"])
+        self.assertFalse(results["AutoLaunch entry"], "a foreign launcher is not KOVAN's")
+        launcher.write_text(doctor.MARK + "\n")
+        self.assertTrue(self.by_name(doctor.checks(self.home, str(kovan), read_pref=lambda key: "1"))["AutoLaunch entry"])
 
     def test_a_missing_core_and_a_bad_machines_file_fail(self):
         kovan = fake_install(self.home)
@@ -63,6 +65,7 @@ class Doctor(unittest.TestCase):
         self.assertGreaterEqual(doctor._version_tuple("2.13"), doctor.MIN_ITERM2_PACKAGE)
         self.assertGreaterEqual(doctor._version_tuple("2.20.1"), doctor.MIN_ITERM2_PACKAGE)
         self.assertLess(doctor._version_tuple("2.9"), doctor.MIN_ITERM2_PACKAGE)
+        self.assertLess(doctor._version_tuple("2.9b3"), doctor.MIN_ITERM2_PACKAGE)
 
 
 class Install(unittest.TestCase):
@@ -86,7 +89,9 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         launcher = self.home / doctor.AUTOLAUNCH
         self.assertTrue(launcher.is_file())
-        self.assertIn("kovan_iterm2.autolaunch", launcher.read_text())
+        self.assertEqual(launcher.read_text().splitlines()[0], doctor.MARK)
+        self.assertIn('"-P", "-m", "kovan_iterm2.autolaunch"', launcher.read_text())
+        self.assertIn("-P -m kovan_iterm2.cli", (prefix / "bin/kovan-iterm2").read_text())
         self.assertEqual(oct(launcher.stat().st_mode & 0o777), "0o600")
         self.assertEqual(oct(prefix.stat().st_mode & 0o777), "0o700")
         check = subprocess.run([str(prefix / "venv/bin/python"), "-c", "import kovan_iterm2.core_link as c; print(c.VARIABLE)"],
@@ -95,6 +100,10 @@ class Install(unittest.TestCase):
         self.assertTrue(os.access(prefix / "bin/kovan-iterm2", os.X_OK))
         top = sorted(p.name for p in self.home.iterdir())
         self.assertEqual(top, ["Library", "prefix"], "nothing else in HOME")
+        again = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), ["Library", "prefix"])
+        self.assertEqual(oct(prefix.stat().st_mode & 0o777), "0o700")
 
     def test_a_foreign_launcher_is_left_alone(self):
         launcher = self.home / doctor.AUTOLAUNCH
@@ -109,6 +118,18 @@ class Install(unittest.TestCase):
         self.assertEqual(self.install("--prefix").returncode, 64)
         self.assertEqual(self.install("--prefix", "relative").returncode, 64)
         self.assertEqual(self.install("--bogus").returncode, 64)
+        for unsafe in ('quote"d', "dollar$x", "back\\slash", "tick`x"):
+            with self.subTest(unsafe=unsafe):
+                self.assertEqual(self.install("--prefix", str(self.home / unsafe)).returncode, 64)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [], "a refused prefix writes nothing")
+
+    def test_an_existing_prefix_keeps_its_mode(self):
+        prefix = self.home / "mine"
+        prefix.mkdir(mode=0o755)
+        prefix.chmod(0o755)
+        run = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(oct(prefix.stat().st_mode & 0o777), "0o755", "only a directory the script created is chmod-ed")
 
 
 if __name__ == "__main__":

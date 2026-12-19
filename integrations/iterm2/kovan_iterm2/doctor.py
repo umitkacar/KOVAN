@@ -14,13 +14,18 @@ from .core_link import LinkError, checked_core, kovan_executable
 from . import machines as machines_mod
 
 AUTOLAUNCH = Path("Library/Application Support/iTerm2/Scripts/AutoLaunch/kovan_iterm2.py")
+MARK = "# kovan-iterm2 AutoLaunch entry (written by integrations/iterm2/install.sh)"
 MIN_ITERM2_PACKAGE = (2, 13)
 
 
 def _version_tuple(text: str) -> tuple[int, ...]:
     parts = []
     for piece in text.split("."):
-        digits = "".join(c for c in piece if c.isdigit())
+        digits = ""
+        for c in piece:            # leading digits only: "9b3" is 9, never 93
+            if not c.isdigit():
+                break
+            digits += c
         if not digits:
             break
         parts.append(int(digits))
@@ -50,8 +55,12 @@ def checks(home: Path, kovan: str | None = None, machines_file: str | None = Non
     out.append((api == "1", "iTerm2 Python API", "enabled" if api == "1" else
                 "off: iTerm2 > Settings > General > Magic > Enable Python API"))
     launcher = home / AUTOLAUNCH
-    out.append((launcher.is_file(), "AutoLaunch entry", str(launcher) if launcher.is_file() else
-                f"missing {launcher}: run integrations/iterm2/install.sh"))
+    try:
+        ours = launcher.read_text(encoding="utf-8").splitlines()[:1] == [MARK]
+    except (OSError, UnicodeDecodeError):
+        ours = False
+    out.append((ours, "AutoLaunch entry", str(launcher) if ours else
+                f"{launcher} is missing or not written by install.sh: run integrations/iterm2/install.sh"))
     if machines_file:
         try:
             count = len(machines_mod.load(machines_file))

@@ -1,17 +1,20 @@
-"""One iTerm2 window per endpoint of a KOVAN machines file, attached with tmux control mode.
+"""One iTerm2 window per endpoint of a KOVAN machines file.
 
 The file is read with KOVAN's own rules (src/mux/machines.rs `load` and `validate`): a regular file under 64 KiB, only
-`[[machine]]` tables, only the known keys, 1-16 machines, unique names and routes, an operator needs input. A remote
-endpoint is reached as `ssh -tt <fixed options> -- HOST <core> -L SERVER -CC attach-session`, with the same SSH options
-KOVAN uses and KOVAN_SSH_CONFIG honoured. The core is the tmux shipped next to the remote kovan (`program`), found with a
-fixed `test -x` probe; an endpoint without `program` is refused, because a remote PATH tmux may speak another protocol.
-`input = false` attaches a read-only client: tmux ignores whatever is typed there.
+`[[machine]]` tables, only the known keys, 1-16 machines, unique names and routes, an operator needs input.
+
+- `input = true`: a tmux control-mode client (iTerm2 shows the windows natively and a person may type). Remote:
+  `ssh -tt <KOVAN's options> -- HOST <core> -f /dev/null -L SERVER -CC attach-session`, KOVAN_SSH_CONFIG honoured. The
+  core is the tmux shipped next to the remote kovan (`program`), chosen in KOVAN's core_path order with fixed `test`
+  probes; an endpoint without `program` is refused, because a remote PATH tmux may speak another protocol.
+- `input = false`: KOVAN's own read-only monitor, `kovan [-L SERVER | -S SOCKET] desk` (remote: through the same ssh,
+  running `program`). No tmux client is attached, so nothing typed can reach a pane. (`attach-session -r` is not used:
+  a read-only tmux client can lift its flag with `switch-client -r`.)
 """
 from __future__ import annotations
 
 import argparse
 import os
-import shlex
 import stat
 import subprocess
 import sys
@@ -19,12 +22,14 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from .core_link import LinkError, Target, attach_argv, checked_core, kovan_executable, session_name
+from .core_link import (LinkError, Target, attach_argv, check_socket, checked_core, has_control, kovan_executable,
+                        monitor_argv, session_name, window_command)
 
 LIMIT = 65536
 KEYS = {"name", "ssh", "program", "socket", "server", "input", "operator"}
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ServerAliveInterval=5",
                "-o", "ServerAliveCountMax=2"]
+SSH_UNREACHABLE = 255
 
 
 @dataclass(frozen=True)
@@ -38,7 +43,12 @@ class Machine:
     operator: bool = False
 
     def server_name(self) -> str:
-        return self.server or "kovan"
+        return self.server if self.server is not None else "kovan"
+
+    def target(self, session: str | None = None) -> Target:
+        if self.socket is not None:
+            return Target(socket=self.socket, session=session)
+        return Target(server=self.server_name(), session=session)
 
 
 def host_name(host: str) -> bool:
@@ -61,8 +71,7 @@ def _program_ok(m: Machine) -> bool:
 
 def _socket_ok(m: Machine) -> bool:
     s = m.socket
-    return (m.ssh is None and m.server is None and Path(s).is_absolute() and ";" not in s
-            and all(c.isprintable() for c in s))
+    return m.ssh is None and m.server is None and Path(s).is_absolute() and ";" not in s and not has_control(s)
 
 
 def validate(machines: list[Machine]) -> list[Machine]:
@@ -88,7 +97,8 @@ def load(path: str | Path) -> list[Machine]:
     if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
         raise LinkError("expected a regular machines file under 64 KiB")
     try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        # Bytes, then UTF-8: no newline translation before the TOML parser (KOVAN reads the file as it is).
+        data = tomllib.loads(Path(path).read_bytes().decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         raise LinkError("invalid machines TOML") from None
     rows = data.get("machine")
@@ -108,56 +118,75 @@ def load(path: str | Path) -> list[Machine]:
 def ssh_prefix(host: str, *, tty: bool) -> list[str]:
     command = ["ssh"]
     config = os.environ.get("KOVAN_SSH_CONFIG")
-    if config:
+    if config is not None:
         if not Path(config).is_absolute() or not Path(config).is_file() or ";" in config:
             raise LinkError("expected an absolute SSH config path")
         command += ["-F", config]
     return command + ["-tt" if tty else "-T", *SSH_OPTIONS, "--", host]
 
 
-def remote_core_candidates(program: str) -> list[str]:
-    """Where the core sits next to a remote kovan, in core_path order (bin layout first)."""
+def remote_core_layout(program: str) -> tuple[str, str | None]:
+    """(first choice, fallback) in core_path order: bin layout has no fallback; a checkout uses core/ beside, else above."""
     directory = PurePosixPath(program).parent
     if directory.name == "bin":
-        return [str(directory.parent / "lib/kovan/tmux")]
-    return [str(directory / "core/tmux"), str(directory.parent / "core/tmux")]
+        return str(directory.parent / "lib/kovan/tmux"), None
+    return str(directory / "core/tmux"), str(directory.parent / "core/tmux")
 
 
-def probe_argv(m: Machine, candidate: str) -> list[str]:
-    return ssh_prefix(m.ssh, tty=False) + ["test", "-x", candidate]
+def _probe(m: Machine, run, *test: str) -> bool:
+    argv = ssh_prefix(m.ssh, tty=False) + ["test", *test]
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    code = run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, env=env).returncode
+    if code == SSH_UNREACHABLE:
+        raise LinkError(f"{m.name}: cannot reach {m.ssh} over ssh")
+    return code == 0
 
 
 def remote_core(m: Machine, run=subprocess.run) -> str:
+    """The core next to the remote kovan: the same choice as core_path (a regular file beside wins, executable or not),
+    then it must be an executable regular file. The remote kovan itself must be an executable regular file."""
     if m.program is None:
         raise LinkError(f"{m.name}: set program = the absolute path of the remote kovan, so its own core is used")
-    for candidate in remote_core_candidates(m.program):
-        if run(probe_argv(m, candidate), stdin=subprocess.DEVNULL, capture_output=True, timeout=15).returncode == 0:
-            return candidate
-    raise LinkError(f"{m.name}: no KOVAN core next to {m.program}")
+    if not _probe(m, run, "-f", m.program, "-a", "-x", m.program):
+        raise LinkError(f"{m.name}: {m.program} is not an executable file on {m.ssh}")
+    first, fallback = remote_core_layout(m.program)
+    chosen = first if fallback is None or _probe(m, run, "-f", first) else fallback
+    if not _probe(m, run, "-f", chosen, "-a", "-x", chosen):
+        raise LinkError(f"{m.name}: the KOVAN core {chosen} is missing or not executable on {m.ssh}")
+    return chosen
 
 
-def machine_argv(m: Machine, local_core: Path | str, session: str | None = None, run=subprocess.run) -> list[str]:
-    """The control-mode client for one machine; read-only unless the machine allows input."""
-    read_only = not m.input
+def machine_argv(m: Machine, kovan: Path | str, local_core: Path | str, session: str | None = None,
+                 run=subprocess.run, probe: bool = True) -> list[str]:
+    """The window command for one machine. Validates again: callers may build a Machine directly."""
+    validate([m])
+    if session is not None:
+        session_name(session)
+    target = m.target(session)
     if m.ssh is None:
-        return attach_argv(local_core, Target(socket=m.socket, server=None if m.socket else m.server_name(),
-                                              session=session), read_only=read_only)
-    remote = attach_argv(remote_core(m, run), Target(server=m.server_name(), session=session), read_only=read_only)
-    return ssh_prefix(m.ssh, tty=True) + remote
+        if m.socket is not None:
+            check_socket(m.socket)
+        return attach_argv(local_core, target) if m.input else monitor_argv(kovan, target)
+    if not m.input:
+        if m.program is None:
+            raise LinkError(f"{m.name}: set program = the absolute path of the remote kovan")
+        return ssh_prefix(m.ssh, tty=True) + monitor_argv(m.program, target)
+    core = remote_core(m, run) if probe else f"<core next to {m.program}, probed when opened>"
+    return ssh_prefix(m.ssh, tty=True) + attach_argv(core, target)
 
 
-def plan(machines: list[Machine], local_core: Path | str, session: str | None = None,
-         run=subprocess.run) -> list[tuple[Machine, list[str]]]:
-    return [(m, machine_argv(m, local_core, session, run)) for m in machines]
+def plan(machines: list[Machine], kovan: Path | str, local_core: Path | str, session: str | None = None,
+         run=subprocess.run, probe: bool = True) -> list[tuple[Machine, list[str]]]:
+    return [(m, machine_argv(m, kovan, local_core, session, run, probe)) for m in machines]
 
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="kovan-iterm2 machines",
                                 description="One iTerm2 window per machine of a KOVAN machines file.")
     p.add_argument("machines", help="machines.toml")
-    p.add_argument("-t", dest="session", metavar="SESSION", help="session to attach on every machine")
+    p.add_argument("-t", dest="session", metavar="SESSION", help="session to attach on every input machine")
     p.add_argument("--kovan", metavar="PATH", help="local kovan executable (default: kovan on PATH)")
-    p.add_argument("--dry-run", action="store_true", help="print one client command per machine and exit")
+    p.add_argument("--dry-run", action="store_true", help="print one window command per machine; no network")
     return p
 
 
@@ -169,14 +198,16 @@ def main(argv: list[str] | None = None) -> int:
         if a.session is not None:
             session_name(a.session)
         machines = load(a.machines)
-        local = checked_core(kovan_executable(a.kovan)) if any(m.ssh is None for m in machines) else ""
-        windows = plan(machines, local, a.session)
+        local = [m for m in machines if m.ssh is None]
+        kovan = kovan_executable(a.kovan) if local else ""
+        core = checked_core(kovan) if any(m.input for m in local) else ""
+        windows = plan(machines, kovan, core, a.session, probe=not a.dry_run)
     except (LinkError, OSError, subprocess.SubprocessError) as exc:
         print(f"kovan-iterm2: {exc}", file=sys.stderr)
         return 2
     if a.dry_run:
         for m, command in windows:
-            print(f"{m.name}\t{'input' if m.input else 'read-only'}\t{shlex.join(command)}")
+            print(f"{m.name}\t{'input' if m.input else 'monitor'}\t{window_command(command)}")
         return 0
     try:
         import iterm2

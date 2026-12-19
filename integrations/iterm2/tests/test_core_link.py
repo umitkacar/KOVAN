@@ -1,7 +1,11 @@
-"""core_link: the core lookup, the target rules, the control-mode command, and a real control-mode client against the
-installed KOVAN core on a private socket (over a pty, as iTerm2 runs it)."""
+"""core_link: the core lookup, the target rules, the window commands, and real runs against the installed KOVAN core on a
+private socket over a pty, as iTerm2 runs them: the control-mode client, KOVAN's read-only monitor, no server started
+from ~/.tmux.conf, exact session names."""
+import fcntl
 import os
 import pty
+import struct
+import termios
 import select
 import shutil
 import subprocess
@@ -28,6 +32,13 @@ def executable(path):
     path.write_text("#!/bin/sh\nexit 0\n")
     path.chmod(0o755)
     return path
+
+
+def sized_pty():
+    """A pty with a real window size: a full-screen program draws nothing into 0x0."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 120, 0, 0))
+    return master, slave
 
 
 def installed_kovan():
@@ -101,18 +112,23 @@ class Targets(unittest.TestCase):
     def test_one_route_and_valid_names(self):
         with self.assertRaises(cl.LinkError):
             cl.check_target(cl.Target(server="a", socket=str(self.root / "s")))
+        for empty in (cl.Target(server=""), cl.Target(socket=""), cl.Target(session="")):
+            with self.subTest(empty=empty), self.assertRaises(cl.LinkError):
+                cl.check_target(empty)                    # an empty value is refused, never the default
         with self.assertRaises(cl.LinkError):
             cl.check_target(cl.Target(session="bad name"))
         self.assertEqual(cl.check_target(cl.Target()).route(), ["-L", "kovan"])
 
-    def test_attach_command_shape(self):
+    def test_window_command_shapes(self):
         self.assertEqual(cl.attach_argv("/c/tmux", cl.Target(server="east", session="main")),
-                         ["/c/tmux", "-L", "east", "-CC", "attach-session", "-t", "main"])
-        self.assertEqual(cl.attach_argv("/c/tmux", cl.Target(socket="/s/x"), read_only=True),
-                         ["/c/tmux", "-S", "/s/x", "-CC", "attach-session", "-r"])
+                         ["/c/tmux", "-f", "/dev/null", "-L", "east", "-CC", "attach-session", "-t", "=main"])
+        self.assertEqual(cl.attach_argv("/c/tmux", cl.Target(socket="/s/x")),
+                         ["/c/tmux", "-f", "/dev/null", "-S", "/s/x", "-CC", "attach-session"])
+        self.assertEqual(cl.monitor_argv("/i/bin/kovan", cl.Target(server="east")), ["/i/bin/kovan", "-L", "east", "desk"])
+        self.assertEqual(cl.window_command(["/c/tmux", "a b"]), "/usr/bin/env -u TMUX -u TMUX_PANE /c/tmux 'a b'")
         a = cl.attach_argv("/c/tmux", cl.Target(session="main"))
-        b = cl.attach_argv("/c/tmux", cl.Target(session="main"), read_only=True)
-        self.assertNotEqual(cl.identity(a), cl.identity(b), "a read-only window is a different window")
+        m = cl.monitor_argv("/i/bin/kovan", cl.Target(session="main"))
+        self.assertNotEqual(cl.identity(a), cl.identity(m), "the monitor is a different window")
         self.assertEqual(cl.identity(a), cl.identity(list(a)))
 
 
@@ -131,12 +147,15 @@ class RealControlMode(unittest.TestCase):
                         capture_output=True, timeout=10)
 
     def converse(self, argv, commands):
-        master, slave = pty.openpty()
+        master, slave = sized_pty()
         proc = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, env=self.env, close_fds=True)
         os.close(slave)
         out = self.drain(master, 1.0)
         for command in commands + ["detach-client"]:
-            os.write(master, (command + "\n").encode())
+            try:
+                os.write(master, (command + "\n").encode())
+            except OSError:
+                break                      # the client has already gone (for example, attach refused)
             out += self.drain(master, 0.6)
         try:
             proc.wait(timeout=5)
@@ -175,20 +194,63 @@ class RealControlMode(unittest.TestCase):
         self.assertIn("%session-changed $0 t1", out)
         self.assertIn("LINK_TYPED", self.pane_text(), "a read-write client reaches the pane")
 
-    def test_a_read_only_client_cannot_type(self):
-        argv = cl.attach_argv(self.core, cl.Target(socket=self.socket, session="t1"), read_only=True)
-        rc, out = self.converse(argv, ['send-keys -t t1 "echo RO_TYPED" Enter'])
-        self.assertEqual(rc, 0, out)
-        self.assertIn("client is read-only", out)
-        self.assertNotIn("RO_TYPED", self.pane_text())
+    def test_why_read_only_is_not_attach_r(self):
+        """The measured reason for using KOVAN's monitor: a read-only tmux client lifts its own flag."""
+        argv = cl.attach_argv(self.core, cl.Target(socket=self.socket, session="t1")) + ["-r"]
+        rc, out = self.converse(argv, ["switch-client -r", 'send-keys -t t1 "echo RO_ESCAPED" Enter'])
+        self.assertIn("RO_ESCAPED", self.pane_text(), "if this ever fails, tmux closed the escape; -r is still not used")
+
+    def test_the_read_only_monitor_never_reaches_a_pane(self):
+        argv = cl.monitor_argv(installed_kovan(), cl.Target(socket=self.socket))
+        master, slave = sized_pty()
+        proc = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, env={**self.env, "LANG": "en_US.UTF-8"},
+                                start_new_session=True)
+        os.close(slave)
+        try:
+            screen = self.drain(master, 3.0)
+            self.assertIsNone(proc.poll(), screen)
+            self.assertIn("Read only", screen)
+            for keys in (b"echo MON_TYPED\r", b"iecho MON_I\r"):
+                os.write(master, keys)
+                time.sleep(0.6)
+            pane = self.pane_text()
+            self.assertNotIn("MON_TYPED", pane)
+            self.assertNotIn("MON_I", pane)
+            clients = subprocess.run([str(self.core), "-S", self.socket, "list-clients"], capture_output=True,
+                                     text=True, env=self.env, timeout=10).stdout
+            self.assertEqual(clients.strip(), "", "the monitor attaches no tmux client")
+        finally:
+            os.killpg(proc.pid, 15)
+            proc.wait(timeout=5)
+            os.close(master)
+
+    def test_no_server_is_started_from_a_tmux_conf(self):
+        other = str(self.dir / "absent")
+        (self.dir / ".tmux.conf").write_text("new-session -d -s rogue\n")
+        argv = cl.attach_argv(self.core, cl.Target(socket=other))
+        run = subprocess.run(argv[:argv.index("-CC")] + ["-C", "attach-session"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, env=self.env, timeout=10)
+        self.assertNotEqual(run.returncode, 0)
+        ls = subprocess.run([str(self.core), "-S", other, "ls"], capture_output=True, text=True, env=self.env,
+                            timeout=10)
+        self.assertNotIn("rogue", ls.stdout)
+        self.assertNotEqual(ls.returncode, 0, "no server is left running")
+
+    def test_a_session_name_is_exact_not_a_prefix(self):
+        subprocess.run([str(self.core), "-f", "/dev/null", "-S", self.socket, "new-session", "-d", "-s", "t1e2e",
+                        "/bin/sh"], check=True, env=self.env, timeout=10)
+        argv = cl.attach_argv(self.core, cl.Target(socket=self.socket, session="t1e"))
+        rc, out = self.converse(argv, [])
+        self.assertNotIn("%session-changed", out, "t1e must not attach t1e2e")
+        self.assertNotEqual(rc, 0)
 
     def test_dry_run_prints_the_core_command(self):
         run = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.core_link", "--kovan", str(installed_kovan()),
                               "-S", self.socket, "-t", "t1", "--dry-run"], capture_output=True, text=True,
                              cwd=HERE, timeout=20, env={**self.env, "PYTHONPATH": str(HERE)})
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout.split()[:2], [str(self.core), "-S"])
-        self.assertIn("-CC attach-session -t t1", run.stdout)
+        self.assertEqual(run.stdout.split()[:7], ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", str(self.core), "-f"])
+        self.assertIn("-CC attach-session -t =t1", run.stdout)
 
 
 if __name__ == "__main__":

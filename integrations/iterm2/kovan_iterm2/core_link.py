@@ -6,6 +6,11 @@ protocol. iTerm2 then shows the core's windows natively. A window that is alread
 session is brought to the front instead of opening a second one (the session variable pattern of
 examples/iterm2-desk.py).
 
+Read-only means KOVAN's own monitor (`kovan desk`), never `attach-session -r`: a read-only tmux client can lift its own
+flag with `switch-client -r` (measured on the shipped core), so `-r` is not a boundary. The control client is started
+with `-f /dev/null` so it never starts a server from ~/.tmux.conf, and names the session as `=NAME` so tmux does not
+pick another session by prefix.
+
 Everything except `open_window` is plain logic and runs without iTerm2.
 """
 from __future__ import annotations
@@ -17,6 +22,7 @@ import shlex
 import shutil
 import stat
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,14 +44,14 @@ def session_name(name: str) -> str:
 
 
 def kovan_executable(explicit: str | None = None) -> Path:
-    """The kovan executable: the one given, else the first on PATH, resolved through links."""
-    found = explicit or shutil.which("kovan")
+    """The kovan executable: the one given, else the first on PATH. Made absolute but not resolved through links, as
+    KOVAN's own current_exe() sees it when started through the same path."""
+    found = explicit if explicit is not None else shutil.which("kovan")
     if not found:
         raise LinkError("kovan is not installed (no kovan on PATH; pass --kovan PATH)")
-    try:
-        path = Path(found).resolve(strict=True)
-    except OSError:
-        raise LinkError(f"{found} does not exist") from None
+    path = Path(found).absolute()
+    if not path.exists():
+        raise LinkError(f"{found} does not exist")
     if not path.is_file() or not os.access(path, os.X_OK):
         raise LinkError(f"{path} is not an executable file")
     return path
@@ -76,14 +82,21 @@ class Target:
     session: str | None = None
 
     def route(self) -> list[str]:
-        return ["-S", self.socket] if self.socket else ["-L", self.server or DEFAULT_SERVER]
+        if self.socket is not None:
+            return ["-S", self.socket]
+        return ["-L", self.server if self.server is not None else DEFAULT_SERVER]
+
+
+def has_control(text: str) -> bool:
+    """Rust's char::is_control: Unicode category Cc only."""
+    return any(unicodedata.category(c) == "Cc" for c in text)
 
 
 def check_socket(raw: str) -> str:
     """KOVAN's local socket rule (src/mux.rs validate_socket): absolute, no control character, in a directory of this
     user without group or other write access; an existing socket must be a socket of this user."""
     path = Path(raw)
-    if not path.is_absolute() or any(not c.isprintable() for c in raw) or ";" in raw:
+    if not path.is_absolute() or has_control(raw) or ";" in raw:
         raise LinkError("expected an absolute local socket path")
     try:
         parent = os.stat(path.parent)
@@ -101,25 +114,34 @@ def check_socket(raw: str) -> str:
 
 
 def check_target(target: Target) -> Target:
-    if target.server and target.socket:
+    if target.server is not None and target.socket is not None:
         raise LinkError("give -L or -S, not both")
-    if target.server:
+    if target.server is not None:
         session_name(target.server)
-    if target.socket:
+    if target.socket is not None:
         check_socket(target.socket)
     if target.session is not None:
         session_name(target.session)
     return target
 
 
-def attach_argv(core: Path | str, target: Target, *, read_only: bool = False) -> list[str]:
-    """The control-mode client. attach-session only: a session is created by KOVAN (`kovan start`), never here."""
-    argv = [str(core), *target.route(), "-CC", "attach-session"]
-    if target.session:
-        argv += ["-t", target.session]
-    if read_only:
-        argv.append("-r")  # tmux ignores a read-only client's keys
+def attach_argv(core: Path | str, target: Target) -> list[str]:
+    """The control-mode client (a person may type through it). attach-session only: sessions are created by KOVAN
+    (`kovan start`), never here; `-f /dev/null` keeps a missing server from being started with ~/.tmux.conf."""
+    argv = [str(core), "-f", "/dev/null", *target.route(), "-CC", "attach-session"]
+    if target.session is not None:
+        argv += ["-t", "=" + target.session]
     return argv
+
+
+def monitor_argv(kovan: Path | str, target: Target) -> list[str]:
+    """KOVAN's own read-only monitor of that server: no tmux client, no keys reach a pane (KOVAN enforces it)."""
+    return [str(kovan), *target.route(), "desk"]
+
+
+def window_command(argv: list[str]) -> str:
+    """The text iTerm2 runs: TMUX and TMUX_PANE removed, as KOVAN's own command builder does."""
+    return shlex.join(["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", *argv])
 
 
 def identity(argv: list[str]) -> str:
@@ -141,7 +163,7 @@ async def open_window(connection, argv: list[str], title: str) -> str:
                     await session.async_activate()
                     await app.async_activate(raise_all_windows=False)
                     return "reused"
-    window = await iterm2.Window.async_create(connection, command=shlex.join(argv))
+    window = await iterm2.Window.async_create(connection, command=window_command(argv))
     if window is None or window.current_tab is None or window.current_tab.current_session is None:
         raise LinkError("iTerm2 could not open a window")
     session = window.current_tab.current_session
@@ -158,7 +180,7 @@ def parser() -> argparse.ArgumentParser:
     route.add_argument("-S", dest="socket", metavar="SOCKET", help="absolute core socket path")
     p.add_argument("-t", dest="session", metavar="SESSION", help="session to attach (default: the core's choice)")
     p.add_argument("--kovan", metavar="PATH", help="kovan executable (default: kovan on PATH)")
-    p.add_argument("--read-only", action="store_true", help="attach a read-only client")
+    p.add_argument("--read-only", action="store_true", help="open KOVAN's read-only monitor (kovan desk) instead")
     p.add_argument("--dry-run", action="store_true", help="print the client command and exit")
     return p
 
@@ -167,12 +189,13 @@ def main(argv: list[str] | None = None) -> int:
     a = parser().parse_args(argv)
     try:
         target = check_target(Target(a.server, a.socket, a.session))
-        command = attach_argv(checked_core(kovan_executable(a.kovan)), target, read_only=a.read_only)
+        kovan = kovan_executable(a.kovan)
+        command = monitor_argv(kovan, target) if a.read_only else attach_argv(checked_core(kovan), target)
     except (LinkError, OSError) as exc:
         print(f"kovan-iterm2: {exc}", file=sys.stderr)
         return 2
     if a.dry_run:
-        print(shlex.join(command))
+        print(window_command(command))
         return 0
     try:
         import iterm2
