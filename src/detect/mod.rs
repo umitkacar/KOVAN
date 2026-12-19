@@ -57,6 +57,30 @@ fn is_muse_versioned_binary(name: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// Whether a pane's foreground command is a recognised terminal program: an interactive shell or a
+/// common terminal tool or dashboard (#69). The list is closed on purpose. Interpreters and wrappers
+/// (`node`, `python`, `ssh`, `docker`, …) are left out because an agent may run behind them, so a
+/// command that is neither an agent nor listed here stays unclassified.
+pub fn terminal_command(command: &str) -> bool {
+    let name = command.trim().to_lowercase();
+    // A login shell reports itself as `-bash`.
+    let name = path_basename(name.strip_prefix('-').unwrap_or(&name));
+    matches!(
+        name,
+        // Shells.
+        "sh" | "bash" | "zsh" | "fish" | "dash" | "ksh" | "mksh" | "tcsh" | "csh" | "ash"
+            | "nu" | "pwsh" | "elvish" | "xonsh"
+            // Monitors and dashboards.
+            | "top" | "htop" | "btop" | "btm" | "atop" | "glances" | "nvtop" | "nvitop"
+            | "iotop" | "iftop" | "bmon" | "watch" | "k9s" | "lazydocker" | "lazygit" | "tig"
+            | "gitui" | "ncdu"
+            // Pagers, viewers, editors and file managers.
+            | "cat" | "less" | "more" | "most" | "tail" | "man" | "journalctl" | "vi" | "vim"
+            | "nvim" | "nano" | "emacs" | "hx" | "micro" | "ranger" | "nnn" | "lf" | "yazi"
+            | "mc"
+    )
+}
+
 fn normalized_agent_lookup_name(name: &str) -> String {
     let mut name = name.trim().to_lowercase();
     for suffix in [".exe", ".cmd", ".bat", ".ps1", ".js"] {

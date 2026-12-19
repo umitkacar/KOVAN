@@ -49,6 +49,20 @@ An unavailable endpoint stays listed. The desk refreshes endpoints independently
 
 ## Navigate across machines
 
+Set `colony = "ours"` or `colony = "outside"` in each machine entry to group
+the pinned rows by ownership. For example, a team laptop reached over SSH
+can be **External** under **OUR COLONIES**. In a mixed file, missing labels
+appear under **UNASSIGNED**. Without labels the original flat list remains.
+The numbers follow configuration order even when the display is grouped.
+Ownership labels never grant access or change keyboard permissions.
+
+For an attached SSH terminal, the desk uses the remote window dimensions
+to leave more space on the right. On local GNOME Terminal under X11, click
+**Fit** or press **F9** then **f** to fit a shared terminal. This reduces
+the local font by up to four steps per action when needed. Remote windows
+and other clients retain their existing size. Use **Reset** for the default
+font. Older endpoints without `viewport` data still support manual zoom.
+
 The machine list pins one row per endpoint above the scrolling teams when
 there is room. **Host** means a local connection and **External** means SSH.
 **RO** marks a monitor-only route. Counts are terminal panes, including shells.
