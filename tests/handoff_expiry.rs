@@ -1,6 +1,8 @@
 // Issue #23: an expired handoff is refused by `kovan accept` before any tmux write, still reads
 // "expired" in history, and can still be cancelled. Needs no tmux server: both refusals happen
 // before kovan talks to tmux, and a bare cancel works after server exit.
+mod common;
+
 use std::{
     env, fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -14,7 +16,7 @@ struct StateDir(PathBuf);
 
 impl Drop for StateDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        common::remove_root(&self.0);
     }
 }
 

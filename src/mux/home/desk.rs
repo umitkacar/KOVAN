@@ -528,7 +528,13 @@ mod tests {
         struct Root(std::path::PathBuf);
         impl Drop for Root {
             fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
+                let removed = std::fs::remove_dir_all(&self.0);
+                if !std::thread::panicking() {
+                    assert!(
+                        removed.is_ok() || !self.0.exists(),
+                        "test root left: {removed:?}"
+                    );
+                }
             }
         }
         let _teardown = Root(root.clone());

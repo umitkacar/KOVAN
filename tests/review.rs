@@ -1,6 +1,8 @@
 //! Run the actual Git and Kovan CLIs in a private, uncommitted repository.
 #![cfg(unix)]
 
+mod common;
+
 use std::env;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
@@ -32,14 +34,6 @@ fn run(root: &Path, cwd: &Path, program: &str, args: &[&str]) -> String {
     String::from_utf8(result.stdout).unwrap()
 }
 
-/// The private root, removed when the test ends, also after a failed assert (#78).
-struct Root(std::path::PathBuf);
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn child_directory_review_keeps_repo_scope_and_recipe_whitespace() {
     let nonce = SystemTime::now()
@@ -50,7 +44,7 @@ fn child_directory_review_keeps_repo_scope_and_recipe_whitespace() {
     assert!(base.is_absolute());
     let root = base.join(format!("kovan-review-{}-{nonce:x}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-    let _teardown = Root(root.clone());
+    let _teardown = common::Root(root.clone()); // #78: removed and checked when the test ends
     let repo = root.join("repo");
     let child = repo.join("unchanged");
     fs::create_dir(&repo).unwrap();

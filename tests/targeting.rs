@@ -1,6 +1,8 @@
 //! Real tmux regressions for a window that moves or gains a second session.
 #![cfg(unix)]
 
+mod common;
+
 use std::{
     env, fs,
     io::ErrorKind,
@@ -15,6 +17,8 @@ const KOVAN: &str = env!("CARGO_BIN_EXE_kovan");
 
 struct Server {
     socket: PathBuf,
+    /// The private root `start` created (`<root>/sock` is the socket); the only path Drop removes (#78).
+    root: PathBuf,
     sessions: Vec<&'static str>,
 }
 
@@ -41,6 +45,7 @@ impl Server {
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let server = Self {
             socket: dir.join("sock"),
+            root: dir,
             sessions: Vec::new(),
         };
         let version = server.command("tmux").arg("-V").output();
@@ -139,15 +144,30 @@ impl Drop for Server {
                     .output();
                 ok &= result.is_ok_and(|o| o.status.success());
             }
+            if !ok {
+                // #78: never unlink the socket under a live private server; stop that server first.
+                let _ = self.command("tmux").arg("kill-server").output();
+            }
         }
-        // #78: the private root goes on every path (also a skip without tmux, or a failed test).
-        if let Some(dir) = self.socket.parent() {
-            let _ = fs::remove_dir_all(dir);
-        }
+        // #78: the root this test created goes on every path (also a skip without tmux, or a failed
+        // test); remove_root retries and fails the test if it stays.
+        common::remove_root(&self.root);
         if !thread::panicking() {
             assert!(ok, "private test session teardown failed");
         }
     }
+}
+
+#[test]
+fn a_server_removes_the_root_it_created_when_dropped() {
+    // #78: Drop removes the stored root (not a path derived from the socket) on every path.
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let root = server.root.clone();
+    assert_eq!(server.socket, root.join("sock"));
+    drop(server);
+    assert!(!root.exists(), "{root:?}");
 }
 
 #[test]
