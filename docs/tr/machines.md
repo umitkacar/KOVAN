@@ -36,7 +36,7 @@ kovan desk --machines machines.toml   # en az 60 sütun
 
 - **Host** yerel, **External** SSH ile ulaşılan makinedir.
 - **RO** yalnız izlenen (`input = true` olmayan) makineyi gösterir; o makinenin her panel satırı durum kelimesinden sonra **%** taşır, böylece yalnız izleyebildiğiniz bir satır yazabileceğiniz bir satırla karışmaz.
-- Ulaşılamayan bir makine listede kalır ve "No connection · last seen …" gösterir. Bağlantı koptuğunda masa tuşları kendiliğinden başka bir makineye yönlendirmez; mevcut bir satırı siz seçersiniz.
+- Ulaşılamayan bir makine listede kalır ve "Bağlantı yok · son görülme …" gösterir (İngilizce arayüzde "No connection · last seen …"). Bağlantı koptuğunda masa tuşları kendiliğinden başka bir makineye yönlendirmez; mevcut bir satırı siz seçersiniz.
 
 ## iTerm2 (macOS)
 

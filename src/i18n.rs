@@ -126,9 +126,19 @@ catalog! {
     NewError => "New", "Yeni";
     WorkspaceUnavailable => "Workspace unavailable", "Çalışma alanı kullanılamıyor";
     WorkerStopped => "Snapshot worker stopped", "Anlık görüntü işçisi durdu";
+    // Machine desk placeholders and offline reasons.
+    Connecting => "Connecting…", "Bağlanıyor…";
+    NoConnection => "No connection", "Bağlantı yok";
+    LastSeen => "last seen", "son görülme";
+    NoPanes => "No panes", "Panel yok";
+    SshRefused => "ssh refused", "ssh reddetti";
+    Timeout => "timeout", "zaman aşımı";
+    VersionMismatch => "version mismatch", "sürüm uyuşmuyor";
+    ProgramMissing => "program missing", "program yok";
+    EndpointError => "endpoint error", "uç nokta hatası";
     // The machine desk's right pane before a terminal is chosen (\r\n: raw terminal).
     Welcome => "  KOVAN   /   Machines\r\n\r\n  Choose a terminal on the left.\r\n\r\n  1–9    Jump to a machine\r\n  ▾ / ▸  Fold or expand a machine\r\n  c      Fold selected machine\r\n  C / a  Fold all / expand all\r\n  /      Find a terminal\r\n  Enter  Open selection\r\n  F9     Machine list\r\n  F10    Terminal\r\n  q      Close from the list\r\n\r\n  Host       Local\r\n  External   SSH\r\n  RO         Monitor only\r\n\r\n  Zoom from the list\r\n  f   Fit remote view (GNOME)\r\n  −   Smaller    +   Larger\r\n  =   Reset",
-        "  KOVAN   /   Makineler\r\n\r\n  Soldan bir terminal seç.\r\n\r\n  1–9    Makineye atla\r\n  ▾ / ▸  Makineyi kapat veya aç\r\n  c      Seçili makineyi kapat\r\n  C / a  Hepsini kapat / hepsini aç\r\n  /      Terminal ara\r\n  Enter  Seçileni aç\r\n  F9     Makine listesi\r\n  F10    Terminal\r\n  q      Listeden kapat\r\n\r\n  Host       Yerel\r\n  External   SSH\r\n  RO         Yalnız izleme\r\n\r\n  Listeden yakınlaştır\r\n  f   Uzak görünümü sığdır (GNOME)\r\n  −   Küçült    +   Büyüt\r\n  =   Sıfırla";
+        "  KOVAN   /   Makineler\r\n\r\n  Soldan bir terminal seç.\r\n\r\n  1–9    Makineye atla\r\n  ▾ / ▸  Makineyi daralt veya aç\r\n  c      Seçili makineyi daralt\r\n  C / a  Hepsini daralt / hepsini aç\r\n  /      Terminal ara\r\n  Enter  Seçileni aç\r\n  F9     Makine listesi\r\n  F10    Terminal\r\n  q      Listeden kapat\r\n\r\n  Host       Yerel\r\n  External   SSH\r\n  RO         Yalnız izleme\r\n\r\n  Listeden yakınlaştır\r\n  f   Uzak görünümü sığdır (GNOME)\r\n  −   Küçült    +   Büyüt\r\n  =   Sıfırla";
 }
 
 /// Status words by pane state: the 10-cell word, then the word for the 7-cell column.

@@ -67,12 +67,64 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
 Inside tmux, select the sidebar and use / search, a attention, Enter focus, ? help, q quit.
 Set pane options @kovan-agent and @kovan-name for wrappers and custom labels.";
 
+/// The same commands as HELP, described in Turkish (#175).
+const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
+  kovan                                tmux dışında ana ekran, içinde kenar çubuğu
+  kovan desk [--groups FILE]           İstemci eklemeden izle
+  kovan desk --interactive [--groups FILE]  Yönetilmeyen kişisel sunucuda yaz
+  kovan -S PATH desk --operator --groups FILE  Yönetilen sunucuda yetkili klavye
+  kovan -S PATH desk --groups FILE --monitor   Salt okunur işçi görünümü
+  kovan machines FILE [--json]         Açıkça yapılandırılmış makinelerin canlı envanteri
+  kovan roster [--local] [--json]                İsteğe bağlı, salt okunur mesh-list listesi
+  kovan desk --machines FILE [--mesh]  Makineleri izle; yazmak için makine başına input=true
+  kovan flow PROJECT status          Ajan tazeliği, kapasite ve görev ilerlemesi
+  kovan flow --help                  Dağıt, onayla, izle, yanıtla ve incele
+  kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
+  kovan home [--groups FILE]           Yerel çalışma alanları, önizlemeler ve SSH
+  kovan demo [--detach]                Üç çevrimdışı etkileşimli örnek
+  kovan launch AGENT DIR TASK          Önizle; Claude, Codex veya kabuğu Enter ile başlat
+  kovan report AGENT STATE             Panele özel bir durumu 30 saniye yayınla
+  kovan report clear                   Bu panelin bildirimini temizle
+  kovan start [--detach] [NAME]        Yalıtılmış bir oturum aç (varsayılan: main)
+  kovan [-L NAME | -S SOCKET] [-t SESSION] next     Sıradaki bekleyen veya bitmiş panele odaklan
+  kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
+  kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
+  kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
+  kovan board [--print]                Bu oturumdaki paneller için görev panosu
+  kovan task %ID TITLE                 Bir panele yerel görev başlığı ver
+  kovan task --clear %ID               Görev başlığını kaldır
+  kovan lane %ID LANE                  todo, doing, review, done veya auto
+  kovan review [--staged|--pr N|--prs] Yerel veya GitHub değişikliklerini oku
+  kovan browse [URL]                   İsteğe bağlı Linux WebKit penceresi
+  kovan remote [--print] HOST [NAME]   KOVAN'ı SSH üzerinden başlat veya sürdür
+  kovan inbox [--all] [--stale] [--json]         Dikkat gerektirenler ve bekleyen devirler
+  kovan wait %ID --until STATE[,STATE] [--timeout-ms N] [--json]
+  kovan handoff %FROM %TO --note TEXT [--stage STAGE] [--json]
+  kovan accept ID | cancel ID          Bekleyen bir devri kabul et veya iptal et
+  kovan fleet HOST=FILE... [--html]    Kayıtlı gelen kutusu görüntülerini çevrimdışı birleştir
+  kovan history [ID] [--notes] [--json]  Yerel devir geçmişi, notlar varsayılan olarak gizli
+  kovan restore ID %TO                 Kayıtlı görevi boş bir panele kopyala
+  kovan -L SERVER -t SESSION save-workspace NAME   Özel bir düzen noktası kaydet
+  kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
+  kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
+  kovan --version
+tmux içinde kenar çubuğunu seçin: / ara, a dikkat, Enter odaklan, ? yardım, q çık.
+Sarmalayıcılar ve özel etiketler için @kovan-agent ve @kovan-name panel seçeneklerini ayarlayın.";
+
+/// The help text in the chosen language (#175).
+fn help(lang: crate::i18n::Lang) -> &'static str {
+    match lang {
+        crate::i18n::Lang::En => HELP,
+        crate::i18n::Lang::Tr => HELP_TR,
+    }
+}
+
 /// Commands that print their own `--help`.
 const OWN_HELP: [&str; 6] = ["demo", "inbox", "flow", "machines", "review", "check-up"];
 
 /// The HELP lines whose command word is `command`, for `COMMAND --help`.
 fn command_help(command: &str) -> Option<String> {
-    let lines: Vec<&str> = HELP
+    let lines: Vec<&str> = help(crate::i18n::Lang::from_env())
         .lines()
         .filter(|line| {
             let mut words = line.split_whitespace();
@@ -1116,7 +1168,7 @@ pub fn run() -> io::Result<()> {
         // reaches an arm that would treat `--help` as a name, host or URL.
         [command, "--help" | "-h"] if !OWN_HELP.contains(command) => match command_help(command) {
             Some(text) => println!("{text}"),
-            None => return Err(io::Error::other(HELP)),
+            None => return Err(io::Error::other(help(crate::i18n::Lang::from_env()))),
         },
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
@@ -1196,7 +1248,7 @@ pub fn run() -> io::Result<()> {
             journal::run(&mux, action, rest)?
         }
         ["next"] => mux.next()?,
-        ["-h" | "--help" | "help"] => println!("{HELP}"),
+        ["-h" | "--help" | "help"] => println!("{}", help(crate::i18n::Lang::from_env())),
         ["--version" | "-V"] => println!(
             "{}",
             version_line(
@@ -1284,7 +1336,7 @@ pub fn run() -> io::Result<()> {
                 let _ = mux.query(&["display-message", "-d", "5000", "-t", id, CLOSED_HINT]);
             }
         }
-        _ => return Err(io::Error::other(HELP)),
+        _ => return Err(io::Error::other(help(crate::i18n::Lang::from_env()))),
     }
     Ok(())
 }
@@ -1309,6 +1361,32 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn help_lists_the_same_commands_in_both_languages() {
+        // #175 item 1: --help in English and Turkish, the command column identical.
+        use crate::i18n::Lang;
+        let en: Vec<&str> = super::help(Lang::En).lines().collect();
+        let tr: Vec<&str> = super::help(Lang::Tr).lines().collect();
+        assert_eq!(en.len(), tr.len());
+        // Only the description is translated: the two lines share their whole command, so
+        // they first differ right after a space.
+        let mut described = 0;
+        for (e, t) in en.iter().zip(&tr) {
+            if !e.trim_start().starts_with("kovan") || e == t {
+                continue;
+            }
+            let same = e.bytes().zip(t.bytes()).take_while(|(x, y)| x == y).count();
+            // Back to the last space: a description may share its first letters.
+            let cut = e[..same].rfind(' ').map_or(0, |space| space + 1);
+            let command = e[..cut].trim();
+            assert!(command.starts_with("kovan"), "{e}");
+            // The rest is prose: no option or placeholder of the command was translated.
+            assert!(!e[cut..].contains("--") && !e[cut..].contains('['), "{e}");
+            described += 1;
+        }
+        assert!(described > 30, "only {described} command lines are in Turkish");
+        assert!(tr[0].contains("tmux için yerel ajan kenar çubuğu"));
+    }
     #[test]
     fn the_machine_welcome_follows_the_language() {
         // #175: after 12-18 the welcome was English whatever KOVAN_LANGUAGE said.

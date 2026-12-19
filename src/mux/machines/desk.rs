@@ -229,20 +229,32 @@ impl Probe {
     /// The machine heading. An offline host names why it is offline.
     fn heading(&self, machine: &str) -> String {
         match self {
-            Probe::Failed(kind, _) => format!("{machine} · {}", reason(*kind)),
+            Probe::Failed(kind, _) => {
+                format!("{machine} · {}", reason_in(*kind, crate::i18n::Lang::from_env()))
+            }
             _ => machine.to_owned(),
         }
     }
     /// The placeholder row for a host without panes to list.
     fn placeholder(&self) -> Option<(String, &'static str)> {
+        self.placeholder_in(crate::i18n::Lang::from_env())
+    }
+    /// The placeholder in a given language (#175): the words come from the catalog.
+    fn placeholder_in(&self, lang: crate::i18n::Lang) -> Option<(String, &'static str)> {
+        use crate::i18n::Msg;
         match self {
-            Probe::Connecting => Some(("Connecting…".into(), "unknown")),
-            Probe::Failed(_, None) => Some(("No connection".into(), "offline")),
+            Probe::Connecting => Some((Msg::Connecting.text(lang).into(), "unknown")),
+            Probe::Failed(_, None) => Some((Msg::NoConnection.text(lang).into(), "offline")),
             Probe::Failed(_, Some(seen)) => Some((
-                format!("No connection · last seen {}", clock(*seen)),
+                format!(
+                    "{} · {} {}",
+                    Msg::NoConnection.text(lang),
+                    Msg::LastSeen.text(lang),
+                    clock(*seen)
+                ),
                 "offline",
             )),
-            Probe::Ready(rows) if rows.is_empty() => Some(("No panes".into(), "empty")),
+            Probe::Ready(rows) if rows.is_empty() => Some((Msg::NoPanes.text(lang).into(), "empty")),
             Probe::Ready(_) => None,
         }
     }
@@ -250,13 +262,19 @@ impl Probe {
 /// Reason class of a failed probe. `exchange` and `snapshot` in the parent
 /// module carry it as the error kind.
 fn reason(kind: io::ErrorKind) -> &'static str {
+    reason_in(kind, crate::i18n::Lang::En)
+}
+/// Why a host is offline, in a given language (#175).
+fn reason_in(kind: io::ErrorKind, lang: crate::i18n::Lang) -> &'static str {
+    use crate::i18n::Msg;
     match kind {
-        io::ErrorKind::ConnectionRefused => "ssh refused",
-        io::ErrorKind::TimedOut => "timeout",
-        io::ErrorKind::Unsupported => "version mismatch",
-        io::ErrorKind::NotFound => "program missing",
-        _ => "endpoint error",
+        io::ErrorKind::ConnectionRefused => Msg::SshRefused,
+        io::ErrorKind::TimedOut => Msg::Timeout,
+        io::ErrorKind::Unsupported => Msg::VersionMismatch,
+        io::ErrorKind::NotFound => Msg::ProgramMissing,
+        _ => Msg::EndpointError,
     }
+    .text(lang)
 }
 /// UTC wall clock as hh:mmZ. std has no time zone data, so the zone is named
 /// rather than guessed and every terminal shows the same text.
@@ -646,6 +664,14 @@ mod tests {
             ),
             ("No connection · last seen 03:41Z", "offline", "east/-")
         );
+        // #175: the same rows in Turkish.
+        let tr = crate::i18n::Lang::Tr;
+        assert_eq!(
+            Probe::Failed(io::ErrorKind::Other, None).placeholder_in(tr),
+            Some(("Bağlantı yok".into(), "offline"))
+        );
+        assert_eq!(Probe::Connecting.placeholder_in(tr).unwrap().0, "Bağlanıyor…");
+        assert_eq!(reason_in(io::ErrorKind::TimedOut, tr), "zaman aşımı");
         assert_eq!(reason(io::ErrorKind::Unsupported), "version mismatch");
         assert_eq!(reason(io::ErrorKind::NotFound), "program missing");
         assert_eq!(reason(io::ErrorKind::Other), "endpoint error");

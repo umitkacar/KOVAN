@@ -44,7 +44,7 @@ En sık kullanılan tuşlar. Tüm ekranlar ve ayrıntılar için İngilizce ası
 | **+ - =** | Yazıyı büyüt, küçült, sıfırla (X11'de GNOME Terminal) |
 | **q** | Masayı kapat; kaynak oturumlar çalışmaya devam eder |
 
-Makine masasında ayrıca **1**–**9** makineye atlar, **▾ / ▸** bir makineyi kapatır veya açar, **c** seçili makineyi, **C / a** hepsini kapatır veya açar.
+Makine masasında ayrıca **1**–**9** makineye atlar, **▾ / ▸** bir makineyi daraltır veya açar, **c** seçili makineyi daraltır, **C** hepsini daraltır, **a** hepsini açar.
 
 ## Görev panosu (`kovan board`)
 

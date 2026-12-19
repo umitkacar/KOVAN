@@ -6,13 +6,13 @@ Bu sayfa sizi temiz bir kopyadan çalışan bir ajan masasına yaklaşık on dak
 
 | Adım | Süre | Sonuç |
 | --- | --- | --- |
-| 1. Derle | 3–5 dk | `kovan` ve paketlenmiş tmux PATH üzerinde |
+| 1. Derle | 3–5 dk | `kovan` PATH üzerinde, paketlenmiş tmux çekirdeği yanında |
 | 2. Demo | 1 dk | Durumlar, kenar çubuğu ve gelen kutusu |
-| 3. İlk ajan paneli | 2 dk | Yan panelli yönetilen bir oturumda gerçek bir ajan |
+| 3. İlk ajan paneli | 2 dk | Kenar çubuklu yönetilen bir oturumda gerçek bir ajan |
 | 4. İlk devir | 2 dk | Önerilen, kabul edilen ve kaydedilen bir görev |
 | 5. Masa | 1 dk | Tüm oturumlar tek rayda |
 
-Bu sayfadaki hiçbir adım ajan hesabı, model API anahtarı ya da barındırılan bir servis gerektirmez.
+Derleme, demo ve devir adımları ajan hesabı, model API anahtarı ya da barındırılan bir servis gerektirmez; 3. adım yalnız kendi ajan CLI'nizi (ör. `claude`, `codex`) başlatır.
 
 ## 1. Derle
 
@@ -69,6 +69,8 @@ kovan board --print
 Kabul bir mesaj göndermez; hedef panele talimatı siz verirsiniz.
 
 ## 5. Tek ray
+
+Oturumdan çıkın (**Ctrl-b d**) ve tmux dışındaki normal bir terminalde çalıştırın:
 
 ```sh
 kovan -L kovan desk                 # istemci eklemeden izle

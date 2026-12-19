@@ -1,6 +1,6 @@
 # KOVAN: Türkçe hızlı başlangıç
 
-KOVAN, tmux üzerinde çalışan kodlama ajanlarını (Claude, Codex ve diğerleri) tek bir yan panelden izlemenizi ve yönetmenizi sağlar.
+KOVAN, tmux üzerinde çalışan kodlama ajanlarını (Claude, Codex ve diğerleri) tek bir kenar çubuğundan izlemenizi ve yönetmenizi sağlar.
 
 ## Dil
 
