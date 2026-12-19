@@ -1,0 +1,13 @@
+KOVAN   /   TASK BOARD
+
+TODO (2)
+  %0  [unknown]  Review the sidebar  ·  0 work / zsh %0
+  %3  [unknown]  bash %3  ·  1 tests / bash %3
+
+DOING (0)
+
+REVIEW (1)
+  %2  [unknown]  Run the API tests  ·  0 work / bash %2
+
+DONE (0)
+
