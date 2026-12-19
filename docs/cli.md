@@ -197,11 +197,11 @@ Example: `kovan next`
 kovan [-L NAME | -S SOCKET] [-t SESSION] list
 ```
 
-Prints the non-sidebar panes of one session as one JSON array (there is no `--json` flag). Each element: `id`, `name`, `window`, `agent`, `state`, `detail`, `active`, `task`, `lane`, plus the activity fields `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source` and `state_reason`. See [json-api.md](json-api.md#list) and [Activity and the read-only desk](#activity-and-the-read-only-desk). <!-- src/mux.rs:63-76, 424-433, 930 -->
+Prints the non-sidebar panes of one session as one JSON array (there is no `--json` flag). Each element: `id`, `name`, `window`, `agent`, `kind`, `state`, `detail`, `active`, `task`, `lane`, plus the activity fields `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source` and `state_reason`. See [json-api.md](json-api.md#list) and [Activity and the read-only desk](#activity-and-the-read-only-desk). <!-- src/mux.rs:63-76, 424-433, 930 -->
 
 ```sh
 $ kovan -L kovan -t studio list
-[{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"unrecognized process","id":"%0","name":"bash %0","window":"0 work","agent":null,"state":"unknown","detail":"unrecognized process","active":true,"task":"","lane":""}]
+[{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"unrecognized process","id":"%0","name":"bash %0","window":"0 work","agent":null,"kind":"terminal","state":"unknown","detail":"unrecognized process","active":true,"task":"","lane":""}]
 ```
 
 ### `classify`

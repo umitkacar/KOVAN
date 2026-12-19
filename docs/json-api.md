@@ -40,6 +40,7 @@ This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.3, field by fi
 | `name` | string | `@kovan-name` if set, otherwise `AGENT %N`, otherwise `COMMAND %N` (`shell %N` without a command). |
 | `window` | string | `WINDOW_INDEX WINDOW_NAME`. |
 | `agent` | string or null | Canonical agent name (`claude`, `codex`, `gemini`, …), or null. |
+| `kind` | string | `agent` when `agent` is set, otherwise `terminal` (a shell, tool or dashboard pane). A `terminal` pane still reads `unknown` in `state`. |
 | `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
 | `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `unrecognized process`, `snapshot unavailable`, or a detection rule ID. |
 | `active` | bool | Active pane of the active window. |
@@ -58,7 +59,7 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 ```json
 [{"pane_state":"unknown","codename":null,"job_count":2,"activity_status":"fresh","activity_observed_at":1797376347,
   "state_source":"background","state_reason":"active_background_jobs","id":"%0","name":"cat %0","window":"0 work",
-  "agent":null,"state":"working","detail":"unrecognized process","active":true,"task":"Write docs","lane":""}]
+  "agent":null,"kind":"terminal","state":"working","detail":"unrecognized process","active":true,"task":"Write docs","lane":""}]
 ```
 
 ## `home --groups FILE --json`

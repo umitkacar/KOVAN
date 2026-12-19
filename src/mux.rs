@@ -112,6 +112,8 @@ struct Pane {
     window: String,
     #[serde(serialize_with = "display_opt")]
     agent: Option<String>,
+    /// `agent`, or `terminal` for a shell, tool or dashboard pane (#69). `state` keeps its six values.
+    kind: &'static str,
     state: String,
     #[serde(serialize_with = "display")]
     detail: String,
@@ -617,6 +619,7 @@ impl Mux {
             lane: entry.lane.to_owned(),
             name,
             agent: agent.map(str::to_owned),
+            kind: if agent.is_some() { "agent" } else { "terminal" },
             state,
             detail,
             active: entry.active,
@@ -1242,6 +1245,42 @@ mod tests {
     }
 
     #[test]
+    fn list_reports_a_terminal_kind_for_a_non_agent_pane() {
+        // #69: a tool or dashboard pane had no kind in list JSON, only state "unknown".
+        let mux = Mux {
+            socket: Vec::new(),
+            anchor: None,
+        };
+        let feed = home::activity::Feed::default();
+        let kind_of = |command: &str, dead: &str| {
+            // PANE_FORMAT order; "-" stands for an empty field.
+            let raw = "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock"
+                .split(' ')
+                .map(|field| match field {
+                    "-" => "",
+                    "DEAD" => dead,
+                    "CMD" => command,
+                    other => other,
+                })
+                .collect::<Vec<_>>()
+                .join("\x1f");
+            let entry = parse_inventory(&raw).unwrap().remove(0);
+            let pane = mux.classify_entry(&entry, 0, Duration::from_millis(1), &feed);
+            serde_json::to_value(&pane).unwrap()
+        };
+        let tool = kind_of("htop", "0");
+        assert_eq!(tool["agent"], serde_json::Value::Null);
+        assert_eq!(tool["kind"], "terminal", "{tool}");
+        // The six-state contract of wait, inbox and fleet is unchanged.
+        assert_eq!(tool["state"], "unknown");
+        assert_eq!(tool["detail"], "unrecognized process");
+        // A dead agent pane needs no capture and stays an agent.
+        let agent = kind_of("codex", "1");
+        assert_eq!(agent["agent"], "codex");
+        assert_eq!(agent["kind"], "agent", "{agent}");
+    }
+
+    #[test]
     fn pane_json_carries_display_text_only() {
         let dirty = "a\x1b]2;x\u{7}\u{9b}b\u{202e}c";
         let pane = Pane {
@@ -1250,6 +1289,7 @@ mod tests {
             name: dirty.into(),
             window: dirty.into(),
             agent: Some(dirty.into()),
+            kind: "agent",
             state: "idle".into(),
             detail: dirty.into(),
             active: false,

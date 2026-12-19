@@ -35,7 +35,7 @@ wait_for_text() {
 wait_for_text "$pane" original-pane
 pid=$(tmux -L "$name" display-message -p -t "$pane" '#{pane_pid}')
 "$bin" -L "$name" list | jq -e --arg id "$pane" \
-    'length == 1 and .[0].id == $id and .[0].state == "unknown"' >/dev/null
+    'length == 1 and .[0].id == $id and .[0].state == "unknown" and .[0].kind == "terminal"' >/dev/null
 
 tmux -L "$name" set-option -p -t "$pane" @kovan-agent codex
 tmux -L "$name" set-option -p -t "$pane" @kovan-name 'Test agent'

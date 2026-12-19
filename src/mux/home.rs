@@ -980,6 +980,7 @@ mod tests {
             detail: String::new(),
             active: true,
             agent: Some("claude".into()),
+            kind: "agent",
             task: "Review changes".into(),
             lane: String::new(),
         };
