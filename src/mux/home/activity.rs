@@ -26,7 +26,7 @@ pub(in crate::mux) fn label(state: &str, mode: Option<WorkMode>) -> &str {
     }
 }
 
-#[derive(Default, Serialize, Debug)]
+#[derive(Clone, Default, Serialize, Debug)]
 pub(in crate::mux) struct Reading {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(in crate::mux) work_mode: Option<WorkMode>,

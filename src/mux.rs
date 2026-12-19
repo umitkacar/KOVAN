@@ -166,7 +166,7 @@ enum Kind {
 
 // Names, window titles, agents, details and tasks come from tmux and pane programs. JSON output
 // carries them through the display sanitiser (controls, C1 and bidi overrides), like inbox (#49).
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Pane {
     #[serde(flatten)]
     activity: home::activity::Reading,

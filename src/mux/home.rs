@@ -38,6 +38,8 @@ struct Space {
     mux: Mux,
     panes: Vec<Pane>,
     unavailable: bool,
+    /// The panes are the last good read; this scan missed its budget (#11).
+    stale: bool,
 }
 type Snapshot = Vec<Space>;
 type Completeness = std::collections::BTreeMap<String, bool>;
@@ -90,19 +92,148 @@ fn scan_with(
     Ok((found, complete))
 }
 
+/// Total time one desk scan may spend reading sessions (#11), `list-sessions` included. Each
+/// tmux call also keeps its own 3 s cap.
+const SCAN_BUDGET: Duration = Duration::from_secs(2);
+
+/// One session on one server: the socket arguments joined, and the session ID.
+type SessionKey = (String, String);
+
+/// The last complete pane list of every session, for a scan that misses the budget (#11).
+fn last_good() -> &'static std::sync::Mutex<std::collections::BTreeMap<SessionKey, Vec<Pane>>> {
+    static LAST: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::BTreeMap<SessionKey, Vec<Pane>>>,
+    > = std::sync::OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
+/// Sessions whose read from an earlier scan is still running: they get no second reader.
+fn in_flight() -> &'static std::sync::Mutex<std::collections::BTreeSet<SessionKey>> {
+    static BUSY: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<SessionKey>>> =
+        std::sync::OnceLock::new();
+    BUSY.get_or_init(Default::default)
+}
+
+/// Marks a session as being read; dropping it frees the session for the next scan.
+struct Release(SessionKey);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = in_flight().lock() {
+            busy.remove(&self.0);
+        }
+    }
+}
+
+/// Runs every job on its own thread and returns the results in job order. A job that has not
+/// finished when the deadline passes, or whose thread could not start, is `None`.
+fn gather<T: Send + 'static>(
+    jobs: Vec<impl FnOnce() -> T + Send + 'static>,
+    deadline: Instant,
+) -> Vec<Option<T>> {
+    let (tx, rx) = mpsc::channel();
+    let count = jobs.len();
+    let mut left = 0;
+    for (index, job) in jobs.into_iter().enumerate() {
+        let tx = tx.clone();
+        let started = std::thread::Builder::new()
+            .name("kovan-scan".into())
+            .spawn(move || {
+                let _ = tx.send((index, job()));
+            });
+        if started.is_ok() {
+            left += 1;
+        }
+    }
+    drop(tx);
+    let mut out: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    while left > 0 {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait) {
+            Ok((index, value)) => {
+                out[index] = Some(value);
+                left -= 1;
+            }
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+/// What the rail shows for one session: fresh panes, the last good panes marked stale when the
+/// read missed the budget, or nothing and unavailable. Returns (panes, unavailable, stale).
+fn scan_result<T: Clone>(
+    read: Option<io::Result<Vec<T>>>,
+    cached: Option<&Vec<T>>,
+) -> (Vec<T>, bool, bool) {
+    match (read, cached) {
+        (Some(Ok(panes)), _) => (panes, false, false),
+        (Some(Err(_)), _) | (None, None) => (Vec::new(), true, false),
+        (None, Some(panes)) => (panes.clone(), false, true),
+    }
+}
+
+/// One session after a scan: its key, name, mux, panes, and the unavailable and stale flags.
+type SessionRead = (SessionKey, String, Mux, Vec<Pane>, bool, bool);
+
+/// #11: reads sessions in parallel under one deadline. A session that misses it keeps its last
+/// good panes, marked stale; one still being read from an earlier scan gets no second reader.
+/// `read` is `Mux::list` in production; a test passes a reader it can slow down.
+fn read_sessions<R>(named: Vec<(SessionKey, String, Mux)>, read: R, deadline: Instant) -> Vec<SessionRead>
+where
+    R: Fn(&Mux) -> io::Result<Vec<Pane>> + Clone + Send + 'static,
+{
+    let mut jobs = Vec::new();
+    let mut slots = Vec::new();
+    for (key, _, mux) in &named {
+        let fresh = in_flight().lock().map(|mut busy| busy.insert(key.clone())).unwrap_or(false);
+        if !fresh {
+            slots.push(None);
+            continue;
+        }
+        slots.push(Some(jobs.len()));
+        // The guard frees the session when the job ends, or when its thread never starts.
+        let (release, mux, read) = (Release(key.clone()), mux.clone(), read.clone());
+        jobs.push(move || {
+            let result = read(&mux);
+            if let (Ok(panes), Ok(mut last)) = (&result, last_good().lock()) {
+                last.insert(release.0.clone(), panes.clone());
+            }
+            drop(release);
+            result
+        });
+    }
+    let mut reads = gather(jobs, deadline);
+    let mut out = Vec::new();
+    for ((key, name, mux), slot) in named.into_iter().zip(slots) {
+        let result = slot.and_then(|i| reads[i].take());
+        let cached = last_good().lock().ok().and_then(|last| last.get(&key).cloned());
+        let (panes, unavailable, stale) = scan_result(result, cached.as_ref());
+        out.push((key, name, mux, panes, unavailable, stale));
+    }
+    out
+}
+
 fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
+    let deadline = Instant::now() + SCAN_BUDGET;
     scan_with(socket, |args| {
         let mut found = Vec::new();
         let scan = Mux {
             socket: args.clone(),
             anchor: None,
         };
-        let sessions = scan.query(&[
-            "-N",
-            "list-sessions",
-            "-F",
-            "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
-        ])?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        let sessions = scan.query_with_timeout(
+            &[
+                "-N",
+                "list-sessions",
+                "-F",
+                "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
+            ],
+            left.max(Duration::from_millis(200)),
+        )?;
+        let server = args.join(" ");
+        let mut named = Vec::new();
         for line in sessions.lines() {
             let Some((sid, name)) = line.split_once(' ') else {
                 continue;
@@ -114,15 +245,20 @@ fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
                 socket: args.clone(),
                 anchor: Some(format!("{sid}:")),
             };
-            let list = mux.list();
+            named.push(((server.clone(), sid.to_owned()), name.to_owned(), mux));
+        }
+        for (key, name, mux, panes, unavailable, stale) in
+            read_sessions(named, |mux: &Mux| mux.list(), deadline)
+        {
             found.push(Space {
-                session: name.to_owned(),
-                name: name.to_owned(),
-                sid: sid.to_owned(),
+                session: name.clone(),
+                name,
+                sid: key.1,
                 socket: args[1].clone(),
                 mux,
-                unavailable: list.is_err(),
-                panes: list.unwrap_or_default(),
+                unavailable,
+                stale,
+                panes,
             });
         }
         Ok(found)
@@ -1076,6 +1212,102 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocking_session_goes_stale_without_holding_back_the_others() {
+        // #11 review D5: through the scan itself. One session blocks for 600 ms on every read.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let quick = space("default", "$91", "quick");
+        let slow = space("default", "$92", "slow");
+        let pane = quick.panes[0].clone();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let reader = {
+            let (reads, pane) = (reads.clone(), pane.clone());
+            move |mux: &Mux| -> io::Result<Vec<Pane>> {
+                if mux.anchor.as_deref() == Some("$92:") {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+                Ok(vec![pane.clone()])
+            }
+        };
+        let named = || {
+            vec![
+                (("-L test-11".into(), "$91".into()), "quick".into(), quick.mux.clone()),
+                (("-L test-11".into(), "$92".into()), "slow".into(), slow.mux.clone()),
+            ]
+        };
+        let flags = |out: &[SessionRead]| -> Vec<(usize, bool, bool)> {
+            out.iter().map(|r| (r.3.len(), r.4, r.5)).collect()
+        };
+        // First scan: the quick session is fresh; the slow one has nothing yet.
+        let started = Instant::now();
+        let first = read_sessions(named(), reader.clone(), Instant::now() + Duration::from_millis(150));
+        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+        assert_eq!(flags(&first), [(1, false, false), (0, true, false)]);
+        // While that read runs, a second scan starts no second reader for it.
+        let second = read_sessions(named(), reader.clone(), Instant::now() + Duration::from_millis(50));
+        assert_eq!(flags(&second), [(1, false, false), (0, true, false)]);
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        // Once it finished, a scan that misses it again shows its last good read as stale.
+        std::thread::sleep(Duration::from_millis(700));
+        let third = read_sessions(named(), reader, Instant::now() + Duration::from_millis(150));
+        assert_eq!(flags(&third), [(1, false, false), (1, false, true)]);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        std::thread::sleep(Duration::from_millis(700));
+    }
+
+    #[test]
+    fn a_missed_budget_shows_the_last_good_panes_as_stale() {
+        // #11 review D3: a session slower than the budget was blank; it keeps its last read.
+        let fresh = scan_result(Some(Ok(vec![1, 2])), Some(&vec![9]));
+        assert_eq!(fresh, (vec![1, 2], false, false));
+        let late = scan_result(None, Some(&vec![9]));
+        assert_eq!(late, (vec![9], false, true));
+        // No earlier read: nothing to show yet.
+        assert_eq!(scan_result::<u8>(None, None), (vec![], true, false));
+        // A real error stays unavailable, also with an earlier read.
+        let failed = scan_result(Some(Err(io::Error::other("gone"))), Some(&vec![9]));
+        assert_eq!(failed, (vec![], true, false));
+    }
+
+    #[test]
+    fn a_session_being_read_gets_no_second_reader_until_it_ends() {
+        // #11 review D4: a stuck session must not collect one more tmux client every scan.
+        let key: SessionKey = ("-L test-release".into(), "$77".into());
+        assert!(in_flight().lock().unwrap().insert(key.clone()));
+        let guard = Release(key.clone());
+        assert!(!in_flight().lock().unwrap().insert(key.clone()), "still in flight");
+        drop(guard);
+        assert!(in_flight().lock().unwrap().insert(key.clone()), "freed when the read ends");
+        in_flight().lock().unwrap().remove(&key);
+    }
+
+    #[test]
+    fn a_slow_session_cannot_hold_back_the_scan() {
+        // #11: sessions were read one after another, so one slow session delayed the whole desk.
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(1500));
+            "slow"
+        };
+        let quick = || "quick";
+        let jobs: Vec<Box<dyn FnOnce() -> &'static str + Send>> =
+            vec![Box::new(quick), Box::new(slow), Box::new(quick)];
+        let started = Instant::now();
+        let got = gather(jobs, Instant::now() + Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
+        assert_eq!(got, [Some("quick"), None, Some("quick")]);
+        // Parallel, not serial: three 200 ms jobs finish well inside 500 ms together.
+        let nap = || {
+            std::thread::sleep(Duration::from_millis(200));
+            1
+        };
+        let started = Instant::now();
+        let got = gather(vec![nap, nap, nap], Instant::now() + Duration::from_millis(2000));
+        assert_eq!(got, [Some(1), Some(1), Some(1)]);
+        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+    }
     fn space(socket: &str, sid: &str, name: &str) -> Space {
         let pane = Pane {
             activity: Default::default(),
@@ -1098,6 +1330,7 @@ mod tests {
             name: name.into(),
             panes: vec![pane],
             unavailable: false,
+            stale: false,
             mux: Mux {
                 socket: vec!["-L".into(), socket.into()],
                 anchor: Some(format!("{sid}:")),
@@ -1600,6 +1833,7 @@ impl Groups {
                     mux: s.mux.clone(),
                     panes: members,
                     unavailable: s.unavailable,
+                    stale: s.stale,
                 });
             }
         }
