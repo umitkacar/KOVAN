@@ -90,6 +90,41 @@ fn scan_with(
     Ok((found, complete))
 }
 
+/// Total time one desk scan may spend on its sessions (#11). Each session's own tmux calls
+/// stay bounded at 3 s; this bounds the whole scan, whatever the number of sessions.
+const SCAN_BUDGET: Duration = Duration::from_secs(2);
+
+/// Runs every job on its own thread and returns the results in job order. A job that has not
+/// finished when `budget` runs out is `None`; its thread finishes on its own later.
+fn gather<T: Send + 'static>(
+    jobs: Vec<impl FnOnce() -> T + Send + 'static>,
+    budget: Duration,
+) -> Vec<Option<T>> {
+    let deadline = Instant::now() + budget;
+    let (tx, rx) = mpsc::channel();
+    let count = jobs.len();
+    for (index, job) in jobs.into_iter().enumerate() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send((index, job()));
+        });
+    }
+    drop(tx);
+    let mut out: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    let mut left = count;
+    while left > 0 {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(wait) {
+            Ok((index, value)) => {
+                out[index] = Some(value);
+                left -= 1;
+            }
+            Err(_) => break,
+        }
+    }
+    out
+}
+
 fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
     scan_with(socket, |args| {
         let mut found = Vec::new();
@@ -103,6 +138,7 @@ fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
             "-F",
             "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
         ])?;
+        let mut named = Vec::new();
         for line in sessions.lines() {
             let Some((sid, name)) = line.split_once(' ') else {
                 continue;
@@ -114,15 +150,25 @@ fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
                 socket: args.clone(),
                 anchor: Some(format!("{sid}:")),
             };
-            let list = mux.list();
+            named.push((sid.to_owned(), name.to_owned(), mux));
+        }
+        // #11: sessions are read in parallel under one total budget. A session that has not
+        // answered by then is shown as unavailable instead of holding back every other one.
+        let jobs = named.iter().map(|(_, _, mux)| {
+            let mux = mux.clone();
+            move || mux.list()
+        });
+        let lists = gather(jobs.collect(), SCAN_BUDGET);
+        for ((sid, name, mux), list) in named.into_iter().zip(lists) {
+            let panes = list.and_then(Result::ok);
             found.push(Space {
-                session: name.to_owned(),
-                name: name.to_owned(),
-                sid: sid.to_owned(),
+                session: name.clone(),
+                name,
+                sid,
                 socket: args[1].clone(),
                 mux,
-                unavailable: list.is_err(),
-                panes: list.unwrap_or_default(),
+                unavailable: panes.is_none(),
+                panes: panes.unwrap_or_default(),
             });
         }
         Ok(found)
@@ -1076,6 +1122,31 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_session_cannot_hold_back_the_scan() {
+        // #11: sessions were read one after another, so one slow session delayed the whole desk.
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(1500));
+            "slow"
+        };
+        let quick = || "quick";
+        let jobs: Vec<Box<dyn FnOnce() -> &'static str + Send>> =
+            vec![Box::new(quick), Box::new(slow), Box::new(quick)];
+        let started = Instant::now();
+        let got = gather(jobs, Duration::from_millis(300));
+        assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
+        assert_eq!(got, [Some("quick"), None, Some("quick")]);
+        // Parallel, not serial: three 200 ms jobs finish well inside 500 ms together.
+        let nap = || {
+            std::thread::sleep(Duration::from_millis(200));
+            1
+        };
+        let started = Instant::now();
+        let got = gather(vec![nap, nap, nap], Duration::from_millis(2000));
+        assert_eq!(got, [Some(1), Some(1), Some(1)]);
+        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+    }
     fn space(socket: &str, sid: &str, name: &str) -> Space {
         let pane = Pane {
             activity: Default::default(),
