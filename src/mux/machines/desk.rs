@@ -8,7 +8,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 fn links(routes: &[Machine]) -> Vec<crate::rail::MachineLink> {
@@ -30,9 +30,9 @@ fn rail_width(cols: u16) -> u16 {
     (cols / 3).clamp(25, 44).min(cols.saturating_sub(3).max(1))
 }
 
-fn adaptive_width(cols: u16, remote: Option<(u16, u16)>) -> u16 {
+fn adaptive_width(cols: u16, remote: Option<u16>) -> u16 {
     let usual = rail_width(cols);
-    let Some((needed, _)) = remote else {
+    let Some(needed) = remote else {
         return usual;
     };
     // Never resize the shared source. Leave one column for the separator.
@@ -54,6 +54,27 @@ fn remote_size(hosts: &[Host], key: &str) -> Option<(u16, u16)> {
         .find(|r| r.pin == pin)?
         .viewport
         .filter(|&(w, h)| w > 0 && h > 0)
+}
+
+// Retain only a column count while the very same attachment survives a
+// missing probe. Neither a stale pane nor its input permission is cached.
+#[derive(Default)]
+struct AttachedWidth {
+    key: String,
+    width: Option<u16>,
+}
+
+impl AttachedWidth {
+    fn update(&mut self, key: &str, observed: Option<(u16, u16)>) -> Option<u16> {
+        if self.key != key || key.is_empty() {
+            self.key = key.into();
+            self.width = None;
+        }
+        if let Some((width, _)) = observed {
+            self.width = Some(width);
+        }
+        self.width
+    }
 }
 
 pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
@@ -179,30 +200,69 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
 }
 
 /// One host's last probe. Before the first probe returns the host is still
-/// connecting, which is not the same as a failed connection (#66).
+/// connecting, which is not the same as a failed connection (#66). A failed
+/// probe keeps its reason class and the time of the last good probe (#148).
 #[derive(Default)]
 enum Probe {
     #[default]
     Connecting,
-    Failed,
+    Failed(io::ErrorKind, Option<SystemTime>),
     Ready(Vec<Row>),
 }
 impl Probe {
+    /// Fold one snapshot into a probe. `seen` remembers the last success.
+    fn record(result: io::Result<Vec<Row>>, seen: &mut Option<SystemTime>) -> Self {
+        match result {
+            Ok(rows) => {
+                *seen = Some(SystemTime::now());
+                Probe::Ready(rows)
+            }
+            Err(e) => Probe::Failed(e.kind(), *seen),
+        }
+    }
     fn rows(&self) -> &[Row] {
         match self {
             Probe::Ready(rows) => rows,
             _ => &[],
         }
     }
-    /// The placeholder row for a host without panes to list.
-    fn placeholder(&self) -> Option<(&'static str, &'static str)> {
+    /// The machine heading. An offline host names why it is offline.
+    fn heading(&self, machine: &str) -> String {
         match self {
-            Probe::Connecting => Some(("Connecting…", "unknown")),
-            Probe::Failed => Some(("No connection", "offline")),
-            Probe::Ready(rows) if rows.is_empty() => Some(("No panes", "empty")),
+            Probe::Failed(kind, _) => format!("{machine} · {}", reason(*kind)),
+            _ => machine.to_owned(),
+        }
+    }
+    /// The placeholder row for a host without panes to list.
+    fn placeholder(&self) -> Option<(String, &'static str)> {
+        match self {
+            Probe::Connecting => Some(("Connecting…".into(), "unknown")),
+            Probe::Failed(_, None) => Some(("No connection".into(), "offline")),
+            Probe::Failed(_, Some(seen)) => Some((
+                format!("No connection · last seen {}", clock(*seen)),
+                "offline",
+            )),
+            Probe::Ready(rows) if rows.is_empty() => Some(("No panes".into(), "empty")),
             Probe::Ready(_) => None,
         }
     }
+}
+/// Reason class of a failed probe. `exchange` and `snapshot` in the parent
+/// module carry it as the error kind.
+fn reason(kind: io::ErrorKind) -> &'static str {
+    match kind {
+        io::ErrorKind::ConnectionRefused => "ssh refused",
+        io::ErrorKind::TimedOut => "timeout",
+        io::ErrorKind::Unsupported => "version mismatch",
+        io::ErrorKind::NotFound => "program missing",
+        _ => "endpoint error",
+    }
+}
+/// UTC wall clock as hh:mmZ. std has no time zone data, so the zone is named
+/// rather than guessed and every terminal shows the same text.
+fn clock(at: SystemTime) -> String {
+    let secs = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    format!("{:02}:{:02}Z", secs / 3600 % 24, secs / 60 % 60)
 }
 type Latest = Arc<Mutex<Probe>>;
 struct Host {
@@ -215,8 +275,9 @@ impl Host {
         let data = Arc::downgrade(&latest);
         let source = route.clone();
         thread::spawn(move || {
+            let mut seen = None;
             while data.strong_count() > 0 {
-                let result = source.snapshot().map_or(Probe::Failed, Probe::Ready);
+                let result = Probe::record(source.snapshot(), &mut seen);
                 if let Some(shared) = data.upgrade() {
                     *shared.lock().unwrap() = result;
                 } else {
@@ -234,8 +295,8 @@ impl Host {
         if let Some((label, state)) = snapshot.placeholder() {
             out.push(Item {
                 jobs: None,
-                group: machine.clone(),
-                label: label.into(),
+                group: snapshot.heading(machine),
+                label,
                 state: state.into(),
                 key: format!("{machine}/-"),
                 active: false,
@@ -254,7 +315,7 @@ impl Host {
                 jobs: row.jobs,
                 group: format!("{machine} · {}", row.team.as_ref().unwrap_or(&row.session)),
                 label: row.name.clone(),
-                state: row.state.clone(),
+                state: crate::mux::home::activity::label(&row.state, row.work_mode).to_owned(),
                 active: row.active
                     && context.as_ref().is_some_and(|pin| {
                         pin.server == row.pin.server
@@ -313,8 +374,12 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
         let pane = right.clone();
         let left = anchor.to_owned();
         let mut previous_width = None;
+        let mut attached = AttachedWidth::default();
         let fit = || {
             let key = selected.lock().unwrap().clone();
+            if key.is_empty() {
+                return Err(io::Error::other("Open a remote pane first"));
+            }
             let Some((width, height)) = remote_size(&hosts, &key) else {
                 return Err(io::Error::other("No remote dimensions"));
             };
@@ -340,9 +405,16 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 "-t",
                 anchor,
                 "-x",
-                &adaptive_width(cols, Some((width, height))).to_string(),
+                &adaptive_width(cols, Some(width)).to_string(),
             ])?;
-            Ok(())
+            let actual = view.query(&[
+                "display-message",
+                "-p",
+                "-t",
+                &right,
+                "#{pane_width}×#{pane_height}",
+            ])?;
+            Ok(format!("{width}×{height} in {actual}"))
         };
         crate::rail::run_inner(
             move || {
@@ -368,15 +440,15 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 drop(selection);
                 // Fit the private view on font or window changes. Respect a manual
                 // divider drag until the total number of columns changes again.
-                let remote = remote_size(&worker, &current);
-                let sizing = (cols, remote.map(|(width, _)| width));
+                let width = attached.update(&current, remote_size(&worker, &current));
+                let sizing = (cols, width);
                 if previous_width != Some(sizing) && cols >= 6 {
                     display.query(&[
                         "resize-pane",
                         "-t",
                         &left,
                         "-x",
-                        &adaptive_width(cols, remote).to_string(),
+                        &adaptive_width(cols, width).to_string(),
                     ])?;
                     previous_width = Some(sizing);
                 }
@@ -461,12 +533,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_probe_keeps_only_current_attachment_width() {
+        let mut live = AttachedWidth::default();
+        assert_eq!(live.update("mac/one", Some((121, 34))), Some(121));
+        assert_eq!(live.update("mac/one", None), Some(121));
+        assert_eq!(live.update("mac/two", None), None);
+        assert_eq!(live.update("mac/two", Some((88, 34))), Some(88));
+        assert_eq!(live.update("", None), None);
+        assert_eq!(live.update("mac/two", None), None);
+    }
+
+    #[test]
     fn remote_content_can_reclaim_columns_without_hiding_zoom() {
         assert_eq!(adaptive_width(154, None), 44);
-        assert_eq!(adaptive_width(154, Some((114, 34))), 39);
-        assert_eq!(adaptive_width(132, Some((114, 34))), 25);
-        assert_eq!(adaptive_width(190, Some((114, 34))), 44);
-        assert_eq!(adaptive_width(18, Some((114, 34))), 15);
+        assert_eq!(adaptive_width(154, Some(114)), 39);
+        assert_eq!(adaptive_width(132, Some(114)), 25);
+        assert_eq!(adaptive_width(190, Some(114)), 44);
+        assert_eq!(adaptive_width(18, Some(114)), 15);
     }
 
     #[test]
@@ -514,7 +597,7 @@ mod tests {
         assert_ne!(out[0].state, "offline");
 
         let mut out = Vec::new();
-        host(Probe::Failed).append(&mut out, "");
+        host(Probe::Failed(io::ErrorKind::Other, None)).append(&mut out, "");
         assert_eq!(
             (out[0].label.as_str(), out[0].state.as_str()),
             ("No connection", "offline")
@@ -526,5 +609,45 @@ mod tests {
             (out[0].label.as_str(), out[0].state.as_str()),
             ("No panes", "empty")
         );
+    }
+
+    #[test]
+    fn an_offline_host_names_the_reason_and_the_last_good_probe() {
+        // #148: every failure was the same bare "No connection" row.
+        let mut seen = None;
+        let never = Probe::record(Err(io::ErrorKind::TimedOut.into()), &mut seen);
+        let mut out = Vec::new();
+        host(never).append(&mut out, "");
+        assert_eq!(out[0].group, "east · timeout");
+        assert_eq!(
+            (
+                out[0].label.as_str(),
+                out[0].state.as_str(),
+                out[0].key.as_str()
+            ),
+            ("No connection", "offline", "east/-")
+        );
+
+        assert!(matches!(
+            Probe::record(Ok(Vec::new()), &mut seen),
+            Probe::Ready(_)
+        ));
+        assert!(seen.is_some());
+        seen = Some(UNIX_EPOCH + Duration::from_secs(86_400 + 3 * 3600 + 41 * 60 + 59));
+        let lost = Probe::record(Err(io::ErrorKind::ConnectionRefused.into()), &mut seen);
+        let mut out = Vec::new();
+        host(lost).append(&mut out, "");
+        assert_eq!(out[0].group, "east · ssh refused");
+        assert_eq!(
+            (
+                out[0].label.as_str(),
+                out[0].state.as_str(),
+                out[0].key.as_str()
+            ),
+            ("No connection · last seen 03:41Z", "offline", "east/-")
+        );
+        assert_eq!(reason(io::ErrorKind::Unsupported), "version mismatch");
+        assert_eq!(reason(io::ErrorKind::NotFound), "program missing");
+        assert_eq!(reason(io::ErrorKind::Other), "endpoint error");
     }
 }

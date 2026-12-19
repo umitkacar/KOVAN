@@ -32,6 +32,22 @@ pub struct Item {
     pub active: bool,
 }
 
+fn job_badge(count: Option<usize>, room: usize) -> String {
+    let Some(n) = count.filter(|&n| n > 0) else {
+        return String::new();
+    };
+    let full = format!(" {n} {} ", if n == 1 { "JOB" } else { "JOBS" });
+    if room >= 12 + full.len() {
+        return full;
+    }
+    let short = format!("{n}◆");
+    if room > short.chars().count() {
+        short
+    } else {
+        String::new()
+    }
+}
+
 fn navigation_hint(width: usize) -> &'static str {
     [
         " Enter Open F9 Menu F10 Type / Find q Quit",
@@ -49,6 +65,7 @@ fn tint(state: &str) -> u8 {
     match state {
         "idle" => 121,
         "working" => 81,
+        "background" => 183,
         "blocked" | "waiting" => HONEY,
         "down" | "error" => CORAL,
         "done" | "unread" => 183,
@@ -162,12 +179,17 @@ struct Rail {
     editing: bool,
     resume: Option<String>,
     error: Option<String>,
+    read_error: Option<String>,
+    notice: Option<String>,
     zoom_hint: bool,
+    agents: Vec<String>,
+    picker: Option<(String, usize)>, // Pane key the picker was opened on, highlighted agent
 }
 
 enum Action {
     Redraw,
     Open,
+    Launch(String, String), // Pane key, agent
     Refresh,
     Quit,
 }
@@ -202,9 +224,9 @@ impl Rail {
             return Action::Redraw;
         }
         self.folded.remove(&self.machines[index].name);
+        self.remember();
         self.query.clear();
         self.editing = false;
-        self.resume = None;
         self.rebuild();
         let name = &self.machines[index].name;
         if let Some(i) = self.visible.iter().position(|&i| {
@@ -249,11 +271,11 @@ impl Rail {
         self.remember();
         self.items = match snapshot {
             Ok(items) => {
-                self.error = None;
+                self.read_error = None;
                 items
             }
             Err(e) => {
-                self.error = Some(format!("Read: {e}"));
+                self.read_error = Some(format!("Read: {e}"));
                 Vec::new()
             }
         };
@@ -326,6 +348,9 @@ impl Rail {
     }
 
     fn click(&mut self, x: usize, y: usize, l: Layout) -> Action {
+        if self.picker.take().is_some() {
+            return Action::Redraw;
+        }
         if (1..l.first).contains(&y) {
             let Header::Machine(index) = self.header(y, l) else {
                 return Action::Redraw;
@@ -366,6 +391,21 @@ impl Rail {
         if k.code == Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
             return Action::Quit;
         }
+        // #37: an open agent picker takes every key. Anything but a choice closes it.
+        if let Some((target, choice)) = self.picker.take() {
+            let end = self.agents.len().saturating_sub(1);
+            match k.code {
+                Enter => {
+                    if let Some(agent) = self.agents.get(choice) {
+                        return Action::Launch(target, agent.clone());
+                    }
+                }
+                Char('j') | Down => self.picker = Some((target, (choice + 1).min(end))),
+                Char('k') | Up => self.picker = Some((target, choice.saturating_sub(1))),
+                _ => {}
+            }
+            return Action::Redraw;
+        }
         let last = self.visible.len().saturating_sub(1);
         match k.code {
             Esc => {
@@ -399,6 +439,12 @@ impl Rail {
             }
             Char(c @ '1'..='9') if !self.machines.is_empty() => {
                 return self.jump(c as usize - '1' as usize)
+            }
+            Char('n') if !self.read_only && !self.agents.is_empty() => {
+                self.picker = self
+                    .current()
+                    .filter(|item| !item.key.is_empty())
+                    .map(|item| (item.key.clone(), 0));
             }
             Char('q') => return Action::Quit,
             Char('r') => return Action::Refresh,
@@ -528,8 +574,21 @@ impl Rail {
                     put(zoom::BUTTONS, w, HONEY, SLATE, true)?;
                 }
             } else if y >= l.first + l.page {
-                if let Some(error) = &self.error {
+                if let Some((_, choice)) = &self.picker {
+                    let mut line = String::from(" New");
+                    for (i, agent) in self.agents.iter().enumerate() {
+                        if i == *choice {
+                            line.push_str(&format!(" [{agent}]"));
+                        } else {
+                            line.push_str(&format!("  {agent} "));
+                        }
+                    }
+                    line.push_str(" ↵ Start  Esc Cancel");
+                    put(&line, w, HONEY, SLATE, true)?;
+                } else if let Some(error) = self.read_error.as_ref().or(self.error.as_ref()) {
                     put(error, w, CORAL, SLATE, false)?;
+                } else if let Some(note) = &self.notice {
+                    put(note, w, HONEY, SLATE, false)?;
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
@@ -586,25 +645,27 @@ impl Rail {
                         } else {
                             NIGHT
                         };
-                        let label = item.state.to_uppercase();
+                        let label = match (item.state.as_str(), w) {
+                            ("background", 0..=28) => "BG".to_owned(),
+                            ("waiting", 0..=28) => "WAIT".to_owned(),
+                            _ => item.state.to_uppercase(),
+                        };
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
-                        let badge = match item.jobs {
-                            Some(j) if j > 0 && w >= 26 => {
-                                format!(" {j} {} ", if j == 1 { "JOB" } else { "JOBS" })
-                            }
-                            Some(j) if j > 0 => format!("{j}◆"),
-                            _ => String::new(),
-                        };
-                        let jobs = badge.chars().count();
-                        let status = if w >= 29 {
+                        // An offline placeholder keeps the bullet and lends the badge
+                        // cells to its label, which carries the last-seen time (#148).
+                        let status = if item.state == "offline" && item.key.ends_with("/-") {
+                            2
+                        } else if w >= 29 {
                             13
                         } else if w >= 19 {
                             9
                         } else {
                             2
                         };
+                        let badge = job_badge(item.jobs, w.saturating_sub(3 + status));
+                        let jobs = badge.chars().count();
                         put(
                             &item.label,
                             w.saturating_sub(3 + jobs + status),
@@ -658,7 +719,7 @@ impl Rail {
                     None if y == l.first => {
                         let msg = if !self.loaded {
                             " Loading terminals…"
-                        } else if self.error.is_some() {
+                        } else if self.read_error.is_some() {
                             " Unavailable"
                         } else if !self.folded.is_empty() && self.query.is_empty() {
                             " a Expand all machines"
@@ -692,23 +753,38 @@ impl Drop for Screen {
     }
 }
 
-pub fn run(
-    snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
-    activate: impl FnMut(&str) -> io::Result<()>,
-) -> io::Result<()> {
-    run_inner(snapshot, activate, false, vec![], None)
-}
-
 pub fn monitor(snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static) -> io::Result<()> {
     run_inner(snapshot, |_| Ok(()), true, vec![], None)
 }
 
 pub(crate) fn run_inner(
+    snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
+    activate: impl FnMut(&str) -> io::Result<()>,
+    read_only: bool,
+    machines: Vec<MachineLink>,
+    fit: Option<&dyn Fn() -> io::Result<String>>,
+) -> io::Result<()> {
+    run_with_agents(
+        snapshot,
+        activate,
+        read_only,
+        machines,
+        fit,
+        vec![],
+        |_, _| Ok(()),
+    )
+}
+
+/// `run_inner` plus the agent picker (#37): `n` offers `agents` for the selected pane and
+/// `launch(pane key, agent)` starts the choice. An empty list leaves the key inert.
+pub(crate) fn run_with_agents(
     mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
     mut activate: impl FnMut(&str) -> io::Result<()>,
     read_only: bool,
     machines: Vec<MachineLink>,
-    fit: Option<&dyn Fn() -> io::Result<()>>,
+    fit: Option<&dyn Fn() -> io::Result<String>>,
+    agents: Vec<String>,
+    mut launch: impl FnMut(&str, &str) -> io::Result<()>,
 ) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -738,6 +814,7 @@ pub(crate) fn run_inner(
         can_fit: fit.is_some(),
         machines,
         read_only,
+        agents,
         ..Rail::default()
     };
     let mut frame = Vec::new();
@@ -784,13 +861,18 @@ pub(crate) fn run_inner(
                 })
         ) {
             rail.zoom_hint = false;
+            rail.error = None;
+            rail.notice = None;
         }
         if let Some(apply_fit) = fit {
             let hit = matches!(&event, Event::Mouse(m) if m.row == 0 && (5..9).contains(&m.column) && m.kind == MouseEventKind::Down(MouseButton::Left))
                 || (!rail.editing
                     && matches!(&event, Event::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::Char('f')));
             if hit && layout.zoom_at.is_some() {
-                rail.error = apply_fit().err().map(|e| e.to_string());
+                match apply_fit() {
+                    Ok(note) => rail.notice = Some(note),
+                    Err(e) => rail.error = Some(e.to_string()),
+                }
                 continue;
             }
         }
@@ -869,6 +951,16 @@ pub(crate) fn run_inner(
                     }
                 }
             }
+            Action::Launch(key, agent) if !read_only && layout.height >= 3 => {
+                match launch(&key, &agent) {
+                    Ok(()) => {
+                        activated = Some(Instant::now());
+                        rail.error = None;
+                        let _ = wake.try_send(());
+                    }
+                    Err(e) => rail.error = Some(format!("New: {e}")),
+                }
+            }
             _ => {}
         }
     }
@@ -921,6 +1013,46 @@ mod tests {
         let l = r.layout(30, 7, true);
         r.click(6, 2, l);
         assert_eq!(r.current().unwrap().key, "lab/1");
+    }
+
+    #[test]
+    fn background_labels_are_distinct_at_both_desk_widths() {
+        let mut rail = Rail::default();
+        let mut worker = item("Desk", "desk/1", true);
+        worker.state = "background".into();
+        rail.replace(Ok(vec![worker]));
+        for (cols, expected) in [(25, "BG"), (44, "BACKGROUND")] {
+            let mut frame = Vec::new();
+            rail.draw(&mut frame, Layout::new(cols, 6, false)).unwrap();
+            let frame = String::from_utf8_lossy(&frame);
+            assert!(frame.contains(expected));
+            assert!(!frame.contains("WORKING"));
+        }
+    }
+
+    #[test]
+    fn action_feedback_survives_successful_refresh() {
+        let mut r = Rail {
+            error: Some("Open: monitor only".into()),
+            ..Default::default()
+        };
+        r.replace(Ok(vec![item("A", "one", true)]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains("Open: monitor only"));
+        r.error = None;
+        r.notice = Some("121×34 in 121×43".into());
+        r.replace(Ok(vec![item("A", "one", true)]));
+        frame.clear();
+        r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains("121×34 in 121×43"));
+    }
+
+    #[test]
+    fn compact_job_badge_leaves_space_for_the_agent_name() {
+        assert_eq!(job_badge(Some(3), 14), "3◆");
+        assert_eq!(job_badge(Some(3), 20), " 3 JOBS ");
+        assert_eq!(job_badge(Some(0), 20), "");
     }
 
     #[test]
@@ -1113,5 +1245,68 @@ mod tests {
         assert_eq!(r.current().unwrap().key, "two");
         assert_eq!(fit("北\x1b\u{202e}z", 4), "北 z");
         assert_eq!(Layout::new(30, 8, true).zoom_at, Some(14));
+    }
+
+    #[test]
+    fn an_offline_placeholder_shows_the_last_seen_time_in_full() {
+        // #148: at the widest desk rail the badge cut the label after 28 cells.
+        let mut r = Rail::default();
+        let mut gone = item("mac · timeout", "mac/-", false);
+        gone.label = "No connection · last seen 03:41Z".into();
+        gone.state = "offline".into();
+        r.replace(Ok(vec![gone, item("desk", "desk/0", false)]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(44, 12, false)).unwrap();
+        let text = String::from_utf8_lossy(&frame);
+        assert!(text.contains("mac · timeout"));
+        assert!(text.contains("No connection · last seen 03:41Z"));
+        assert!(!text.contains("OFFLINE") && text.contains("WORKING"));
+    }
+
+    #[test]
+    fn n_picks_an_agent_for_the_selected_pane_only_where_input_is_allowed() {
+        let mut r = Rail {
+            agents: vec!["claude".into(), "codex".into()],
+            ..Default::default()
+        };
+        r.replace(Ok(vec![
+            item("A", "$1/%1", true),
+            item("A", "$1/%2", false),
+        ]));
+        key(&mut r, KeyCode::Down);
+        assert!(matches!(key(&mut r, KeyCode::Char('n')), Action::Redraw));
+        let l = Layout::new(21, 6, false);
+        let mut frame = vec![];
+        r.draw(&mut frame, l).unwrap();
+        assert!(String::from_utf8_lossy(&frame).contains(" New [claude]  codex "));
+        // The list keys move the choice, not the pane, and a refresh cannot retarget the launch.
+        key(&mut r, KeyCode::Down);
+        r.replace(Ok(vec![item("A", "$1/%1", true)]));
+        match key(&mut r, KeyCode::Enter) {
+            Action::Launch(pane, agent) => {
+                assert_eq!((pane.as_str(), agent.as_str()), ("$1/%2", "codex"));
+            }
+            _ => panic!("Enter starts the chosen agent"),
+        }
+        assert!(r.picker.is_none());
+        // Any other key, or a click, closes the picker without quitting or opening a pane.
+        key(&mut r, KeyCode::Char('n'));
+        assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Redraw));
+        key(&mut r, KeyCode::Char('n'));
+        assert!(matches!(r.click(5, 2, l), Action::Redraw));
+        assert!(r.picker.is_none());
+        assert!(matches!(r.click(5, 2, l), Action::Open));
+        // In search n is a letter. Read-only rails and rails without agents ignore the key.
+        key(&mut r, KeyCode::Char('/'));
+        key(&mut r, KeyCode::Char('n'));
+        assert_eq!(r.query, "n");
+        key(&mut r, KeyCode::Esc);
+        r.read_only = true;
+        key(&mut r, KeyCode::Char('n'));
+        assert!(r.picker.is_none());
+        r.read_only = false;
+        r.agents.clear();
+        key(&mut r, KeyCode::Char('n'));
+        assert!(r.picker.is_none());
     }
 }

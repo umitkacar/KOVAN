@@ -3,7 +3,7 @@
 mod desk;
 mod flow;
 mod roster;
-use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
+use super::{inbox::clean, journal, lifecycle, parse_rows, session_name, Mux};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -124,12 +124,12 @@ impl Operator {
     /// Position of the first `[[group]]` table of the grant that claims this window.
     fn slot(&self, session: &str, window: &str) -> Option<usize> {
         self.group.iter().position(|g| {
-            g.session == session
-                && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+            g.session == session && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
         })
     }
     fn team(&self, session: &str, window: &str) -> Option<String> {
-        self.slot(session, window).map(|i| clean(&self.group[i].name))
+        self.slot(session, window)
+            .map(|i| clean(&self.group[i].name))
     }
     /// tmux reports sessions by name; the desk reads in grant order (#145).
     /// Stable: panes keep their tmux order inside a group, ungrouped panes go last.
@@ -236,6 +236,8 @@ impl Pin {
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_mode: Option<super::home::activity::WorkMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     viewport: Option<(u16, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
@@ -272,6 +274,14 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
     read_rows(mux, selected, None)
 }
 
+fn remote_state(kind: super::Kind, state: String) -> String {
+    if kind == super::Kind::Terminal && state == "unknown" {
+        "shell".to_owned()
+    } else {
+        state
+    }
+}
+
 fn read_rows(
     mux: &Mux,
     selected: Option<&[&Pin]>,
@@ -286,8 +296,7 @@ fn read_rows(
     let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
-    for line in raw.lines() {
-        let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
+    for (prefix, e) in parse_rows(&raw, true)? {
         let mut head = prefix.splitn(6, ' ');
         let mut number = || head.next().ok_or_else(bad);
         let server = number()?.parse().map_err(|_| bad())?;
@@ -300,9 +309,6 @@ fn read_rows(
             n => n.parse::<u16>().unwrap_or(1).min(5),
         };
         let session = clean(number()?);
-        let Some(e) = parse_inventory(body)?.pop() else {
-            continue;
-        };
         if operator.is_some_and(|o| !o.lists(e.socket_path, e.session_name)) {
             continue;
         }
@@ -323,11 +329,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
-        let state = if p.agent.is_none() && p.state == "unknown" {
-            "shell".to_owned()
-        } else {
-            p.state
-        };
+        let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
         let safe_idle = selected.is_some()
@@ -341,6 +343,7 @@ fn read_rows(
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            work_mode: p.activity.work_mode,
             viewport: Some((width, height.saturating_add(status))),
             team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
             jobs: operator.and(p.activity.job_count),
@@ -461,7 +464,10 @@ impl Machine {
             serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
         if snap.version != PROTOCOL {
-            return Err(io::Error::other("incompatible endpoint"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "incompatible endpoint",
+            ));
         }
         for row in &mut snap.panes {
             if !seen.insert((row.pin.session, row.pin.pane))
@@ -529,7 +535,7 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                     p.pin.encode(),
                     p.session,
                     p.name,
-                    p.state
+                    super::home::activity::label(&p.state, p.work_mode)
                 );
             }
         }
@@ -788,7 +794,23 @@ fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     Ok(())
 }
 
+/// Reason class of a failed endpoint call, carried as the error kind so a
+/// caller can name it (#148). Stderr is discarded, so only the exit status and
+/// the elapsed time are known: ssh reports its own failures as 255, after
+/// ConnectTimeout=4 when the host never answered, and the remote shell reports
+/// a missing or non-executable program as 127 or 126.
+fn fault(ssh: bool, code: Option<i32>, elapsed: Duration) -> io::ErrorKind {
+    match code {
+        Some(255) if ssh && elapsed >= Duration::from_secs(4) => io::ErrorKind::TimedOut,
+        Some(255) if ssh => io::ErrorKind::ConnectionRefused,
+        Some(126 | 127) if ssh => io::ErrorKind::NotFound,
+        _ => io::ErrorKind::Other,
+    }
+}
+
 fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+    let ssh = command.get_program() == "ssh";
+    let started = std::time::Instant::now();
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -819,7 +841,10 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
         }
     };
     if !status.success() {
-        return Err(io::Error::other("endpoint unavailable or request refused"));
+        return Err(io::Error::new(
+            fault(ssh, status.code(), started.elapsed()),
+            "endpoint unavailable or request refused",
+        ));
     }
     if let Some(handle) = writer {
         handle
@@ -880,6 +905,14 @@ mod tests {
         assert!(proposal(PROTOCOL).validate().is_ok());
     }
     #[test]
+    fn only_recognised_terminals_are_published_as_shell() {
+        use super::super::Kind;
+        assert_eq!(remote_state(Kind::Terminal, "unknown".into()), "shell");
+        assert_eq!(remote_state(Kind::Unknown, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Agent, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Terminal, "down".into()), "down");
+    }
+    #[test]
     fn endpoints_and_pins_are_explicit() {
         let mut host = Machine {
             colony: None,
@@ -932,6 +965,22 @@ mod tests {
             "--interactive"
         ]));
     }
+
+    #[test]
+    fn a_failed_exchange_keeps_its_reason_class() {
+        // #148: every non-zero exit was the same opaque error.
+        let quick = Duration::from_secs(1);
+        let slow = Duration::from_secs(4);
+        assert_eq!(
+            fault(true, Some(255), quick),
+            io::ErrorKind::ConnectionRefused
+        );
+        assert_eq!(fault(true, Some(255), slow), io::ErrorKind::TimedOut);
+        assert_eq!(fault(true, Some(127), quick), io::ErrorKind::NotFound);
+        assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
+        assert_eq!(fault(true, None, slow), io::ErrorKind::Other);
+        assert_eq!(fault(false, Some(255), slow), io::ErrorKind::Other);
+    }
     #[test]
     fn a_label_only_grant_names_rows_and_never_grants_input() {
         // #147: `keyboard = false` may label inventory; joining stays refused.
@@ -976,6 +1025,7 @@ mod tests {
         ))
         .unwrap();
         let row = |session: &str, pane: u32| Row {
+            work_mode: None,
             team: None,
             jobs: None,
             session: session.into(),

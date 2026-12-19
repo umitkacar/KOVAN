@@ -159,8 +159,37 @@ pub(crate) fn side_placeholder(row: &str) -> bool {
         .is_some_and(|left| left.ends_with(' ') && left.trim_end() == "› Ask Codex to do anything")
 }
 
+/// The OSC 9;4 payload the manifests match, from tmux's `pane_pb_state:pane_pb_progress`.
+/// tmux reports `hidden` both for a cleared bar and for a pane that never set one, so a
+/// hidden bar is no evidence: progress can add working or blocked, never establish idle.
+pub fn osc_progress(bar: &str) -> String {
+    let (state, percent) = bar.split_once(':').unwrap_or((bar, ""));
+    let percent = percent.parse::<u8>().ok().filter(|n| *n <= 100);
+    match (state, percent) {
+        ("indeterminate", _) => "4;3".into(),
+        ("normal", Some(n)) => format!("4;1;{n}"),
+        ("error", Some(n)) => format!("4;2;{n}"),
+        ("paused", Some(n)) => format!("4;4;{n}"),
+        _ => String::new(),
+    }
+}
+
 /// Return state and a rule identifier, never the pane's text or title.
 pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
+    classify_with_progress(agent, screen, title, "")
+}
+
+/// `progress` is an OSC 9;4 payload from [`osc_progress`], or empty. It enters the manifest
+/// at each progress rule's own priority, like the title. The screen-only checks below
+/// (a lagging title, a title and screen conflict) deliberately leave it out.
+/// Like a busy title, a busy bar does not hide a dialog: a `working` reading that only the
+/// bar produced gives way to a blocking dialog or transcript viewer read without it.
+pub fn classify_with_progress(
+    agent: &str,
+    screen: &str,
+    title: &str,
+    progress: &str,
+) -> (String, String) {
     let Some(id) = canonical_agent(agent) else {
         return ("unknown".into(), "unknown_agent".into());
     };
@@ -206,7 +235,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
         manifest::DetectionInput {
             screen,
             osc_title: title,
-            osc_progress: "",
+            osc_progress: progress,
         },
     );
     // A title can lag a newly displayed approval dialog or transcript viewer.
@@ -221,6 +250,15 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
         );
         if screen_rule == "transcript_viewer" || screen_state == "blocked" {
             return (screen_state.into(), screen_rule.into());
+        }
+    }
+    // A progress bar can lag a dialog just as a title can, and a progress rule may outrank
+    // the dialog's screen rule. If the reading is working only because of the bar, the
+    // dialog or transcript viewer read without it stands.
+    if state == "working" && !progress.is_empty() {
+        let plain = classify_with_progress(id, screen, title, "");
+        if plain.0 == "blocked" || plain.1 == "transcript_viewer" {
+            return plain;
         }
     }
     if matches!(rule, "osc_title_working" | "osc_title_blocked")
@@ -328,7 +366,8 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
                 let side = side_placeholder(tail[pos]);
                 let footer = tail[0].trim_end_matches('│').trim_end();
                 if !side && !matches!(tail[pos], "›" | "› Ask Codex to do anything") {
-                    return (state.into(), rule.into());
+                    // #44: a draft is never ready; name it so attention reports can list it.
+                    return (state.into(), "composer_has_text".into());
                 }
                 // The compact UI omits the separator rule. Require the exact
                 // untouched placeholder, a model marker and the shortcuts line.
@@ -404,7 +443,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::classify;
+    use super::{classify, classify_with_progress, osc_progress};
 
     #[test]
     fn antigravity_idle_requires_empty_prompt_and_shortcuts_footer() {
@@ -607,6 +646,32 @@ mod tests {
         );
     }
     #[test]
+    fn codex_draft_is_named_without_becoming_ready() {
+        // #44: a draft stays unknown but carries a rule the inbox can surface.
+        for screen in [
+            "› draft\nsample · 72% left",
+            "› unfinished text\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts",
+        ] {
+            assert_eq!(
+                classify("codex", screen, "host"),
+                ("unknown".into(), "composer_has_text".into()),
+                "{screen}"
+            );
+        }
+        // An empty composer and a busy screen keep their own rules.
+        for screen in [
+            "›\nsample · 72% left",
+            "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
+            "• Working (9s • esc to interrupt)\n› draft\nsample · 72% left",
+        ] {
+            assert_ne!(
+                classify("codex", screen, "host").1,
+                "composer_has_text",
+                "{screen}"
+            );
+        }
+    }
+    #[test]
     fn codex_live_approval_precedes_a_busy_title_and_goal() {
         assert_eq!(
             classify(
@@ -743,6 +808,142 @@ mod tests {
             "idle"
         );
     }
+    #[test]
+    fn progress_bar_reaches_the_manifest_rules_and_never_implies_idle() {
+        // #57: the progress region was always empty, so these rules could not fire.
+        for (bar, payload) in [
+            ("indeterminate:0", "4;3"),
+            ("indeterminate:40", "4;3"),
+            ("normal:40", "4;1;40"),
+            ("error:100", "4;2;100"),
+            ("paused:7", "4;4;7"),
+            ("hidden:0", ""),
+            ("hidden:40", ""),
+            ("normal:101", ""),
+            ("normal:", ""),
+            ("", ""),
+            (":", ""),
+            ("other:1", ""),
+        ] {
+            assert_eq!(osc_progress(bar), payload, "{bar}");
+        }
+        let with = |agent, bar| classify_with_progress(agent, "", "host", &osc_progress(bar));
+        for (agent, state, rule) in [
+            ("kiro", "working", "osc_progress_working"),
+            ("qwen", "working", "osc_tool_progress_working"),
+            ("letta", "blocked", "osc_progress_blocked"),
+        ] {
+            assert_eq!(
+                with(agent, "indeterminate:0"),
+                (state.into(), rule.into()),
+                "{agent}"
+            );
+        }
+        // A hidden bar is also what a pane that never set one reports. This only shows that an
+        // empty screen is not idle: that no bar can establish idle is pinned in
+        // `no_bar_tmux_reports_can_establish_idle` below.
+        for agent in ["claude", "grok", "kiro", "qwen", "letta"] {
+            assert_ne!(with(agent, "hidden:0").0, "idle", "{agent}");
+        }
+        // A higher-priority screen rule still wins: Kiro's ready prompt outranks the bar.
+        let ready = "> ask a question or describe a task";
+        assert_eq!(
+            classify_with_progress("kiro", ready, "host", "4;3"),
+            ("idle".into(), "live_prompt_idle".into())
+        );
+    }
+
+    #[test]
+    fn no_bar_tmux_reports_can_establish_idle() {
+        // tmux's side: every state it can hold, and some it cannot, with every percent.
+        let percents: Vec<String> = (0..=101u8)
+            .map(|n| n.to_string())
+            .chain(["", "-1", "x", "0;0"].map(String::from))
+            .collect();
+        for state in ["hidden", "indeterminate", "normal", "error", "paused", "", "other"] {
+            let bars = percents
+                .iter()
+                .map(|percent| format!("{state}:{percent}"))
+                .chain([state.to_owned()]);
+            for bar in bars {
+                let payload = osc_progress(&bar);
+                // `4;0` is the cleared bar that the Claude and Grok idle rules match.
+                assert!(!payload.starts_with("4;0"), "{bar}");
+                if !matches!(state, "indeterminate" | "normal" | "error" | "paused") {
+                    assert_eq!(payload, "", "{bar}");
+                }
+            }
+        }
+        // The classifier's side: whatever the bar says, the state stays as it was without
+        // the bar or becomes working or blocked. One name per bundled manifest.
+        let agents = [
+            "pi", "claude", "codex", "gemini", "cursor", "devin", "agy", "cline", "opencode",
+            "copilot", "kimi", "kiro", "droid", "amp", "grok", "hermes", "kilo", "qodercli",
+            "qwen", "letta", "maki", "muse",
+        ];
+        let mut payloads = vec![osc_progress("indeterminate:0")];
+        for state in ["normal", "error", "paused"] {
+            for percent in [0, 1, 50, 99, 100] {
+                payloads.push(osc_progress(&format!("{state}:{percent}")));
+            }
+        }
+        for agent in agents {
+            assert_eq!(super::canonical_agent(agent), Some(agent));
+            for (screen, title) in [("", ""), ("", "host"), ("arbitrary output", "host")] {
+                let plain = classify(agent, screen, title);
+                for payload in &payloads {
+                    assert!(!payload.is_empty());
+                    let with = classify_with_progress(agent, screen, title, payload);
+                    assert!(
+                        with.0 == plain.0 || matches!(with.0.as_str(), "working" | "blocked"),
+                        "{agent} {title:?} {payload}: {plain:?} became {with:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cleared_bar_payload_would_be_an_implicit_idle() {
+        // Why `osc_progress` must never emit `4;0`: handed that payload directly, Claude's
+        // idle-progress rule calls a pane with nothing readable on it idle, and tmux
+        // reports the same `hidden` for a pane that never set a bar.
+        assert_ne!(classify("claude", "", "host").0, "idle");
+        assert_eq!(
+            classify_with_progress("claude", "", "host", "4;0;0").0,
+            "idle",
+            "claude's manifest no longer reads a cleared bar as idle"
+        );
+    }
+
+    #[test]
+    fn a_busy_progress_bar_does_not_hide_a_dialog() {
+        let approval = "> Allow\n  Deny\nesc to close · ↑↓ to navigate";
+        let waiting = "⠏ Waiting for user confirmation...";
+        for (agent, screen, title) in [
+            ("kiro", approval, ""),
+            ("qwen", waiting, ""),
+            ("qwen", waiting, "◐ qwen"),
+        ] {
+            // The bar alone reads working for this agent, so a blocked result below is
+            // the dialog winning and not a missing progress rule.
+            assert_eq!(
+                classify_with_progress(agent, "", "host", "4;3").0,
+                "working",
+                "{agent}"
+            );
+            let plain = classify(agent, screen, title);
+            assert_eq!(plain.0, "blocked", "{agent} {title:?}");
+            for progress in ["4;3", "4;1;40"] {
+                assert_eq!(
+                    classify_with_progress(agent, screen, title, progress),
+                    plain,
+                    "{agent} {title:?} {progress}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn no_fallback_to_idle_for_unrecognized_frames_or_generic_titles() {
         for (agent, screen, title) in [

@@ -150,6 +150,20 @@ pub(in crate::mux) fn display_opt<S: serde::Serializer>(
     }
 }
 
+// The managed status line names `kovan open` while the current window has no
+// live sidebar, however that sidebar went away (#41). Nothing is reopened.
+// A dead pane kept by remain-on-exit still carries the marker and is no sidebar.
+const STATUS_RIGHT: &str = concat!(
+    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+    "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
+    "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
+);
+// The line written before the hint existed. A resumed session is upgraded only from this exact value.
+const STATUS_RIGHT_BEFORE_HINT: &str = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
+const STATUS_RIGHT_LENGTH: &str = "48";
+const STATUS_RIGHT_LENGTH_BEFORE_HINT: &str = "38";
+const CLOSED_HINT: &str = "Sidebar closed. Run kovan open to bring it back";
+
 fn sidebar_width(total: u16) -> u16 {
     ((total as u32 * 2 / 5) as u16)
         .clamp(12, 26)
@@ -196,6 +210,19 @@ fn invisible_format(c: char) -> bool {
 }
 
 impl Mux {
+    /// The short-lived tmux client behind every query.
+    fn client(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(crate::core_path());
+        command.arg("-u").args(&self.socket).args(args);
+        // A detached client with a named socket must not inherit another pane.
+        // Without a socket option the client stays pane-local: tmux finds its
+        // server through TMUX and its current client through TMUX_PANE. The
+        // sidebar's closing hint is sent without -c and relies on that (#41).
+        if !self.socket.is_empty() {
+            command.env_remove("TMUX").env_remove("TMUX_PANE");
+        }
+        command
+    }
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, Duration::from_secs(3))
     }
@@ -208,13 +235,8 @@ impl Mux {
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
-        let mut command = Command::new(crate::core_path());
-        command.arg("-u").args(&self.socket).args(args);
+        let mut command = self.client(args);
         let discover = args.starts_with(&["-N", "list-sessions"]);
-        // A detached client with a named socket must not inherit another pane.
-        if !self.socket.is_empty() {
-            command.env_remove("TMUX").env_remove("TMUX_PANE");
-        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -417,7 +439,9 @@ const PANE_FORMAT:&str = concat!(
     "#{s/[\x01-\x1f\x7f]/ /:window_name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\x1f#{?@kovan-ending,1,0}\x1f#{?@kovan-sample,1,0}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}"
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}\x1f",
+    // OSC 9;4 progress bar as tmux holds it. Optional: last, and absent in older rows.
+    "#{pane_pb_state}:#{pane_pb_progress}"
 );
 struct Entry<'a> {
     session_name: &'a str,
@@ -440,14 +464,36 @@ struct Entry<'a> {
     sample: bool,
     task: &'a str,
     lane: &'a str,
+    /// `pane_pb_state:pane_pb_progress`, or empty when the row carries none.
+    progress: &'a str,
 }
 
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
+    Ok(parse_rows(raw, false)?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
+}
+
+// A multi-session scan carries a machine metadata prefix on each row.
+// Check name uniqueness across the full scan, before any filtering.
+fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
     let mut entries = Vec::new();
     let mut found = None;
     let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
-        let fields: Vec<_> = line.split('\x1f').collect();
+        let (prefix, line) = if machine {
+            line.split_once('\x1f')
+                .ok_or_else(|| io::Error::other("missing machine prefix"))?
+        } else {
+            ("", line)
+        };
+        let mut fields: Vec<_> = line.split('\x1f').collect();
+        let progress = if fields.len() == 24 {
+            fields.pop().unwrap_or_default()
+        } else {
+            ""
+        };
         let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
             fields.as_slice()
         else {
@@ -456,7 +502,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if !valid_id(id, '%')
             || !valid_id(window, '@')
             || !valid_id(session, '$')
-            || found.is_some_and(|s| s != session)
+            || (!machine && found.is_some_and(|s| s != session))
             || index.parse::<u32>().is_err()
             || ![active, current, dead, sidebar]
                 .iter()
@@ -478,30 +524,34 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
         if sidebar == "1" {
             continue;
         }
-        entries.push(Entry {
-            session_name,
-            socket_path,
-            session,
-            window,
-            id,
-            pid: pid.parse().unwrap_or(0),
-            generation,
-            active: active == "1" && current == "1",
-            dead: dead == "1",
-            in_mode: mode != "0",
-            index,
-            window_name,
-            unique_window_name: false,
-            command: if agent.is_empty() { cmd } else { agent },
-            label,
-            title,
-            report,
-            sample: sample == "1",
-            task,
-            lane,
-        });
+        entries.push((
+            prefix,
+            Entry {
+                session_name,
+                socket_path,
+                session,
+                window,
+                id,
+                pid: pid.parse().unwrap_or(0),
+                generation,
+                active: active == "1" && current == "1",
+                dead: dead == "1",
+                in_mode: mode != "0",
+                index,
+                window_name,
+                unique_window_name: false,
+                command: if agent.is_empty() { cmd } else { agent },
+                label,
+                title,
+                report,
+                sample: sample == "1",
+                task,
+                lane,
+                progress,
+            },
+        ));
     }
-    for e in &mut entries {
+    for (_, e) in &mut entries {
         e.unique_window_name = windows[&(e.socket_path, e.session, e.window_name)].is_some();
     }
     Ok(entries)
@@ -746,11 +796,8 @@ impl Mux {
                         "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
                     ),
                     ("status-left-length", "36"),
-                    (
-                        "status-right",
-                        "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ",
-                    ),
-                    ("status-right-length", "38"),
+                    ("status-right", STATUS_RIGHT),
+                    ("status-right-length", STATUS_RIGHT_LENGTH),
                     ("window-status-current-style", "fg=colour220,bold"),
                     ("window-status-current-format", " #I #W "),
                     ("window-status-format", " #I #W "),
@@ -806,7 +853,41 @@ impl Mux {
             _ => return Err(io::Error::other("could not identify new tmux session")),
         };
         self.anchor = Some(format!("{sid}:"));
+        // #12: on the first session of a new server, name the checkpoints earlier servers of
+        // this socket left, on stderr and once: at once when detached, otherwise when the
+        // client returns, because the attached screen would cover an earlier copy.
+        let mut earlier = None;
+        if !resumed && !demo {
+            let first_session = self
+                .query(&["list-sessions", "-F", "#{session_id}"])
+                .is_ok_and(|ids| ids.lines().count() == 1);
+            if first_session {
+                earlier = workspace::Instance::of(&self, &sid);
+            }
+        }
+        // Read in both cases: this reading is also where old checkpoints are pruned.
+        let hint = earlier.as_ref().map(workspace::Instance::hint).unwrap_or_default();
+        if detach {
+            for line in &hint {
+                eprintln!("{line}");
+            }
+        }
         if resumed {
+            // Leave a status line the user has edited alone. The text and its
+            // length are two settings and are judged one at a time.
+            let shown = |key: &str| self.query(&["show-options", "-v", "-t", &sid, key]);
+            let length = shown("status-right-length").unwrap_or_default();
+            let ours = length == STATUS_RIGHT_LENGTH_BEFORE_HINT;
+            // A length the user chose is kept. The hint is added only if it fits there.
+            let room = STATUS_RIGHT_LENGTH.parse::<u32>().unwrap_or(u32::MAX);
+            let fits = ours || length.parse::<u32>().is_ok_and(|cells| cells >= room);
+            if fits && shown("status-right").is_ok_and(|value| value == STATUS_RIGHT_BEFORE_HINT) {
+                self.query(&["set-option", "-t", &sid, "status-right", STATUS_RIGHT])?;
+                if ours {
+                    let length = ["status-right-length", STATUS_RIGHT_LENGTH];
+                    self.query(&["set-option", "-t", &sid, length[0], length[1]])?;
+                }
+            }
             if demo {
                 self.query(&["set-option", "-u", "-t", &sid, "@kovan-ending"])?;
             }
@@ -882,8 +963,15 @@ impl Mux {
             .args(["attach-session", "-t", &sid])
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
-            .status()?;
-        if !result.success() {
+            .status();
+        // #12: the attached screen would have covered the hint, so it is shown here, once, and
+        // read again: its ages are current and a checkpoint recovered meanwhile is not named.
+        if let Some(instance) = &earlier {
+            for line in instance.hint() {
+                eprintln!("{line}");
+            }
+        }
+        if !result?.success() {
             return Err(io::Error::other("could not attach tmux session"));
         }
         Ok(())
@@ -1154,8 +1242,14 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
-            sidebar::run(
+            let mut saver = workspace::Instance::of(&mux, sid)
+                .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
+            let exit = sidebar::run(
                 move || {
+                    // #12: keep a private layout checkpoint; a failure never stops the sidebar.
+                    if let Some(saver) = saver.as_mut() {
+                        let _ = saver.tick();
+                    }
                     Ok(reader
                         .list()?
                         .into_iter()
@@ -1164,7 +1258,7 @@ pub fn run() -> io::Result<()> {
                             name: p.name,
                             window: p.window,
                             agent: p.agent,
-                            state: p.state,
+                            state: home::activity::label(&p.state, p.activity.work_mode).to_owned(),
                             detail: p.detail,
                             active: p.active,
                         })
@@ -1187,6 +1281,14 @@ pub fn run() -> io::Result<()> {
                 },
                 |wake| crate::watch::start(&raw, wake),
             )?;
+            // The pane is about to disappear. Say how to get the sidebar back,
+            // but only after a close the user asked for, never when the session ends.
+            // No -c: this arm runs only without -L/-S (its anchor is TMUX_PANE), so
+            // `Mux::client` keeps TMUX_PANE and tmux shows the message to a client
+            // of this pane's own session, not of the most recently used one.
+            if exit == sidebar::Exit::Closed {
+                let _ = mux.query(&["display-message", "-d", "5000", "-t", id, CLOSED_HINT]);
+            }
         }
         _ => return Err(io::Error::other(HELP)),
     }
@@ -1354,6 +1456,31 @@ mod tests {
         );
     }
     #[test]
+    fn only_a_client_with_a_socket_option_drops_its_pane_identity() {
+        // #140 review, defect 2. The sidebar's closing hint is sent without -c, so
+        // tmux picks the client through TMUX_PANE. A pane-local client must keep it.
+        let removed = |mux: &Mux| {
+            let command = mux.client(&["display-message", CLOSED_HINT]);
+            let mut names: Vec<String> = command
+                .get_envs()
+                .filter(|(_, value)| value.is_none())
+                .map(|(key, _)| key.to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let pane = Mux {
+            socket: Vec::new(),
+            anchor: Some("$1:@2.%3".into()),
+        };
+        assert_eq!(removed(&pane), Vec::<String>::new());
+        let named = Mux {
+            socket: vec!["-L".into(), "kovan".into()],
+            anchor: None,
+        };
+        assert_eq!(removed(&named), ["TMUX", "TMUX_PANE"]);
+    }
+    #[test]
     fn only_numeric_tmux_ids() {
         assert!(valid_id("%15", '%'));
         for bad in ["%", "%1\n%10", "@22", "%1.a", "x%2", "%١"] {
@@ -1371,7 +1498,7 @@ mod tests {
         let feed = home::activity::Feed::default();
         // PANE_FORMAT order; "-" stands for an empty field.
         let fields: Vec<&str> =
-            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock"
+            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock -"
                 .split(' ')
                 .map(|field| match field {
                     "-" => "",

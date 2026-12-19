@@ -40,7 +40,8 @@ impl Mux {
                         id: row.id,
                         name: row.name,
                         window: row.window,
-                        state: row.state,
+                        state: super::home::activity::label(&row.state, row.activity.work_mode)
+                            .into(),
                         task,
                         lane,
                     }
