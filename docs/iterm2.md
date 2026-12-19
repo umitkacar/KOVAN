@@ -29,6 +29,7 @@
 | Home, sidebar, desk rail, task board, flow desk, inbox | Toolbelt web views; their keys work once the view has keyboard focus (see Open questions). The terminal sidebar and rail panes are not started, so nothing is shown twice |
 | `kovan next` | Focuses the next blocked, otherwise done, pane. Also offered as a key binding |
 | `kovan desk --interactive` | A native split you can type in, on a personal server only (as in KOVAN) |
+| Terminal zoom (Ctrl+ / Ctrl- / Fit in GNOME Terminal) | `kovan-iterm2 zoom larger\|smaller\|reset\|fit`: the font is set once for that session and the window frame is kept, so the grid changes and the desk refits its divider as in GNOME Terminal. iTerm2's own Cmd+ / Cmd- keep the grid and resize the window instead. Open the desk in its own window for zoom and Fit: as a tab of a `tmux -CC` window its grid follows that window, not the font |
 | `kovan desk --machines FILE` | A machine rail. Typing only for personal machines with `input = true`; managed sockets are monitor only unless their owner grants keyboard access; all others read-only |
 | `kovan remote HOST` | A new tab running `ssh -t -- HOST kovan start main` (or the session name you give) |
 | `kovan review`, `kovan browse` | The review screen in a session, or a Toolbelt web view; `browse` gains a macOS view |

@@ -8,8 +8,7 @@ behaviour for the desk window only.
 Model: a monospace font of size f has cells (a*f, b*f) pixels. In a frame of W x H pixels with chrome (tab list,
 margins) c_w, c_h:   cols = floor((W - c_w) / (a*f)),   rows = floor((H - c_h) / (b*f)).
 Readings (f, W, cols) at DIFFERENT frames give the linear system  c_w + a*(cols*f) = W,  solved by least squares
-(2x2 normal equations); the floors make each reading an under-estimate by less than one cell, so the cell width is
-fitted on (cols + 0.5). At ONE pinned frame (the desk's case) a and c_w cannot be separated: only
+(2x2 normal equations). At ONE pinned frame (the desk's case) a and c_w cannot be separated: only
 K = (W - c_w)/a is defined, each reading bounds it (cols*f <= K < (cols+1)*f), and the bounds are intersected.
 The same for rows, b and c_h. The Fit target is then closed form:
     f* = min((W - c_w) / (a * need_cols), (H - c_h) / (b * need_rows))
@@ -63,7 +62,7 @@ def _pinned(pixels: float, readings: list[tuple[int, float]]) -> Axis:
 
 
 def _solve(points: list[tuple[float, float]]) -> Axis:
-    """Least squares for pixels = chrome + cell * u, with u = (cells + 0.5) * font (frames that differ)."""
+    """Least squares for pixels = chrome + cell * u, with u = cells * font (frames that differ)."""
     n = len(points)
     su = sum(u for u, _ in points)
     sp = sum(p for _, p in points)
@@ -86,13 +85,13 @@ def fit_model(readings: list[Reading]) -> Model:
         r0 = readings[0]
         return Model(_pinned(r0.width, [(r.cols, r.font) for r in readings]),
                      _pinned(r0.height, [(r.rows, r.font) for r in readings]))
-    x = _solve([((r.cols + 0.5) * r.font, r.width) for r in readings])
-    y = _solve([((r.rows + 0.5) * r.font, r.height) for r in readings])
+    x = _solve([(r.cols * r.font, r.width) for r in readings])
+    y = _solve([(r.rows * r.font, r.height) for r in readings])
     return Model(x, y)
 
 
 def rail_width(cols: int) -> int:
-    """KOVAN's desk divider (src/mux/machines/desk.rs rail_width): cols/3 clamped to 25..44, leaving 3 columns."""
+    """KOVAN's desk divider as of b071cf6 (src/mux/machines/desk.rs rail_width): cols/3 clamped to 25..44, leaving 3 columns."""
     return min(max(cols // 3, 25), 44, max(cols - 3, 1))
 
 
