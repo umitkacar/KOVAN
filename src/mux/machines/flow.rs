@@ -516,6 +516,23 @@ fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
     ))
 }
 
+/// Actions that address one task: `ACTION ID ...` (see HELP).
+const TASK_ACTIONS: [&str; 13] = [
+    "show",
+    "read",
+    "seen",
+    "accept",
+    "decline",
+    "started",
+    "heartbeat",
+    "cancel",
+    "stopped",
+    "verify",
+    "ask",
+    "answer",
+    "result",
+];
+
 fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Result<Value> {
     let at = now();
     let out = match args {
@@ -649,7 +666,9 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
             selected.focus(&w.pin.id())?;
             return Ok(json!({"pane":w.pin.id()}));
         }
-        [op, id, rest @ ..] => {
+        // Only per-task actions look a task up. A known command with the wrong
+        // number of arguments, or an unknown command, prints usage (#63).
+        [op, id, rest @ ..] if TASK_ACTIONS.contains(op) => {
             let j = db
                 .jobs
                 .iter_mut()
@@ -925,6 +944,31 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrong_arity_and_unknown_actions_print_usage() {
+        // #63: these fell into the per-task arm and reported "unknown task in project".
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/flow-usage-test".into()],
+            anchor: None,
+        };
+        for args in [
+            &["submit", "x"][..],
+            &["retry", "old", "owner"],
+            &["quiet", "reader"],
+            &["enroll", "reader", "review"],
+            &["pause", "reader", "extra"],
+            &["mail", "reader", "extra"],
+            &["frobnicate", "x"],
+        ] {
+            let mut db = Store::default();
+            let error = evaluate(&mux, "studio", args, &mut db).unwrap_err();
+            assert_eq!(error.to_string(), HELP, "{args:?}");
+        }
+        // A per-task action on a missing task still says so.
+        let mut db = Store::default();
+        let error = evaluate(&mux, "studio", &["show", "x"], &mut db).unwrap_err();
+        assert_eq!(error.to_string(), "unknown task in project");
+    }
     fn accepted() -> Job {
         let mut job = Job::new("studio", "docs", "author", "review", "Docs", 1);
         job.assign(
