@@ -25,6 +25,7 @@ test: core
 KOVAN_BIN ?= $(OUT)/debug/kovan
 
 integration: core
+	bash tests/assertions.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
@@ -37,7 +38,9 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/readonly.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workflow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workspace.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/auto_checkpoint.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_shared.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/flow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/machines.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/install.sh

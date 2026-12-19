@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end tests against a private tmux server. No live agents or prompts.
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-flow.XXXXXX")
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
@@ -43,7 +44,7 @@ f started job1 alice 1 >"$root/a2" 2>"$root/e2" & two=$!
 wins=0
 if wait "$one"; then wins=$((wins+1)); fi
 if wait "$two"; then wins=$((wins+1)); fi
-[[ $wins == 1 ]]
+[[ $wins == 1 ]] || fail
 f heartbeat job1 alice 1 >/dev/null
 f ask job1 alice 1 "Which scope?" >/dev/null
 reject f answer job1 stranger 1 "All"
@@ -54,7 +55,20 @@ reject f result job1 alice 1 ok "Changed" "docs.md"
 f show job1 | jq -e '[.events[].kind]==["submitted","recorded","seen","accepted","started","question","answer","result"]' >/dev/null
 reject f verify job1 alice 1
 reject "$bin" -S "$socket" flow other show job1
-f verify job1 supervisor 1 | jq -e '.state=="verified"' >/dev/null
+# Verification requires an independent enrolled pane. Exercise the real
+# tmux-exported identity and keep the outside caller as a negative control.
+reject f verify job1 supervisor 1
+t new-window -d -t review: -n verifier /bin/sh -c '
+    set -eu
+    "$1" -S "$2" flow studio enroll supervisor check "$TMUX_PANE" >/dev/null
+    "$1" -S "$2" flow studio verify job1 supervisor 1 >"$3/verified.json"
+    touch "$3/verified.ready"
+' verify "$bin" "$socket" "$root"
+for i in {1..160}; do
+    if [[ -f $root/verified.ready ]]; then break; fi
+    sleep .05
+done
+jq -e '.state=="verified"' "$root/verified.json" >/dev/null
 f tick | jq -e '.jobs[1].state=="recorded"' >/dev/null
 f cancel job2 owner 1 >/dev/null
 echo 'PASS  capacity, scoped inbox, single start, conversation, result replay, review'
@@ -94,8 +108,8 @@ export KOVAN_ACTIVITY_FILE="$root/activity.json"
 stamp=$(date +%s)
 printf '{"observed_at":%s,"socket":"%s","seats":[{"session":"review","window":"reader","jobs":1}]}\n' "$stamp" "$socket" >"$KOVAN_ACTIVITY_FILE"
 t rename-window -t review: reader
-"$bin" -S "$socket" -t review list |jq -e '.[0]|.pane_state=="idle" and .state=="working" and .job_count==1 and .activity_status=="fresh"' >/dev/null
-"$bin" -S "$socket" -t review board --print |grep -F '[working]'
+"$bin" -S "$socket" -t review list |jq -e '.[0]|.pane_state=="idle" and .state=="working" and .work_mode=="background" and .job_count==1 and .activity_status=="fresh"' >/dev/null
+"$bin" -S "$socket" -t review board --print |grep -F '[background]'
 "$bin" -S "$socket" -t review wait %0 --until working --timeout-ms 3000 --json | jq -e '.matched' >/dev/null
 f submit background owner verify Busy | jq -e '.state=="waiting"' >/dev/null
 printf '{"observed_at":1,"socket":"%s","seats":[]}\n' "$socket" >"$KOVAN_ACTIVITY_FILE"

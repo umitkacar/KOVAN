@@ -65,7 +65,7 @@ font. Older endpoints without `viewport` data still support manual zoom.
 
 The machine list pins one row per endpoint above the scrolling teams when
 there is room. **Host** means a local connection and **External** means SSH.
-**RO** marks a monitor-only route. Counts are terminal panes, including shells.
+**RO** marks a monitor-only route, and each of its pane rows ends with **%** after the state, so a row you can only watch never looks like one you can type into. Counts are terminal panes, including shells.
 An ellipsis indicates a pending probe and **OFF** indicates a failed probe.
 
 Press **F9** to focus the list. Click a machine or press **1** through **9**
