@@ -18,7 +18,7 @@ use std::{
     io::{self, IsTerminal, Write},
     process::Command,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use unicode_width::UnicodeWidthChar;
 const NIGHT: u8 = 234;
@@ -264,9 +264,10 @@ impl Home {
         Some(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()))
     }
     /// True when Enter in the search line opens a pane: a search was typed
-    /// and the selection is on a match.
+    /// and the selection is on a match. Blanks alone are not a search: a
+    /// single space matches nearly every pane ("0 project", "claude %1").
     fn search_opens(&self) -> bool {
-        !self.query.is_empty() && self.current().is_some()
+        !self.query.trim().is_empty() && self.current().is_some()
     }
     /// One key while the search line is being typed (#74). Typing filters
     /// and selects the first match; Up and Down move among the matches; one
@@ -303,6 +304,25 @@ impl Home {
         }
         self.selected = 0;
         None
+    }
+    /// A search-line key as the picker handles it: `search_key`, then the
+    /// typeahead guard before a pane is opened. `quiet` discards the input
+    /// that follows the Enter and tells whether the terminal went quiet. If
+    /// it did not, nothing opens and the search line stays, so the stream is
+    /// typed into the search instead of running list keys (`q`, `w`, `d`).
+    fn search_input(
+        &mut self,
+        code: K,
+        quiet: impl FnOnce() -> io::Result<bool>,
+    ) -> io::Result<Option<Open>> {
+        let Some(open) = self.search_key(code) else {
+            return Ok(None);
+        };
+        if quiet()? {
+            return Ok(Some(open));
+        }
+        self.editing = true;
+        Ok(None)
     }
     fn replace(&mut self, data: Snapshot) {
         let previous = self
@@ -624,15 +644,16 @@ impl Home {
         } else if self.preview && !self.editing {
             format!(" Enter {open_action}   Esc Back")
         } else if self.editing || !self.query.is_empty() {
-            format!(
-                "  / {}   Enter {}    Esc clear",
-                self.query,
-                if !self.editing || self.search_opens() {
-                    "Open"
-                } else {
-                    "Apply"
-                }
-            )
+            // The label says what Enter does now: nothing is promised when
+            // no row is selected.
+            let enter = if self.editing && !self.search_opens() {
+                "Enter Apply    "
+            } else if rows.is_empty() {
+                ""
+            } else {
+                "Enter Open    "
+            };
+            format!("  / {}   {enter}Esc clear", self.query)
         } else if !self.note.is_empty() {
             format!("  {}", self.note)
         } else if rows.is_empty() {
@@ -666,6 +687,45 @@ enum Open {
     Demo,
     Remote(String),
     Attach(Mux, String, String),
+}
+/// How long the terminal must stay free of keys after a search Enter before a
+/// pane is opened. It covers the second Enter the old two-step search taught.
+const SETTLE_QUIET: Duration = Duration::from_millis(250);
+/// When keys still arrive after this long, the open is abandoned.
+const SETTLE_LIMIT: Duration = Duration::from_secs(2);
+/// Discard typeahead before a pane is opened from the search line, so that a
+/// second Enter or the rest of a paste does not reach the attached pane.
+/// `next(wait)` waits up to `wait` for one event and discards it: `None` when
+/// nothing arrived, `Some(true)` for a key, `Some(false)` for anything else
+/// (mouse movement and resizes do not extend the wait). Returns true once no
+/// key arrived for `quiet`, and false when keys still arrive after `limit`:
+/// the caller must then open nothing.
+fn settle(
+    quiet: Duration,
+    limit: Duration,
+    mut next: impl FnMut(Duration) -> io::Result<Option<bool>>,
+) -> io::Result<bool> {
+    let start = Instant::now();
+    let mut until = start + quiet;
+    loop {
+        let now = Instant::now();
+        if now >= until {
+            return Ok(true);
+        }
+        match next(until - now)? {
+            None => return Ok(true),
+            Some(false) => {}
+            Some(true) if start.elapsed() >= limit => return Ok(false),
+            Some(true) => until = Instant::now() + quiet,
+        }
+    }
+}
+/// The terminal as `settle` reads it.
+fn discard(wait: Duration) -> io::Result<Option<bool>> {
+    if !event::poll(wait)? {
+        return Ok(None);
+    }
+    Ok(Some(matches!(event::read()?, Event::Key(_))))
 }
 fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open> {
     terminal::enable_raw_mode()?;
@@ -865,7 +925,10 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             continue;
         }
         if home.editing {
-            if let Some(open) = home.search_key(code) {
+            // Keys typed after the Enter must not reach the pane about to be
+            // attached: pending input is discarded before anything opens (F1).
+            let quiet = || settle(SETTLE_QUIET, SETTLE_LIMIT, discard);
+            if let Some(open) = home.search_input(code, quiet)? {
                 return Ok(open);
             }
             continue;
@@ -1110,6 +1173,120 @@ mod tests {
         assert!(view.search_opens());
         assert!(view.search_key(K::Esc).is_none());
         assert!(view.query.is_empty() && !view.editing);
+    }
+
+    // F1: typeahead after the search Enter is discarded before a pane opens.
+    #[test]
+    fn settle_discards_typeahead_until_the_terminal_is_quiet() -> io::Result<()> {
+        let long = Duration::from_secs(60);
+        // Pending: a second Enter, a mouse move, a pasted key.
+        let script = [Some(true), Some(false), Some(true)];
+        let mut asked = 0;
+        let quiet = settle(long, long, |wait| {
+            asked += 1;
+            assert!(wait <= long);
+            Ok(script.get(asked - 1).copied().flatten())
+        })?;
+        assert!(quiet);
+        assert_eq!(asked, 4, "three events discarded, then one quiet wait");
+
+        // Keys that never stop: give up, so the caller opens nothing.
+        let mut asked = 0;
+        let quiet = settle(long, Duration::ZERO, |_| {
+            asked += 1;
+            Ok(Some(true))
+        })?;
+        assert!(!quiet);
+        assert_eq!(asked, 1);
+
+        // Mouse movement alone does not hold the open back.
+        assert!(settle(Duration::from_millis(5), long, |_| Ok(Some(false)))?);
+        Ok(())
+    }
+
+    #[test]
+    fn search_enter_opens_only_after_typeahead_is_discarded() -> io::Result<()> {
+        let mut view = Home::default();
+        view.replace(vec![space("default", "$1", "local"), coder("$2", "%7")]);
+        let long = Duration::from_secs(60);
+
+        // Keys that open nothing never ask the guard.
+        let mut asked = 0;
+        view.editing = true;
+        for code in [K::Char('c'), K::Down, K::Up, K::Backspace, K::Enter] {
+            let open = view.search_input(code, || {
+                asked += 1;
+                Ok(true)
+            })?;
+            assert!(open.is_none());
+        }
+        assert_eq!(asked, 0);
+        assert!(!view.editing);
+
+        // The Enter that opens: a pending second Enter is discarded first.
+        typed(&mut view, "codex");
+        let mut asked = 0;
+        let open = view.search_input(K::Enter, || {
+            settle(long, long, |_| {
+                asked += 1;
+                Ok((asked == 1).then_some(true))
+            })
+        })?;
+        assert_eq!(opened(open).as_deref(), Some("$2 %7"));
+        assert_eq!(asked, 2, "the second Enter is read and dropped before opening");
+        assert!(!view.editing);
+
+        // Keys that never stop: nothing opens and the search line stays.
+        view.editing = true;
+        let never = || settle(long, Duration::ZERO, |_| Ok(Some(true)));
+        assert!(view.search_input(K::Enter, never)?.is_none());
+        assert!(view.editing && view.query == "codex");
+        // Once the terminal is quiet, the next Enter opens.
+        let open = view.search_input(K::Enter, || Ok(true))?;
+        assert_eq!(opened(open).as_deref(), Some("$2 %7"));
+        Ok(())
+    }
+
+    fn drawn(view: &mut Home) -> String {
+        String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_blank_search_opens_nothing_and_the_footer_follows_enter() {
+        let mut view = Home::default();
+        view.replace(vec![space("default", "$1", "local"), coder("$2", "%7")]);
+
+        // F2: blanks match nearly every pane, yet they are not a search.
+        typed(&mut view, " ");
+        assert_eq!(view.filtered().len(), 2);
+        assert!(!view.search_opens());
+        assert!(drawn(&mut view).contains("Enter Apply"));
+        assert!(view.search_key(K::Enter).is_none());
+        assert!(!view.editing && view.query == " ");
+
+        // D5: the footer names what Enter does. Nothing typed: Apply.
+        view.query.clear();
+        view.editing = true;
+        let screen = drawn(&mut view);
+        assert!(screen.contains("Enter Apply") && !screen.contains("Enter Open"));
+        // A match is selected: Open.
+        typed(&mut view, "codex");
+        let screen = drawn(&mut view);
+        assert!(screen.contains("Enter Open") && !screen.contains("Enter Apply"));
+        // No match while typing: Apply.
+        view.query.clear();
+        typed(&mut view, "nothing-matches");
+        let screen = drawn(&mut view);
+        assert!(screen.contains("Enter Apply") && !screen.contains("Enter Open"));
+        // The filter is applied and has no match: Enter does nothing, so it is not offered.
+        assert!(view.search_key(K::Enter).is_none());
+        let screen = drawn(&mut view);
+        assert!(screen.contains("Esc clear"));
+        assert!(!screen.contains("Enter Open") && !screen.contains("Enter Apply"));
+        // The filter is applied and has a match: the list's Enter opens it.
+        view.query = "codex".into();
+        assert!(drawn(&mut view).contains("Enter Open"));
+        assert_eq!(opened(view.open_current()).as_deref(), Some("$2 %7"));
     }
 
     #[test]
