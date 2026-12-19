@@ -16,6 +16,10 @@ fn links(routes: &[Machine]) -> Vec<crate::rail::MachineLink> {
         .iter()
         .map(|m| crate::rail::MachineLink {
             name: m.name.clone(),
+            section: m.colony.map(|c| match c {
+                super::Colony::Ours => "OUR COLONIES",
+                super::Colony::Outside => "OUTSIDE COLONIES",
+            }),
             external: m.ssh.is_some(),
             input: m.input,
         })
@@ -24,6 +28,30 @@ fn links(routes: &[Machine]) -> Vec<crate::rail::MachineLink> {
 
 fn rail_width(cols: u16) -> u16 {
     (cols / 3).clamp(25, 44).min(cols.saturating_sub(3).max(1))
+}
+
+fn adaptive_width(cols: u16, remote: Option<(u16, u16)>) -> u16 {
+    let usual = rail_width(cols);
+    let Some((needed, _)) = remote else {
+        return usual;
+    };
+    // Never resize the shared source. Leave one column for the separator.
+    usual.min(cols.saturating_sub(needed).saturating_sub(1).max(25))
+}
+
+fn remote_size(hosts: &[Host], key: &str) -> Option<(u16, u16)> {
+    let (name, raw) = key.split_once('/')?;
+    let pin = Pin::parse(raw).ok()?;
+    let host = hosts
+        .iter()
+        .find(|h| h.route.name == name && h.route.ssh.is_some())?;
+    let snapshot = host.latest.lock().unwrap();
+    snapshot
+        .rows()
+        .iter()
+        .find(|r| r.pin == pin && r.available)?
+        .viewport
+        .filter(|&(w, h)| w > 0 && h > 0)
 }
 
 pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
@@ -53,6 +81,7 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
             |_| Ok(()),
             true,
             shortcuts,
+            None,
         );
     }
     let path = fs::canonicalize(path)?;
@@ -282,6 +311,37 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
         let pane = right.clone();
         let left = anchor.to_owned();
         let mut previous_width = None;
+        let fit = || {
+            let key = selected.lock().unwrap().clone();
+            let Some((width, height)) = remote_size(&hosts, &key) else {
+                return Err(io::Error::other("No remote dimensions"));
+            };
+            let dimensions = || -> io::Result<(u16, u16)> {
+                let raw = view.query(&[
+                    "display-message",
+                    "-p",
+                    "-t",
+                    &right,
+                    "#{window_width} #{window_height}",
+                ])?;
+                let (w, h) = raw
+                    .split_once(' ')
+                    .ok_or_else(|| io::Error::other("Invalid desk size"))?;
+                Ok((
+                    w.parse().map_err(io::Error::other)?,
+                    h.parse().map_err(io::Error::other)?,
+                ))
+            };
+            let cols = crate::zoom::fit(width.saturating_add(26), height, dimensions)?;
+            view.query(&[
+                "resize-pane",
+                "-t",
+                anchor,
+                "-x",
+                &adaptive_width(cols, Some((width, height))).to_string(),
+            ])?;
+            Ok(())
+        };
         crate::rail::run_inner(
             move || {
                 let mut items = vec![];
@@ -306,15 +366,17 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 drop(selection);
                 // Fit the private view on font or window changes. Respect a manual
                 // divider drag until the total number of columns changes again.
-                if previous_width != Some(cols) && cols >= 6 {
+                let remote = remote_size(&worker, &current);
+                let sizing = (cols, remote.map(|(width, _)| width));
+                if previous_width != Some(sizing) && cols >= 6 {
                     display.query(&[
                         "resize-pane",
                         "-t",
                         &left,
                         "-x",
-                        &rail_width(cols).to_string(),
+                        &adaptive_width(cols, remote).to_string(),
                     ])?;
-                    previous_width = Some(cols);
+                    previous_width = Some(sizing);
                 }
                 for host in worker.iter() {
                     host.append(&mut items, &current);
@@ -385,6 +447,7 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
             },
             false,
             shortcuts,
+            Some(&fit),
         )
     })();
     let _ = view.query(&["detach-client", "-s", "machines"]);
@@ -394,6 +457,26 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_content_can_reclaim_columns_without_hiding_zoom() {
+        assert_eq!(adaptive_width(154, None), 44);
+        assert_eq!(adaptive_width(154, Some((114, 34))), 39);
+        assert_eq!(adaptive_width(132, Some((114, 34))), 25);
+        assert_eq!(adaptive_width(190, Some((114, 34))), 44);
+        assert_eq!(adaptive_width(18, Some((114, 34))), 15);
+    }
+
+    #[test]
+    fn ssh_does_not_decide_affiliation_or_keyboard_access() {
+        let own: Machine = toml::from_str("name='desk'\nssh='studio'\ncolony='ours'").unwrap();
+        let outside: Machine = toml::from_str("name='partner'\ncolony='outside'").unwrap();
+        let links = links(&[own, outside]);
+        assert!(links[0].external && !links[0].input);
+        assert_eq!(links[0].section, Some("OUR COLONIES"));
+        assert!(!links[1].external && !links[1].input);
+        assert_eq!(links[1].section, Some("OUTSIDE COLONIES"));
+    }
 
     fn host(probe: Probe) -> Host {
         let route: Machine = toml::from_str("name = \"east\"").unwrap();

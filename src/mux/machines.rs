@@ -29,6 +29,8 @@ struct Config {
 #[serde(deny_unknown_fields)]
 struct Machine {
     name: String,
+    // Display metadata only. SSH and keyboard permissions are independent.
+    colony: Option<Colony>,
     #[serde(default)]
     ssh: Option<String>,
     #[serde(default)]
@@ -41,6 +43,13 @@ struct Machine {
     input: bool,
     #[serde(default)]
     operator: bool,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Colony {
+    Ours,
+    Outside,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +213,8 @@ impl Pin {
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewport: Option<(u16, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     jobs: Option<usize>,
@@ -244,7 +255,7 @@ fn read_rows(
     operator: Option<&Operator>,
 ) -> io::Result<Inventory> {
     let format = format!(
-        "#{{pid}} #{{start_time}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
+        "#{{pid}} #{{start_time}} #{{window_width}} #{{window_height}} #{{status}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
         super::PANE_FORMAT
     );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
@@ -254,10 +265,17 @@ fn read_rows(
     let now = lifecycle::now();
     for line in raw.lines() {
         let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
-        let mut head = prefix.splitn(3, ' ');
+        let mut head = prefix.splitn(6, ' ');
         let mut number = || head.next().ok_or_else(bad);
         let server = number()?.parse().map_err(|_| bad())?;
         let started = number()?.parse().map_err(|_| bad())?;
+        let width: u16 = number()?.parse().map_err(|_| bad())?;
+        let height: u16 = number()?.parse().map_err(|_| bad())?;
+        let status = match number()? {
+            "off" => 0,
+            "on" => 1,
+            n => n.parse::<u16>().unwrap_or(1).min(5),
+        };
         let session = clean(number()?);
         let Some(e) = parse_inventory(body)?.pop() else {
             continue;
@@ -300,6 +318,7 @@ fn read_rows(
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            viewport: Some((width, height.saturating_add(status))),
             team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
             jobs: operator.and(p.activity.job_count),
             source: p.activity.state_source.to_owned(),
@@ -769,6 +788,7 @@ mod tests {
     #[test]
     fn endpoints_and_pins_are_explicit() {
         let mut host = Machine {
+            colony: None,
             name: "east".into(),
             ssh: Some("build-box".into()),
             program: None,
