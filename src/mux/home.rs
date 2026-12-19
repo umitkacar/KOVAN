@@ -280,11 +280,20 @@ impl Home {
                 self.query.clear();
             }
             K::Enter => {
-                // Red: the PR-135 round-1 behaviour, kept to show the test fails.
                 self.editing = false;
-                self.selected = 0;
-                let _ = last;
-                return self.open_current();
+                return if self.search_opens() {
+                    self.open_current()
+                } else {
+                    None
+                };
+            }
+            K::Up => {
+                self.selected = self.selected.saturating_sub(1);
+                return None;
+            }
+            K::Down => {
+                self.selected = (self.selected + 1).min(last);
+                return None;
             }
             K::Char(c) if !c.is_control() && self.query.len() < 100 => self.query.push(c),
             K::Backspace => {
@@ -1071,7 +1080,10 @@ mod tests {
         view.query.clear();
         typed(&mut view, "codex");
         assert!(view.search_key(K::Down).is_none());
-        assert!(view.search_key(K::Down).is_none(), "Down stops at the last match");
+        assert!(
+            view.search_key(K::Down).is_none(),
+            "Down stops at the last match"
+        );
         assert_eq!(opened(view.search_key(K::Enter)).as_deref(), Some("$3 %8"));
         view.query.clear();
         typed(&mut view, "codex");

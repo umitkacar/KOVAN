@@ -59,9 +59,10 @@ The preview is passive. Ordinary keys are ignored and never reach the pane.
 
 | Key | In search | In the SSH prompt |
 | --- | --- | --- |
-| Printable characters | Add to the search | Add to the destination (letters, digits and `. _ - @` only) |
+| Printable characters | Add to the search and select the first match | Add to the destination (letters, digits and `. _ - @` only) |
 | **Backspace** | Delete one character | Delete one character |
-| **Enter** | Apply the search | Connect with `ssh -t -- HOST kovan start main` |
+| **↑ ↓** | Move among the matches | — |
+| **Enter** | Open the selected match; with no match or nothing typed, apply the search | Connect with `ssh -t -- HOST kovan start main` |
 | **Esc** | Clear the search | Cancel |
 
 ## Sidebar
