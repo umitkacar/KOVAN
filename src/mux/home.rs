@@ -257,6 +257,24 @@ impl Home {
         let (i, j) = *self.filtered().get(self.selected)?;
         Some((&self.data[i], &self.data[i].panes[j]))
     }
+    /// One key while the search line is being typed. Returns true when the
+    /// key should open the selected match at once.
+    fn search_key(&mut self, code: K) -> bool {
+        match code {
+            K::Esc => {
+                self.editing = false;
+                self.query.clear();
+            }
+            K::Enter => self.editing = false,
+            K::Char(c) if !c.is_control() && self.query.len() < 100 => self.query.push(c),
+            K::Backspace => {
+                self.query.pop();
+            }
+            _ => {}
+        }
+        self.selected = 0;
+        false
+    }
     fn replace(&mut self, data: Snapshot) {
         let previous = self
             .current()
@@ -814,19 +832,11 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             continue;
         }
         if home.editing {
-            match code {
-                K::Esc => {
-                    home.editing = false;
-                    home.query.clear();
+            if home.search_key(code) {
+                if let Some((s, p)) = home.current() {
+                    return Ok(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()));
                 }
-                K::Enter => home.editing = false,
-                K::Char(c) if !c.is_control() && home.query.len() < 100 => home.query.push(c),
-                K::Backspace => {
-                    home.query.pop();
-                }
-                _ => {}
             }
-            home.selected = 0;
             continue;
         }
         if home.help {
@@ -995,6 +1005,38 @@ mod tests {
                 anchor: Some(format!("{sid}:")),
             },
         }
+    }
+
+    // #74: one Enter applies the search and opens the first match.
+    #[test]
+    fn one_enter_applies_the_search_and_opens_the_match() {
+        let mut view = Home::default();
+        let mut other = space("default", "$2", "other");
+        other.panes[0].id = "%7".into();
+        other.panes[0].name = "codex %7".into();
+        other.panes[0].agent = Some("codex".into());
+        other.panes[0].task = "Write docs".into();
+        view.replace(vec![space("default", "$1", "local"), other]);
+        view.editing = true;
+        for c in "codex".chars() {
+            assert!(!view.search_key(K::Char(c)));
+        }
+        assert!(view.search_key(K::Enter), "the first Enter must open");
+        assert!(!view.editing);
+        assert_eq!(view.current().unwrap().1.id, "%7");
+
+        // No match: Enter leaves the search line and opens nothing.
+        view.editing = true;
+        view.query = "nothing-matches".into();
+        assert!(!view.search_key(K::Enter));
+        assert!(!view.editing);
+        assert!(view.current().is_none());
+
+        // Esc still clears the search without opening.
+        view.editing = true;
+        view.query = "codex".into();
+        assert!(!view.search_key(K::Esc));
+        assert!(view.query.is_empty() && !view.editing);
     }
 
     #[test]
