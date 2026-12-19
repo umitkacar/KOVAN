@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, DirBuilder, File},
     io::{self, IsTerminal, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -324,15 +324,10 @@ fn store_at(dir: &Path) -> io::Result<(File, Store)> {
 }
 fn save(dir: &Path, lock: &File, db: &Store) -> io::Result<()> {
     let temp = dir.join(format!(".flow-{}-{}", std::process::id(), now()));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    serde_json::to_writer(&mut f, db)?;
-    f.write_all(b"\n")?;
-    f.sync_all()?;
-    fs::rename(temp, dir.join("flow-v1.json"))?;
+    journal::replace_private(&temp, &dir.join("flow-v1.json"), |f| {
+        serde_json::to_writer(&mut *f, db)?;
+        f.write_all(b"\n")
+    })?;
     lock.sync_all()
 }
 fn muted(hours: [u8; 2], hour: u8) -> bool {
@@ -944,6 +939,19 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #64: a Flow save that fails after the temp file was created must not leave the temp file behind.
+    #[test]
+    fn failed_save_leaves_no_temp_file() {
+        let dir = journal::TestDir::new("issue64-flow");
+        let blocker = dir.0.join("flow-v1.json");
+        fs::create_dir(&blocker).unwrap();
+        File::create(blocker.join("keep")).unwrap();
+        let lock = journal::lock_state(&dir.0).unwrap();
+        assert!(save(&dir.0, &lock, &Store::default()).is_err());
+        assert_eq!(dir.leftovers(".flow-"), Vec::<String>::new());
+    }
+
     #[test]
     fn wrong_arity_and_unknown_actions_print_usage() {
         // #63: these fell into the per-task arm and reported "unknown task in project".

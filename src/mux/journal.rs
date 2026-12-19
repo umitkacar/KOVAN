@@ -166,16 +166,41 @@ fn save(dir: &Path, lock: &File, rows: &[Record]) -> io::Result<()> {
         std::process::id(),
         lifecycle::now()
     ));
+    replace_private(&tmp, &dir.join("handoffs.json"), |f| {
+        serde_json::to_writer(&mut *f, rows)?;
+        f.write_all(b"\n")
+    })?;
+    lock.sync_all()
+}
+
+/// Atomically replace `dest`: write a new private (0600) `tmp` with `write`, sync it, rename it over `dest`.
+/// `tmp` is created with `create_new`, so it is ours. If any later step fails, or `write` panics, the temp file is
+/// removed (best effort) and `dest` is left as it was (#64). Only a crash or kill between the steps can leave it.
+pub(super) fn replace_private(
+    tmp: &Path,
+    dest: &Path,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    /// Removes the temp file on drop unless the rename went through.
+    struct Pending<'a>(&'a Path, bool);
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = fs::remove_file(self.0);
+            }
+        }
+    }
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&tmp)?;
-    serde_json::to_writer(&mut f, rows)?;
-    f.write_all(b"\n")?;
+        .open(tmp)?;
+    let mut pending = Pending(tmp, true);
+    write(&mut f)?;
     f.sync_all()?;
-    fs::rename(tmp, dir.join("handoffs.json"))?;
-    lock.sync_all()
+    fs::rename(tmp, dest)?;
+    pending.1 = false;
+    Ok(())
 }
 
 pub(super) fn printable(s: &str, max: usize) -> bool {
@@ -773,9 +798,94 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
     )
 }
 
+/// A private (0700) test directory under the temp dir, removed when the test ends, also on failure (#64, #78).
+#[cfg(test)]
+pub(super) struct TestDir(pub(super) PathBuf);
+#[cfg(test)]
+impl TestDir {
+    pub(super) fn new(tag: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = env::temp_dir().join(format!("kovan-{tag}-{}-{nanos}", std::process::id()));
+        DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Self(path)
+    }
+    /// Names in the directory that start with `prefix` (leftover temp files).
+    pub(super) fn leftovers(&self, prefix: &str) -> Vec<String> {
+        fs::read_dir(&self.0)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.starts_with(prefix))
+            .collect()
+    }
+}
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #64: a save that fails after the temp file was created must not leave the temp file behind.
+    #[test]
+    fn failed_save_leaves_no_temp_file() {
+        let dir = TestDir::new("issue64-journal");
+        // A non-empty directory where the ledger should go makes the final rename fail.
+        let blocker = dir.0.join("handoffs.json");
+        fs::create_dir(&blocker).unwrap();
+        File::create(blocker.join("keep")).unwrap();
+        let lock = lock_state(&dir.0).unwrap();
+        assert!(save(&dir.0, &lock, &[]).is_err());
+        assert!(
+            blocker.join("keep").exists(),
+            "the failing step is the rename onto the blocker"
+        );
+        assert_eq!(dir.leftovers(".handoffs-"), Vec::<String>::new());
+    }
+
+    /// #64: an error inside the write step removes the temp file and leaves the destination untouched.
+    #[test]
+    fn replace_private_cleans_up_on_write_error() {
+        let dir = TestDir::new("issue64-helper");
+        let (tmp, dest) = (dir.0.join(".t-1"), dir.0.join("dest.json"));
+        fs::write(&dest, b"old\n").unwrap();
+        let error = replace_private(&tmp, &dest, |f| {
+            f.write_all(b"partial")?;
+            Err(io::Error::other("injected"))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "injected");
+        assert!(!tmp.exists());
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"old\n",
+            "destination must be untouched"
+        );
+        // A panic inside the write step also removes the temp file.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            replace_private(&tmp, &dest, |_| panic!("injected panic"))
+        }));
+        assert!(panicked.is_err());
+        assert!(!tmp.exists());
+        assert_eq!(fs::read(&dest).unwrap(), b"old\n");
+        // A temp name that already exists is not ours: refused with AlreadyExists, and left alone.
+        File::create(&tmp).unwrap();
+        let taken = replace_private(&tmp, &dest, |_| Ok(())).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        assert!(tmp.exists());
+        // The happy path still replaces the destination.
+        let ok = dir.0.join(".t-2");
+        replace_private(&ok, &dest, |f| f.write_all(b"[]\n")).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"[]\n");
+        assert!(!ok.exists());
+    }
+
     #[test]
     fn printable_notes_and_stages() {
         assert!(printable("Review the sidebar ✓", 1000));
