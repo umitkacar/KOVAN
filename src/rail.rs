@@ -1,4 +1,5 @@
 //! Persistent pane switcher. Opaque keys travel only to the activation callback.
+use crate::i18n::{self, Lang, Msg};
 use crate::zoom;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
@@ -34,12 +35,14 @@ pub struct Item {
     pub active: bool,
 }
 
-fn job_badge(count: Option<usize>, room: usize) -> String {
+fn job_badge(lang: Lang, count: Option<usize>, room: usize) -> String {
     let Some(n) = count.filter(|&n| n > 0) else {
         return String::new();
     };
-    let full = format!(" {n} {} ", if n == 1 { "JOB" } else { "JOBS" });
-    if room >= 12 + full.len() {
+    let word = if n == 1 { Msg::Job } else { Msg::Jobs };
+    // Count cells, not bytes: the Turkish badge is not ASCII.
+    let full = format!(" {n} {} ", word.text(lang));
+    if room >= 12 + full.chars().count() {
         return full;
     }
     let short = format!("{n}◆");
@@ -50,15 +53,16 @@ fn job_badge(count: Option<usize>, room: usize) -> String {
     }
 }
 
-fn navigation_hint(width: usize) -> &'static str {
+fn navigation_hint(lang: Lang, width: usize) -> &'static str {
     [
-        " Enter Open F9 Menu F10 Type / Find q Quit",
-        " Enter Open F9/F10 / Find q Quit",
-        " ↵ Open / Find q Quit",
-        " ↵ Open q Quit",
-        " ↵ Open",
+        Msg::NavFull,
+        Msg::NavKeys,
+        Msg::NavFind,
+        Msg::NavQuit,
+        Msg::NavOpen,
     ]
     .into_iter()
+    .map(|hint| hint.text(lang))
     .find(|s| s.chars().count() <= width)
     .unwrap_or("")
 }
@@ -146,7 +150,7 @@ enum Header {
     Machine(usize),
 }
 
-fn headers(links: &[MachineLink]) -> Vec<Header> {
+fn headers(links: &[MachineLink], lang: Lang) -> Vec<Header> {
     let mut rows = Vec::new();
     if links.iter().all(|link| link.section.is_none()) {
         return (0..links.len()).map(Header::Machine).collect();
@@ -154,7 +158,9 @@ fn headers(links: &[MachineLink]) -> Vec<Header> {
     let mut seen = std::collections::HashSet::new();
     for link in links {
         if seen.insert(link.section) {
-            rows.push(Header::Section(link.section.unwrap_or("UNASSIGNED")));
+            rows.push(Header::Section(
+                link.section.unwrap_or(Msg::Unassigned.text(lang)),
+            ));
             for (i, other) in links.iter().enumerate() {
                 if link.section == other.section {
                     rows.push(Header::Machine(i));
@@ -167,6 +173,7 @@ fn headers(links: &[MachineLink]) -> Vec<Header> {
 
 #[derive(Default)]
 struct Rail {
+    lang: Lang,
     can_fit: bool,
     machines: Vec<MachineLink>,
     folded: std::collections::HashSet<String>,
@@ -200,7 +207,7 @@ impl Rail {
     fn layout(&self, cols: u16, rows: u16, zoomable: bool) -> Layout {
         let mut l = Layout::new(cols, rows, zoomable);
         // Always leave room for a team heading and a selectable member.
-        let count = headers(&self.machines).len();
+        let count = headers(&self.machines, self.lang).len();
         let pinned = if count + 2 <= l.page {
             count
         } else {
@@ -217,7 +224,7 @@ impl Rail {
         if l.first == self.machines.len() + 1 {
             Header::Machine(y - 1)
         } else {
-            headers(&self.machines)[y - 1]
+            headers(&self.machines, self.lang)[y - 1]
         }
     }
 
@@ -285,7 +292,7 @@ impl Rail {
                 items
             }
             Err(e) => {
-                self.read_error = Some(format!("Read: {e}"));
+                self.read_error = Some(format!("{}: {e}", Msg::ReadError.text(self.lang)));
                 Vec::new()
             }
         };
@@ -476,6 +483,8 @@ impl Rail {
 
     fn draw(&mut self, out: &mut Vec<u8>, l: Layout) -> io::Result<()> {
         self.scroll_to_selected(l.page);
+        let lang = self.lang;
+        let t = move |msg: Msg| msg.text(lang);
         let mut counts = std::collections::HashMap::new();
         for &i in &self.visible {
             let index = counts.len();
@@ -527,12 +536,16 @@ impl Rail {
                     .map(|it| it.state.as_str())
                 {
                     None => "…".to_owned(),
-                    Some("offline") => "OFF".to_owned(),
+                    Some("offline") => t(Msg::MachineOff).to_owned(),
                     Some("unknown") if count == 0 => "…".to_owned(),
                     _ => count.to_string(),
                 };
-                let role = if link.external { "External" } else { "Host" };
-                let mode = if link.input { "" } else { " RO" };
+                let role = t(if link.external {
+                    Msg::External
+                } else {
+                    Msg::Host
+                });
+                let mode = if link.input { "" } else { t(Msg::ReadOnly) };
                 let tail = format!(" {role:<8}{mode} {suffix:>3} ");
                 let fg = if link.external { 117 } else { 121 };
                 let arrow = if self.folded.contains(&link.name) {
@@ -575,7 +588,7 @@ impl Rail {
                         self.lines.len()
                     )
                 } else if available >= 19 {
-                    format!("  {} panes", self.visible.len())
+                    format!("  {} {}", self.visible.len(), t(Msg::Panes))
                 } else {
                     String::new()
                 };
@@ -585,7 +598,7 @@ impl Rail {
                 }
             } else if y >= l.first + l.page {
                 if let Some((_, choice)) = &self.picker {
-                    let mut line = String::from(" New");
+                    let mut line = String::from(t(Msg::PickerNew));
                     for (i, agent) in self.agents.iter().enumerate() {
                         if i == *choice {
                             line.push_str(&format!(" [{agent}]"));
@@ -593,7 +606,7 @@ impl Rail {
                             line.push_str(&format!("  {agent} "));
                         }
                     }
-                    line.push_str(" ↵ Start  Esc Cancel");
+                    line.push_str(t(Msg::PickerKeys));
                     put(&line, w, HONEY, SLATE, true)?;
                 } else if let Some(error) = self.read_error.as_ref().or(self.error.as_ref()) {
                     put(error, w, CORAL, SLATE, false)?;
@@ -602,7 +615,7 @@ impl Rail {
                 } else if self.zoom_hint {
                     put(zoom::HINT, w, HONEY, SLATE, false)?;
                 } else if self.editing || !self.query.is_empty() {
-                    let hint = if w >= 22 { "  Esc clear" } else { "" };
+                    let hint = if w >= 22 { t(Msg::EscClear) } else { "" };
                     let mut start = self.query.len();
                     let mut used = 0;
                     for (i, c) in self.query.char_indices().rev() {
@@ -622,15 +635,15 @@ impl Rail {
                     )?;
                 } else {
                     let hint = if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
-                        " ◇ Local · unregistered"
+                        t(Msg::HintLocal)
                     } else if self.current().is_some_and(|i| i.label.ends_with(" ?")) {
-                        " ? Composer unconfirmed"
+                        t(Msg::HintComposer)
                     } else if !self.read_only && std::env::var_os("KOVAN_OBSERVER").is_some() {
-                        " Read only · F9 Menu · / Find"
+                        t(Msg::HintObserver)
                     } else if self.read_only {
-                        " / Find   q Exit   Read only"
+                        t(Msg::HintMonitor)
                     } else {
-                        navigation_hint(w)
+                        navigation_hint(lang, w)
                     };
                     put(hint, w, MUTED, SLATE, false)?;
                 }
@@ -638,7 +651,11 @@ impl Rail {
                 match self.lines.get(self.top + y - l.first) {
                     Some(&Line::Team(i)) => {
                         let group = &self.items[i].group;
-                        let label = if group.is_empty() { "Local" } else { group };
+                        let label = if group.is_empty() {
+                            t(Msg::LocalGroup)
+                        } else {
+                            group
+                        };
                         let (ordinal, count) = counts[group.as_str()];
                         let accent = [222, 117, 183, 121, 216, 221, 110, 150][ordinal % 8];
                         put("▍ ", 2, accent, SLATE, true)?;
@@ -655,10 +672,10 @@ impl Rail {
                         } else {
                             NIGHT
                         };
-                        let label = match (item.state.as_str(), w) {
-                            ("background", 0..=28) => "BG".to_owned(),
-                            ("waiting", 0..=28) => "WAIT".to_owned(),
-                            _ => item.state.to_uppercase(),
+                        // A state outside the catalog keeps its raw word.
+                        let label = match i18n::state(&item.state, w >= 29) {
+                            Some(word) => t(word).to_owned(),
+                            None => item.state.to_uppercase(),
                         };
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
@@ -677,7 +694,7 @@ impl Rail {
                         // #147: a monitor-only pane gets one more status cell for
                         // the mark. The label lends it, the state word stays whole.
                         let mark = usize::from(self.monitor_only(item));
-                        let badge = job_badge(item.jobs, w.saturating_sub(3 + status + mark));
+                        let badge = job_badge(lang, item.jobs, w.saturating_sub(3 + status + mark));
                         let jobs = badge.chars().count();
                         put(
                             &item.label,
@@ -713,16 +730,19 @@ impl Rail {
                                 self.items.iter().filter(|it| it.state == state).count()
                             };
                             let summary = format!(
-                                " {} working  {} idle  {} need help",
+                                " {} {}  {} {}  {} {}",
                                 count("working"),
+                                t(Msg::SumWorking),
                                 count("idle"),
-                                count("blocked") + count("waiting")
+                                t(Msg::SumIdle),
+                                count("blocked") + count("waiting"),
+                                t(Msg::SumHelp)
                             );
                             put(&summary, w, INK, SLATE, true)?;
                         } else {
                             let jobs: usize = self.items.iter().filter_map(|it| it.jobs).sum();
                             put(
-                                &format!(" JOB  Background tasks: {jobs}"),
+                                &format!("{} {jobs}", t(Msg::JobsLine)),
                                 w,
                                 HONEY,
                                 NIGHT,
@@ -732,17 +752,17 @@ impl Rail {
                     }
                     None if y == l.first => {
                         let msg = if !self.loaded {
-                            " Loading terminals…"
+                            Msg::Loading
                         } else if self.read_error.is_some() {
-                            " Unavailable"
+                            Msg::Unavailable
                         } else if !self.folded.is_empty() && self.query.is_empty() {
-                            " a Expand all machines"
+                            Msg::ExpandAll
                         } else if self.query.is_empty() {
-                            " No terminals"
+                            Msg::NoTerminals
                         } else {
-                            " No matches"
+                            Msg::NoMatches
                         };
-                        put(msg, w, MUTED, NIGHT, false)?;
+                        put(t(msg), w, MUTED, NIGHT, false)?;
                     }
                     None => put("", w, MUTED, NIGHT, false)?,
                 }
@@ -825,6 +845,7 @@ pub(crate) fn run_with_agents(
         }
     });
     let mut rail = Rail {
+        lang: Lang::from_env(),
         can_fit: fit.is_some(),
         machines,
         read_only,
@@ -847,7 +868,7 @@ pub(crate) fn run_with_agents(
                 dirty = true;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                return Err(io::Error::other("Snapshot worker stopped"))
+                return Err(io::Error::other(Msg::WorkerStopped.text(rail.lang)))
             }
             _ => {}
         }
@@ -944,7 +965,7 @@ pub(crate) fn run_with_agents(
             Action::Open if !read_only && layout.page > 0 && layout.width >= 4 => {
                 if let Some(item) = rail.current() {
                     if item.key.is_empty() {
-                        rail.error = Some("Workspace unavailable".into());
+                        rail.error = Some(Msg::WorkspaceUnavailable.text(rail.lang).into());
                         continue;
                     }
                     let key = item.key.clone();
@@ -961,7 +982,10 @@ pub(crate) fn run_with_agents(
                             rail.error = None;
                             let _ = wake.try_send(());
                         }
-                        Err(e) => rail.error = Some(format!("Open: {e}")),
+                        Err(e) => {
+                            let what = Msg::OpenError.text(rail.lang);
+                            rail.error = Some(format!("{what}: {e}"));
+                        }
                     }
                 }
             }
@@ -972,7 +996,10 @@ pub(crate) fn run_with_agents(
                         rail.error = None;
                         let _ = wake.try_send(());
                     }
-                    Err(e) => rail.error = Some(format!("New: {e}")),
+                    Err(e) => {
+                        let what = Msg::NewError.text(rail.lang);
+                        rail.error = Some(format!("{what}: {e}"));
+                    }
                 }
             }
             _ => {}
@@ -1064,9 +1091,10 @@ mod tests {
 
     #[test]
     fn compact_job_badge_leaves_space_for_the_agent_name() {
-        assert_eq!(job_badge(Some(3), 14), "3◆");
-        assert_eq!(job_badge(Some(3), 20), " 3 JOBS ");
-        assert_eq!(job_badge(Some(0), 20), "");
+        assert_eq!(job_badge(Lang::En, Some(3), 14), "3◆");
+        assert_eq!(job_badge(Lang::En, Some(3), 20), " 3 JOBS ");
+        assert_eq!(job_badge(Lang::En, Some(0), 20), "");
+        assert_eq!(job_badge(Lang::Tr, Some(3), 18), " 3 İŞ ");
     }
 
     #[test]
@@ -1152,12 +1180,15 @@ mod tests {
     #[test]
     fn navigation_does_not_clip_the_exit_key() {
         for width in 21..=80 {
-            let hint = navigation_hint(width);
+            let hint = navigation_hint(Lang::En, width);
             assert!(hint.contains("Open") && hint.ends_with("q Quit"));
             assert!(hint.chars().count() <= width);
             if width >= 32 {
                 assert!(hint.contains("Enter") && hint.contains("F10"));
             }
+            let hint = navigation_hint(Lang::Tr, width);
+            assert!(hint.contains("Aç") && hint.ends_with("q Çık"));
+            assert!(hint.chars().count() <= width);
         }
     }
 
@@ -1385,6 +1416,46 @@ mod tests {
                 assert_eq!(row.chars().count(), usize::from(cols), "{cols}: {row:?}");
             }
             assert_eq!(screen.concat().matches('%').count(), 2, "{cols}");
+        }
+    }
+
+    #[test]
+    fn state_words_are_whole_in_both_languages() {
+        // #175: the word has 10 cells from 29 columns up and 7 below.
+        for lang in [Lang::En, Lang::Tr] {
+            let mut rail = Rail {
+                lang,
+                ..Default::default()
+            };
+            let mut items: Vec<Item> = Vec::new();
+            for (state, ..) in i18n::STATES {
+                let mut one = item("Desk", &format!("desk/{}", items.len()), false);
+                one.state = state.into();
+                items.push(one);
+            }
+            rail.replace(Ok(items));
+            let mut frame = Vec::new();
+            rail.draw(&mut frame, Layout::new(40, 24, false)).unwrap();
+            let wide = String::from_utf8_lossy(&frame).into_owned();
+            frame.clear();
+            rail.draw(&mut frame, Layout::new(25, 24, false)).unwrap();
+            let narrow = String::from_utf8_lossy(&frame).into_owned();
+            for (state, full, short) in i18n::STATES {
+                assert!(wide.contains(&format!("{} ", full.text(lang))), "{state}");
+                // English keeps its words. Only Turkish promises a form for 7 cells.
+                if lang == Lang::Tr {
+                    assert!(narrow.contains(short.text(lang)), "{state}");
+                }
+            }
+            let expected = match lang {
+                Lang::En => ["WORKING ", "15 panes", " 1 working  1 idle  2 need help"],
+                Lang::Tr => ["ÇALIŞIYOR ", "15 panel", " 1 aktif  1 boşta  2 bekleyen"],
+            };
+            for text in expected {
+                assert!(wide.contains(text), "{text}");
+            }
+            assert_eq!(wide.contains("ÇALIŞIYOR"), lang == Lang::Tr);
+            assert_eq!(narrow.contains("AKTİF"), lang == Lang::Tr);
         }
     }
 }
