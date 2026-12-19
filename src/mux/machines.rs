@@ -816,11 +816,17 @@ mod tests {
         assert!(old.check(next, Gate::Wire).is_err());
         assert!(old.check(PROTOCOL, Gate::Wire).is_ok());
         assert!(proposal(0).check(next, Gate::Stored).is_err());
-        let newer = proposal(next).check(PROTOCOL, Gate::Stored).unwrap_err().to_string();
+        let newer = proposal(next)
+            .check(PROTOCOL, Gate::Stored)
+            .unwrap_err()
+            .to_string();
         assert!(newer.contains("newer KOVAN"), "{newer}");
         let mut bad = proposal(PROTOCOL);
         bad.stage = "ship".into();
-        assert!(bad.check(next, Gate::Stored).is_err(), "fields are still checked");
+        assert!(
+            bad.check(next, Gate::Stored).is_err(),
+            "fields are still checked"
+        );
         assert!(proposal(PROTOCOL).validate_stored_at(PROTOCOL).is_ok());
         assert!(proposal(PROTOCOL).validate().is_ok());
     }

@@ -900,10 +900,18 @@ mod tests {
         let now = super::super::machines::PROTOCOL;
         let next = now.checked_add(1).expect("room for a bump");
         write(now);
-        assert_eq!(read_at(&dir, next).unwrap().len(), 1, "an older record reads after a bump");
+        assert_eq!(
+            read_at(&dir, next).unwrap().len(),
+            1,
+            "an older record reads after a bump"
+        );
         assert_eq!(read(&dir).unwrap().len(), 1);
         write(next);
-        assert_eq!(read_at(&dir, next).unwrap().len(), 1, "checked against its own version");
+        assert_eq!(
+            read_at(&dir, next).unwrap().len(),
+            1,
+            "checked against its own version"
+        );
         let err = match read(&dir) {
             Err(e) => e.to_string(),
             Ok(rows) => panic!("a newer record must not read ({} rows)", rows.len()),
