@@ -238,12 +238,19 @@ pub fn classify_with_progress(
             osc_progress: progress,
         },
     );
-    refine(id, screen, title, state, rule)
+    refine(id, screen, title, progress, state, rule)
 }
 
 // Everything `classify` decides after the bundled rules have read the screen.
 // Split out so a test can supply a reading the bundled rules do not produce.
-fn refine(id: &str, screen: &str, title: &str, state: &str, rule: &str) -> (String, String) {
+fn refine(
+    id: &str,
+    screen: &str,
+    title: &str,
+    progress: &str,
+    state: &str,
+    rule: &str,
+) -> (String, String) {
     // A title can lag a newly displayed approval dialog or transcript viewer.
     if rule == "osc_title_working" && matches!(id, "claude" | "codex" | "qwen" | "hermes" | "amp") {
         let (screen_state, screen_rule) = manifest::evaluate(
@@ -1008,7 +1015,7 @@ mod tests {
         let boxed =
             "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n? for shortcuts";
         let refined = |status: &str, rule: &str| {
-            super::refine("codex", &format!("{status}\n{boxed}"), "", "unknown", rule)
+            super::refine("codex", &format!("{status}\n{boxed}"), "", "", "unknown", rule)
         };
         for rule in ["no_match", "osc_title_idle", "ambiguous_elapsed_summary"] {
             assert_eq!(
@@ -1045,7 +1052,7 @@ mod tests {
         // if they did not. Each branch is then pinned by its own rule id.
         let read = |above: &str, rule: &str| {
             let screen = format!("{above}\n\n›\ngpt-example · 75% left");
-            super::refine("codex", &screen, "host", "unknown", rule)
+            super::refine("codex", &screen, "host", "", "unknown", rule)
         };
         let is = |state: &str, rule: &str| (state.to_string(), rule.to_string());
         // D5: the hinted timer in the status row, and the guard beside it.
@@ -1099,13 +1106,13 @@ mod tests {
             let screen = format!("• Done.\n\n›\n{footer}");
             for rule in ["codex_unparsed_timer", "codex_hintless_working_timer"] {
                 assert_eq!(
-                    super::refine("codex", &screen, "host", "unknown", rule),
+                    super::refine("codex", &screen, "host", "", "unknown", rule),
                     is("unknown", rule),
                     "{screen}"
                 );
             }
             assert_eq!(
-                super::refine("codex", &screen, "host", "unknown", "ambiguous_elapsed_summary"),
+                super::refine("codex", &screen, "host", "", "unknown", "ambiguous_elapsed_summary"),
                 ready,
                 "{screen}"
             );
