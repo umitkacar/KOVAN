@@ -21,10 +21,21 @@ sys.path.insert(0, str(HERE))
 from kovan_iterm2 import core_link as cl  # noqa: E402
 
 
+_TEMPS = []
+
+
 def private_dir(prefix):
-    d = Path(tempfile.mkdtemp(prefix=prefix))
+    """A 0700 temporary directory, removed when the module's tests end."""
+    holder = tempfile.TemporaryDirectory(prefix=prefix)
+    _TEMPS.append(holder)
+    d = Path(holder.name)
     os.chmod(d, 0o700)
     return d
+
+
+def tearDownModule():
+    for holder in _TEMPS:
+        holder.cleanup()
 
 
 def executable(path):
@@ -130,6 +141,47 @@ class Targets(unittest.TestCase):
         m = cl.monitor_argv("/i/bin/kovan", cl.Target(session="main"))
         self.assertNotEqual(cl.identity(a), cl.identity(m), "the monitor is a different window")
         self.assertEqual(cl.identity(a), cl.identity(list(a)))
+
+
+class ManagedSockets(unittest.TestCase):
+    """KOVAN's activity-feed rule (src/mux/home/activity.rs Feed::load + managed)."""
+
+    def setUp(self):
+        self.root = private_dir("kc-managed-")
+        self.kovan = executable(self.root / "inst/bin/kovan")
+        self.core = executable(self.root / "inst/lib/kovan/tmux")
+        self.config = self.root / "inst/lib/kovan/activity.toml"
+
+    def test_the_feed_rule(self):
+        sock = str(self.root / "s")
+        self.assertEqual(cl.activity_scope(self.kovan, {}), (False, None))
+        self.assertFalse(cl.managed(self.kovan, sock, {}))
+        self.assertTrue(cl.managed(self.kovan, sock, {"KOVAN_ACTIVITY_FILE": "x"}), "the variable manages every socket")
+        self.config.write_text(f'socket = "{sock}"\nfile = "/x/activity.json"\n')
+        self.assertTrue(cl.managed(self.kovan, sock, {}))
+        self.assertFalse(cl.managed(self.kovan, str(self.root / "other"), {}), "only the socket it names")
+        self.assertTrue(cl.managed(self.kovan, None, {}), "an unknown path fails closed")
+        for broken in ('socket = "/s"\n', 'socket = "/s"\nfile = "/f"\nextra = 1\n', "not toml [", "x" * 8193):
+            with self.subTest(broken=broken[:20]):
+                self.config.write_text(broken)
+                self.assertEqual(cl.activity_scope(self.kovan, {}), (True, None), "anything else manages every socket")
+        self.config.unlink()
+        self.config.mkdir()
+        self.assertEqual(cl.activity_scope(self.kovan, {}), (True, None))
+
+    def test_open_gives_the_monitor_on_a_managed_socket(self):
+        sock = str(self.root / "s")
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "PYTHONPATH": str(HERE)}
+        base = [sys.executable, "-B", "-m", "kovan_iterm2.core_link", "--kovan", str(self.kovan), "-S", sock,
+                "--dry-run"]
+        plain = subprocess.run(base, capture_output=True, text=True, cwd=HERE, timeout=20, env=env)
+        self.assertIn("-CC attach-session", plain.stdout, plain.stderr)
+        fed = subprocess.run(base, capture_output=True, text=True, cwd=HERE, timeout=20,
+                             env={**env, "KOVAN_ACTIVITY_FILE": "/x"})
+        self.assertEqual(fed.returncode, 0, fed.stderr)
+        self.assertTrue(fed.stdout.strip().endswith(f"{self.kovan} -S {sock} desk"), fed.stdout)
+        self.assertNotIn("-CC", fed.stdout)
+        self.assertIn("managed", fed.stderr)
 
 
 @unittest.skipUnless(installed_kovan(), "NOT RUN: no installed kovan with its core on PATH")

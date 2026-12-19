@@ -7,6 +7,9 @@ The file is read with KOVAN's own rules (src/mux/machines.rs `load` and `validat
   `ssh -tt <KOVAN's options> -- HOST <core> -f /dev/null -L SERVER -CC attach-session`, KOVAN_SSH_CONFIG honoured. The
   core is the tmux shipped next to the remote kovan (`program`), chosen in KOVAN's core_path order with fixed `test`
   probes; an endpoint without `program` is refused, because a remote PATH tmux may speak another protocol.
+- A managed endpoint (KOVAN's activity feed is on there) gets the monitor even with `input = true`, as KOVAN's
+  machine-join refuses it. Remote: managed when `printenv KOVAN_ACTIVITY_FILE` succeeds or the remote prefix holds
+  lib/kovan/activity.toml (the file is not parsed remotely; its presence alone counts, which fails closed).
 - `input = false`: KOVAN's own read-only monitor, `kovan [-L SERVER | -S SOCKET] desk` (remote: through the same ssh,
   running `program`). No tmux client is attached, so nothing typed can reach a pane. (`attach-session -r` is not used:
   a read-only tmux client can lift its flag with `switch-client -r`.)
@@ -23,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .core_link import (LinkError, Target, attach_argv, check_socket, checked_core, has_control, kovan_executable,
-                        monitor_argv, session_name, window_command)
+                        managed, monitor_argv, session_name, socket_path, window_command)
 
 LIMIT = 65536
 KEYS = {"name", "ssh", "program", "socket", "server", "input", "operator"}
@@ -133,8 +136,8 @@ def remote_core_layout(program: str) -> tuple[str, str | None]:
     return str(directory / "core/tmux"), str(directory.parent / "core/tmux")
 
 
-def _probe(m: Machine, run, *test: str) -> bool:
-    argv = ssh_prefix(m.ssh, tty=False) + ["test", *test]
+def _probe(m: Machine, run, *test: str, command: str = "test") -> bool:
+    argv = ssh_prefix(m.ssh, tty=False) + [command, *test]
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
     code = run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, env=env).returncode
     if code == SSH_UNREACHABLE:
@@ -156,6 +159,13 @@ def remote_core(m: Machine, run=subprocess.run) -> str:
     return chosen
 
 
+def remote_managed(m: Machine, run=subprocess.run) -> bool:
+    """KOVAN's activity feed on the remote side: its environment variable, or an activity.toml in the remote prefix."""
+    config = str(PurePosixPath(m.program).parent.parent / "lib/kovan/activity.toml")
+    return (_probe(m, run, "KOVAN_ACTIVITY_FILE", command="printenv")
+            or _probe(m, run, "-e", config, "-o", "-L", config))
+
+
 def machine_argv(m: Machine, kovan: Path | str, local_core: Path | str, session: str | None = None,
                  run=subprocess.run, probe: bool = True) -> list[str]:
     """The window command for one machine. Validates again: callers may build a Machine directly."""
@@ -166,12 +176,18 @@ def machine_argv(m: Machine, kovan: Path | str, local_core: Path | str, session:
     if m.ssh is None:
         if m.socket is not None:
             check_socket(m.socket)
-        return attach_argv(local_core, target) if m.input else monitor_argv(kovan, target)
+        if m.input and not managed(Path(kovan), socket_path(local_core, target)):
+            return attach_argv(local_core, target)
+        return monitor_argv(kovan, target)
     if not m.input:
         if m.program is None:
             raise LinkError(f"{m.name}: set program = the absolute path of the remote kovan")
         return ssh_prefix(m.ssh, tty=True) + monitor_argv(m.program, target)
-    core = remote_core(m, run) if probe else f"<core next to {m.program}, probed when opened>"
+    if not probe:
+        return ssh_prefix(m.ssh, tty=True) + attach_argv(f"<core next to {m.program}, probed when opened>", target)
+    core = remote_core(m, run)
+    if remote_managed(m, run):
+        return ssh_prefix(m.ssh, tty=True) + monitor_argv(m.program, target)
     return ssh_prefix(m.ssh, tty=True) + attach_argv(core, target)
 
 

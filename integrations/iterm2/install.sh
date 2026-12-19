@@ -64,10 +64,10 @@ if [ ! -e "$PREFIX" ]; then
   [ "$DRY" = 1 ] || chmod 700 "$PREFIX"            # only a directory this script created
 fi
 if [ "$DEPS" = 1 ]; then
-  run "$PYTHON" -m venv "$VENV"
+  run "$PYTHON" -m venv --copies "$VENV"
   run "$VENV/bin/python" -m pip install --quiet --no-cache-dir "iterm2>=2.13"
 else
-  run "$PYTHON" -m venv --system-site-packages "$VENV"
+  run "$PYTHON" -m venv --copies --system-site-packages "$VENV"
 fi
 if [ "$DRY" = 1 ]; then
   echo "would copy: $HERE/kovan_iterm2 into the environment"

@@ -12,10 +12,21 @@ sys.path.insert(0, str(HERE))
 from kovan_iterm2 import doctor  # noqa: E402
 
 
+_TEMPS = []
+
+
 def private_dir(prefix):
-    d = Path(tempfile.mkdtemp(prefix=prefix))
+    """A 0700 temporary directory, removed when the module's tests end."""
+    holder = tempfile.TemporaryDirectory(prefix=prefix)
+    _TEMPS.append(holder)
+    d = Path(holder.name)
     os.chmod(d, 0o700)
     return d
+
+
+def tearDownModule():
+    for holder in _TEMPS:
+        holder.cleanup()
 
 
 def fake_install(root):
@@ -98,6 +109,8 @@ class Install(unittest.TestCase):
                                capture_output=True, text=True, env=self.env, timeout=30, cwd="/")
         self.assertEqual(check.stdout.strip(), "user.kovan_core", check.stderr)
         self.assertTrue(os.access(prefix / "bin/kovan-iterm2", os.X_OK))
+        links = [str(p) for p in self.home.rglob("*") if p.is_symlink()]
+        self.assertEqual(links, [], "the install makes no symbolic link (venv --copies)")
         top = sorted(p.name for p in self.home.iterdir())
         self.assertEqual(top, ["Library", "prefix"], "nothing else in HOME")
         again = self.install("--prefix", str(prefix), "--no-deps")

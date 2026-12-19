@@ -6,6 +6,9 @@ protocol. iTerm2 then shows the core's windows natively. A window that is alread
 session is brought to the front instead of opening a second one (the session variable pattern of
 examples/iterm2-desk.py).
 
+A managed socket (KOVAN's activity feed is on for it: src/mux/home/activity.rs) gets the monitor too, as KOVAN's Home does
+(src/mux/home.rs) and machine-join refuses (src/mux/machines.rs): KOVAN never attaches a typing client there.
+
 Read-only means KOVAN's own monitor (`kovan desk`), never `attach-session -r`: a read-only tmux client can lift its own
 flag with `switch-client -r` (measured on the shipped core), so `-r` is not a boundary. The control client is started
 with `-f /dev/null` so it never starts a server from ~/.tmux.conf, and names the session as `=NAME` so tmux does not
@@ -21,7 +24,9 @@ import os
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
+import tomllib
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -134,6 +139,55 @@ def attach_argv(core: Path | str, target: Target) -> list[str]:
     return argv
 
 
+ACTIVITY_LIMIT = 8192
+
+
+def activity_scope(kovan: Path, environ=None) -> tuple[bool, str | None]:
+    """KOVAN's Feed::load: (managed at all, the one socket it names or None for every socket).
+    KOVAN_ACTIVITY_FILE set -> every socket. Else <kovan>/../../lib/kovan/activity.toml: absent -> off; a regular file of
+    at most 8 KiB with exactly `socket` and `file` strings -> that socket; anything else -> every socket."""
+    environ = os.environ if environ is None else environ
+    if "KOVAN_ACTIVITY_FILE" in environ:
+        return True, None
+    config = Path(kovan).parent.parent / "lib/kovan/activity.toml"
+    try:
+        info = os.lstat(config)
+    except FileNotFoundError:
+        return False, None
+    except OSError:
+        return True, None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > ACTIVITY_LIMIT:
+        return True, None
+    try:
+        data = tomllib.loads(config.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return True, None
+    if set(data) != {"socket", "file"} or not all(isinstance(data[k], str) for k in data):
+        return True, None
+    return True, data["socket"]
+
+
+def socket_path(core: Path | str, target: Target) -> str | None:
+    """The socket path tmux uses for this route (what KOVAN compares), or None when no server answers."""
+    if target.socket is not None:
+        return target.socket
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    try:
+        run = subprocess.run([str(core), "-f", "/dev/null", *target.route(), "list-sessions", "-F", "#{socket_path}"],
+                             capture_output=True, text=True, timeout=10, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = run.stdout.splitlines()
+    return lines[0] if run.returncode == 0 and lines else None
+
+
+def managed(kovan: Path, path: str | None, environ=None) -> bool:
+    """True when KOVAN would refuse a typing client on this socket. An unknown path counts as managed when the feed is on
+    for any socket at all (fail closed)."""
+    on, only = activity_scope(kovan, environ)
+    return on and (only is None or path is None or only == path)
+
+
 def monitor_argv(kovan: Path | str, target: Target) -> list[str]:
     """KOVAN's own read-only monitor of that server: no tmux client, no keys reach a pane (KOVAN enforces it)."""
     return [str(kovan), *target.route(), "desk"]
@@ -190,7 +244,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         target = check_target(Target(a.server, a.socket, a.session))
         kovan = kovan_executable(a.kovan)
-        command = monitor_argv(kovan, target) if a.read_only else attach_argv(checked_core(kovan), target)
+        read_only = a.read_only
+        core = None if read_only else checked_core(kovan)
+        if not read_only and managed(kovan, socket_path(core, target)):
+            print("kovan-iterm2: this socket is managed by KOVAN's activity feed: opening the monitor", file=sys.stderr)
+            read_only = True
+        command = monitor_argv(kovan, target) if read_only else attach_argv(core, target)
     except (LinkError, OSError) as exc:
         print(f"kovan-iterm2: {exc}", file=sys.stderr)
         return 2

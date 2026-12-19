@@ -16,6 +16,23 @@ from kovan_iterm2 import machines as mm  # noqa: E402
 from kovan_iterm2.core_link import LinkError  # noqa: E402
 
 
+_TEMPS = []
+
+
+def private_dir(prefix):
+    """A 0700 temporary directory, removed when the module's tests end."""
+    holder = tempfile.TemporaryDirectory(prefix=prefix)
+    _TEMPS.append(holder)
+    d = Path(holder.name)
+    os.chmod(d, 0o700)
+    return d
+
+
+def tearDownModule():
+    for holder in _TEMPS:
+        holder.cleanup()
+
+
 def write(path, text):
     path.write_text(text)
     return path
@@ -30,8 +47,7 @@ def local_probe(argv, **kwargs):
 
 class Load(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="km-"))
-        os.chmod(self.root, 0o700)
+        self.root = private_dir("km-")
 
     def load(self, text):
         return mm.load(write(self.root / "machines.toml", text))
@@ -97,8 +113,7 @@ program = "/opt/lab/bin/kovan"
 
 class Commands(unittest.TestCase):
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="km-cmd-"))
-        os.chmod(self.root, 0o700)
+        self.root = private_dir("km-cmd-")
         self.env_before = os.environ.pop("KOVAN_SSH_CONFIG", None)
         self.addCleanup(self.restore)
 
@@ -172,6 +187,29 @@ class Commands(unittest.TestCase):
         m = mm.Machine(name="m", ssh="lab", program="/opt/lab/bin/kovan")
         never = lambda *a, **k: self.fail("a monitor needs no probe")
         self.assertEqual(mm.machine_argv(m, "", "", run=never)[12:], ["/opt/lab/bin/kovan", "-L", "kovan", "desk"])
+
+    def test_a_managed_local_socket_gets_the_monitor_even_with_input(self):
+        kovan = self.exe("/inst/bin/kovan")
+        core = self.exe("/inst/lib/kovan/tmux")
+        sock = str(self.root / "x.sock")
+        m = mm.Machine(name="local", socket=sock, input=True)
+        os.environ["KOVAN_ACTIVITY_FILE"] = "/x"
+        self.addCleanup(os.environ.pop, "KOVAN_ACTIVITY_FILE", None)
+        self.assertEqual(mm.machine_argv(m, kovan, core), [kovan, "-S", sock, "desk"])
+
+    def test_a_managed_remote_gets_the_monitor_even_with_input(self):
+        program = self.exe("/opt/lab/bin/kovan")
+        self.exe("/opt/lab/lib/kovan/tmux")
+        m = mm.Machine(name="east", ssh="lab-east", program=program, input=True)
+        os.environ.pop("KOVAN_ACTIVITY_FILE", None)
+        self.assertIn("-CC", mm.machine_argv(m, "", "", run=local_probe), "not managed: a control client")
+        config = self.root / "opt/lab/lib/kovan/activity.toml"
+        config.write_text("")                        # present on the remote side: monitor, without parsing it
+        self.assertEqual(mm.machine_argv(m, "", "", run=local_probe)[12:], [program, "-L", "kovan", "desk"])
+        config.unlink()
+        os.environ["KOVAN_ACTIVITY_FILE"] = "/x"      # what `printenv` sees on the remote side (local here)
+        self.addCleanup(os.environ.pop, "KOVAN_ACTIVITY_FILE", None)
+        self.assertEqual(mm.machine_argv(m, "", "", run=local_probe)[12:], [program, "-L", "kovan", "desk"])
 
     def test_ssh_config_is_honoured_like_kovan(self):
         config = write(self.root / "ssh_config", "")
