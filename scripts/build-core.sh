@@ -9,6 +9,17 @@ done
 mkdir -p "$dest/core"
 dest=$(cd "$dest" && pwd -P)
 build=$(mktemp -d "$dest/tmux-build.XXXXXX")
+# autoconf probes `ln -s` and `ln` by creating a link in the build directory. A copy of the
+# shipped configure takes its own documented fallback (cp -pR) instead, so the build makes
+# no symbolic or hard link anywhere.
+sed -e 's/^  if ln -s conf\$\$\.file conf\$\$ 2>\/dev\/null; then$/  if false; then/' \
+    -e 's/^  elif ln conf\$\$\.file conf\$\$ 2>\/dev\/null; then$/  elif false; then/' \
+    "$base/vendor/tmux/configure" > "$build/configure.nolink"
+chmod 755 "$build/configure.nolink"
+if grep -qE '^ *(if|elif) ln (-s )?conf\$\$\.file' "$build/configure.nolink"; then
+    echo "configure still probes links" >&2
+    exit 1
+fi
 (
     cd "$build"
     if [[ $(uname -s) == Darwin ]]; then
@@ -16,12 +27,12 @@ build=$(mktemp -d "$dest/tmux-build.XXXXXX")
         export LIBEVENT_CORE_LIBS="$event/lib/libevent_core.a"
         export LIBEVENT_CORE_CFLAGS="-I$event/include"
         export LIBTINFOW_LIBS="-lncurses" LIBTINFOW_CFLAGS="-D_DARWIN_C_SOURCE"
-        "$base/vendor/tmux/configure" --disable-jemalloc --disable-utf8proc
+        ./configure.nolink --srcdir="$base/vendor/tmux" --disable-jemalloc --disable-utf8proc
         notice="$event/LICENSE"
     else
         libdir=$(pkg-config --variable=libdir libevent_core)
         export LIBEVENT_CORE_LIBS="$libdir/libevent_core.a"
-        "$base/vendor/tmux/configure"
+        ./configure.nolink --srcdir="$base/vendor/tmux"
         notice=/usr/share/doc/libevent-core-2.1-7t64/copyright
         if [[ ! -r $notice ]]; then notice=/usr/share/doc/libevent-core-2.1-7/copyright; fi
     fi
@@ -32,6 +43,8 @@ build=$(mktemp -d "$dest/tmux-build.XXXXXX")
     make -j "${JOBS:-2}" -o "$base/vendor/tmux/aclocal.m4" \
         -o "$base/vendor/tmux/configure" -o "$base/vendor/tmux/Makefile.in" tmux
 )
+links=$(find "$build" \( -type l -o \( -type f -links +1 \) \) -print | head -5)
+[[ -z $links ]] || { echo "The core build left links: $links" >&2; exit 1; }
 cat "$build/tmux" > "$dest/core/tmux"
 chmod 755 "$dest/core/tmux"
 cmp "$build/tmux" "$dest/core/tmux"
