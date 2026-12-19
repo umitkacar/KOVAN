@@ -136,6 +136,17 @@ pub(in crate::mux) fn display_opt<S: serde::Serializer>(
     }
 }
 
+// The managed status line names `kovan open` while the current window has no
+// live sidebar, however that sidebar went away (#41). Nothing is reopened.
+const STATUS_RIGHT: &str = concat!(
+    "#{?#{P:#{?@kovan-sidebar,1,}},,#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
+    "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
+);
+// The line written before the hint existed. A resumed session is upgraded only from this exact value.
+const STATUS_RIGHT_BEFORE_HINT: &str = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
+const STATUS_RIGHT_LENGTH: &str = "48";
+const CLOSED_HINT: &str = "Sidebar closed. Run kovan open to bring it back";
+
 fn sidebar_width(total: u16) -> u16 {
     ((total as u32 * 2 / 5) as u16)
         .clamp(12, 26)
@@ -722,11 +733,8 @@ impl Mux {
                         "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
                     ),
                     ("status-left-length", "36"),
-                    (
-                        "status-right",
-                        "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ",
-                    ),
-                    ("status-right-length", "38"),
+                    ("status-right", STATUS_RIGHT),
+                    ("status-right-length", STATUS_RIGHT_LENGTH),
                     ("window-status-current-style", "fg=colour220,bold"),
                     ("window-status-current-format", " #I #W "),
                     ("window-status-format", " #I #W "),
@@ -783,6 +791,16 @@ impl Mux {
         };
         self.anchor = Some(format!("{sid}:"));
         if resumed {
+            // Leave a status line the user has edited alone.
+            let shown = self.query(&["show-options", "-v", "-t", &sid, "status-right"]);
+            if shown.is_ok_and(|value| value == STATUS_RIGHT_BEFORE_HINT) {
+                for (key, value) in [
+                    ("status-right", STATUS_RIGHT),
+                    ("status-right-length", STATUS_RIGHT_LENGTH),
+                ] {
+                    self.query(&["set-option", "-t", &sid, key, value])?;
+                }
+            }
             if demo {
                 self.query(&["set-option", "-u", "-t", &sid, "@kovan-ending"])?;
             }
@@ -1104,7 +1122,7 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
-            sidebar::run(
+            let exit = sidebar::run(
                 move || {
                     Ok(reader
                         .list()?
@@ -1137,6 +1155,11 @@ pub fn run() -> io::Result<()> {
                 },
                 |wake| crate::watch::start(&raw, wake),
             )?;
+            // The pane is about to disappear. Say how to get the sidebar back,
+            // but only after a close the user asked for, never when the session ends.
+            if exit == sidebar::Exit::Closed {
+                let _ = mux.query(&["display-message", "-d", "5000", "-t", id, CLOSED_HINT]);
+            }
         }
         _ => return Err(io::Error::other(HELP)),
     }

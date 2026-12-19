@@ -789,13 +789,20 @@ pub fn previous(rows: &str, sidebar: &str) -> io::Result<String> {
         .ok_or_else(|| io::Error::other("No previous pane"))
 }
 
+/// Why the sidebar stopped. Only a close the user asked for earns a hint.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Exit {
+    Closed,
+    Ended,
+}
+
 pub fn run(
     refresh: impl FnMut() -> io::Result<Vec<Row>> + Send + 'static,
     mut focus: impl FnMut(&str) -> io::Result<()>,
     mut previous: impl FnMut() -> io::Result<String>,
     mut on_resize: impl FnMut(),
     register_wake: impl FnOnce(mpsc::SyncSender<()>) -> crate::watch::Watch,
-) -> io::Result<()> {
+) -> io::Result<Exit> {
     let mut output = io::stdout();
     terminal::enable_raw_mode()?;
     let _guard = Screen;
@@ -829,7 +836,7 @@ pub fn run(
             Update::Rows(_, result) => {
                 match result {
                     Ok(rows) => list.replace(rows),
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(()),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(Exit::Ended),
                     Err(e) => list.read_error(format!("Read: {e}")),
                 }
                 dirty = true;
@@ -886,7 +893,7 @@ pub fn run(
         };
         dirty = true;
         match action {
-            Action::Quit => return Ok(()),
+            Action::Quit => return Ok(Exit::Closed),
             Action::Refresh => {
                 let _ = wake.try_send(());
             }

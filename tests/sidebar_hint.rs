@@ -1,0 +1,250 @@
+//! Real tmux regression for a sidebar that went away (#41): the session says
+//! how to bring it back, and nothing is reopened behind the user's back.
+#![cfg(unix)]
+
+use std::{
+    env, fs,
+    io::ErrorKind,
+    os::unix::fs::{DirBuilderExt, FileTypeExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const KOVAN: &str = env!("CARGO_BIN_EXE_kovan");
+
+/// Two test-only servers: `work` holds the managed session, `screen` is the
+/// terminal of one attached client. Only the test's own sidebar receives a key.
+struct Studio {
+    dir: PathBuf,
+}
+
+impl Studio {
+    fn start() -> Option<Self> {
+        let mut base = env::temp_dir();
+        if !base.is_absolute() || base.as_os_str().len() > 55 {
+            base = PathBuf::from("/tmp");
+        }
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = base.join(format!("kh-{}-{stamp:x}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let studio = Self { dir };
+        let version = studio.command("tmux", "work").arg("-V").output();
+        if matches!(&version, Err(e) if e.kind() == ErrorKind::NotFound) {
+            eprintln!("SKIP sidebar hint integration: tmux unavailable");
+            return None;
+        }
+        Some(studio)
+    }
+
+    fn socket(&self, server: &str) -> PathBuf {
+        self.dir.join(server)
+    }
+
+    fn command(&self, exe: &str, server: &str) -> Command {
+        let core = Path::new(KOVAN)
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("core");
+        let path = env::var_os("PATH").unwrap_or_default();
+        let search = env::join_paths(std::iter::once(core).chain(env::split_paths(&path))).unwrap();
+        let mut command = Command::new(exe);
+        command
+            .current_dir(&self.dir)
+            .stdin(Stdio::null())
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env("HOME", &self.dir)
+            .env("XDG_CONFIG_HOME", &self.dir)
+            .env("XDG_RUNTIME_DIR", &self.dir)
+            .env("TMPDIR", &self.dir)
+            .env("SHELL", "/bin/sh")
+            .env("TERM", "xterm-256color")
+            .env("PATH", search)
+            .arg("-S")
+            .arg(self.socket(server));
+        command
+    }
+
+    fn run(&self, exe: &str, server: &str, args: &[&str]) -> String {
+        let output = self.command(exe, server).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{exe} {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim_end().into()
+    }
+
+    fn tmux(&self, args: &[&str]) -> String {
+        self.run("tmux", "work", args)
+    }
+
+    /// The status line as tmux would draw it for the session's current window.
+    fn status(&self) -> String {
+        self.tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            "=garden:",
+            "#{T:status-right}",
+        ])
+    }
+
+    fn sidebars(&self) -> Vec<String> {
+        self.tmux(&[
+            "list-panes",
+            "-t",
+            "=garden:",
+            "-F",
+            "#{pane_id} #{?@kovan-sidebar,1,0}",
+        ])
+        .lines()
+        .filter_map(|row| row.strip_suffix(" 1").map(str::to_owned))
+        .collect()
+    }
+
+    fn eventually(&self, what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(8);
+        while !done() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        for (server, session) in [("screen", "=screen"), ("work", "=garden")] {
+            if fs::symlink_metadata(self.socket(server)).is_ok_and(|m| m.file_type().is_socket()) {
+                let _ = self
+                    .command("tmux", server)
+                    .args(["kill-session", "-t", session])
+                    .output();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_window_without_its_sidebar_names_kovan_open() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    let side = studio.sidebars();
+    assert_eq!(side.len(), 1, "{side:?}");
+    assert!(
+        !studio.status().contains("kovan open"),
+        "{}",
+        studio.status()
+    );
+    let panes = studio.tmux(&["list-panes", "-s", "-t", "=garden:", "-F", "#{pane_id}"]);
+
+    // Killed from outside: the sidebar process gets no chance to say anything.
+    studio.tmux(&["kill-pane", "-t", &side[0]]);
+    studio.eventually("the sidebar pane to go", || studio.sidebars().is_empty());
+    let status = studio.status();
+    assert!(status.contains("kovan open"), "no hint in: {status}");
+    assert!(status.contains("Ctrl-b d"), "{status}");
+    // A hint only: no pane was created to replace the sidebar.
+    let left = studio.tmux(&["list-panes", "-s", "-t", "=garden:", "-F", "#{pane_id}"]);
+    assert_eq!(left.lines().count() + 1, panes.lines().count(), "{left}");
+
+    // The named command brings it back and the hint goes away.
+    studio.run(KOVAN, "work", &["-t", "garden", "open"]);
+    assert_eq!(studio.sidebars().len(), 1);
+    assert!(
+        !studio.status().contains("kovan open"),
+        "{}",
+        studio.status()
+    );
+}
+
+#[test]
+fn closing_the_sidebar_tells_the_attached_client_how_to_reopen() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    let side = studio.sidebars();
+    assert_eq!(side.len(), 1, "{side:?}");
+    let core = Path::new(KOVAN).parent().unwrap().parent().unwrap();
+    let tmux = core.join("core").join("tmux");
+    let tmux = if tmux.is_file() {
+        tmux.to_str().unwrap().to_owned()
+    } else {
+        "tmux".to_owned()
+    };
+    let work = studio.socket("work");
+    studio.run(
+        "tmux",
+        "screen",
+        &[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "screen",
+            "-x",
+            "110",
+            "-y",
+            "30",
+            "/usr/bin/env",
+            "-u",
+            "TMUX",
+            "-u",
+            "TMUX_PANE",
+            &tmux,
+            "-S",
+            work.to_str().unwrap(),
+            "attach-session",
+            "-t",
+            "=garden",
+        ],
+    );
+    let screen = || studio.run("tmux", "screen", &["capture-pane", "-p", "-t", "=screen:"]);
+    studio.eventually("the client to draw the sidebar", || {
+        screen().contains("KOVAN") && screen().contains("agents")
+    });
+    assert!(!screen().contains("Sidebar closed"), "{}", screen());
+
+    studio.tmux(&["send-keys", "-t", &side[0], "q"]);
+    studio.eventually("the closing hint", || {
+        screen().contains("Sidebar closed. Run kovan open to bring it back")
+    });
+    studio.eventually("the sidebar pane to go", || studio.sidebars().is_empty());
+}
+
+#[test]
+fn resuming_adds_the_hint_only_to_an_untouched_status_line() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let option = || studio.tmux(&["show-options", "-v", "-t", "=garden:", "status-right"]);
+    let set = |value: &str| studio.tmux(&["set-option", "-t", "=garden:", "status-right", value]);
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    // A session created before the hint existed carries exactly this line.
+    let before = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
+    set(before);
+    studio.tmux(&["kill-pane", "-t", &studio.sidebars()[0]]);
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    assert!(option().contains("kovan open"), "{}", option());
+    // `kovan start NAME` was already the explicit way back: it reopens the sidebar.
+    assert_eq!(studio.sidebars().len(), 1);
+    assert!(
+        !studio.status().contains("kovan open"),
+        "{}",
+        studio.status()
+    );
+    set("mine");
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    assert_eq!(option(), "mine");
+}
