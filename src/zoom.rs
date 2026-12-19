@@ -14,7 +14,8 @@ pub enum Change {
     Reset,
     Larger,
 }
-pub const BUTTONS: &str = " [−] Reset  [+] ";
+// ASCII only: each glyph must be one cell wide on every terminal (issue #146).
+pub const BUTTONS: &str = " [-] Reset  [+] ";
 pub const WIDTH: usize = 16;
 pub const HINT: &str = " Zoom Ctrl+ Ctrl- Ctrl+0";
 
@@ -157,6 +158,13 @@ mod tests {
         assert_eq!(button(9), Some(Change::Reset));
         assert_eq!(button(13), Some(Change::Larger));
         assert_eq!(button(16), None);
+    }
+    #[test]
+    fn buttons_are_ascii_so_every_terminal_draws_sixteen_cells() {
+        // Issue #146: U+2212 has ambiguous width. A terminal that draws it two
+        // cells wide pushes the end of the controls past the rail edge.
+        assert!(BUTTONS.is_ascii());
+        assert_eq!(BUTTONS.len(), WIDTH);
     }
     #[test]
     fn gnome_window_must_belong_to_the_same_service() {
