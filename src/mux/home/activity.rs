@@ -1,5 +1,5 @@
 //! An optional local activity feed can veto idle, never grant readiness.
-use super::super::{journal::printable, valid_id, Entry as PaneEntry};
+use super::super::{journal::printable, valid_id, Entry as PaneEntry, ReadStatus};
 use serde::Serialize;
 use std::{env, fs, io::Read, path::Path};
 
@@ -85,6 +85,7 @@ impl Feed {
         }
     }
 
+    /// A reading for a screen that was read. A failed read goes through `reading_for`.
     #[cfg(test)]
     pub(in crate::mux) fn reading(
         &self,
@@ -94,7 +95,9 @@ impl Feed {
         state: &str,
         detail: &str,
     ) -> Reading {
-        self.read(socket, window, state, detail, |a| a.count(session, window))
+        self.read(socket, window, state, detail, ReadStatus::Ok, |a| {
+            a.count(session, window)
+        })
     }
 
     pub(in crate::mux) fn reading_for(
@@ -102,10 +105,16 @@ impl Feed {
         pane: &PaneEntry<'_>,
         state: &str,
         detail: &str,
+        read_status: ReadStatus,
     ) -> Reading {
-        self.read(pane.socket_path, pane.window_name, state, detail, |a| {
-            a.count_for(pane)
-        })
+        self.read(
+            pane.socket_path,
+            pane.window_name,
+            state,
+            detail,
+            read_status,
+            |a| a.count_for(pane),
+        )
     }
 
     fn read(
@@ -114,6 +123,7 @@ impl Feed {
         window: &str,
         state: &str,
         detail: &str,
+        read_status: ReadStatus,
         count: impl FnOnce(&Activity) -> Option<usize>,
     ) -> Reading {
         let now = SystemTime::now()
@@ -136,8 +146,9 @@ impl Feed {
             "unavailable"
         };
         // A failed capture stays visible: active jobs must not turn it into "working" (#25).
-        let preserve_pane_state = matches!(state, "blocked" | "down")
-            || (state == "unknown" && detail == "snapshot unavailable");
+        // The typed status marks the failed read. `detail` is display text only (#65).
+        let preserve_pane_state =
+            matches!(state, "blocked" | "down") || read_status == ReadStatus::Unavailable;
         let (effective, source, reason) = if count.is_some_and(|n| n > 0) && !preserve_pane_state {
             ("working", "background", "active_background_jobs")
         } else if enabled && count.is_none() && state == "idle" {
@@ -331,11 +342,29 @@ mod tests {
     }
     #[test]
     fn active_jobs_do_not_mask_snapshot_failure() {
-        let read = sample(2).reading("s", "alpha", "T1-agent", "unknown", "snapshot unavailable");
+        // #65: the typed status marks the failed read. The detail is not the literal.
+        let read = sample(2).read(
+            "s",
+            "T1-agent",
+            "unknown",
+            "hidden-detail",
+            ReadStatus::Unavailable,
+            |a| a.count("alpha", "T1-agent"),
+        );
         assert_eq!(read.job_count, Some(2));
         assert_eq!(read.effective(), "unknown");
         assert_eq!(read.state_source, "pane");
-        assert_eq!(read.state_reason, "snapshot unavailable");
+        assert_eq!(read.state_reason, "hidden-detail");
+    }
+    #[test]
+    fn detail_text_alone_does_not_mark_a_read_as_failed() {
+        // #65: before the fix this display text alone kept active jobs from showing as working.
+        // `reading` keeps its signature, so this test compiles and fails on the PR head.
+        let read = sample(2).reading("s", "alpha", "T1-agent", "unknown", "snapshot unavailable");
+        assert_eq!(read.job_count, Some(2));
+        assert_eq!(read.effective(), "working");
+        assert_eq!(read.state_source, "background");
+        assert_eq!(read.state_reason, "active_background_jobs");
     }
     #[test]
     fn missing_old_or_ambiguous_evidence_cannot_grant_capacity() {
@@ -450,5 +479,41 @@ mod tests {
         assert_eq!(rows[2].job_count, Some(0));
         assert_eq!(rows[0].effective(), "working");
         assert_eq!(rows[2].effective(), "unknown");
+    }
+
+    #[test]
+    fn a_failed_capture_reaches_the_pane_as_a_typed_status() {
+        // #65: the status goes capture -> cache::detect -> classify_entry -> Pane and reading.
+        // A zero budget fails the capture before a tmux client starts. pane_pid 0 keeps the
+        // classification cache out of the test.
+        use crate::mux::{parse_inventory, Mux};
+
+        let mux = Mux {
+            socket: vec![],
+            anchor: None,
+        };
+        let feed = sample(2);
+        let pane = |command: &str, dead: &str, mode: &str| {
+            let raw = [
+                "$1", "@1", "%1", "0", "1:80:24", "0", "0", dead, "0", mode, "0", "T1-agent",
+                command, "", "0", "0", "", "", "", "", "", "alpha", "s",
+            ]
+            .join("\x1f");
+            let entry = parse_inventory(&raw).unwrap().remove(0);
+            mux.classify_entry(&entry, 0, std::time::Duration::ZERO, &feed)
+        };
+        let failed = pane("claude", "0", "0");
+        assert_eq!(failed.read_status, ReadStatus::Unavailable);
+        assert_eq!(failed.state, "unknown");
+        assert_eq!(failed.activity.job_count, Some(2));
+        assert_eq!(failed.activity.state_source, "pane");
+        // Control: the same pane and jobs with no failed read show as working.
+        let in_mode = pane("claude", "0", "1");
+        assert_eq!(in_mode.read_status, ReadStatus::Ok);
+        assert_eq!(in_mode.state, "working");
+        // No other arm reads a screen, so none reports a failed read.
+        for (command, dead) in [("claude", "1"), ("htop", "0"), ("node", "0")] {
+            assert_eq!(pane(command, dead, "0").read_status, ReadStatus::Ok, "{command}");
+        }
     }
 }

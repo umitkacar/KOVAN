@@ -618,10 +618,10 @@ impl Mux {
                 entry.id
             )
         };
-        // Only the capture below can fail to read a screen (#65).
-        let mut read_status = ReadStatus::Ok;
-        let (state, detail) = if entry.dead {
-            ("down".into(), "pane process exited".into())
+        // Every arm names its read outcome, so a new arm cannot default to `Ok` (#65).
+        // Only the agent arm captures a screen to classify it.
+        let (state, detail, read_status) = if entry.dead {
+            ("down".into(), "pane process exited".into(), ReadStatus::Ok)
         } else if let Some((_, state)) = event {
             (
                 state.to_owned(),
@@ -631,23 +631,22 @@ impl Mux {
                     "pane_report"
                 }
                 .to_owned(),
+                ReadStatus::Ok,
             )
         } else if entry.in_mode {
-            ("unknown".into(), "pane in mode".into())
+            ("unknown".into(), "pane in mode".into(), ReadStatus::Ok)
         } else if let Some(kind) = agent {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
-            let (state, detail, status) = cache::detect(self, entry, kind, || {
+            cache::detect(self, entry, kind, || {
                 self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
                     .ok()
-            });
-            read_status = status;
-            (state, detail)
+            })
         } else if kind == Kind::Terminal {
-            ("unknown".into(), "terminal process".into())
+            ("unknown".into(), "terminal process".into(), ReadStatus::Ok)
         } else {
-            ("unknown".into(), "unrecognized process".into())
+            ("unknown".into(), "unrecognized process".into(), ReadStatus::Ok)
         };
-        let activity = feed.reading_for(entry, &state, &detail);
+        let activity = feed.reading_for(entry, &state, &detail, read_status);
         let state = activity.effective().to_owned();
         Pane {
             activity,
