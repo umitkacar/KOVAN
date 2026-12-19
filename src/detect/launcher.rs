@@ -1,17 +1,57 @@
-//! A name-only fallback for Node launchers. This is a display hint, never
+//! Process hints for native Claude and Node launchers. This is a display hint, never
 //! proof of identity. Never read argv, environ, file descriptors or terminals.
 
-#[cfg(not(target_os = "linux"))]
-pub fn identify(_pane_pid: u32, _command: &str) -> Option<&'static str> {
-    None
+fn native_claude(pid: u32, name: &str) -> Option<&'static str> {
+    // An arbitrary program named like a version is not sufficient.
+    let mut parts = name.split('.');
+    for _ in 0..3 {
+        let part = parts.next()?;
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    if parts.next().is_some() || pid == 0 {
+        return None;
+    }
+    let exe = executable(pid)?;
+    (exe.is_absolute() && exe.ends_with(std::path::Path::new("claude/versions").join(name)))
+        .then_some("claude")
 }
 
 #[cfg(target_os = "linux")]
+fn executable(pid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn executable(pid: u32) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the writable buffer lives across this call and its byte length
+    // is passed exactly. Use only the returned, bounds-checked path bytes.
+    let n = unsafe {
+        libc::proc_pidpath(
+            pid.try_into().ok()?,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+        )
+    };
+    let bytes = buf.get(..usize::try_from(n).ok()?)?;
+    Some(std::ffi::OsStr::from_bytes(bytes).into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn executable(_: u32) -> Option<std::path::PathBuf> {
+    None
+}
+
 pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
-    if pane_pid == 0 || !linux::supported(command.rsplit('/').next()?) {
-        return None;
+    let name = command.rsplit('/').next()?;
+    #[cfg(target_os = "linux")]
+    if pane_pid != 0 && linux::supported(name) {
+        return linux::lookup(pane_pid);
     }
-    linux::lookup(pane_pid)
+    native_claude(pane_pid, name)
 }
 
 #[cfg(target_os = "linux")]
@@ -202,7 +242,7 @@ mod linux {
             nested = only_child(launch)?;
             &nested
         };
-        let kind = agent(&child.name)?;
+        let kind = agent(&child.name).or_else(|| super::native_claude(child.pid, &child.name))?;
         if process(launch.pid)? != *launch
             || process(leader.pid)? != leader
             || process(pid)? != pane
