@@ -12,6 +12,12 @@ use wait_timeout::ChildExt;
 
 const CANCEL_CHECK: Duration = Duration::from_millis(75);
 const COALESCE: Duration = Duration::from_millis(18);
+const MAX_WINDOW_BYTES: usize = 96 * 1024;
+const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
+const MAX_BACKOFF: Duration = Duration::from_secs(3);
+const READER_GRACE: Duration = Duration::from_millis(500);
+// Readers of one listener still blocked on a pipe another process holds open; a new read waits for them.
+type LiveReaders = std::sync::Arc<std::sync::atomic::AtomicUsize>;
 
 pub struct Watch {
     cancel: mpsc::Sender<()>,
@@ -99,50 +105,108 @@ fn title_filter(anchor: &str, windows: &str) -> Option<String> {
     Some(format!("#{{&&:{match_window},#{{!=:#{{pane}},{anchor}}}}}"))
 }
 
-fn resolve_filter(anchor: &str, stop: &Receiver<()>) -> Option<String> {
-    let mut query = Client(
+fn resolve_filter(anchor: &str, stop: &Receiver<()>, live: &LiveReaders) -> Result<String, Wait> {
+    let query = Client(
         tmux()
             .args(["list-panes", "-s", "-t", anchor, "-F", "#{window_id}"])
             .stdout(Stdio::piped())
             .spawn()
-            .ok()?,
+            .map_err(|_| Wait::Failed)?,
     );
-    if query.wait(stop, Some(Instant::now() + Duration::from_secs(2))) != Wait::Completed {
-        return None;
+    let windows = read_bounded(query, stop, Instant::now() + Duration::from_secs(2), live)?;
+    title_filter(anchor, windows.trim_end_matches('\n')).ok_or(Wait::Failed)
+}
+
+// Read the client's stdout while it runs (#36): waiting first deadlocks once the output fills the
+// pipe, and the watcher then stopped for good. Output over the bound is refused, never truncated.
+fn read_bounded(
+    mut query: Client,
+    stop: &Receiver<()>,
+    deadline: Instant,
+    live: &LiveReaders,
+) -> Result<String, Wait> {
+    use std::sync::atomic::Ordering;
+    let stdout = query.0.stdout.take().ok_or(Wait::Failed)?;
+    if live.load(Ordering::SeqCst) > 0 {
+        return Err(Wait::Failed); // an earlier reader is still blocked; retry after the backoff
     }
-    let mut window = String::new();
-    query
-        .0
-        .stdout
-        .take()?
-        .take(4096)
-        .read_to_string(&mut window)
-        .ok()?;
-    title_filter(anchor, window.trim_end_matches('\n'))
+    let (done, read) = mpsc::channel();
+    live.fetch_add(1, Ordering::SeqCst);
+    let mine = std::sync::Arc::clone(live);
+    thread::Builder::new()
+        .spawn(move || {
+            let mut windows = String::new();
+            let ok = stdout
+                .take(MAX_WINDOW_BYTES as u64 + 1)
+                .read_to_string(&mut windows)
+                .is_ok();
+            let _ = done.send((ok && windows.len() <= MAX_WINDOW_BYTES).then_some(windows));
+            mine.fetch_sub(1, Ordering::SeqCst);
+        })
+        .map_err(|_| {
+            live.fetch_sub(1, Ordering::SeqCst);
+            Wait::Failed
+        })?;
+    let status = query.wait(stop, Some(deadline));
+    drop(query); // Kill and reap; the reader then sees EOF unless another process holds the pipe.
+    if status == Wait::Cancelled {
+        return Err(status);
+    }
+    // Never wait for the reader without a bound: a pipe held open elsewhere must not stop the listener.
+    let windows = read.recv_timeout(READER_GRACE);
+    if status != Wait::Completed {
+        return Err(status);
+    }
+    windows.ok().flatten().ok_or(Wait::Failed)
 }
 
 fn listen(anchor: &str, wake: SyncSender<()>, stop: Receiver<()>) {
+    let live = LiveReaders::default();
     let mut filter = String::new();
     let mut renew = Instant::now();
+    let mut backoff = INITIAL_BACKOFF;
+    // A transient failure waits (interruptibly) and retries; only cancellation ends the listener (#36).
+    let pause = |backoff: &mut Duration| {
+        let go_on = stop.recv_timeout(*backoff) == Err(mpsc::RecvTimeoutError::Timeout);
+        *backoff = (*backoff * 2).min(MAX_BACKOFF);
+        go_on
+    };
     loop {
         // Resolve a new set of window IDs periodically, including after a join or move.
         if Instant::now() >= renew {
-            let Some(updated) = resolve_filter(anchor, &stop) else {
-                return;
+            filter = match resolve_filter(anchor, &stop, &live) {
+                Ok(updated) => updated,
+                Err(Wait::Cancelled) => return,
+                Err(_) => {
+                    if !pause(&mut backoff) {
+                        return;
+                    }
+                    continue;
+                }
             };
-            filter = updated;
             renew = Instant::now() + Duration::from_secs(3);
         }
         let Ok(child) = tmux()
             .args(["wait-for", "-E", "-F", &filter, "pane-title-changed"])
             .spawn()
         else {
-            return;
+            if !pause(&mut backoff) {
+                return;
+            }
+            renew = Instant::now();
+            continue;
         };
         match Client(child).wait(&stop, Some(renew)) {
             Wait::TimedOut => continue,
-            Wait::Cancelled | Wait::Failed => return,
-            Wait::Completed => {}
+            Wait::Cancelled => return,
+            Wait::Failed => {
+                if !pause(&mut backoff) {
+                    return;
+                }
+                renew = Instant::now();
+                continue;
+            }
+            Wait::Completed => backoff = INITIAL_BACKOFF,
         }
         if let Err(TrySendError::Disconnected(_)) = wake.try_send(()) {
             return;
@@ -174,6 +238,44 @@ pub fn start(anchor: &str, wake: SyncSender<()>) -> Watch {
 
 #[cfg(test)]
 mod tests {
+    fn writer(bytes: usize) -> super::Client {
+        // A real child process writing more than a pipe holds (64 KiB on Linux), as tmux does for a large session.
+        super::Client(
+            std::process::Command::new("sh")
+                .args(["-c", &format!("head -c {bytes} /dev/zero | tr '\\0' x")])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn output_larger_than_a_pipe_is_read_while_the_client_runs() {
+        let (_tx, stop) = std::sync::mpsc::channel();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let read =
+            super::read_bounded(writer(80 * 1024), &stop, deadline, &Default::default()).unwrap();
+        assert_eq!(read.len(), 80 * 1024);
+    }
+
+    #[test]
+    fn output_over_the_bound_is_refused_not_truncated() {
+        let (_tx, stop) = std::sync::mpsc::channel();
+        let deadline = || std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let max = super::MAX_WINDOW_BYTES;
+        let read =
+            super::read_bounded(writer(max), &stop, deadline(), &Default::default()).unwrap();
+        assert_eq!(read.len(), max);
+        for over in [max + 1, max + 4096] {
+            let read = super::read_bounded(writer(over), &stop, deadline(), &Default::default());
+            assert_eq!(
+                read,
+                Err(super::Wait::Failed),
+                "{over} bytes must be refused, not truncated"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
