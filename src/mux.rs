@@ -1399,7 +1399,7 @@ mod tests {
         let feed = home::activity::Feed::default();
         // PANE_FORMAT order; "-" stands for an empty field.
         let fields: Vec<&str> =
-            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock"
+            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock -"
                 .split(' ')
                 .map(|field| match field {
                     "-" => "",
