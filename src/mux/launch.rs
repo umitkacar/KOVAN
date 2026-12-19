@@ -133,3 +133,93 @@ pub(super) fn check_server(mux: &Mux) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// #37: agents the rail may offer. Only names `program` resolves, and only when installed.
+pub(super) fn agents() -> Vec<String> {
+    ["claude", "codex"]
+        .into_iter()
+        .filter(|agent| program(agent).is_ok())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// #37: start `agent` in a new pane beside `target`, in `dir`. The same program lookup, folder
+/// rule and managed-server refusal as `run`. No task is sent; no existing pane receives keys.
+pub(super) fn pane(mux: &Mux, target: &str, agent: &str, dir: &str) -> io::Result<String> {
+    let folder = Path::new(dir).canonicalize()?;
+    let dir = folder
+        .to_str()
+        .filter(|s| folder.is_dir() && journal::printable(s, 4096) && !s.ends_with(';'))
+        .ok_or_else(|| io::Error::other("Choose an existing directory with a printable path"))?;
+    let exe = program(agent)?;
+    if !journal::printable(&exe, 4096) {
+        return Err(io::Error::other("Expected a printable executable path"));
+    }
+    check_server(mux)?;
+    let args = pane_args(target, &exe, dir);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let created = mux.query(&args)?;
+    created
+        .trim()
+        .split_once(' ')
+        .filter(|(s, p)| valid_id(s, '$') && valid_id(p, '%'))
+        .map(|(s, p)| format!("{s}/{p}"))
+        .ok_or_else(|| io::Error::other("Could not identify the new pane. Inspect the desk."))
+}
+
+fn pane_args(target: &str, exe: &str, dir: &str) -> Vec<String> {
+    // -c is a format, so '#' is doubled as in `run`. The program is its own argument: a single
+    // command string would be parsed by a shell.
+    let cwd = dir.replace('#', "##");
+    [
+        "-N",
+        "split-window",
+        "-t",
+        target,
+        "-c",
+        cwd.as_str(),
+        "-P",
+        "-F",
+        "#{session_id} #{pane_id}",
+        "--",
+        "/bin/sh",
+        "-c",
+        "exec \"$0\"",
+        exe,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_pane_splits_in_the_folder_and_execs_the_program_directly() {
+        let args = pane_args("$1:@2.%3", "/opt/my tools/codex", "/work/#37");
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert_eq!(
+            args,
+            [
+                "-N",
+                "split-window",
+                "-t",
+                "$1:@2.%3",
+                "-c",
+                "/work/##37",
+                "-P",
+                "-F",
+                "#{session_id} #{pane_id}",
+                "--",
+                "/bin/sh",
+                "-c",
+                "exec \"$0\"",
+                "/opt/my tools/codex",
+            ]
+        );
+        // Only agents the launch path can resolve are ever offered.
+        assert!(agents().iter().all(|a| a == "claude" || a == "codex"));
+    }
+}
