@@ -43,6 +43,8 @@ impl Card {
         match self.state.as_str() {
             "blocked" => 215,
             "working" => 117,
+            "background" => 183,
+            "waiting" => 222,
             "idle" => 121,
             "done" => 183,
             "down" => CORAL,

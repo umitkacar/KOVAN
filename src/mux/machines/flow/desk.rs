@@ -135,6 +135,18 @@ fn item(row: &Value, worker: bool) -> (String, u8) {
     (label, color)
 }
 
+/// The bottom line. With no room for a list row (three rows or fewer) the lists show
+/// only their headings and Enter does nothing, so the line asks for a taller terminal (#67).
+fn key_hint(focus: usize, no_jobs: bool, page: usize) -> &'static str {
+    match focus {
+        0 | 1 if page < 2 => " Enlarge the terminal to list workers and tasks   q Quit",
+        0 => " Tab Tasks   q Quit   ↑↓ Select   + Ready",
+        1 if no_jobs => " Tab Workers   q Quit   r Refresh",
+        1 => " Enter Open  Tab Crew  q Quit   ↑↓ Select",
+        _ => " Esc Back   q Quit   ↑↓ Scroll   Home/End",
+    }
+}
+
 fn empty_hint(column: usize, row: usize) -> &'static str {
     match (column, row) {
         (0, 1) => "Enroll a worker in a shell",
@@ -271,12 +283,7 @@ pub(super) fn run(
         queue!(frame, MoveTo(0, 0))?;
         cell(&mut frame, &heading, width, GOLD, false)?;
         if height > 1 {
-            let keys = match focus {
-                0 => " Tab Tasks   q Quit   ↑↓ Select   + Ready",
-                1 if jobs.is_empty() => " Tab Workers   q Quit   r Refresh",
-                1 => " Enter Open  Tab Crew  q Quit   ↑↓ Select",
-                _ => " Esc Back   q Quit   ↑↓ Scroll   Home/End",
-            };
+            let keys = key_hint(focus, jobs.is_empty(), page);
             queue!(frame, MoveTo(0, (height - 1) as u16))?;
             cell(&mut frame, keys, width, MUTED, false)?;
         }
@@ -330,6 +337,16 @@ mod tests {
         let secs: Vec<_> = (0..8).map(|f| refresh_delay(f).as_secs()).collect();
         assert_eq!(secs, [2, 4, 8, 16, 30, 30, 30, 30]);
         assert_eq!(refresh_delay(u32::MAX).as_secs(), 30);
+    }
+
+    #[test]
+    fn a_three_row_desk_asks_for_room_instead_of_offering_enter() {
+        // #67: at three rows (page 1) no task row is drawn and Enter is ignored.
+        assert!(!key_hint(1, false, 1).contains("Enter"));
+        assert!(key_hint(1, false, 1).contains("Enlarge"));
+        assert!(key_hint(0, false, 1).contains("Enlarge"));
+        assert!(key_hint(1, false, 2).contains("Enter Open"));
+        assert!(key_hint(2, false, 1).contains("Esc Back"));
     }
 
     #[test]

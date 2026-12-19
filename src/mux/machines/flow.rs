@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fs::{self, DirBuilder, File, OpenOptions},
+    fs::{self, DirBuilder, File},
     io::{self, IsTerminal, Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -323,16 +323,12 @@ fn store_at(dir: &Path) -> io::Result<(File, Store)> {
     Ok((lock, db))
 }
 fn save(dir: &Path, lock: &File, db: &Store) -> io::Result<()> {
-    let temp = dir.join(format!(".flow-{}-{}", std::process::id(), now()));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    serde_json::to_writer(&mut f, db)?;
-    f.write_all(b"\n")?;
-    f.sync_all()?;
-    fs::rename(temp, dir.join("flow-v1.json"))?;
+    let temp = format!(".flow-{}-{}", std::process::id(), now());
+    // The temporary file is removed on any failure (#64).
+    journal::replace_file(dir, &temp, "flow-v1.json", |f| {
+        serde_json::to_writer(&mut *f, db)?;
+        f.write_all(b"\n")
+    })?;
     lock.sync_all()
 }
 fn muted(hours: [u8; 2], hour: u8) -> bool {
@@ -434,7 +430,8 @@ impl Store {
             .collect();
         let jobs:Vec<_>=self.jobs.iter().filter(|j|j.project==project).map(|j|
             json!({"id":j.id,"title":j.title,"worker":j.worker,"attempt":j.attempt,"state":j.state,
-            "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome})
+            "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome,
+            "server":j.pin.as_ref().map(|p|p.server)})
         ).collect();
         json!({"project":project,"workers":workers,"jobs":jobs})
     }
@@ -515,6 +512,67 @@ fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
         "Flow ledger changed repeatedly; retry the command",
     ))
 }
+
+/// The pane this process was started in and the process id of the server that owns it,
+/// as that server exported them: `TMUX_PANE`, and the middle field of `TMUX`.
+fn calling_pane() -> Option<(String, u32)> {
+    let pane = std::env::var("TMUX_PANE").ok()?;
+    let server = std::env::var("TMUX")
+        .ok()?
+        .rsplit(',')
+        .nth(1)?
+        .parse::<u32>()
+        .ok()?;
+    Some((pane, server))
+}
+
+/// #43: the verifier is the worker enrolled on the calling pane, not a name typed on the
+/// command line. ACTOR only selects among that pane's own enrollments.
+fn verifier<'a>(
+    workers: &'a [Worker],
+    job: &Job,
+    actor: &str,
+    caller: Option<&(String, u32)>,
+) -> io::Result<&'a Worker> {
+    let (pane, server) =
+        caller.ok_or_else(|| io::Error::other("verify must run in an enrolled pane"))?;
+    let here: Vec<&Worker> = workers
+        .iter()
+        .filter(|w| w.project == job.project && w.pin.server == *server && w.pin.id() == *pane)
+        .collect();
+    // The pane that did the work, or one also enrolled as its worker or origin, is the writer.
+    let worked_here = job
+        .pin
+        .as_ref()
+        .is_some_and(|p| p.server == *server && p.id() == *pane);
+    let alias = here
+        .iter()
+        .any(|w| w.name == job.worker || w.name == job.origin);
+    check(
+        !worked_here && !alias,
+        "a task cannot be verified from its own pane",
+    )?;
+    here.into_iter()
+        .find(|w| w.name == actor)
+        .ok_or_else(|| io::Error::other("verifier is not enrolled on the calling pane"))
+}
+
+/// Actions that address one task: `ACTION ID ...` (see HELP).
+const TASK_ACTIONS: [&str; 13] = [
+    "show",
+    "read",
+    "seen",
+    "accept",
+    "decline",
+    "started",
+    "heartbeat",
+    "cancel",
+    "stopped",
+    "verify",
+    "ask",
+    "answer",
+    "result",
+];
 
 fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Result<Value> {
     let at = now();
@@ -649,7 +707,9 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
             selected.focus(&w.pin.id())?;
             return Ok(json!({"pane":w.pin.id()}));
         }
-        [op, id, rest @ ..] => {
+        // Only per-task actions look a task up. A known command with the wrong
+        // number of arguments, or an unknown command, prints usage (#63).
+        [op, id, rest @ ..] if TASK_ACTIONS.contains(op) => {
             let j = db
                 .jobs
                 .iter_mut()
@@ -678,6 +738,12 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                             })
                             .ok_or_else(|| io::Error::other("worker changed"))?;
                         check(w.confirm(mux), "worker no longer idle or permitted")?;
+                    }
+                    if *op == "verify" {
+                        // #43: identity comes from the calling pane, which must still be
+                        // the enrolled one; the name alone is not trusted.
+                        let w = verifier(&db.workers, j, actor, calling_pane().as_ref())?;
+                        check_target(mux, &w.pin)?;
                     }
                     j.advance(op, actor, attempt, params, now())?;
                 }
@@ -781,7 +847,9 @@ fn monitor(mux: &Mux, project: &str, mode: &str, name: &str, seconds: &str) -> i
     Ok(())
 }
 fn display(data: &Value) -> io::Result<()> {
-    let mut out = io::stdout().lock();
+    render(&mut io::stdout().lock(), data)
+}
+fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
     let s = |v: &Value| super::clean(v.as_str().unwrap_or(""));
     writeln!(
         out,
@@ -802,7 +870,10 @@ fn display(data: &Value) -> io::Result<()> {
             s(&w["skill"])
         )?;
     }
-    writeln!(out, "\n  TASK          STATE         OWNER          TITLE")?;
+    writeln!(
+        out,
+        "\n  TASK          STATE         OWNER          SERVER     TITLE"
+    )?;
     for j in data["jobs"]
         .as_array()
         .ok_or_else(|| io::Error::other("no task list"))?
@@ -812,12 +883,17 @@ fn display(data: &Value) -> io::Result<()> {
         } else {
             s(&j["state"])
         };
+        // #42: a task with no recorded server prints "-", never a guessed one.
+        let server = j["server"]
+            .as_u64()
+            .map_or_else(|| "-".to_string(), |n| n.to_string());
         writeln!(
             out,
-            "  {:<13} {:<13} {:<14} {}",
+            "  {:<13} {:<13} {:<14} {:<10} {}",
             s(&j["id"]),
             state,
             s(&j["worker"]),
+            server,
             s(&j["title"])
         )?;
     }
@@ -830,6 +906,11 @@ pub(super) fn receive(mux: &Mux) -> io::Result<()> {
         return Err(io::Error::other(HELP));
     };
     check(!matches!(cmd.first(), Some(&"jump")), "focus is local only")?;
+    // #43: a relayed request has no calling pane, so it cannot name a verifier.
+    check(
+        !matches!(cmd.first(), Some(&"verify")),
+        "verify is local only",
+    )?;
     let result = execute(mux, project, cmd);
     let mut value = match result {
         Ok(row) => json!({"version":1,"reply":row}),
@@ -925,6 +1006,31 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrong_arity_and_unknown_actions_print_usage() {
+        // #63: these fell into the per-task arm and reported "unknown task in project".
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/flow-usage-test".into()],
+            anchor: None,
+        };
+        for args in [
+            &["submit", "x"][..],
+            &["retry", "old", "owner"],
+            &["quiet", "reader"],
+            &["enroll", "reader", "review"],
+            &["pause", "reader", "extra"],
+            &["mail", "reader", "extra"],
+            &["frobnicate", "x"],
+        ] {
+            let mut db = Store::default();
+            let error = evaluate(&mux, "studio", args, &mut db).unwrap_err();
+            assert_eq!(error.to_string(), HELP, "{args:?}");
+        }
+        // A per-task action on a missing task still says so.
+        let mut db = Store::default();
+        let error = evaluate(&mux, "studio", &["show", "x"], &mut db).unwrap_err();
+        assert_eq!(error.to_string(), "unknown task in project");
+    }
     fn accepted() -> Job {
         let mut job = Job::new("studio", "docs", "author", "review", "Docs", 1);
         job.assign(
@@ -940,6 +1046,67 @@ mod tests {
         job.advance("seen", "reader", "1", &[], 3).unwrap();
         job.advance("accept", "reader", "1", &[], 4).unwrap();
         job
+    }
+    fn reviewed() -> Job {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.advance("result", "reader", "1", &["ok", "Reviewed", "ref"], 6)
+            .unwrap();
+        job
+    }
+    #[test]
+    fn a_name_on_the_command_line_is_not_a_verifier() {
+        // #43: any third name used to be accepted. Nobody is enrolled here, so no calling
+        // pane can be the verifier and the socket is never contacted.
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/flow-verify-test".into()],
+            anchor: None,
+        };
+        let mut db = Store::default();
+        db.jobs.push(reviewed());
+        let verify = ["verify", "docs", "checker", "1"];
+        assert!(evaluate(&mux, "studio", &verify, &mut db).is_err());
+        assert_eq!(db.jobs[0].state, Result);
+    }
+    #[test]
+    fn the_verifier_is_the_worker_enrolled_on_the_calling_pane() {
+        fn refusal(workers: &[Worker], job: &Job, actor: &str, pane: &str, server: u32) -> String {
+            verifier(workers, job, actor, Some(&(pane.to_string(), server)))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        }
+        const OWN: &str = "a task cannot be verified from its own pane";
+        const STRANGER: &str = "verifier is not enrolled on the calling pane";
+        let enrolled = |name: &str, pin: &str| Worker {
+            project: "studio".into(),
+            name: name.into(),
+            skill: "review".into(),
+            pin: Pin::parse(pin).unwrap(),
+            enabled: true,
+        };
+        // The work ran on pane %5 of server 1; "checker" is enrolled on %7 of that server.
+        let job = reviewed();
+        let mut workers = vec![
+            enrolled("reader", "1.2.3.4.5.6"),
+            enrolled("checker", "1.2.3.4.7.8"),
+        ];
+        let checker = ("%7".to_string(), 1u32);
+        let verified = verifier(&workers, &job, "checker", Some(&checker));
+        assert_eq!(verified.ok().map(|w| w.name.as_str()), Some("checker"));
+        // No calling pane, a pane that is not enrolled, the same pane id on another server,
+        // or a name the calling pane is not enrolled under.
+        assert!(verifier(&workers, &job, "checker", None).is_err());
+        assert_eq!(refusal(&workers, &job, "checker", "%9", 1), STRANGER);
+        assert_eq!(refusal(&workers, &job, "checker", "%7", 2), STRANGER);
+        assert_eq!(refusal(&workers, &job, "auditor", "%7", 1), STRANGER);
+        // The pane that did the work cannot verify it, under its own or a second name.
+        assert_eq!(refusal(&workers, &job, "checker", "%5", 1), OWN);
+        workers.push(enrolled("auditor", "1.2.3.4.5.6"));
+        assert_eq!(refusal(&workers[1..], &job, "auditor", "%5", 1), OWN);
+        // Nor can a pane that is also enrolled under the origin's name.
+        workers.push(enrolled("author", "1.2.3.4.7.8"));
+        assert_eq!(refusal(&workers, &job, "checker", "%7", 1), OWN);
     }
     #[test]
     fn an_expired_acceptance_cannot_supply_a_result_without_a_start() {
@@ -1129,6 +1296,55 @@ mod tests {
         assert_eq!(job.state, Cancelled);
         assert_eq!(job.events.last().unwrap().kind, "late_result");
         assert!(!job.holds_slot());
+    }
+    fn two_tasks() -> Store {
+        let reader = Worker {
+            project: "studio".into(),
+            name: "reader".into(),
+            skill: "review".into(),
+            pin: Pin::parse("7.2.3.4.5.6").unwrap(),
+            enabled: true,
+        };
+        let mut assigned = Job::new("studio", "docs", "author", "review", "Docs", 1);
+        assigned.assign(&reader, 2);
+        let mut db = Store::default();
+        db.jobs.push(assigned);
+        db.jobs
+            .push(Job::new("studio", "notes", "author", "review", "Notes", 1));
+        db
+    }
+    fn no_live_panes() -> Scan {
+        Scan {
+            at: 0,
+            rows: vec![],
+        }
+    }
+    #[test]
+    fn every_reported_task_carries_its_server() {
+        // #42: task rows carried no server, so another server's tasks looked local.
+        let report = two_tasks().report("studio", &no_live_panes());
+        assert_eq!(report["jobs"][0]["server"].as_u64(), Some(7));
+        // Not assigned yet: the server is unknown and is reported as unknown.
+        assert!(report["jobs"][1]["server"].is_null());
+    }
+    #[test]
+    fn every_task_row_prints_a_server_label() {
+        let report = two_tasks().report("studio", &no_live_panes());
+        let mut out = Vec::<u8>::new();
+        render(&mut out, &report).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let row = |id: &str| {
+            text.lines()
+                .find(|l| l.trim_start().starts_with(id))
+                .unwrap()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert!(text.contains("SERVER"), "{text}");
+        assert_eq!(row("docs"), ["docs", "recorded", "reader", "7", "Docs"]);
+        // No worker and no server yet: the label is "-", not a guess.
+        assert_eq!(row("notes"), ["notes", "waiting", "-", "Notes"]);
     }
     #[test]
     fn quiet_hours_wrap_utc_midnight() {
