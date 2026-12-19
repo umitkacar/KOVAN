@@ -127,6 +127,19 @@ Run outside tmux. The default source is the `default` server. With `-t`, the cho
 
 One desk per tmux server and user: a lock directory `$XDG_RUNTIME_DIR/kovan/desk-PID` (or `~/.cache/kovan/desk-PID`, where PID is the source server's PID) is held while a desk runs. A second desk fails with `A KOVAN desk is already open for this server`. <!-- src/mux/home/desk.rs:27-60, 87-120 -->
 
+**Window title.** The interactive and operator layouts set the terminal's window title to `KOVAN • Desk — GROUP / PANE`, naming the pane shown on the right. It follows the rail selection and any other switch of the source client. Group and pane names are reduced to printable text and to 40 characters each. The pane's own title is never passed through. The title the terminal had before is restored when the desk closes, on terminals with a title stack. The rail-only monitor sets no title.
+
+**`KOVAN_DESK_TITLE`.** The part before ` — ` is a stable prefix, `KOVAN • Desk` by default. Set the environment variable `KOVAN_DESK_TITLE` for the `kovan desk` process to use another prefix, in both the interactive and the operator layout. The value is reduced to printable text and to 40 characters. An empty value means the default.
+
+A desk replaces the title its launcher gave the window, for example with `gnome-terminal --title`. A launcher that finds an open desk by window title, to raise it instead of starting a second one, must therefore pass the text it matches as `KOVAN_DESK_TITLE`. Otherwise the window is renamed to `KOVAN • Desk — …`, the match fails and a second launch is attempted. Match the prefix only, since the pane part changes.
+
+```sh
+# Raise the open desk, or start one under the same name.
+wmctrl -a 'KOVAN • Teams' ||
+    gnome-terminal --title='KOVAN • Teams' -- env KOVAN_DESK_TITLE='KOVAN • Teams' \
+        kovan -S /absolute/path/to/your/socket desk --operator --groups teams.toml
+```
+
 Errors: `Run desk from a regular terminal outside tmux`, `Widen terminal to 60 columns for desk`, `No live pane. Start a shell first.`, `Exit copy mode first`, `A KOVAN desk is already open for this server`, `Managed desks are read-only. Use the authorized input client.`
 
 Example: `kovan -L kovan -t studio desk --groups workspaces.toml`
@@ -154,6 +167,7 @@ Creates or resumes session `NAME` (default `main`) and opens a sidebar in its fi
 - Without a server option the session lives on the dedicated `kovan` server, started with an empty configuration (`-f /dev/null`). With `-L` or `-S` it uses that server and its normal configuration. <!-- src/mux.rs:552-570 -->
 - Refused inside tmux unless a server option is given (`already inside tmux; use kovan open in this window`).
 - Without `--detach` both stdin and stdout must be terminals. KOVAN then attaches to the session.
+- The session's status bar shows `kovan open  Sidebar` while the current window has no sidebar, whether it was closed or its pane was killed. The hint disappears when a sidebar is back. Resuming with `kovan start NAME` reopens the sidebar in the current window. It adds the hint to an older session only when that session still has KOVAN's original `status-right`. A `status-right-length` you changed is kept. The hint is then added only if that length is at least 48 cells. A sidebar pane that is dead but still on screen does not count as a sidebar.
 - A name already used by a session that KOVAN did not create fails with `name already in use by an unmanaged session`. Resuming a managed session whose panes have all exited adds a new shell pane. <!-- src/mux.rs:639-718 -->
 
 Output with `--detach`: `KOVAN session NAME ready`.
@@ -178,6 +192,8 @@ kovan [-L NAME | -S SOCKET] [-t SESSION] open
 ```
 
 Adds a sidebar to the left of the current (or targeted) window unless one is already there. Outside tmux, either pass `-t` or use a server holding exactly one session. Otherwise it fails with `use -t SESSION or run kovan open inside tmux`. Concurrent launches are serialized by a lock under `$XDG_RUNTIME_DIR/kovan` (or `~/.cache/kovan`), with a 4-second wait. <!-- src/mux.rs:208-310 -->
+
+A closed sidebar is not reopened automatically. Closing it with **q** or **Esc** shows `Sidebar closed. Run kovan open to bring it back` in the tmux message line of an attached client. A sidebar pane killed from outside cannot show that message. Sessions made by `kovan start` keep a status bar hint instead.
 
 Example: `kovan -L kovan -t studio open`
 
