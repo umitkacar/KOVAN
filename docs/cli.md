@@ -36,7 +36,7 @@ KOVAN never looks up `tmux` on `PATH`. Every query runs the core with `-u`, so t
 | ---: | --- |
 | 0 | Success. |
 | 1 | Any error. The message goes to stderr as `kovan: MESSAGE`. An unknown verb or wrong argument shape prints the full help to stderr. <!-- src/main.rs:11-16, src/mux.rs:984 --> |
-| 124 | `wait` only: the time budget ran out before a requested state was observed. <!-- src/mux/wait.rs:241 --> |
+| 124 | `wait` only: the time budget ran out before a requested state was observed. <!-- src/mux/wait.rs:269 --> |
 
 Some commands print a complete report *and then* exit 1 to signal that the report is partial: `inbox` (incomplete), `machines` (a machine unavailable) and `fleet` (an incomplete snapshot). Always read the exit status before trusting the payload.
 
@@ -278,7 +278,7 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 
 The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 
-The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. A failed capture (`snapshot unavailable`) never matches, not even `--until unknown`: the wait keeps polling and, at the deadline, reports that detail. Never treat an `unknown` match as permission to dispatch work. <!-- src/mux/wait.rs:79-216 -->
+The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. A failed capture (`snapshot unavailable`) never matches, not even `--until unknown`: the wait keeps polling and, at the deadline, reports that detail. Never treat an `unknown` match as permission to dispatch work. <!-- src/mux/wait.rs:79-238 -->
 
 Scope: with `-t`, that session. Inside tmux without options, the calling pane's session. Otherwise, every session on the server.
 

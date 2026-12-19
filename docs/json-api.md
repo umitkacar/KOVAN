@@ -114,7 +114,7 @@ For a handoff item `id` is the journal ID and `session` the session name. Notes 
 
 ## `wait --json`
 
-<!-- src/mux/wait.rs:230-241 -->
+<!-- src/mux/wait.rs:240-270 -->
 
 | Field | Type | Meaning |
 | --- | --- | --- |

@@ -33,7 +33,7 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
     while !flags.is_empty() {
         match flags {
             ["--until", list, rest @ ..] if states.is_empty() => {
-                // Unknown can also mean an unreadable capture; it cannot prove success.
+                // Unknown cannot prove success; a failed capture never matches (see `satisfied`).
                 for state in list.split(',') {
                     if !matches!(
                         state,
@@ -219,7 +219,14 @@ fn observe(
                         remaining(end)?,
                         &super::home::activity::Feed::load(),
                     );
-                    again.state == *last && satisfied(&opts.states, &again.state, &again.detail)
+                    let same = again.state == *last
+                        && satisfied(&opts.states, &again.state, &again.detail);
+                    if !same {
+                        // Report the reading that blocked the match, not the first one.
+                        *last = again.state;
+                        *last_detail = again.detail;
+                    }
+                    same
                 }
             {
                 remaining(end)?;
