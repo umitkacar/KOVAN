@@ -403,7 +403,9 @@ const PANE_FORMAT:&str = concat!(
     "#{s/[\x01-\x1f\x7f]/ /:window_name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\x1f#{?@kovan-ending,1,0}\x1f#{?@kovan-sample,1,0}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}"
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}\x1f",
+    // OSC 9;4 progress bar as tmux holds it. Optional: last, and absent in older rows.
+    "#{pane_pb_state}:#{pane_pb_progress}"
 );
 struct Entry<'a> {
     session_name: &'a str,
@@ -426,6 +428,8 @@ struct Entry<'a> {
     sample: bool,
     task: &'a str,
     lane: &'a str,
+    /// `pane_pb_state:pane_pb_progress`, or empty when the row carries none.
+    progress: &'a str,
 }
 
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
@@ -433,7 +437,12 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
     let mut found = None;
     let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
-        let fields: Vec<_> = line.split('\x1f').collect();
+        let mut fields: Vec<_> = line.split('\x1f').collect();
+        let progress = if fields.len() == 24 {
+            fields.pop().unwrap_or_default()
+        } else {
+            ""
+        };
         let &[session, window, id, pid, generation, active, current, dead, sidebar, mode, index, window_name, cmd, report, ending, sample, task, lane, agent, label, title, session_name, socket_path] =
             fields.as_slice()
         else {
@@ -485,6 +494,7 @@ fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
             sample: sample == "1",
             task,
             lane,
+            progress,
         });
     }
     for e in &mut entries {

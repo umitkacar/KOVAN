@@ -135,8 +135,35 @@ pub(crate) fn side_placeholder(row: &str) -> bool {
         .is_some_and(|left| left.ends_with(' ') && left.trim_end() == "› Ask Codex to do anything")
 }
 
+/// The OSC 9;4 payload the manifests match, from tmux's `pane_pb_state:pane_pb_progress`.
+/// tmux reports `hidden` both for a cleared bar and for a pane that never set one, so a
+/// hidden bar is no evidence: progress can add working or blocked, never establish idle.
+pub fn osc_progress(bar: &str) -> String {
+    let (state, percent) = bar.split_once(':').unwrap_or((bar, ""));
+    let percent = percent.parse::<u8>().ok().filter(|n| *n <= 100);
+    match (state, percent) {
+        ("indeterminate", _) => "4;3".into(),
+        ("normal", Some(n)) => format!("4;1;{n}"),
+        ("error", Some(n)) => format!("4;2;{n}"),
+        ("paused", Some(n)) => format!("4;4;{n}"),
+        _ => String::new(),
+    }
+}
+
 /// Return state and a rule identifier, never the pane's text or title.
 pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
+    classify_with_progress(agent, screen, title, "")
+}
+
+/// `progress` is an OSC 9;4 payload from [`osc_progress`], or empty. It enters the manifest
+/// at each progress rule's own priority, like the title. The screen-only checks below
+/// (a lagging title, a title and screen conflict) deliberately leave it out.
+pub fn classify_with_progress(
+    agent: &str,
+    screen: &str,
+    title: &str,
+    progress: &str,
+) -> (String, String) {
     let Some(id) = canonical_agent(agent) else {
         return ("unknown".into(), "unknown_agent".into());
     };
@@ -182,7 +209,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
         manifest::DetectionInput {
             screen,
             osc_title: title,
-            osc_progress: "",
+            osc_progress: progress,
         },
     );
     // A title can lag a newly displayed approval dialog or transcript viewer.
@@ -380,7 +407,7 @@ pub fn classify(agent: &str, screen: &str, title: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::classify;
+    use super::{classify, classify_with_progress, osc_progress};
 
     #[test]
     fn antigravity_idle_requires_empty_prompt_and_shortcuts_footer() {
@@ -719,6 +746,54 @@ mod tests {
             "idle"
         );
     }
+    #[test]
+    fn progress_bar_reaches_the_manifest_rules_and_never_implies_idle() {
+        // #57: the progress region was always empty, so these rules could not fire.
+        for (bar, payload) in [
+            ("indeterminate:0", "4;3"),
+            ("indeterminate:40", "4;3"),
+            ("normal:40", "4;1;40"),
+            ("error:100", "4;2;100"),
+            ("paused:7", "4;4;7"),
+            ("hidden:0", ""),
+            ("hidden:40", ""),
+            ("normal:101", ""),
+            ("normal:", ""),
+            ("", ""),
+            (":", ""),
+            ("other:1", ""),
+        ] {
+            assert_eq!(osc_progress(bar), payload, "{bar}");
+        }
+        let with = |agent, bar| classify_with_progress(agent, "", "host", &osc_progress(bar));
+        for (agent, state, rule) in [
+            ("kiro", "working", "osc_progress_working"),
+            ("qwen", "working", "osc_tool_progress_working"),
+            ("letta", "blocked", "osc_progress_blocked"),
+        ] {
+            assert_eq!(
+                with(agent, "indeterminate:0"),
+                (state.into(), rule.into()),
+                "{agent}"
+            );
+        }
+        // A hidden bar is also what a pane that never set one reports.
+        for agent in ["claude", "grok", "kiro", "qwen", "letta"] {
+            assert_eq!(
+                with(agent, "hidden:0"),
+                classify(agent, "", "host"),
+                "{agent}"
+            );
+            assert_ne!(with(agent, "hidden:0").0, "idle", "{agent}");
+        }
+        // A higher-priority screen rule still wins: Kiro's ready prompt outranks the bar.
+        let ready = "> ask a question or describe a task";
+        assert_eq!(
+            classify_with_progress("kiro", ready, "host", "4;3"),
+            ("idle".into(), "live_prompt_idle".into())
+        );
+    }
+
     #[test]
     fn no_fallback_to_idle_for_unrecognized_frames_or_generic_titles() {
         for (agent, screen, title) in [
