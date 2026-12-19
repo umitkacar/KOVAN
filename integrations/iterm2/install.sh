@@ -11,7 +11,8 @@
 #    keeps the connection.
 # 3. `kovan-iterm2 doctor` at the end (its findings are printed; they do not undo the install).
 # --no-deps skips the network install of iterm2: the environment then sees the system Python's packages, for offline
-#   machines where iterm2 is already installed.
+#   machines where iterm2 is already installed. Those packages are NOT pinned by requirements.lock: the hash lock covers
+#   only the default (network) install.
 # Files are written only under PREFIX and as the AutoLaunch file (pip runs without a cache). PREFIX may hold only
 # letters, digits, space and / . _ -; a PREFIX, wrapper or launcher that is a symbolic link is refused, and an existing
 # AutoLaunch file whose first line is not this script's mark is left alone.
@@ -52,10 +53,15 @@ WRAPPER="${PREFIX}/bin/kovan-iterm2"
 for path in "$PREFIX" "$PREFIX/bin" "$WRAPPER" "$LAUNCHER"; do
   if [ -L "$path" ]; then echo "install.sh: $path is a symbolic link; refused" >&2; exit 73; fi
 done
-if [ -e "$PREFIX" ] && [ ! -O "$PREFIX" ]; then echo "install.sh: $PREFIX is not owned by you; refused" >&2; exit 73; fi
-if [ -e "$PREFIX" ] && [ -n "$(find "$PREFIX" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; then
-  echo "install.sh: $PREFIX can be written by group or others; refused" >&2; exit 73
-fi
+# The prefix and the folders the launcher runs code from: each must be yours and closed to group and others, or another
+# user could put code where the AutoLaunch entry runs it.
+for path in "$PREFIX" "$PREFIX/bin" "$VENV" "$VENV/bin"; do
+  [ -e "$path" ] || continue
+  if [ ! -O "$path" ]; then echo "install.sh: $path is not owned by you; refused" >&2; exit 73; fi
+  if [ -n "$(find "$path" -maxdepth 0 \( -perm -020 -o -perm -002 \) -print)" ]; then
+    echo "install.sh: $path can be written by group or others; refused" >&2; exit 73
+  fi
+done
 
 TMPFILES=""
 cleanup() { for f in $TMPFILES; do [ -e "$f" ] && mv "$f" "$f.unused" 2>/dev/null; done; return 0; }

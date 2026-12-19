@@ -146,6 +146,21 @@ class Install(unittest.TestCase):
                 self.assertEqual(run.returncode, 73, run.stderr)
                 self.assertEqual(sorted(p.name for p in prefix.iterdir()), [], "nothing written into it")
 
+    def test_an_open_folder_inside_a_private_prefix_is_refused(self):
+        # A 0755 prefix may still hold a hand-made 0777 bin/ or venv/ (second read of r3, pass two): the launcher runs code
+        # from there, so each is checked like the prefix.
+        for inner in ("bin", "venv", "venv/bin"):
+            prefix = self.home / f"prefix-{inner.replace('/', '-')}"
+            (prefix / inner).mkdir(parents=True)
+            prefix.chmod(0o755)
+            (prefix / inner).chmod(0o777)
+            with self.subTest(folder=inner):
+                before = sorted(str(p.relative_to(prefix)) for p in prefix.rglob("*"))
+                run = self.install("--prefix", str(prefix), "--no-deps")
+                self.assertEqual(run.returncode, 73, run.stderr)
+                self.assertIn("written by group or others", run.stderr)
+                self.assertEqual(sorted(str(p.relative_to(prefix)) for p in prefix.rglob("*")), before)
+
     def test_the_lock_pins_every_package_with_hashes(self):
         lock = (HERE / "requirements.lock").read_text()
         for package in ("iterm2==2.13", "protobuf==", "websockets=="):
