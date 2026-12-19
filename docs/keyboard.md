@@ -86,7 +86,7 @@ The sidebar lists every pane in the current tmux session. It only changes focus 
 | **Esc** | Clear the search, then turn off Needs You, then close the sidebar |
 | **q** | Close this sidebar. Other windows keep theirs |
 
-**▌** marks the selection and **▸** marks the active pane. If **Tab** has no previous pane to return to, the sidebar asks you to choose one with **Enter**.
+**▌** marks the selection and **▸** marks the active pane. When the focus moves to a pane, including back from the sidebar to the pane you left, the selection moves to that row. While you browse in the sidebar, search or use Needs You, the selection stays where you put it. If **Tab** has no previous pane to return to, the sidebar asks you to choose one with **Enter**.
 
 ## Desk rail
 
