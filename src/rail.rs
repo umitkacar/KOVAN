@@ -65,6 +65,7 @@ fn tint(state: &str) -> u8 {
     match state {
         "idle" => 121,
         "working" => 81,
+        "background" => 183,
         "blocked" | "waiting" => HONEY,
         "down" | "error" => CORAL,
         "done" | "unread" => 183,
@@ -644,7 +645,11 @@ impl Rail {
                         } else {
                             NIGHT
                         };
-                        let label = item.state.to_uppercase();
+                        let label = match (item.state.as_str(), w) {
+                            ("background", 0..=28) => "BG".to_owned(),
+                            ("waiting", 0..=28) => "WAIT".to_owned(),
+                            _ => item.state.to_uppercase(),
+                        };
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
@@ -1004,6 +1009,21 @@ mod tests {
         let l = r.layout(30, 7, true);
         r.click(6, 2, l);
         assert_eq!(r.current().unwrap().key, "lab/1");
+    }
+
+    #[test]
+    fn background_labels_are_distinct_at_both_desk_widths() {
+        let mut rail = Rail::default();
+        let mut worker = item("Desk", "desk/1", true);
+        worker.state = "background".into();
+        rail.replace(Ok(vec![worker]));
+        for (cols, expected) in [(25, "BG"), (44, "BACKGROUND")] {
+            let mut frame = Vec::new();
+            rail.draw(&mut frame, Layout::new(cols, 6, false)).unwrap();
+            let frame = String::from_utf8_lossy(&frame);
+            assert!(frame.contains(expected));
+            assert!(!frame.contains("WORKING"));
+        }
     }
 
     #[test]

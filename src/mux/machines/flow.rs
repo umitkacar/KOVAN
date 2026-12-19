@@ -870,7 +870,10 @@ fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
             s(&w["skill"])
         )?;
     }
-    writeln!(out, "\n  TASK          STATE         OWNER          SERVER     TITLE")?;
+    writeln!(
+        out,
+        "\n  TASK          STATE         OWNER          SERVER     TITLE"
+    )?;
     for j in data["jobs"]
         .as_array()
         .ok_or_else(|| io::Error::other("no task list"))?
@@ -1306,7 +1309,8 @@ mod tests {
         assigned.assign(&reader, 2);
         let mut db = Store::default();
         db.jobs.push(assigned);
-        db.jobs.push(Job::new("studio", "notes", "author", "review", "Notes", 1));
+        db.jobs
+            .push(Job::new("studio", "notes", "author", "review", "Notes", 1));
         db
     }
     fn no_live_panes() -> Scan {

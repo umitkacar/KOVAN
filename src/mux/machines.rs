@@ -222,6 +222,8 @@ impl Pin {
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_mode: Option<super::home::activity::WorkMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     viewport: Option<(u16, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
@@ -327,6 +329,7 @@ fn read_rows(
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            work_mode: p.activity.work_mode,
             viewport: Some((width, height.saturating_add(status))),
             team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
             jobs: operator.and(p.activity.job_count),
@@ -515,7 +518,7 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                     p.pin.encode(),
                     p.session,
                     p.name,
-                    p.state
+                    super::home::activity::label(&p.state, p.work_mode)
                 );
             }
         }
@@ -938,6 +941,7 @@ mod tests {
         ))
         .unwrap();
         let row = |session: &str, pane: u32| Row {
+            work_mode: None,
             team: None,
             jobs: None,
             session: session.into(),
