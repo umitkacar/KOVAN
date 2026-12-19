@@ -693,7 +693,7 @@ class ViewServerTests(unittest.TestCase):
             "::1",
             "::",
             "127.0.0.2",
-            "192.168.1.1",
+            "192.0.2.10",   # RFC 5737 documentation address
             "",
         )
 
