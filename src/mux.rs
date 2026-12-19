@@ -196,6 +196,19 @@ fn invisible_format(c: char) -> bool {
 }
 
 impl Mux {
+    /// The short-lived tmux client behind every query.
+    fn client(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(crate::core_path());
+        command.arg("-u").args(&self.socket).args(args);
+        // A detached client with a named socket must not inherit another pane.
+        // Without a socket option the client stays pane-local: tmux finds its
+        // server through TMUX and its current client through TMUX_PANE. The
+        // sidebar's closing hint is sent without -c and relies on that (#41).
+        if !self.socket.is_empty() {
+            command.env_remove("TMUX").env_remove("TMUX_PANE");
+        }
+        command
+    }
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, Duration::from_secs(3))
     }
@@ -208,13 +221,8 @@ impl Mux {
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
-        let mut command = Command::new(crate::core_path());
-        command.arg("-u").args(&self.socket).args(args);
+        let mut command = self.client(args);
         let discover = args.starts_with(&["-N", "list-sessions"]);
-        // A detached client with a named socket must not inherit another pane.
-        if !self.socket.is_empty() {
-            command.env_remove("TMUX").env_remove("TMUX_PANE");
-        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1165,6 +1173,9 @@ pub fn run() -> io::Result<()> {
             )?;
             // The pane is about to disappear. Say how to get the sidebar back,
             // but only after a close the user asked for, never when the session ends.
+            // No -c: this arm runs only without -L/-S (its anchor is TMUX_PANE), so
+            // `Mux::client` keeps TMUX_PANE and tmux shows the message to a client
+            // of this pane's own session, not of the most recently used one.
             if exit == sidebar::Exit::Closed {
                 let _ = mux.query(&["display-message", "-d", "5000", "-t", id, CLOSED_HINT]);
             }
@@ -1263,6 +1274,31 @@ mod tests {
             resolve_sid(listing, "studio").unwrap_err().to_string(),
             "target session not found"
         );
+    }
+    #[test]
+    fn only_a_client_with_a_socket_option_drops_its_pane_identity() {
+        // #140 review, defect 2. The sidebar's closing hint is sent without -c, so
+        // tmux picks the client through TMUX_PANE. A pane-local client must keep it.
+        let removed = |mux: &Mux| {
+            let command = mux.client(&["display-message", CLOSED_HINT]);
+            let mut names: Vec<String> = command
+                .get_envs()
+                .filter(|(_, value)| value.is_none())
+                .map(|(key, _)| key.to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let pane = Mux {
+            socket: Vec::new(),
+            anchor: Some("$1:@2.%3".into()),
+        };
+        assert_eq!(removed(&pane), Vec::<String>::new());
+        let named = Mux {
+            socket: vec!["-L".into(), "kovan".into()],
+            anchor: None,
+        };
+        assert_eq!(removed(&named), ["TMUX", "TMUX_PANE"]);
     }
     #[test]
     fn only_numeric_tmux_ids() {

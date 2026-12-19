@@ -117,11 +117,68 @@ impl Studio {
             thread::sleep(Duration::from_millis(40));
         }
     }
+
+    /// Draws a client of `session` (on `work`) in session `screen` of the
+    /// `screen` server and waits until tmux lists that client.
+    fn attach(&self, screen: &str, session: &str) {
+        let core = Path::new(KOVAN).parent().unwrap().parent().unwrap();
+        let tmux = core.join("core").join("tmux");
+        let tmux = if tmux.is_file() {
+            tmux.to_str().unwrap().to_owned()
+        } else {
+            "tmux".to_owned()
+        };
+        let work = self.socket("work");
+        let target = format!("={session}");
+        self.run(
+            "tmux",
+            "screen",
+            &[
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-s",
+                screen,
+                "-x",
+                "110",
+                "-y",
+                "30",
+                "/usr/bin/env",
+                "-u",
+                "TMUX",
+                "-u",
+                "TMUX_PANE",
+                &tmux,
+                "-S",
+                work.to_str().unwrap(),
+                "attach-session",
+                "-t",
+                &target,
+            ],
+        );
+        self.eventually("the client to attach", || {
+            !self
+                .tmux(&["list-clients", "-t", &target, "-F", "#{client_name}"])
+                .is_empty()
+        });
+    }
+
+    /// What the client drawn in session `screen` shows right now.
+    fn screen(&self, screen: &str) -> String {
+        let target = format!("={screen}:");
+        self.run("tmux", "screen", &["capture-pane", "-p", "-t", &target])
+    }
 }
 
 impl Drop for Studio {
     fn drop(&mut self) {
-        for (server, session) in [("screen", "=screen"), ("work", "=garden")] {
+        for (server, session) in [
+            ("screen", "=screen"),
+            ("screen", "=screen2"),
+            ("work", "=other"),
+            ("work", "=garden"),
+        ] {
             if fs::symlink_metadata(self.socket(server)).is_ok_and(|m| m.file_type().is_socket()) {
                 let _ = self
                     .command("tmux", server)
@@ -323,4 +380,34 @@ fn a_dead_sidebar_pane_does_not_hide_the_hint() {
         "{}",
         studio.status()
     );
+}
+
+/// Review of #140, defect 2: the closing message is sent without `-c`. It must
+/// reach the client of the sidebar's own session, also when another session of
+/// the same server was used more recently.
+#[test]
+fn the_closing_hint_goes_to_the_client_of_its_own_session() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    let side = studio.sidebars();
+    assert_eq!(side.len(), 1, "{side:?}");
+    studio.tmux(&["new-session", "-d", "-s", "other", "-x", "110", "-y", "30"]);
+    studio.attach("screen", "garden");
+    studio.eventually("the client to draw the sidebar", || {
+        let screen = studio.screen("screen");
+        screen.contains("KOVAN") && screen.contains("agents")
+    });
+    // Attached last: `other` is now the most recently used session.
+    studio.attach("screen2", "other");
+
+    studio.tmux(&["send-keys", "-t", &side[0], "q"]);
+    studio.eventually("the closing hint on its own client", || {
+        studio
+            .screen("screen")
+            .contains("Sidebar closed. Run kovan open to bring it back")
+    });
+    let other = studio.screen("screen2");
+    assert!(!other.contains("Sidebar closed"), "{other}");
 }
