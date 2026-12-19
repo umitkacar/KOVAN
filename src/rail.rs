@@ -1448,8 +1448,8 @@ mod tests {
                 }
             }
             let expected = match lang {
-                Lang::En => ["WORKING ", "15 panes", " 1 working  1 idle  2 need help"],
-                Lang::Tr => ["ÇALIŞIYOR ", "15 panel", " 1 aktif  1 boşta  2 bekleyen"],
+                Lang::En => ["WORKING ", "16 panes", " 1 working  1 idle  2 need help"],
+                Lang::Tr => ["ÇALIŞIYOR ", "16 panel", " 1 aktif  1 boşta  2 bekleyen"],
             };
             for text in expected {
                 assert!(wide.contains(text), "{text}");

@@ -487,7 +487,10 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
         for p in s.panes {
             let label = pretty(&p);
             let active = s.sid == sid && p.id == pane;
-            let state = if p.agent.is_none() && p.state == "unknown" {
+            let state = if s.stale {
+                // #11: the last good read of a session that missed this scan's budget.
+                "stale".into()
+            } else if p.agent.is_none() && p.state == "unknown" {
                 "shell".into()
             } else {
                 super::activity::label(&p.state, p.activity.work_mode).to_owned()

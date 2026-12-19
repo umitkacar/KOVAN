@@ -116,6 +116,7 @@ Every rail row ends with a state. Sidebar and Home use the same states, with the
 | **UNKNOWN** | A recognized agent, but its state could not be established: copy mode, an unreadable screen or no matching rule | Open it and look |
 | **SHELL** | No known agent was identified in the pane | Nothing, or [label the pane](#label-a-pane) if an agent runs behind a wrapper |
 | **DOWN** | tmux kept the pane after its process exited | Restart or close it |
+| **STALE** | The desk reads every session in parallel within 2 s; this session did not answer in time, so its rows are its last good read | Wait for the next refresh, or look at that session's server |
 
 How a state is chosen, in order:
 

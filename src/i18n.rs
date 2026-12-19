@@ -68,6 +68,8 @@ catalog! {
     Blocked => "BLOCKED", "BEKLİYOR";
     Waiting => "WAITING", "BEKLEMEDE";
     Done => "DONE", "BİTTİ";
+    // #11: a session that missed the scan budget shows its last good read.
+    Stale => "STALE", "ESKİ";
     Down => "DOWN", "KAPALI";
     Error => "ERROR", "HATA";
     Unread => "UNREAD", "OKUNMADI";
@@ -129,7 +131,7 @@ catalog! {
 }
 
 /// Status words by pane state: the 10-cell word, then the word for the 7-cell column.
-pub(crate) const STATES: [(&str, Msg, Msg); 15] = [
+pub(crate) const STATES: [(&str, Msg, Msg); 16] = [
     ("working", Msg::Working, Msg::WorkingShort),
     ("idle", Msg::Idle, Msg::Idle),
     ("background", Msg::Background, Msg::BackgroundShort),
@@ -145,6 +147,7 @@ pub(crate) const STATES: [(&str, Msg, Msg); 15] = [
     ("following", Msg::Following, Msg::Following),
     ("partial", Msg::Partial, Msg::Partial),
     ("approval", Msg::Approval, Msg::Approval),
+    ("stale", Msg::Stale, Msg::Stale),
 ];
 
 /// The catalog key for a pane state. `None` for a state the catalog does not know.

@@ -38,6 +38,8 @@ struct Space {
     mux: Mux,
     panes: Vec<Pane>,
     unavailable: bool,
+    /// The panes are the last good read; this scan missed its budget (#11).
+    stale: bool,
 }
 type Snapshot = Vec<Space>;
 type Completeness = std::collections::BTreeMap<String, bool>;
@@ -90,28 +92,61 @@ fn scan_with(
     Ok((found, complete))
 }
 
-/// Total time one desk scan may spend on its sessions (#11). Each session's own tmux calls
-/// stay bounded at 3 s; this bounds the whole scan, whatever the number of sessions.
+/// Total time one desk scan may spend reading sessions (#11), `list-sessions` included. Each
+/// tmux call also keeps its own 3 s cap.
 const SCAN_BUDGET: Duration = Duration::from_secs(2);
 
+/// One session on one server: the socket arguments joined, and the session ID.
+type SessionKey = (String, String);
+
+/// The last complete pane list of every session, for a scan that misses the budget (#11).
+fn last_good() -> &'static std::sync::Mutex<std::collections::BTreeMap<SessionKey, Vec<Pane>>> {
+    static LAST: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::BTreeMap<SessionKey, Vec<Pane>>>,
+    > = std::sync::OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
+/// Sessions whose read from an earlier scan is still running: they get no second reader.
+fn in_flight() -> &'static std::sync::Mutex<std::collections::BTreeSet<SessionKey>> {
+    static BUSY: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<SessionKey>>> =
+        std::sync::OnceLock::new();
+    BUSY.get_or_init(Default::default)
+}
+
+/// Marks a session as being read; dropping it frees the session for the next scan.
+struct Release(SessionKey);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = in_flight().lock() {
+            busy.remove(&self.0);
+        }
+    }
+}
+
 /// Runs every job on its own thread and returns the results in job order. A job that has not
-/// finished when `budget` runs out is `None`; its thread finishes on its own later.
+/// finished when the deadline passes, or whose thread could not start, is `None`.
 fn gather<T: Send + 'static>(
     jobs: Vec<impl FnOnce() -> T + Send + 'static>,
-    budget: Duration,
+    deadline: Instant,
 ) -> Vec<Option<T>> {
-    let deadline = Instant::now() + budget;
     let (tx, rx) = mpsc::channel();
     let count = jobs.len();
+    let mut left = 0;
     for (index, job) in jobs.into_iter().enumerate() {
         let tx = tx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send((index, job()));
-        });
+        let started = std::thread::Builder::new()
+            .name("kovan-scan".into())
+            .spawn(move || {
+                let _ = tx.send((index, job()));
+            });
+        if started.is_ok() {
+            left += 1;
+        }
     }
     drop(tx);
     let mut out: Vec<Option<T>> = (0..count).map(|_| None).collect();
-    let mut left = count;
     while left > 0 {
         let wait = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(wait) {
@@ -125,19 +160,38 @@ fn gather<T: Send + 'static>(
     out
 }
 
+/// What the rail shows for one session: fresh panes, the last good panes marked stale when the
+/// read missed the budget, or nothing and unavailable. Returns (panes, unavailable, stale).
+fn scan_result<T: Clone>(
+    read: Option<io::Result<Vec<T>>>,
+    cached: Option<&Vec<T>>,
+) -> (Vec<T>, bool, bool) {
+    match (read, cached) {
+        (Some(Ok(panes)), _) => (panes, false, false),
+        (Some(Err(_)), _) | (None, None) => (Vec::new(), true, false),
+        (None, Some(panes)) => (panes.clone(), false, true),
+    }
+}
+
 fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
+    let deadline = Instant::now() + SCAN_BUDGET;
     scan_with(socket, |args| {
         let mut found = Vec::new();
         let scan = Mux {
             socket: args.clone(),
             anchor: None,
         };
-        let sessions = scan.query(&[
-            "-N",
-            "list-sessions",
-            "-F",
-            "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
-        ])?;
+        let left = deadline.saturating_duration_since(Instant::now());
+        let sessions = scan.query_with_timeout(
+            &[
+                "-N",
+                "list-sessions",
+                "-F",
+                "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
+            ],
+            left.max(Duration::from_millis(200)),
+        )?;
+        let server = args.join(" ");
         let mut named = Vec::new();
         for line in sessions.lines() {
             let Some((sid, name)) = line.split_once(' ') else {
@@ -150,25 +204,44 @@ fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
                 socket: args.clone(),
                 anchor: Some(format!("{sid}:")),
             };
-            named.push((sid.to_owned(), name.to_owned(), mux));
+            named.push(((server.clone(), sid.to_owned()), name.to_owned(), mux));
         }
-        // #11: sessions are read in parallel under one total budget. A session that has not
-        // answered by then is shown as unavailable instead of holding back every other one.
-        let jobs = named.iter().map(|(_, _, mux)| {
-            let mux = mux.clone();
-            move || mux.list()
-        });
-        let lists = gather(jobs.collect(), SCAN_BUDGET);
-        for ((sid, name, mux), list) in named.into_iter().zip(lists) {
-            let panes = list.and_then(Result::ok);
+        // #11: sessions are read in parallel under one total budget. A session that misses it
+        // keeps its last good panes, marked stale; one still being read gets no second reader.
+        let mut jobs = Vec::new();
+        let mut slots = Vec::new();
+        for (key, _, mux) in &named {
+            let fresh = in_flight().lock().map(|mut busy| busy.insert(key.clone())).unwrap_or(false);
+            if !fresh {
+                slots.push(None);
+                continue;
+            }
+            slots.push(Some(jobs.len()));
+            // The guard frees the session when the job ends, or when its thread never starts.
+            let (release, mux) = (Release(key.clone()), mux.clone());
+            jobs.push(move || {
+                let read = mux.list();
+                if let (Ok(panes), Ok(mut last)) = (&read, last_good().lock()) {
+                    last.insert(release.0.clone(), panes.clone());
+                }
+                drop(release);
+                read
+            });
+        }
+        let mut reads = gather(jobs, deadline);
+        for ((key, name, mux), slot) in named.into_iter().zip(slots) {
+            let read = slot.and_then(|i| reads[i].take());
+            let cached = last_good().lock().ok().and_then(|last| last.get(&key).cloned());
+            let (panes, unavailable, stale) = scan_result(read, cached.as_ref());
             found.push(Space {
                 session: name.clone(),
                 name,
-                sid,
+                sid: key.1,
                 socket: args[1].clone(),
                 mux,
-                unavailable: panes.is_none(),
-                panes: panes.unwrap_or_default(),
+                unavailable,
+                stale,
+                panes,
             });
         }
         Ok(found)
@@ -1124,6 +1197,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_missed_budget_shows_the_last_good_panes_as_stale() {
+        // #11 review D3: a session slower than the budget was blank; it keeps its last read.
+        let fresh = scan_result(Some(Ok(vec![1, 2])), Some(&vec![9]));
+        assert_eq!(fresh, (vec![1, 2], false, false));
+        let late = scan_result(None, Some(&vec![9]));
+        assert_eq!(late, (vec![9], false, true));
+        // No earlier read: nothing to show yet.
+        assert_eq!(scan_result::<u8>(None, None), (vec![], true, false));
+        // A real error stays unavailable, also with an earlier read.
+        let failed = scan_result(Some(Err(io::Error::other("gone"))), Some(&vec![9]));
+        assert_eq!(failed, (vec![], true, false));
+    }
+
+    #[test]
+    fn a_session_being_read_gets_no_second_reader_until_it_ends() {
+        // #11 review D4: a stuck session must not collect one more tmux client every scan.
+        let key: SessionKey = ("-L test-release".into(), "$77".into());
+        assert!(in_flight().lock().unwrap().insert(key.clone()));
+        let guard = Release(key.clone());
+        assert!(!in_flight().lock().unwrap().insert(key.clone()), "still in flight");
+        drop(guard);
+        assert!(in_flight().lock().unwrap().insert(key.clone()), "freed when the read ends");
+        in_flight().lock().unwrap().remove(&key);
+    }
+
+    #[test]
     fn a_slow_session_cannot_hold_back_the_scan() {
         // #11: sessions were read one after another, so one slow session delayed the whole desk.
         let slow = || {
@@ -1134,7 +1233,7 @@ mod tests {
         let jobs: Vec<Box<dyn FnOnce() -> &'static str + Send>> =
             vec![Box::new(quick), Box::new(slow), Box::new(quick)];
         let started = Instant::now();
-        let got = gather(jobs, Duration::from_millis(300));
+        let got = gather(jobs, Instant::now() + Duration::from_millis(300));
         assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
         assert_eq!(got, [Some("quick"), None, Some("quick")]);
         // Parallel, not serial: three 200 ms jobs finish well inside 500 ms together.
@@ -1143,7 +1242,7 @@ mod tests {
             1
         };
         let started = Instant::now();
-        let got = gather(vec![nap, nap, nap], Duration::from_millis(2000));
+        let got = gather(vec![nap, nap, nap], Instant::now() + Duration::from_millis(2000));
         assert_eq!(got, [Some(1), Some(1), Some(1)]);
         assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
     }
@@ -1169,6 +1268,7 @@ mod tests {
             name: name.into(),
             panes: vec![pane],
             unavailable: false,
+            stale: false,
             mux: Mux {
                 socket: vec!["-L".into(), socket.into()],
                 anchor: Some(format!("{sid}:")),
@@ -1671,6 +1771,7 @@ impl Groups {
                     mux: s.mux.clone(),
                     panes: members,
                     unavailable: s.unavailable,
+                    stale: s.stale,
                 });
             }
         }
