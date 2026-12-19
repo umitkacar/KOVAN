@@ -2,6 +2,8 @@
 //! how to bring it back, and nothing is reopened behind the user's back.
 #![cfg(unix)]
 
+mod common;
+
 use std::{
     env, fs,
     io::ErrorKind,
@@ -180,12 +182,20 @@ impl Drop for Studio {
             ("work", "=garden"),
         ] {
             if fs::symlink_metadata(self.socket(server)).is_ok_and(|m| m.file_type().is_socket()) {
-                let _ = self
+                let stopped = self
                     .command("tmux", server)
                     .args(["kill-session", "-t", session])
-                    .output();
+                    .output()
+                    .is_ok_and(|out| out.status.success());
+                if !stopped {
+                    // #78: never leave a private server running under a root that is about to go.
+                    let _ = self.command("tmux", server).arg("kill-server").output();
+                }
             }
         }
+        // #78: the private root (sockets, HOME, TMPDIR of the test) goes on every path; remove_root
+        // retries and fails the test if it stays.
+        common::remove_root(&self.dir);
     }
 }
 
