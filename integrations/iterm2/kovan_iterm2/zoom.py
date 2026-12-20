@@ -95,10 +95,19 @@ def rail_width(cols: int) -> int:
     return min(max(cols // 3, 25), 44, max(cols - 3, 1))
 
 
+def adaptive_width(cols: int, remote: int | None) -> int:
+    """KOVAN's rail when the remote window size is known (src/mux/machines/desk.rs adaptive_width): the usual rail,
+    narrowed down to 25 so the right side keeps the remote width plus one separator column."""
+    usual = rail_width(cols)
+    if remote is None:
+        return usual
+    return min(usual, max(cols - remote - 1, 25))
+
+
 def desk_cols_for(remote_cols: int) -> int:
-    """Smallest desk width whose right pane (total - rail - 1) holds remote_cols."""
-    total = remote_cols + 26
-    while total - rail_width(total) - 1 < remote_cols:
+    """Smallest desk width whose right pane (total - adaptive rail - 1) holds remote_cols."""
+    total = remote_cols + 1
+    while total - adaptive_width(total, remote_cols) - 1 < remote_cols:
         total += 1
     return total
 
@@ -137,6 +146,31 @@ def pinned_fit(font: float, cols: int, rows: int, need_cols: int, need_rows: int
     return min(f, MAX_FONT)
 
 
+def reset_size(profile_font: str | None, fallback: float) -> float:
+    """Cmd-0 returns to the size of the session's own profile (the font before any session-local override); the
+    fallback is used only when that profile cannot be read."""
+    if profile_font:
+        try:
+            return split_font(profile_font)[1]
+        except ValueError:
+            pass
+    return fallback
+
+
+async def settle(read, changed, timeout: float = 2.0, every: float = 0.05):
+    """Poll read() until changed(value) or the timeout; returns the last value. Replaces a fixed sleep: iTerm2 applies a
+    font change and its own window resize asynchronously, and a slow machine needs longer than a fast one."""
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    value = await read()
+    while not changed(value) and loop.time() < end:
+        await asyncio.sleep(every)
+        value = await read()
+    return value
+
+
 def split_font(name: str) -> tuple[str, float]:
     """iTerm2 font strings are 'PostScriptName SIZE'."""
     family, _, size = name.rpartition(" ")
@@ -145,7 +179,7 @@ def split_font(name: str) -> tuple[str, float]:
     return family, float(size)
 
 
-async def apply(connection, change: str, default: float, need: tuple[int, int] | None = None) -> str:
+async def apply(connection, change: str, default: float | None, need: tuple[int, int] | None = None) -> str:
     """Change the font of the focused session ONLY (a session-local override, never the profile) and pin its window's
     frame, so the grid changes the way it does in GNOME Terminal and KOVAN's desk refits. Never types into a session."""
     import asyncio
@@ -158,23 +192,44 @@ async def apply(connection, change: str, default: float, need: tuple[int, int] |
     if session is None:
         raise RuntimeError("no focused iTerm2 session")
     frame = await window.async_get_frame()
-    family, font = split_font((await session.async_get_profile()).normal_font)
+    profile = await session.async_get_profile()
+    family, font = split_font(profile.normal_font)
     cols, rows = session.grid_size.width, session.grid_size.height
     if change == "fit":
         if need is None:
             raise ValueError("fit needs the grid to hold: --cols N --rows N")
         target = pinned_fit(font, cols, rows, desk_cols_for(need[0]), need[1])
     else:
-        target = step(font, change, default)
+        if change == "reset" and default is None:
+            default = reset_size(await _profile_font(connection, profile), 16.0)
+        target = step(font, change, default if default is not None else 16.0)
     custom = iterm2.LocalWriteOnlyProfile()
     custom.set_normal_font(f"{family} {target:g}")
     await session.async_set_profile_properties(custom)
-    await asyncio.sleep(0.3)
-    await window.async_set_frame(frame)           # iTerm2 resized the window to keep the grid; put the frame back
-    await asyncio.sleep(0.3)
-    session = (await iterm2.async_get_app(connection)).get_session_by_id(session.session_id)
+    if target != font:                            # iTerm2 resizes the window to keep the grid: wait for it, not 0.3 s
+        await settle(window.async_get_frame, lambda f: (f.size.width, f.size.height) != (frame.size.width, frame.size.height))
+    await window.async_set_frame(frame)           # put the frame back, so the grid changes instead of the window
+    sid = session.session_id
+
+    async def grid():
+        s = (await iterm2.async_get_app(connection)).get_session_by_id(sid)
+        return s, (s.grid_size.width, s.grid_size.height) if s else None
+
+    session, _ = await settle(grid, lambda v: v[1] is not None and v[1] != (cols, rows) or target == font)
     return (f"font {font:g} -> {target:g}; grid {cols}x{rows} -> "
             f"{session.grid_size.width}x{session.grid_size.height}; frame kept {frame.size.width:.0f}x{frame.size.height:.0f}")
+
+
+async def _profile_font(connection, profile) -> str | None:  # pragma: no cover - needs a running iTerm2
+    """The Normal Font of the profile the session was started with, without the session-local override."""
+    import iterm2
+
+    guid = getattr(profile, "original_guid", None) or getattr(profile, "guid", None)
+    if not guid:
+        return None
+    for partial in await iterm2.PartialProfile.async_query(connection, guids=[guid], properties=["Normal Font"]):
+        return partial.normal_font
+    return None
 
 
 def parser():
@@ -183,7 +238,8 @@ def parser():
     p = argparse.ArgumentParser(prog="kovan-iterm2 zoom",
                                 description="Zoom the focused iTerm2 session with a fixed window (GNOME behaviour).")
     p.add_argument("change", choices=("larger", "smaller", "reset", "fit"))
-    p.add_argument("--default", type=float, default=16.0, help="font size for reset (default 16)")
+    p.add_argument("--default", type=float, default=None,
+                   help="font size for reset (default: the size in the session's own profile)")
     p.add_argument("--cols", type=int, help="fit: remote window columns the desk's right side must hold")
     p.add_argument("--rows", type=int, help="fit: remote window rows")
     return p

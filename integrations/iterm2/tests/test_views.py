@@ -28,8 +28,10 @@ import re
 import subprocess
 import unittest
 
+from kovan_iterm2 import core_link as _cl
 from kovan_iterm2 import views
 from kovan_iterm2.state import parse_list
+from tests.test_core_link import installed_kovan, private_dir
 
 
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "views"
@@ -341,6 +343,42 @@ class ViewTests(unittest.TestCase):
             [form["fields"]["badge"] for form in document.forms],
             ["Blocked", "Done", "Down"],
         )
+
+    def test_sidebar_attention_follows_kovan_flag_when_present(self):
+        # KOVAN J2 (list --json "attention"): an unread working pane needs you; a seen done pane does not.
+        source = fixture("list.json")[0]
+        panes = [
+            dict(source, id="%0", state="working", attention=True),
+            dict(source, id="%1", state="done", attention=False),
+            dict(source, id="%2", state="blocked", attention=True),
+            dict(source, id="%3", state="idle", attention=False),
+        ]
+        document = Document(views.render_sidebar(panes, focus_url=_FOCUS, attention_only=True))
+        self.assert_focus_forms(document, ["%0", "%2"])
+
+    def test_sidebar_next_attention_key_moves_to_the_next_flagged_row(self):
+        import re as _re
+
+        source = fixture("list.json")[0]
+        flags = [False, True, False, True, False]
+        panes = [dict(source, id=f"%{i}", state="working", attention=f) for i, f in enumerate(flags)]
+
+        def target(at):
+            html = views.render_sidebar(panes, focus_url=_FOCUS, navigation={"at": str(at)})
+            m = _re.search(r'<a accesskey="a" href="\?[^"]*?at=([0-9]+)[^"]*">Next attention</a>', html)
+            self.assertIsNotNone(m, "the sidebar offers 'a'")
+            return int(m.group(1))
+
+        self.assertEqual(target(0), 1)
+        self.assertEqual(target(1), 3)
+        self.assertEqual(target(3), 1, "wraps to the first row that needs you")
+        none = views.render_sidebar([dict(p, attention=False) for p in panes], focus_url=_FOCUS, navigation={"at": "0"})
+        self.assertNotIn('accesskey="a"', none, "no row needs you: no 'a' link")
+
+    def test_pane_attention_must_be_a_boolean(self):
+        source = dict(fixture("list.json")[0], attention="yes")
+        with self.assertRaises(ValueError):
+            views.render_sidebar([source], focus_url=_FOCUS)
 
     def test_sidebar_query_matches_name_task_or_window(self):
         panes = fixture("list-board.json")
@@ -1237,3 +1275,186 @@ class ReviewLive(unittest.TestCase):
             urlopen(server.url("review"), timeout=10)
         self.assertEqual(caught.exception.code, 404)
         caught.exception.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Planned CLI rows: the verbs stay KOVAN's CLI; the views show their effect. Every test drives the installed KOVAN
+# against a private server (own HOME, TMUX_TMPDIR and -S socket) and renders what KOVAN prints. No stand-ins.
+_KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(_KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class LiveVerbs(unittest.TestCase):
+    def setUp(self):
+        self.dir = private_dir("kvv-")
+        self.socket = str(self.dir / "s")
+        self.core = str(_cl.checked_core(_KOVAN))
+        self.env = {"PATH": f"{_KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_RUNTIME_DIR": str(self.dir), "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.addCleanup(self.run_core, "-S", self.socket, "kill-server")
+        self.kovan_ok("start", "--detach", "t1", scoped=False)
+        for _ in range(2):
+            self.run_core("-S", self.socket, "split-window", "-t", "t1")
+        self.panes = [pane.id for pane in parse_list(self.kovan_ok("list"))]
+        self.assertEqual(len(self.panes), 3)
+
+    def run_core(self, *args):
+        return subprocess.run([self.core, *args], env=self.env, capture_output=True, text=True, timeout=10,
+                              check=False)
+
+    def kovan(self, *args, scoped=True):
+        route = ["-S", self.socket] + (["-t", "t1"] if scoped else [])
+        return subprocess.run([str(_KOVAN), *route, *args], env=self.env, capture_output=True, text=True, timeout=60,
+                              check=False)
+
+    def kovan_ok(self, *args, scoped=True):
+        out = self.kovan(*args, scoped=scoped)
+        self.assertEqual(out.returncode, 0, f"kovan {' '.join(args)}: {out.stderr}")
+        return out.stdout
+
+    def board(self):
+        return Document(views.render_board(self.kovan_ok("list"), focus_url=_FOCUS))
+
+    def lane_titles(self, document, lane):
+        return [(form["fields"]["pane-id"], form["fields"]["title"]) for form in document.lanes[lane]]
+
+    def handoff(self, title="Write the CLI reference"):
+        source, target = self.panes[0], self.panes[1]
+        self.kovan_ok("task", source, title)
+        record = json.loads(self.kovan_ok("handoff", source, target, "--note", "Check flags", "--stage", "verify",
+                                          "--json"))
+        return record["id"], source, target
+
+    def inbox(self):
+        return Document(views.render_inbox(self.kovan_ok("inbox", "--json")))
+
+    def test_verb_board_l232(self):
+        # The Board view takes its lanes from KOVAN's own list: a pinned lane wins, else the state's lane.
+        self.kovan_ok("task", self.panes[0], "Draft")
+        self.kovan_ok("task", self.panes[1], "Ship")
+        self.kovan_ok("lane", self.panes[1], "done")
+        document = self.board()
+        self.assertEqual(list(document.lanes), ["todo", "doing", "review", "done"])
+        self.assertIn((self.panes[1], "Ship"), self.lane_titles(document, "done"))
+        self.assertNotIn((self.panes[1], "Ship"), self.lane_titles(document, "todo"))
+
+    def test_verb_task_l242(self):
+        self.kovan_ok("task", self.panes[0], "Write the CLI reference")
+        titles = [title for lane in ("todo", "doing", "review", "done") for _, title in self.lane_titles(self.board(), lane)]
+        self.assertIn("Write the CLI reference", titles)
+        self.kovan_ok("task", "--clear", self.panes[0])
+        titles = [title for lane in ("todo", "doing", "review", "done") for _, title in self.lane_titles(self.board(), lane)]
+        self.assertNotIn("Write the CLI reference", titles)
+
+    def test_verb_lane_l253(self):
+        self.kovan_ok("task", self.panes[0], "Check flags")
+        self.kovan_ok("lane", self.panes[0], "review")
+        self.assertIn((self.panes[0], "Check flags"), self.lane_titles(self.board(), "review"))
+        self.kovan_ok("lane", self.panes[0], "auto")
+        self.assertNotIn((self.panes[0], "Check flags"), self.lane_titles(self.board(), "review"))
+
+    def test_verb_handoff_l344(self):
+        record, _source, _target = self.handoff()
+        document = self.inbox()
+        handoffs = [r for r in document.records if r["attrs"].get("data-kind") == "handoff"]
+        self.assertEqual(len(handoffs), 1)
+        text = " ".join(handoffs[0]["text"])
+        self.assertIn("Write the CLI reference", text)
+        self.assertIn(record, text)
+        self.assertNotIn("Check flags", text)                  # notes never reach a view
+
+    def test_verb_accept_l359(self):
+        record, _, target = self.handoff()
+        self.kovan_ok("accept", record)
+        self.assertEqual([r for r in self.inbox().records if r["attrs"].get("data-kind") == "handoff"], [])
+        titles = {pane: title for lane in ("todo", "doing", "review", "done")
+                  for pane, title in self.lane_titles(self.board(), lane)}
+        self.assertEqual(titles.get(target), "Write the CLI reference")
+
+    def test_verb_cancel_l369(self):
+        record, _, target = self.handoff()
+        self.kovan_ok("cancel", record)
+        self.assertEqual([r for r in self.inbox().records if r["attrs"].get("data-kind") == "handoff"], [])
+        titles = {pane: title for lane in ("todo", "doing", "review", "done")
+                  for pane, title in self.lane_titles(self.board(), lane)}
+        self.assertNotEqual(titles.get(target), "Write the CLI reference")   # no pane changed: name fallback stays
+
+    def test_verb_restore_l379(self):
+        record, _, _ = self.handoff()
+        self.kovan_ok("accept", record)
+        child = json.loads(self.kovan_ok("restore", record, self.panes[2], "--json"))
+        self.assertEqual(child["parent"], record)
+        titles = {pane: title for lane in ("todo", "doing", "review", "done")
+                  for pane, title in self.lane_titles(self.board(), lane)}
+        self.assertEqual(titles.get(self.panes[2]), "Write the CLI reference")
+
+    def test_verb_history_l395(self):
+        record, _, _ = self.handoff()
+        self.kovan_ok("accept", record)
+        self.run_core("-S", self.socket, "kill-server")
+        out = self.kovan("history", "--json", scoped=False)      # the journal needs no tmux server
+        self.assertEqual(out.returncode, 0, out.stderr)
+        document = Document(views.render_flow(out.stdout))
+        texts = [" ".join(r["text"]) for r in document.records]
+        self.assertTrue(any(record in text for text in texts), texts)
+        self.assertFalse(any("Check flags" in text for text in texts))
+
+    def report_in(self, pane, state):
+        # `kovan report` runs inside the pane (docs/cli.md); this types only into this test's private pane.
+        self.run_core("-S", self.socket, "send-keys", "-t", pane, f"kovan report codex {state}", "Enter")
+
+    def wait_state(self, pane, state):
+        import time
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if {p.id: p.state for p in parse_list(self.kovan_ok("list"))}.get(pane) == state:
+                return
+            time.sleep(0.1)
+        self.fail(f"{pane} never reported {state}")
+
+    def active(self):
+        return next(p.id for p in parse_list(self.kovan_ok("list")) if p.active)
+
+    def test_verb_next_l183(self):
+        # The sidebar's "Next" control targets exactly the pane `kovan next` focuses.
+        self.report_in(self.panes[1], "done")
+        self.report_in(self.panes[2], "blocked")
+        self.wait_state(self.panes[1], "done")
+        self.wait_state(self.panes[2], "blocked")
+        self.run_core("-S", self.socket, "select-pane", "-t", self.panes[0])
+        before = self.kovan_ok("list")
+        expected = views.next_attention(before)
+        self.assertEqual(expected, self.panes[2])                      # blocked wins over done
+        html = views.render_sidebar(before, focus_url=_FOCUS, navigation={})
+        row = re.search(r'<button id="next" type="submit" form="(pane-[0-9]+)">', html).group(1)
+        self.assertRegex(html, rf'<form id="{row}" [^>]*><input type="hidden" name="pane" value="{expected}">')
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), expected)
+        # From the blocked pane itself: no other blocked pane, so the done one, wrapping past the end of the list.
+        again = views.next_attention(self.kovan_ok("list"))
+        self.assertEqual(again, self.panes[1])
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), again)
+
+    def test_verb_next_with_nothing_to_do_l183(self):
+        listing = self.kovan_ok("list")
+        self.assertIsNone(views.next_attention(listing))
+        self.assertIn("No other pane needs attention.", self.kovan_ok("next"))
+        self.assertNotIn('id="next"', views.render_sidebar(listing, focus_url=_FOCUS, navigation={}))
+
+    def test_verb_next_counts_from_the_active_pane_l183(self):
+        # Blocked panes before AND after the active one: `kovan next` takes the one after it, not the first.
+        first, middle, last = self.panes
+        self.report_in(first, "blocked")
+        self.report_in(last, "blocked")
+        self.wait_state(first, "blocked")
+        self.wait_state(last, "blocked")
+        self.run_core("-S", self.socket, "select-pane", "-t", middle)
+        expected = views.next_attention(self.kovan_ok("list"))
+        self.assertEqual(expected, last)
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), expected)
+        expected = views.next_attention(self.kovan_ok("list"))     # from the last pane it wraps to the first
+        self.assertEqual(expected, first)
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), expected)

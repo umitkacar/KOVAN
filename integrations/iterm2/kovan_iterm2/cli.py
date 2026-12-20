@@ -8,7 +8,11 @@ to every kovan call and to the tmux -CC attach. Verbs:
     start [NAME] [--no-attach] [--dry-run]   kovan start --detach NAME, then attach iTerm2 (default NAME: main)
     demo [--no-attach] [--dry-run]           kovan demo --detach (server kovan-demo, session demo), then attach iTerm2
     open | machines | doctor | toolbelt | zoom   the front end's own commands (see VERB --help)
-    list | classify | wait | report          passed to kovan unchanged, with the global options; the exit code is kovan's
+    check-up [--json] [--smoke]              KOVAN's check-up, then the iTerm2 checks; ready only when both are
+    list | classify | wait | report | flow   passed to kovan unchanged, with the global options; the exit code is kovan's
+    roster [--local] [--json]                kovan roster, its JSON checked; rows are read only, never a target
+    transfer FILE FROM TO --id ID --note T [--stage S]   kovan transfer; its one receipt checked and printed
+    remote [--print] HOST [NAME]             a new iTerm2 window running KOVAN's `ssh -t -- HOST kovan start NAME`
 
 --no-attach runs the KOVAN step and prints the attach command instead of opening iTerm2; --dry-run prints both commands
 and runs nothing. The front end never sends keys to a pane: attaching gives a person native tabs and splits, nothing more.
@@ -23,8 +27,8 @@ import sys
 from . import __version__
 from . import core_link as cl
 
-PASS_THROUGH = ("list", "classify", "wait", "report")
-OWN = ("open", "machines", "doctor", "toolbelt", "zoom")
+PASS_THROUGH = ("list", "classify", "wait", "report", "flow")
+OWN = ("open", "machines", "doctor", "toolbelt", "zoom", "check-up")
 DEMO_SERVER, DEMO_SESSION = "kovan-demo", "demo"
 DEFAULT_SERVER = "kovan"      # where `kovan start` keeps a session when no server option is given (src/mux.rs)
 
@@ -91,6 +95,78 @@ def start_like(g: dict, kovan_step: list[str], server: str | None, session: str,
     return cl.main(attach)
 
 
+def roster(g: dict, kovan: str, rest: list[str]) -> int:
+    """kovan roster: always read as JSON and checked, then printed as asked (JSON, or KOVAN's text lines)."""
+    from . import machines as mm
+    if g["session"] or any(a not in ("--local", "--json") for a in rest) or len(set(rest)) != len(rest):
+        raise UsageError("roster takes --local and --json only")
+    local = ["--local"] if "--local" in rest else []
+    done = subprocess.run([kovan, *route(g), "roster", *local, "--json"], capture_output=True, env=child_env(),
+                          stdin=subprocess.DEVNULL, timeout=30)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr.decode("utf-8", "replace"))
+        return done.returncode
+    seats = mm.parse_roster(done.stdout)
+    print(done.stdout.decode("utf-8").rstrip("\n") if "--json" in rest else "\n".join(s.line() for s in seats))
+    return 0
+
+
+def transfer(g: dict, kovan: str, rest: list[str]) -> int:
+    """kovan transfer, unchanged; its stdout must be the one receipt for the same request ID."""
+    from . import machines as mm
+    if g["server"] or g["socket"] or g["session"]:
+        raise UsageError("transfer takes no server option: the machines file names the endpoints")
+    if "--id" not in rest or rest.index("--id") + 1 >= len(rest):
+        raise UsageError("transfer needs --id REQUEST")
+    request = rest[rest.index("--id") + 1]
+    done = subprocess.run([kovan, "transfer", *rest], capture_output=True, env=child_env(),
+                          stdin=subprocess.DEVNULL, timeout=60)
+    sys.stderr.write(done.stderr.decode("utf-8", "replace"))
+    if done.returncode != 0:
+        return done.returncode
+    receipt = mm.parse_receipt(done.stdout, request)
+    print(done.stdout.decode("utf-8").rstrip("\n"))
+    print(f"kovan-iterm2: proposal {receipt.request} stored as {receipt.id} ({receipt.state}) on pane "
+          f"%{receipt.to.pane}; accept or cancel it on the destination", file=sys.stderr)
+    return 0
+
+
+def remote_argv(rest: list[str]) -> tuple[list[str], bool]:
+    """src/extras.rs remote: `ssh -t -- HOST kovan start NAME`, the same host and name rules."""
+    from . import machines as mm
+    preview = rest[:1] == ["--print"]
+    args = rest[1:] if preview else rest
+    if not 1 <= len(args) <= 2 or args[0].startswith("-"):
+        raise UsageError("remote [--print] HOST [NAME]")
+    host, name = args[0], args[1] if len(args) == 2 else "main"
+    if not mm.host_name(host):
+        raise UsageError("expected a configured SSH host alias or user@hostname")
+    cl.session_name(name)
+    return ["ssh", "-t", "--", host, "kovan", "start", name], preview
+
+
+def remote(g: dict, rest: list[str]) -> int:
+    if g["server"] or g["socket"] or g["session"]:
+        raise UsageError("remote takes no server option")
+    argv, preview = remote_argv(rest)
+    if preview:
+        print(" ".join(argv))
+        return 0
+    try:
+        import iterm2
+    except ImportError:
+        print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
+        return 2
+    results: list[str] = []
+
+    async def run(connection):
+        results.append(await cl.open_window(connection, argv, f"KOVAN {argv[3]}"))
+
+    iterm2.run_until_complete(run)
+    print(f"kovan-iterm2: {argv[3]} {results[0] if results else 'not opened'}")
+    return 0 if results else 1
+
+
 def version(g: dict) -> int:
     print(f"kovan-iterm2 {__version__}")
     try:
@@ -116,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
             module = {"open": cl}.get(verb)
             if module is None:
                 from . import doctor, machines, toolbelt, zoom
+                if verb == "check-up":
+                    return doctor.check_up_main((["--kovan", g["kovan"]] if g["kovan"] else []) + rest)
                 module = {"machines": machines, "doctor": doctor, "toolbelt": toolbelt, "zoom": zoom}[verb]
             routed = verb in ("open", "toolbelt")
             return module.main((route(g) if routed else []) +
@@ -123,6 +201,12 @@ def main(argv: list[str] | None = None) -> int:
         kovan = str(cl.kovan_executable(g["kovan"]))
         if verb in PASS_THROUGH:
             return subprocess.call([kovan, *route(g), verb, *rest])
+        if verb == "roster":
+            return roster(g, kovan, rest)
+        if verb == "transfer":
+            return transfer(g, kovan, rest)
+        if verb == "remote":
+            return remote(g, rest)
         if verb == "start":
             if g["session"]:
                 raise UsageError("start takes the session as NAME, not -t")
