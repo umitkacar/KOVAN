@@ -25,7 +25,7 @@ KOVAN always runs the core next to its own executable and never a `tmux` found o
 | Demo examples `kovan sample N` | `demo` | Panes of the `kovan-demo` server | Offline examples that publish pane reports. |
 | `flow watch` / `flow serve` | You | Foreground terminal | One-per-second scheduling loop, for 1–3600 s. <!-- src/mux/machines/flow.rs:696-728 --> |
 
-Servers: `start` uses `-L kovan` and `demo` uses `-L kovan-demo`, both started with an empty configuration. `home` scans `-L default` and `-L kovan`. `desk` without `-L`/`-S` uses `-L default`. <!-- src/mux.rs:552-570, src/mux/home.rs:43-52, src/mux/home/desk.rs:69-76 -->
+Servers: `start` uses `-L kovan` and `demo` uses `-L kovan-demo`, both started with an empty configuration. `home` scans `-L default` and `-L kovan`. `desk` without `-L`/`-S` uses `-L default`. <!-- src/mux.rs:852-869, src/mux/home.rs:63-70, src/mux/home/desk.rs:172-179 -->
 
 ```mermaid
 flowchart LR
@@ -104,7 +104,7 @@ Two locations hold files. Nothing else is written outside tmux.
 | Path | Contents |
 | --- | --- |
 | `$XDG_STATE_HOME/kovan/` if that variable is an absolute path, else `$HOME/.local/state/kovan/` | `handoffs.json` (handoff journal) and `flow-v1.json` (Flow ledger) <!-- src/mux/journal.rs:65-77, src/mux/machines/flow.rs:276-311 --> |
-| `$XDG_RUNTIME_DIR/kovan/` if absolute, else `$HOME/.cache/kovan/` | An empty directory used as a launch lock for sidebars and sessions (4-second wait), and one `desk-PID` lock directory per tmux server with an open desk <!-- src/mux.rs:208-232 --> |
+| `$XDG_RUNTIME_DIR/kovan/` if absolute, else `$HOME/.cache/kovan/` | An empty directory used as a launch lock for sidebars and sessions (4-second wait), and one `desk-PID` lock directory per tmux server with an open desk <!-- src/mux.rs:395-419 --> |
 
 KOVAN only reads the optional activity feed (`KOVAN_ACTIVITY_FILE`, or `lib/kovan/activity.toml` under the installation prefix and the JSON file it names). It never writes either.
 

@@ -37,7 +37,7 @@ impl Studio {
         let studio = Self { dir };
         let version = studio.command("tmux", "work").arg("-V").output();
         if matches!(&version, Err(e) if e.kind() == ErrorKind::NotFound) {
-            eprintln!("SKIP sidebar hint integration: tmux unavailable");
+            common::skip("sidebar hint integration: tmux unavailable");
             return None;
         }
         Some(studio)
@@ -420,4 +420,12 @@ fn the_closing_hint_goes_to_the_client_of_its_own_session() {
     });
     let other = studio.screen("screen2");
     assert!(!other.contains("Sidebar closed"), "{other}");
+}
+
+#[test]
+fn a_strict_run_refuses_to_skip() {
+    assert!(!common::strict(None));
+    assert!(!common::strict(Some("".into())));
+    assert!(!common::strict(Some("0".into())));
+    assert!(common::strict(Some("1".into())));
 }
