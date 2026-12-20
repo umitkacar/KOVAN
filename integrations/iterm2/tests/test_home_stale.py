@@ -57,6 +57,14 @@ class Memory(unittest.TestCase):
         self.lifetime = (4242, 1797741937)                       # and the entry is gone, not just hidden
         self.assertTrue(self.server._remember_home([unavailable(self.home[0])])[0]["unavailable"])
 
+    def test_a_malformed_unavailable_flag_is_not_turned_into_a_stale_read(self):
+        # kadi #253 LATER: only a JSON true marks a session unavailable; "yes" or 1 is left for render_home to refuse.
+        self.server._remember_home(copy.deepcopy(self.home))
+        for flag in ("yes", 1):
+            row = dict(unavailable(self.home[0]), unavailable=flag)
+            with self.subTest(flag=flag):
+                self.assertEqual(self.server._remember_home([row]), [row])
+
     def test_a_row_without_its_socket_is_not_remembered(self):
         self.server._remember_home(fixture("home"))                      # an older KOVAN: no socket field
         self.assertTrue(self.server._remember_home([unavailable(fixture("home")[0])])[0]["unavailable"])

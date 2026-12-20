@@ -71,7 +71,17 @@ class Feed(unittest.TestCase):
 class Report(unittest.TestCase):
     def test_a_report_is_the_last_report_with_its_time_agent_and_state(self):
         line = statusbar.explain(pane(report="1797741937000/codex/blocked"))
-        self.assertIn("last report 04:45:37Z codex blocked", line)
+        self.assertIn("last report 04:45:37Z codex blocked", line)       # an old fixture time: also "(expired)"
+
+    def test_a_report_older_than_its_30_second_effect_is_marked_expired(self):
+        import time
+        now = int(time.time() * 1000)
+        fresh = statusbar.explain(pane(report=f"{now - 5_000}/codex/blocked"))
+        old = statusbar.explain(pane(report=f"{now - 31_000}/codex/blocked"))
+        self.assertRegex(fresh, r"last report [0-9:]{8}Z codex blocked(?! \(expired\))")
+        self.assertRegex(old, r"last report [0-9:]{8}Z codex blocked \(expired\)")
+        edge = statusbar._report("1000/codex/idle", now_ms=1000 + statusbar.REPORT_EFFECT_MS)
+        self.assertFalse(edge.endswith("(expired)"))                      # exactly 30 s is still the effect window
 
     def test_no_report_adds_nothing_and_an_odd_one_is_plain(self):
         self.assertNotIn("last report", statusbar.explain(pane(report=None)))
