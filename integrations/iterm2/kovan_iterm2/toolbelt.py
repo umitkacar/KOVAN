@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import re
 import sys
 
@@ -158,11 +159,52 @@ async def focus_pane(connection, argv: list[str], pane_id: str) -> bool:
     return False
 
 
+TOOLBELT_MENU = "Show Toolbelt"     # iterm2.MainMenu.Toolbelt.SHOW_TOOLBELT identifier (a toggle)
+
+
+class ITerm2Api:
+    """The few iTerm2 calls the native actions use; a narrow seam so unit tests can record them."""
+
+    async def toolbelt_shown(self, connection) -> bool:
+        import iterm2
+        return bool((await iterm2.MainMenu.async_get_menu_item_state(connection, TOOLBELT_MENU)).checked)
+
+    async def toggle_toolbelt(self, connection) -> None:
+        import iterm2
+        await iterm2.MainMenu.async_select_menu_item(connection, TOOLBELT_MENU)
+
+    async def current_session(self, connection):
+        import iterm2
+        app = await iterm2.async_get_app(connection)
+        window = app.current_terminal_window
+        tab = window.current_tab if window is not None else None
+        return tab.current_session if tab is not None else None
+
+
+async def native_action(connection, action: str, api: ITerm2Api | None = None) -> bool:
+    """close: hide the Toolbelt of the key window (only when it is shown; the menu item toggles).
+    back: give keyboard focus back to the terminal session the user was in. False = nothing to act on."""
+    api = api or ITerm2Api()
+    if action == "close":
+        if not await api.toolbelt_shown(connection):
+            return False
+        await api.toggle_toolbelt(connection)
+        return True
+    if action == "back":
+        session = await api.current_session(connection)
+        if session is None:
+            return False
+        await session.async_activate(select_tab=True, order_window_front=True)
+        return True
+    raise ValueError(f"unknown native action: {action!r}")
+
+
 async def register(connection, server) -> list[str]:
     import iterm2
 
     names = []
-    for name, title in VIEWS:
+    views = VIEWS + ((("review", "Review"),) if getattr(server, "_review_source", None) is not None else ())
+    for name, title in views:
         await iterm2.tool.async_register_web_view_tool(connection, f"KOVAN {title}", tool_identifier(name), False,
                                                        server.url(name))
         names.append(name)
@@ -181,6 +223,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--flow-member", metavar="NAME", help="Include unread mail for this project member")
     p.add_argument("--desk-machines", metavar="FILE",
                    help="machines file for the Desk view (default: this server alone, as `kovan desk`)")
+    p.add_argument("--review-dir", metavar="DIR", help="Show `kovan review` of this repository as the Review view")
     return p
 
 
@@ -240,7 +283,7 @@ def build(a: argparse.Namespace):
     target = cl.check_target(cl.Target(a.server, a.socket, a.session))
     kovan = cl.kovan_executable(a.kovan)
     core = cl.checked_core(kovan)
-    from .server import KovanSource, ViewServer
+    from .server import KovanSource, ReviewSource, ViewServer
 
     base = [str(kovan), *target.route()]
     scoped = base + (["-t", target.session] if target.session else [])
@@ -260,8 +303,13 @@ def build(a: argparse.Namespace):
     def flow(thread: str):
         return home_source.flow(a.flow_project, a.flow_member, thread)
 
+    def native(action: str) -> bool:
+        loop = state["loop"]
+        return asyncio.run_coroutine_threadsafe(native_action(state["connection"], action), loop).result(5)
+
+    review = ReviewSource(str(kovan), os.path.abspath(a.review_dir)) if a.review_dir else None
     server = ViewServer(source, focus, flow_source=flow if a.flow_project else None,
-                        preview_source=home_source.preview)
+                        preview_source=home_source.preview, review_source=review, native=native)
 
     async def run(connection):
         state["connection"], state["loop"] = connection, asyncio.get_running_loop()

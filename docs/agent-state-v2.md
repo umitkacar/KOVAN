@@ -44,6 +44,68 @@ One bounded JSON document on stdin. Claude input is an Agent View array. Codex i
 
 This preview maps Claude session kind, live process status, waiting reason and background state independently. Codex supports thread status, turn start/completion, selected item starts and goal updates. Unrecognized values yield `unknown`. The examples do not subscribe to unrelated CLI sessions. No result can authorize dispatch. Do not apply event samples as durable current state.
 
+## Basic engine and replay
+
+The same public build contains the provider adapters, state catalog and bounded
+Petri net. No account, licence server or extension is required. The existing
+`observe claude` and `observe codex` commands keep their version 1 JSON.
+
+```sh
+kovan observe --catalog
+printf '%s\n' '[{"pid":12,"kind":"background","status":"busy","state":"blocked"}]' | kovan observe --v2 claude
+kovan observe --replay codex <<'JSON'
+{
+  "attempt": "run-1",
+  "snapshot": {"method":"turn/completed","params":{"threadId":"example","turn":{"status":"completed"}}},
+  "events": [
+    {"attempt":"run-1","seq":1,"event":"queued"},
+    {"attempt":"run-1","seq":2,"event":"started"},
+    {"attempt":"run-1","seq":3,"event":"delegated"},
+    {"attempt":"run-1","seq":4,"event":"child_started"}
+  ]
+}
+JSON
+```
+
+The child is still running. The foreground turn is done. The result keeps
+`signals.signal=done`, sets `primary=delegated`, and leaves `task.verified=false`.
+The primary label is a display choice. Always retain the underlying signals
+and task fields. A watch can coexist with an idle process. An approval request
+takes priority over a watch. Sending a request alone produces a wait, not
+evidence of a running child.
+
+The catalog has 20 labels. Twelve have a mapping from at least one provider,
+four more require replay events (queued, testing, monitoring and delegated).
+Standby, scheduled, stalled and offline remain reserved for explicit duty,
+schedule, progress and endpoint evidence. Unsupported labels stay visible
+with `supported=false`. Unknown, stopped and interrupted are preserved outside
+the catalog. No label authorizes automatic assignment.
+
+### Replay contract
+
+Use one attempt per input and exactly one snapshot row. Supply an opaque
+attempt ID of 1–128 bytes and 1–256 events with the same ID, consecutively
+numbered from 1. The caller must correlate the snapshot, work revision, test
+run, reviewer, watch lease and child identity before replay. Use a new attempt
+when the revision changes. The engine does not authenticate receipts, assess
+their age or check reviewer independence. A successful replay validates only
+the supplied order. It does not change the live sidebar or authorize dispatch.
+
+| Evidence | Permitted order |
+|---|---|
+| Assignment | `queued` → `started` |
+| Watch | `watch_started` → `watch_stopped` |
+| Delegation | `delegated` → `child_started` → `child_finished` |
+| Test | `test_started` → `test_passed` or `test_failed` |
+| Review | `review_started` → `review_passed` or `review_failed` |
+| Join | `verified` after both passes, no outstanding watch or child |
+
+Testing and review may overlap. A failed check ends the attempt. Pending
+branches in a failed trace describe the last recorded state. Invalid transitions,
+unknown events, gaps and cross-attempt steps fail the whole replay. A caller
+may consume the versioned JSON in a separate process. Missing extensions
+never change the Basic result. No module is loaded dynamically.
+
 ## Next steps
 
 1. Replay opt-in streams with a key comprising provider, host, session generation, turn, task and attempt. Reject duplicate or late observations. Expire orphaned events.

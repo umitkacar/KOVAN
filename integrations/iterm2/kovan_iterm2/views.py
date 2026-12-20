@@ -259,6 +259,23 @@ def _document(title: str, body: str) -> str:
     )
 
 
+def _native_controls(native_url: str | None, *, close_key: str = "q") -> str:
+    """Two native iTerm2 actions as plain POST forms: return keyboard focus to the terminal (KOVAN's Tab, which an
+    HTML view cannot bind) and close the Toolbelt (KOVAN's q). No inputs: the server runs a fixed action."""
+    if native_url is None:
+        return ""
+    action = _focus_action(native_url)
+    shortcut = f' accesskey="{close_key}"' if close_key else ""
+    return (
+        '<nav class="native">'
+        f'<form id="native-back" method="post" action="{action}/back">'
+        '<button type="submit">Back to the terminal</button></form>'
+        f'<form id="native-close" method="post" action="{action}/close">'
+        f'<button type="submit"{shortcut}>Close the Toolbelt{" (" + close_key + ")" if close_key else ""}</button></form>'
+        "</nav>"
+    )
+
+
 def _empty(message: str) -> str:
     return f'<p class="empty">{_html(message)}</p>'
 
@@ -493,6 +510,7 @@ def render_sidebar(
     attention_only: bool = False,
     query: str = "",
     navigation: dict[str, str] | None = None,
+    native_url: str | None = None,
 ) -> str:
     """Render filtered panes in snapshot order."""
     action = _focus_action(focus_url)
@@ -530,7 +548,7 @@ def render_sidebar(
         if row is not None:             # `kovan next`: submits that pane's own row form (native focus POST)
             controls += (f'<button id="next" type="submit" form="pane-{row}">'
                          f'Next needing attention: {_html(target)}</button>')
-    return _document("PANES", controls + "".join(rows))
+    return _document("PANES", controls + "".join(rows) + _native_controls(native_url))
 
 
 _AUTOMATIC_LANE = {"working": "doing", "blocked": "review", "down": "review", "done": "done"}
@@ -543,7 +561,8 @@ def board_lane(pane: Pane) -> str:
     return pane.lane if pane.lane in _LANES else _AUTOMATIC_LANE.get(pane.state, "todo")
 
 
-def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
+def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
+                 native_url: str | None = None) -> str:
     """Render the four task lanes as `kovan board` does: a manual lane, else the lane of the state."""
     action = _focus_action(focus_url)
     snapshot = _panes(panes)
@@ -589,7 +608,7 @@ def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | Non
     if not snapshot:
         body += _empty("No panes.")
 
-    return _document("TASK BOARD", body)
+    return _document("TASK BOARD", body + _native_controls(native_url))
 
 
 def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str, str] | None:
@@ -639,7 +658,7 @@ def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) 
 
 
 def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
-                preview: Any = None) -> str:
+                preview: Any = None, native_url: str | None = None) -> str:
     """Group flat home records by group, preserving encounter order. With navigation preview=1 the selected pane's
     KOVAN preview (passed in as `preview`; None = unavailable) is shown above the list."""
     action = _focus_action(focus_url)
@@ -699,7 +718,10 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
         else:
             controls += " " + _link("Preview", "p", dict(params, preview="1"), f"#row-{at}")
     title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
-    return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
+    # In the desk rail q already returns to Home (KOVAN's rail key), so the close control has no shortcut there.
+    close_key = "" if (navigation or {}).get("rail") == "1" else "q"
+    return _document(title, controls + ("".join(sections) if sections else _empty("No sessions."))
+                     + _native_controls(native_url, close_key=close_key))
 
 
 def render_desk(snapshot: Any) -> str:
@@ -936,7 +958,7 @@ def _flow_record(value: Any, index: int) -> str:
     )
 
 
-def render_flow(history: Any) -> str:
+def render_flow(history: Any, *, native_url: str | None = None) -> str:
     """Render handoff history in input order, excluding notes entirely."""
     records = _array(_decode(history, "history"), "history")
     content = "".join(
@@ -944,10 +966,10 @@ def render_flow(history: Any) -> str:
         for index, value in enumerate(records)
     )
 
-    return _document("FLOW", content or _empty("No handoffs."))
+    return _document("FLOW", (content or _empty("No handoffs.")) + _native_controls(native_url))
 
 
-def render_project(snapshot: dict[str, Any], at: str = "") -> str:
+def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | None = None) -> str:
     """Show only public display fields from status, show and mail. Never issue a Flow mutation."""
     report = _field(snapshot, "report", dict, "flow")
     project = _text(report, "project", "report")
@@ -993,9 +1015,98 @@ def render_project(snapshot: dict[str, Any], at: str = "") -> str:
         sections.append(f'<h2>Unread {_number(mail, "unread", "mail")} · Quiet now: {quiet}</h2>')
         for item in _field(mail, "items", list, "mail"):
             sections.append(f'<p>{_html(item["id"])}</p>' + _event(item["event"]))
-    return _document("FLOW", "".join(sections))
+    return _document("FLOW", "".join(sections) + _native_controls(native_url))
 
 
 def _event(event: dict[str, Any]) -> str:
     return (f'<article>Sequence {_number(event, "seq", "event")} · {_html(event["kind"])} '
             f'· {_html(event["actor"])} → {_html(event["to"])}<pre>{_html(event["body"])}</pre></article>')
+
+_REVIEW_PAGE = 20
+_REVIEW_STATUS = ("modified", "added", "deleted", "renamed")
+_REVIEW_KINDS = {"context": " ", "add": "+", "del": "-"}
+
+
+def _review_files(document: Any) -> list[dict[str, Any]]:
+    value = _object(_decode(document, "review"), "review")
+    if type(value.get("version")) is not int or value["version"] != 1:     # True == 1 in Python: check the type
+        raise ValueError("review.version: expected 1")
+    source = _object(value.get("source"), "review.source")
+    if source.get("kind") not in ("unstaged", "staged", "pr"):
+        raise ValueError("review.source.kind: expected unstaged, staged or pr")
+    files = _field(value, "files", list, "review")
+    checked = []
+    for index, raw in enumerate(files):
+        where = f"review.files[{index}]"
+        row = _object(raw, where)
+        path = _text(row, "path", where)
+        old = row.get("old_path")
+        if old is not None and not isinstance(old, str):
+            raise ValueError(f"{where}.old_path: expected a string or null")
+        status = row.get("status")
+        if status not in _REVIEW_STATUS:
+            raise ValueError(f"{where}.status: unknown")
+        binary = _field(row, "binary", bool, where)
+        lines = []
+        for h, rawhunk in enumerate(_field(row, "hunks", list, where)):
+            hunk = _object(rawhunk, f"{where}.hunks[{h}]")
+            lines.append(("hunk", _text(hunk, "header", f"{where}.hunks[{h}]")))
+            for n, rawline in enumerate(_field(hunk, "lines", list, f"{where}.hunks[{h}]")):
+                line = _object(rawline, f"{where}.hunks[{h}].lines[{n}]")
+                kind = line.get("kind")
+                if kind not in _REVIEW_KINDS:
+                    raise ValueError(f"{where}.hunks[{h}].lines[{n}].kind: unknown")
+                lines.append((kind, _text(line, "text", f"{where}.hunks[{h}].lines[{n}]")))
+        checked.append({"path": path, "old_path": old, "status": status, "binary": binary, "lines": lines})
+    return checked
+
+
+def render_review(document: Any, navigation: dict[str, str] | None = None) -> str:
+    """`kovan review --json` as a read-only Toolbelt viewer: one file at a time, j/k one line, page links,
+    n/p next or previous file, g first line, ? the key list. The viewer never changes the repository."""
+    files = _review_files(document)
+    params = navigation or {}
+    if not files:
+        return _document("REVIEW", _link("Refresh", "r", {}) + _empty("No changes."))
+    raw = params.get("file", "")
+    current = min(int(raw), len(files) - 1) if re.fullmatch(r"[0-9]{1,6}", raw) else 0
+    chosen = files[current]
+    lines = chosen["lines"]
+    at = _position(params, len(lines)) if lines else 0
+
+    def move(target: int) -> dict[str, str]:
+        return {"file": str(current), "at": str(min(max(0, target), max(0, len(lines) - 1)))}
+
+    links = [_link("Refresh", "r", move(at), f"#line-{at}")]
+    links.append(_link("Previous file", "p", {"file": str(max(0, current - 1))}))
+    links.append(_link("Next file", "n", {"file": str(min(len(files) - 1, current + 1))}))
+    if lines:
+        for label, key, target in (("First line", "g", 0), ("Previous page", "", at - _REVIEW_PAGE),
+                                   ("Previous line", "k", at - 1), ("Next line", "j", at + 1),
+                                   ("Next page", "", at + _REVIEW_PAGE), ("Last line", "", len(lines) - 1)):
+            target_at = move(target)["at"]
+            links.append(_link(label, key, move(target), f"#line-{target_at}"))
+    links.append('<details><summary accesskey="?">Keys</summary>'
+                 "Access keys: j/k one line, n/p next or previous file, g first line, r refresh. "
+                 "Previous page, Next page and Last line are links.</details>")
+    mark = ' aria-current="true"'
+    listing = "".join(
+        f"<li{mark if i == current else ''}>"
+        + _link(f'{f["status"]} {f["old_path"] + " → " if f["old_path"] else ""}{f["path"]}', "", {"file": str(i)})
+        + "</li>"
+        for i, f in enumerate(files)
+    )
+    if chosen["binary"]:
+        body = _empty("Binary file.")
+    elif not lines:
+        body = _empty("No hunks (a pure rename).")
+    else:
+        rows = []
+        for i, (kind, text) in enumerate(lines):
+            marker = "" if kind == "hunk" else _REVIEW_KINDS[kind]
+            selected = ' aria-current="true"' if i == at else ""
+            rows.append(f'<span id="line-{i}" class="diff {kind}"{selected}>{_html(marker + _clean(text))}</span>')
+        body = '<pre class="review">' + "\n".join(rows) + "</pre>"
+    heading = f'<h2 data-file="{current}">{_html(chosen["path"])} ({_html(chosen["status"])})</h2>'
+    return _document("REVIEW", '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
+                     + f'<ol class="files">{listing}</ol>' + heading + body)

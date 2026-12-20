@@ -4,7 +4,8 @@
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
-root=$(mktemp -d "${TMPDIR:-/tmp}/kv-rail.XXXXXX")
+source "$(dirname "$0")/test-root.sh"
+test_root kv-rail
 source_socket="$root/source.sock"
 display="$root/display.sock"
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
@@ -24,10 +25,15 @@ ids() { tmux -S "$source_socket" list-panes -a -F '#{pane_id} #{pane_pid}' | sor
 before=$(ids)
 args=(--interactive)
 if [[ ${1:-} == operator ]]; then
-    bash scripts/install.sh "$bin" "$root/install" >/dev/null
-    bin="$root/install/bin/kovan"
+    # Keep the negative control permanently unconfigured, even on repeat runs.
+    for prefix in "$root/without-grant" "$root/install"; do
+        refresh_pair "$bin" "$prefix"
+        bash scripts/install.sh "$bin" "$prefix" >/dev/null
+        printf 'socket = "%s"\nfile = "%s"\n' "$source_socket" "$root/observations.json" > "$prefix/lib/kovan/activity.toml"
+    done
+    [[ ! -e $root/without-grant/lib/kovan/operator.toml ]] || fail "unexpected grant"
+    bin="$root/without-grant/bin/kovan"
     grant="$root/install/lib/kovan/operator.toml"
-    printf 'socket = "%s"\nfile = "%s"\n' "$source_socket" "$root/observations.json" > "$root/install/lib/kovan/activity.toml"
     printf '[[group]]\nname="Local"\nsession="studio"\n' > "$root/groups.toml"
     args=(--operator --groups "$root/groups.toml")
     deny() {
@@ -41,6 +47,7 @@ if [[ ${1:-} == operator ]]; then
         [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] || fail
     }
     deny "${args[@]}"
+    bin="$root/install/bin/kovan"
     printf 'socket = "%s"\nkeyboard = true\n' "$root/wrong.sock" > "$grant"
     chmod 600 "$grant"
     deny "${args[@]}"
