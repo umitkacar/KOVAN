@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import re
 import secrets
 import subprocess
@@ -30,7 +31,7 @@ _MAX_BODY = 4096
 _FORM_TYPE = "application/x-www-form-urlencoded"
 _PANE_ID = re.compile(r"%[0-9]+")
 _CONTENT_LENGTH = re.compile(r"[0-9]+")
-_VIEW_NAMES = frozenset({"sidebar", "board", "home", "inbox", "flow", "desk"})
+_VIEW_NAMES = frozenset({"sidebar", "board", "home", "inbox", "flow", "desk", "review"})
 
 _CSP = (
     "default-src 'none'; "
@@ -125,7 +126,22 @@ class KovanSource:
         return json.loads(result.stdout)
 
 
-NAVIGATION_KEYS = frozenset({"q", "attention", "workspace", "at", "lane", "rail", "preview"})
+class ReviewSource:
+    """`kovan review --json` in one repository directory (the working tree the viewer shows). Read only."""
+
+    def __init__(self, kovan: str, directory: str) -> None:
+        if not os.path.isabs(directory) or not os.path.isdir(directory):
+            raise ValueError("review directory must be an existing absolute path")
+        self._argv = (kovan, "review", "--json")
+        self._directory = directory
+
+    def __call__(self) -> Any:
+        result = subprocess.run(self._argv, cwd=self._directory, stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=15, check=True)
+        return json.loads(result.stdout)
+
+
+NAVIGATION_KEYS = frozenset({"q", "attention", "workspace", "at", "lane", "rail", "preview", "file"})
 
 
 def _navigation(parameters: dict[str, list[str]]) -> dict[str, str]:
@@ -165,6 +181,9 @@ def _render(
 
     if name == "desk":
         return views.render_desk(snapshot)
+
+    if name == "review":
+        return views.render_review(snapshot, navigation)
 
     if name == "flow":
         if isinstance(snapshot, dict) and "report" in snapshot:
@@ -417,6 +436,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
             if name == "flow" and owner._flow_source is not None:
                 thread = parse_qs(query).get("thread", [""])[0]
                 snapshot = owner._flow_source(thread)
+            elif name == "review":
+                if owner._review_source is None:
+                    self._reply(404)
+                    return
+                snapshot = owner._review_source()
             else:
                 snapshot = owner._source(name)
                 if name == "home" and owner._preview_source is not None:
@@ -472,6 +496,7 @@ class ViewServer:
         *,
         flow_source: Callable[[str], Any] | None = None,
         preview_source: Callable[[str, str], Any] | None = None,
+        review_source: Callable[[], Any] | None = None,
         host: str = _HOST,
         port: int = 0,
     ) -> None:
@@ -481,6 +506,7 @@ class ViewServer:
         self._source = source
         self._flow_source = flow_source
         self._preview_source = preview_source
+        self._review_source = review_source
         self._focus = focus
         self._host = host
         self._port = port
