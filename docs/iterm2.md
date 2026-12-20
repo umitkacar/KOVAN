@@ -15,6 +15,10 @@ terminal shortcut, Flow action or focus behavior. See [open questions](#open-que
 - A `tmux -CC` attach is a normal, writable client: every native split it opens accepts typing. So the front end uses `tmux -CC` **only** where KOVAN allows typing: your personal server, as with `kovan desk --interactive`, and personal machines with `input = true` (see [Machines](machines.md)). A socket managed by an activity feed is monitor only, unless its owner grants keyboard access in the operator file; KOVAN never attaches a typing client to it.
 - Everything else stays read-only and is **never attached with `tmux -CC`**: a monitor, a shared server, a managed socket, or a machine without `input = true`. Those are shown only through KOVAN's own monitor (`kovan desk`) or from JSON. A read-only tmux client is not used for this, because such a client can switch its own read-only flag off and type.
 
+## Live state
+
+With the AutoLaunch entry installed, iTerm2 starts the state loop with the Toolbelt: every 2 seconds it reads `kovan list --json` for KOVAN's default server and sets each attached pane's badge (pane name and state) and tab color. Only sessions of a `tmux -CC` window attached by this KOVAN core to that server are touched; other iTerm2 windows, including other tmux windows, are left alone. Until a KOVAN server exists, it writes one line to the Script Console and waits. The **KOVAN state** status bar component is registered too: add it once in Settings > Profiles > Session > Configure Status Bar to see the state in each session.
+
 ## Install with one command
 
 On macOS, run the following from a source checkout with the build prerequisites installed.

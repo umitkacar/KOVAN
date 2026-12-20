@@ -6,7 +6,7 @@ starts the ones that are installed and keeps the connection open. A module witho
 import asyncio
 import importlib
 
-MODULES = ("state", "badges", "statusbar", "notify", "toolbelt")
+MODULES = ("state", "badges", "statusbar", "notify", "toolbelt", "live")
 
 
 async def main(connection):
