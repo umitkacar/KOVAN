@@ -19,8 +19,10 @@ def publish(path: Path, text: str, mode: int) -> None:
 
 def main(prefix: Path, launcher: Path, mark: str, kovan: str) -> None:
     venv = prefix / "venv"
-    site = Path(sysconfig.get_path("purelib"))
-    if Path(sys.prefix) != venv or not site.is_relative_to(venv):
+    # macOS resolves /tmp to /private/tmp when starting the interpreter.
+    actual = Path(sys.prefix).resolve(strict=True)
+    site = Path(sysconfig.get_path("purelib")).resolve(strict=True)
+    if venv.is_symlink() or actual != venv.resolve(strict=True) or not site.is_relative_to(actual):
         raise SystemExit("install.sh: unexpected virtual environment")
     package = site / "kovan_iterm2"
     source = Path(__file__).parent / "kovan_iterm2"
