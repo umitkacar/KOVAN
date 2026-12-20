@@ -286,8 +286,7 @@ def _stale(value: Any, where: str) -> str:
         when = datetime.fromtimestamp(value / 1000, UTC).strftime("%H:%M:%SZ")
     except (OverflowError, OSError, ValueError):
         when = f"t={value}"
-    return (f'<p class="stale">STALE · this session did not answer in time · rows are its last good read '
-            f"({when})</p>")
+    return f'<p class="stale">STALE · last read {when} · this session did not answer in time</p>'
 
 
 def _empty(message: str) -> str:
@@ -637,7 +636,8 @@ def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str,
         group = _text(row, "group", where)
         session = _text(row, "session", where)
         number = workspaces.setdefault(group, str(len(workspaces) + 1))
-        if params.get("workspace", "0") not in ("0", number) or _field(row, "unavailable", bool, where):
+        if params.get("workspace", "0") not in ("0", number) or _field(row, "unavailable", bool, where) \
+                or "stale_ms" in row:      # a stale row is never selectable (no preview of a remembered %N)
             continue
         snapshot = _panes(_field(row, "panes", list, where), f"{where}.panes")
         rows.extend((session, pane.id) for pane in snapshot if _matches(pane, params, session, group))
@@ -700,15 +700,20 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
             visible = [pane for pane in snapshot if _matches(pane, params, session, group)]
             if not visible and (params.get("q") or params.get("attention") == "1"):
                 continue
-            content = "".join(
-                _focus_form(pane, action, index=i, selected=str(i) == params.get("at", "0"))
-                for i, pane in enumerate(visible, start=count)
-            )
-            count += len(visible)
+            if "stale_ms" in row:
+                # The view server's last good read (KOVAN desk STALE): text only, never a focus form and never a
+                # selectable row, because a remembered %N is not known to be that pane now.
+                content = _stale(row["stale_ms"], where) + "".join(
+                    f'<p class="stale-row">{_html(pane.id)} · {_html(_title(pane))} · {_html(pane.badge)}</p>'
+                    for pane in visible)
+            else:
+                content = "".join(
+                    _focus_form(pane, action, index=i, selected=str(i) == params.get("at", "0"))
+                    for i, pane in enumerate(visible, start=count)
+                )
+                count += len(visible)
             if not content:
                 content = _empty("No panes.")
-            if "stale_ms" in row:                         # the view server's last good read (KOVAN desk STALE)
-                content = _stale(row["stale_ms"], where) + content
 
         grouped.setdefault(group, []).append(
             '<section class="session">'

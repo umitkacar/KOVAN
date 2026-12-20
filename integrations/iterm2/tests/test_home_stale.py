@@ -18,14 +18,21 @@ from tests.test_keys import fixture
 KOVAN = installed_kovan()
 
 
+def current_home():
+    """The navigation fixture plus `socket`, which current KOVAN prints on every Home row (older KOVAN did not; then
+    the server cannot be identified and nothing is remembered)."""
+    return [dict(row, socket="/private/tmp/kvs/s") for row in fixture("home")]
+
+
 def unavailable(row):
     return {**{k: v for k, v in row.items() if k != "panes"}, "panes": [], "unavailable": True}
 
 
 class Memory(unittest.TestCase):
     def setUp(self):
-        self.server = ViewServer(lambda name: [], lambda pane: True)
-        self.home = fixture("home")
+        self.lifetime = (4242, 1797741937)
+        self.server = ViewServer(lambda name: [], lambda pane: True, lifetime_of=lambda socket: self.lifetime)
+        self.home = current_home()
 
     def test_a_session_that_did_not_answer_gets_its_last_good_read(self):
         first = self.server._remember_home(copy.deepcopy(self.home))
@@ -41,6 +48,24 @@ class Memory(unittest.TestCase):
         self.assertTrue(rows[0]["unavailable"])
         self.assertNotIn("stale_ms", rows[0])
 
+    def test_a_restarted_server_shows_nothing_stale(self):
+        # poseidon ruling 2345: drop the memory when the server lifetime changes (pane ids are reused).
+        self.server._remember_home(copy.deepcopy(self.home))
+        self.lifetime = (4243, 1797742000)
+        rows = self.server._remember_home([unavailable(self.home[0])])
+        self.assertTrue(rows[0]["unavailable"])
+        self.lifetime = (4242, 1797741937)                       # and the entry is gone, not just hidden
+        self.assertTrue(self.server._remember_home([unavailable(self.home[0])])[0]["unavailable"])
+
+    def test_a_row_without_its_socket_is_not_remembered(self):
+        self.server._remember_home(fixture("home"))                      # an older KOVAN: no socket field
+        self.assertTrue(self.server._remember_home([unavailable(fixture("home")[0])])[0]["unavailable"])
+
+    def test_without_a_lifetime_source_nothing_is_remembered(self):
+        server = ViewServer(lambda name: [], lambda pane: True)
+        server._remember_home(copy.deepcopy(self.home))
+        self.assertTrue(server._remember_home([unavailable(self.home[0])])[0]["unavailable"])
+
     def test_another_server_with_the_same_session_name_is_not_mixed_in(self):
         self.server._remember_home(copy.deepcopy(self.home))
         other = dict(unavailable(self.home[0]), socket="/elsewhere/s")
@@ -50,24 +75,26 @@ class Memory(unittest.TestCase):
 class ThroughTheServer(unittest.TestCase):
     def test_the_home_view_url_shows_the_stale_read_after_a_good_one(self):
         from urllib.request import urlopen
-        home = fixture("home")
+        home = current_home()
         reads = [copy.deepcopy(home), [unavailable(home[0])] + copy.deepcopy(home[1:])]
-        server = ViewServer(lambda name: reads.pop(0) if name == "home" else [], lambda pane: True, port=0)
+        server = ViewServer(lambda name: reads.pop(0) if name == "home" else [], lambda pane: True, port=0,
+                            lifetime_of=lambda socket: (1, 2))
         self.addCleanup(server.stop)
         server.start()
         first = urlopen(server.url("home"), timeout=10).read().decode("utf-8")
         second = urlopen(server.url("home"), timeout=10).read().decode("utf-8")
         self.assertNotIn("STALE", first)
-        self.assertIn("STALE · this session did not answer in time", second)
+        self.assertIn("STALE · last read", second)
 
 
 class View(unittest.TestCase):
     def test_stale_rows_are_marked_never_shown_as_live(self):
         row = dict(copy.deepcopy(fixture("home")[0]), stale_ms=1797741937000)
         html = views.render_home([row], focus_url="/token/focus", navigation={})
-        self.assertIn('<p class="stale">STALE · this session did not answer in time · rows are its last good read '
-                      "(04:45:37Z)</p>", html)
-        self.assertIn('name="pane"', html)                                   # the rows are still there
+        self.assertIn('<p class="stale">STALE · last read 04:45:37Z · this session did not answer in time</p>', html)
+        self.assertIn('<p class="stale-row">', html)                         # the rows are shown as text
+        self.assertNotIn('name="pane"', html)                                # never a focus form
+        self.assertIsNone(views.home_selection([row], {}))                   # never selectable or previewed
         plain = views.render_home(fixture("home")[:1], focus_url="/token/focus", navigation={})
         self.assertNotIn("STALE", plain)
 
@@ -94,9 +121,15 @@ class StaleLive(unittest.TestCase):
         read = subprocess.run([str(KOVAN), "-S", sock, "home", "--groups", str(groups), "--json"], env=env,
                               capture_output=True, text=True, timeout=30, check=True)
         live = json.loads(read.stdout)
-        server = ViewServer(lambda name: [], lambda pane: True)
+        server = ViewServer(lambda name: [], lambda pane: True,
+                            lifetime_of=lambda socket: cl.server_lifetime(core, cl.Target(None, socket, None)))
         server._remember_home(copy.deepcopy(live))
         rows = server._remember_home([unavailable(live[0])])
         html = views.render_home(rows, focus_url="/token/focus", navigation={})
-        self.assertIn("STALE · this session did not answer in time", html)
-        self.assertIn(f'value="{live[0]["panes"][0]["id"]}"', html)
+        self.assertIn("STALE · last read", html)
+        self.assertIn(f'<p class="stale-row">{live[0]["panes"][0]["id"]} · ', html)
+        subprocess.run([core, "-S", sock, "kill-server"], env=env, capture_output=True, check=False)
+        subprocess.run([str(KOVAN), "-S", sock, "start", "--detach", "studio"], env=env, capture_output=True,
+                       timeout=30, check=True)                      # a new server lifetime on the same socket
+        self.assertNotIn("STALE", views.render_home(server._remember_home([unavailable(live[0])]),
+                                                    focus_url="/token/focus", navigation={}))
