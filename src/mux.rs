@@ -49,6 +49,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Read the last lines (default 40, maximum 500)
   kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
   kovan observe claude|codex            Project provider JSON from stdin without attaching
+  kovan observe --catalog               List state names and evidence sources
+  kovan observe --v2|--replay claude|codex  Normalize a snapshot or replay one task
   kovan board [--print]                Task board for panes in this session
   kovan task %ID TITLE                 Assign a local task title to a pane
   kovan task --clear %ID               Remove a task title
@@ -95,6 +97,8 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Son satırları oku (varsayılan 40, en çok 500)
   kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
   kovan observe claude|codex            Standart girdiden sağlayıcı durumlarını oku
+  kovan observe --catalog               Durum adlarını ve kanıt kaynaklarını listele
+  kovan observe --v2|--replay claude|codex  Anlık durumu veya tek görev geçmişini yorumla
   kovan board [--print]                Bu oturumdaki paneller için görev panosu
   kovan task %ID TITLE                 Bir panele yerel görev başlığı ver
   kovan task --clear %ID               Görev başlığını kaldır
@@ -1326,7 +1330,14 @@ pub fn run() -> io::Result<()> {
             println!("{}", serde_json::json!({"state":state,"detail":detail}));
         }
         ["observe", provider @ ("claude" | "codex")] if mux.socket.is_empty() => {
-            crate::observe::run(provider)?
+            crate::observe::run(provider, crate::observe::Mode::Legacy)?
+        }
+        ["observe", "--catalog"] if mux.socket.is_empty() => crate::observe::catalog(),
+        ["observe", "--v2", provider @ ("claude" | "codex")] if mux.socket.is_empty() => {
+            crate::observe::run(provider, crate::observe::Mode::Snapshot)?
+        }
+        ["observe", "--replay", provider @ ("claude" | "codex")] if mux.socket.is_empty() => {
+            crate::observe::run(provider, crate::observe::Mode::Replay)?
         }
         ["open"] => mux.open()?,
         ["list"] => println!("{}", serde_json::to_string(&mux.list()?)?),
