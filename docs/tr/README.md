@@ -23,6 +23,16 @@ kovan demo
 
 Türkçe sayfalar: [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md). Kurulum ayrıntıları İngilizce: [install](../install.md).
 
+## Panel önizlemesi
+
+`kovan -L kovan -t studio preview %3 --json --lines 20` seçilen panelin son
+20 satırını okur. Panel kimliğini aynı oturumda `list` ile bulun. Varsayılan
+sınır 40 satırdır. `--lines` değeri 1 ile 500 arasında olmalıdır. Önizleme
+tuş göndermez, odağı veya kopyalama kipini değiştirmez. Geçmişteki hassas
+metinler de görünebilir. Sınır nedeniyle eski satırlar çıkarıldıysa
+`truncated` değeri `true` olur. Kenar çubuğu, bulunamayan panel veya başka
+bir oturuma ait panel için komut JSON yazmadan 1 koduyla çıkar.
+
 ## Panelde durum kelimeleri
 
 | Kelime | Anlamı |

@@ -178,6 +178,103 @@ impl Drop for Server {
 }
 
 #[test]
+fn preview_returns_a_bounded_read_only_tail_of_one_session_pane() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("origin", "base");
+    let id = server.tmux(&[
+        "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "origin:",
+        "/bin/sh", "-c",
+        "i=1; while [ $i -le 43 ]; do echo row-$i; i=$((i+1)); done; printf '%140s\\nlast' x; exec /bin/cat",
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !server
+        .tmux(&["capture-pane", "-p", "-t", &id])
+        .ends_with("last")
+    {
+        assert!(Instant::now() < deadline, "receiver did not produce output");
+        thread::sleep(Duration::from_millis(20));
+    }
+    server.tmux(&["copy-mode", "-t", &id]);
+    let state = || {
+        server.tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            &id,
+            "#{pane_in_mode}:#{window_active}:#{pane_pid}",
+        ])
+    };
+    let before = state();
+    assert!(before.starts_with("1:0:"));
+    let preview = |args: &[&str]| {
+        let output = server
+            .command(KOVAN)
+            .args(["-t", "origin", "preview", &id])
+            .args(args)
+            .output()
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&checked(output)).unwrap()
+    };
+    let implicit = server
+        .command(KOVAN)
+        .args(["preview", &id, "--json", "--lines", "1"])
+        .output()
+        .unwrap();
+    let one: serde_json::Value = serde_json::from_str(&checked(implicit)).unwrap();
+    assert_eq!(one["lines"], serde_json::json!(["last"]));
+    assert_eq!(one["truncated"], true);
+    let tail = preview(&["--json", "--lines", "2"]);
+    assert_eq!(
+        tail,
+        serde_json::json!({"version":1,"pane":id,"lines":[format!("{:>140}", "x"),"last"],"truncated":true})
+    );
+    let default = preview(&["--json"]);
+    assert_eq!(default["lines"].as_array().unwrap().len(), 40);
+    assert_eq!(default["lines"][0], "row-6");
+    assert_eq!(default["truncated"], true);
+    let full = preview(&["--json", "--lines", "500"]);
+    assert_eq!(full["lines"].as_array().unwrap().len(), 45);
+    assert_eq!(full["truncated"], false);
+    assert_eq!(preview(&["--json", "--lines", "45"]), full);
+    assert_eq!(state(), before);
+}
+
+#[test]
+fn preview_rejects_invalid_limits_and_out_of_scope_panes() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("origin", "base");
+    server.session("peer", "foreign");
+    let pane = |session| server.tmux(&["display-message", "-p", "-t", session, "#{pane_id}"]);
+    let local = pane("origin:");
+    let foreign = pane("peer:");
+    let refuse = |id: &str, args: &[&str]| {
+        let output = server
+            .command(KOVAN)
+            .args(["-t", "origin", "preview", id])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(output.stdout.is_empty() && !output.stderr.is_empty());
+    };
+    for limit in ["0", "501", "-1", "abc", "18446744073709551616"] {
+        refuse(&local, &["--json", "--lines", limit]);
+    }
+    refuse(&local, &[]);
+    refuse(&local, &["--json", "--lines"]);
+    refuse(&local, &["--json", "--json"]);
+    for id in [&foreign[..], "%99999999", "origin:", ""] {
+        refuse(id, &["--json"]);
+    }
+    server.tmux(&["set-option", "-p", "-t", &local, "@kovan-sidebar", "1"]);
+    refuse(&local, &["--json"]);
+}
+
+#[test]
 fn a_server_removes_the_root_it_created_when_dropped() {
     // #78: Drop removes the stored root (not a path derived from the socket) on every path.
     let Some(server) = Server::start() else {
