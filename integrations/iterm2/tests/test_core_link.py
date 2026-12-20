@@ -251,6 +251,34 @@ class RealControlMode(unittest.TestCase):
         return subprocess.run([str(self.core), "-S", self.socket, "capture-pane", "-p", "-t", "t1"],
                               capture_output=True, text=True, env=self.env, timeout=10).stdout
 
+    def tmux(self, *args):
+        return subprocess.run([str(self.core), "-S", self.socket, *args], capture_output=True, text=True,
+                              env=self.env, timeout=10).stdout
+
+    def test_detach_reattach(self):
+        """PARITY 212: detaching the -CC client (iTerm2 Detach = detach-client) leaves the session, its windows (the
+        native tabs) and its panes running; attaching again shows the same windows and panes, with the same pids."""
+        subprocess.run([str(self.core), "-S", self.socket, "new-window", "-d", "-t", "t1", "/bin/sh"], check=True,
+                       env=self.env, timeout=10)
+        layout = "#{session_id} #{window_id} #{pane_id} #{pane_pid}"
+        before = self.tmux("list-panes", "-s", "-t", "t1", "-F", layout)
+        self.assertEqual(len(before.splitlines()), 2, before)
+        argv = cl.attach_argv(self.core, cl.check_target(cl.Target(socket=self.socket, session="t1")))
+        for attach in ("first", "again"):
+            rc, out = self.converse(argv, ["list-clients -F 'CLIENT_#{client_control_mode}_#{session_name}'",
+                                           "list-windows -F 'WINDOW_#{window_id}'"])
+            self.assertEqual(rc, 0, out)
+            self.assertIn("%session-changed $0 t1", out, attach)
+            self.assertIn("CLIENT_1_t1", out, f"{attach}: one control-mode client on t1 while attached")
+            for window in sorted({line.split()[1] for line in before.splitlines()}):
+                self.assertIn(f"WINDOW_{window}", out, f"{attach}: the same window, so the same native tab")
+            self.assertIn("%exit", out, f"{attach}: detach-client ends the control-mode client")
+            self.assertEqual(self.tmux("list-clients"), "", f"{attach}: no client after the detach")
+            self.assertEqual(self.tmux("list-sessions", "-F", "#{session_name}"), "t1\n",
+                             f"{attach}: the session survives the detach and no session is added")
+            self.assertEqual(self.tmux("list-panes", "-s", "-t", "t1", "-F", layout), before,
+                             f"{attach}: same windows, panes and pids after the detach")
+
     def test_the_client_speaks_control_mode_to_the_core(self):
         argv = cl.attach_argv(self.core, cl.check_target(cl.Target(socket=self.socket, session="t1")))
         rc, out = self.converse(argv, ["list-sessions", 'send-keys -t t1 "echo LINK_TYPED" Enter'])
