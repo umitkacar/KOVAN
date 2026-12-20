@@ -5,19 +5,18 @@ notification; post() writes the frames to the front end's OWN session with async
 of that session, never input to an agent pane). Order is the decision's order (KOVAN's inbox order).
 """
 
-import re
 from collections.abc import Iterable
 
 from .attention import Item
+from .plain import spaced
 
 MAX_TITLE = 60
 MAX_BODY = 200
 # C0, DEL and C1 controls (ESC, BEL and ST among them) and the Unicode line/paragraph separators.
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
 def _plain(text: str, limit: int) -> str:
-    return _CONTROL.sub(" ", text).strip()[:limit]
+    return spaced(text).strip()[:limit]
 
 
 def message(item: Item) -> tuple[str, str]:

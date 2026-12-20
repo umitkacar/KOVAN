@@ -61,6 +61,13 @@ class Feed(unittest.TestCase):
         self.assertIn("window missing from the feed", statusbar.explain(pane(activity_status="unmapped")))
 
 
+    def test_an_unknown_feed_status_is_shown_plain(self):
+        # A status this client does not map (a newer KOVAN) is shown as text, with control characters removed.
+        line = statusbar.explain(pane(activity_status="\u202epaused\x07\x1b\u2066"))
+        self.assertTrue(line.endswith("paused"), repr(line))
+        self.assertNotRegex(line, "[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
 class Combined(unittest.TestCase):
     def test_combined_state_l605(self):
         # state is the combined state; pane_state, source and reason say why
