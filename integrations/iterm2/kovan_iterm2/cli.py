@@ -186,8 +186,14 @@ AGENTS = ("shell", "codex", "claude")
 def launch(g: dict, kovan: str, rest: list[str]) -> int:
     """docs/workspace-recovery.md "Preview a task": KOVAN's launch needs a regular terminal outside tmux and a person at
     the preview (Enter launches, q cancels). The front end opens that terminal as a new iTerm2 window; it types nothing."""
-    preview = rest[:1] == ["--print"]
-    args = rest[1:] if preview else rest
+    # The help names --print after TASK; the first position stays accepted. TASK never starts with a dash, so a
+    # trailing --print is never a task.
+    args = list(rest)
+    preview = False
+    if args[:1] == ["--print"]:
+        preview, args = True, args[1:]
+    elif len(args) == 4 and args[3] == "--print":
+        preview, args = True, args[:3]
     if g["server"] or g["socket"] or g["session"]:
         raise UsageError("launch uses the personal kovan server: no -L, -S or -t (as in KOVAN)")
     if len(args) != 3:
