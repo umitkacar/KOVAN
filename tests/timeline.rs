@@ -129,6 +129,26 @@ fn missing_and_incompatible_evidence_never_grants_readiness() {
 }
 
 #[test]
+fn context_errors_do_not_expose_messages_or_change_completed_runs() {
+    let error="API Error: 400 request (42422 tokens) exceeds the available context size (16384 tokens), PRIVATE";
+    let result = run(
+        "t3",
+        json!([
+            {"at_ms":0,"row":{"thread":{"threadId":"PRIVATE","status":"failed"},"error":error}},
+            {"at_ms":1,"row":{"thread":{"threadId":"PRIVATE","status":"failed"},"messages":[error]}},
+            {"at_ms":2,"row":{"thread":{"threadId":"PRIVATE","status":"completed"},"error":error}}
+        ]),
+        true,
+    );
+    let s = &result["segments"];
+    assert_eq!(s[0]["primary"], "failed");
+    assert_eq!(s[0]["cause"], "context_limit");
+    assert!(s[1].get("cause").is_none());
+    assert!(s[2].get("cause").is_none());
+    assert_eq!(s[2]["primary"], "done");
+}
+
+#[test]
 fn evidence_is_scoped_and_expires() {
     let result = run(
         "t3",

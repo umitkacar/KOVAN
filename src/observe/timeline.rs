@@ -45,6 +45,8 @@ struct Segment {
     samples: usize,
     signal: &'static str,
     primary: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<&'static str>,
 }
 
 fn signal(source: &str, raw: &str) -> &'static str {
@@ -175,6 +177,24 @@ fn apply(sample: &Sample, base: &'static str) -> &'static str {
     }
 }
 
+// Only classify the structured error field, never an assistant's message.
+fn context_rejected(row: &Value) -> bool {
+    let Some(text) = row["error"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("API Error: 400 request ("))
+    else {
+        return false;
+    };
+    let Some((requested, rest)) = text.split_once(" tokens) exceeds the available context size (")
+    else {
+        return false;
+    };
+    let Some((limit, _)) = rest.split_once(" tokens)") else {
+        return false;
+    };
+    matches!((requested.parse::<u64>(),limit.parse::<u64>()),(Ok(n), Ok(cap)) if n>cap && cap>0)
+}
+
 pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
     let (key, field) = match source {
         "herdr" => ("pane_id", "agent_status"),
@@ -193,10 +213,15 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
     let mut segments: Vec<Segment> = vec![];
     for value in samples {
         let s = Sample::deserialize(value).map_err(|_| invalid())?;
+        let row = if source == "t3" && s.row.get("thread").is_some() {
+            &s.row["thread"]
+        } else {
+            &s.row
+        };
         let raw = if s.row.is_null() {
             "missing"
         } else {
-            let id = s.row[key]
+            let id = row[key]
                 .as_str()
                 .filter(|v| !v.trim().is_empty() && v.len() <= 256)
                 .ok_or_else(invalid)?;
@@ -204,19 +229,21 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
                 return Err(invalid());
             }
             subject = Some(id.to_owned());
-            signal(source, s.row[field].as_str().ok_or_else(invalid)?)
+            signal(source, row[field].as_str().ok_or_else(invalid)?)
         };
         let base = if raw == "missing" {
             "unknown"
         } else {
-            canonical(source, raw, &s.row)
+            canonical(source, raw, row)
         };
         let primary = apply(&s, base);
+        let cause = (source == "t3" && raw == "failed" && context_rejected(&s.row))
+            .then_some("context_limit");
         if let Some(last) = segments.last_mut() {
             if s.at_ms <= last.last_ms {
                 return Err(invalid());
             }
-            if last.signal == raw && last.primary == primary {
+            if last.signal == raw && last.primary == primary && last.cause == cause {
                 last.last_ms = s.at_ms;
                 last.samples += 1;
                 continue;
@@ -228,6 +255,7 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
             samples: 1,
             signal: raw,
             primary,
+            cause,
         });
     }
     Ok(

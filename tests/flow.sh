@@ -118,6 +118,7 @@ t rename-window -t review: reader
 "$bin" -S "$socket" -t review list |jq -e '.[0]|.pane_state=="idle" and .state=="working" and .work_mode=="background" and .job_count==1 and .activity_status=="fresh"' >/dev/null
 "$bin" -S "$socket" -t review board --print |grep -F '[background]'
 "$bin" -S "$socket" -t review wait %0 --until working --timeout-ms 3000 --json | jq -e '.matched' >/dev/null
+"$bin" -S "$socket" -t review wait %0 --until background,waiting --timeout-ms 3000 --json | jq -e '.matched and .state=="background"' >/dev/null
 f submit background owner verify Busy | jq -e '.state=="waiting"' >/dev/null
 printf '{"observed_at":1,"socket":"%s","seats":[]}\n' "$socket" >"$KOVAN_ACTIVITY_FILE"
 "$bin" -S "$socket" -t review wait %0 --until unknown --timeout-ms 3000 --json |jq -e '.state=="unknown" and .matched' >/dev/null
