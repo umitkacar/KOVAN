@@ -143,3 +143,59 @@ class MixedRound(unittest.TestCase):
         self.assertEqual(live.plan_round(tracker, snap, (), {}, live.same_server((1, 1), (2, 2))), ())
         self.assertEqual(snap.pane_for("tab").id, panes[0].id, "the last good snapshot stays")
         self.assertEqual(live.plan_round(tracker, snap, panes, {number: "tab"}, (1, 1)), (), "nothing marked stale")
+
+
+class EverySession(unittest.TestCase):
+    """KOVAN's list prints one session; the badge loop reads them all."""
+
+    def doc(self, ids):
+        base = json.loads(list_doc())[0]
+        return json.dumps([dict(base, id=i) for i in ids])
+
+    def test_every_session_is_read_and_ids_are_kept_once(self):
+        docs = {"a": self.doc(["%0", "%1"]), "b": self.doc(["%2", "%1"])}
+        panes = live.read_all(lambda name: docs[name], ["a", "b"])
+        self.assertEqual([p.id for p in panes], ["%0", "%1", "%2"])
+
+    def test_one_failing_session_is_skipped_and_all_failing_is_reported_once(self):
+        import subprocess as sp
+
+        def read(name):
+            if name == "bad":
+                raise sp.CalledProcessError(1, ["kovan"])
+            return self.doc(["%5"])
+
+        self.assertEqual([p.id for p in live.read_all(read, ["bad", "good"])], ["%5"])
+        lines = []
+        log = StateLog(lines.append, source="KOVAN list", waiting="badges")
+        self.assertIsNone(live.read_all(read, ["bad"], log))
+        self.assertIsNone(live.read_all(read, [], log))
+        self.assertEqual(len(lines), 2, "one line per failure class (CalledProcessError, then no session)")
+
+
+@unittest.skipUnless(__import__("tests.test_core_link", fromlist=["x"]).installed_kovan() is not None,
+                     "NOT RUN: no installed kovan on PATH")
+class EverySessionLive(unittest.TestCase):
+    def test_two_sessions_on_one_server_are_both_read(self):
+        import subprocess as sp
+
+        from kovan_iterm2 import core_link as cl
+        from tests.test_core_link import installed_kovan, private_dir
+
+        kovan = installed_kovan()
+        d = private_dir("kls-")
+        sock = str(d / "s")
+        env = {"PATH": f"{kovan.parent}:/usr/bin:/bin", "HOME": str(d), "TMUX_TMPDIR": str(d),
+               "XDG_RUNTIME_DIR": str(d), "XDG_STATE_HOME": str(d / "state"), "TERM": "xterm-256color"}
+        core = str(cl.checked_core(kovan))
+        self.addCleanup(lambda: sp.run([core, "-S", sock, "kill-server"], env=env, capture_output=True, timeout=10))
+        for name in ("one", "two"):
+            sp.run([str(kovan), "-S", sock, "start", "--detach", name], env=env, capture_output=True, timeout=30,
+                   check=True)
+        target = cl.Target(None, sock, None)
+        self.assertEqual(sorted(live.server_sessions(core, target)), ["one", "two"])
+        panes = live.read_all(lambda n: sp.run([str(kovan), "-S", sock, "-t", n, "list"], env=env,
+                                               capture_output=True, check=True, timeout=10).stdout,
+                              live.server_sessions(core, target))
+        single = sp.run([str(kovan), "-S", sock, "list"], env=env, capture_output=True, timeout=10).stdout
+        self.assertGreater(len(panes), len(json.loads(single)), "every session, not only the one list picks")
