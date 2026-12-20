@@ -24,7 +24,7 @@ The order is fixed: the server selector comes first, then `-t`, then the verb. A
 | --- | --- |
 | `-L NAME` | Use the named tmux server `NAME` through KOVAN's bundled tmux core. |
 | `-S SOCKET` | Use the tmux server at socket path `SOCKET`. The path must be absolute, its directory must belong to you without group or other write access, and an existing socket must be owned by you. A path that does not exist yet is accepted (first start, offline `history`). |
-| `-t SESSION` | Select one session by its exact name. Accepted before `list`, `open`, `next`, `desk`, `board`, `task`, `lane`, `wait`, `inbox`, `handoff`, `accept`, `cancel`, `restore`, `save-workspace` and `history`. |
+| `-t SESSION` | Select one session by its exact name. Accepted before `list`, `preview`, `open`, `next`, `desk`, `board`, `task`, `lane`, `wait`, `inbox`, `handoff`, `accept`, `cancel`, `restore`, `save-workspace` and `history`. |
 
 Session names, host labels, project names, worker names, skills, task IDs and request IDs share one rule: 1–48 ASCII letters, digits, `_` or `-`, not starting with `-`. <!-- src/mux.rs:398-410 -->
 
@@ -57,6 +57,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `start`, `demo` | Create or resume a managed session | — |
 | `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
 | `list` | Panes of one session | always JSON |
+| `preview` | Read the end of one pane | `--json` required |
 | `classify` | Classify a screen read from stdin | always JSON |
 | `report` | Publish a 30-second status for the calling pane | — |
 | `board`, `task`, `lane` | Local task board and pane metadata | — |
@@ -223,6 +224,18 @@ Prints the non-sidebar panes of one session as one JSON array (there is no `--js
 $ kovan -L kovan -t studio list
 [{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"terminal process","id":"%0","name":"bash %0","window":"0 work","agent":null,"kind":"terminal","state":"unknown","detail":"terminal process","active":true,"task":"","lane":""}]
 ```
+
+### `preview`
+
+```text
+kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]
+```
+
+Use a pane ID from [list](#list). Read up to 40 logical lines by default, or
+set `--lines` to an integer from 1 to 500. The preview can include scrollback
+and sensitive terminal output. It leaves focus and copy mode unchanged and
+sends no keys. A missing pane, sidebar or pane outside the selected session
+returns exit 1 without JSON. See [the JSON fields](json-api.md#preview).
 
 ### `classify`
 

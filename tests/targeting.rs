@@ -217,6 +217,14 @@ fn preview_returns_a_bounded_read_only_tail_of_one_session_pane() {
             .unwrap();
         serde_json::from_str::<serde_json::Value>(&checked(output)).unwrap()
     };
+    let implicit = server
+        .command(KOVAN)
+        .args(["preview", &id, "--json", "--lines", "1"])
+        .output()
+        .unwrap();
+    let one: serde_json::Value = serde_json::from_str(&checked(implicit)).unwrap();
+    assert_eq!(one["lines"], serde_json::json!(["last"]));
+    assert_eq!(one["truncated"], true);
     let tail = preview(&["--json", "--lines", "2"]);
     assert_eq!(
         tail,

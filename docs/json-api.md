@@ -68,6 +68,24 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
   "agent":null,"kind":"terminal","state":"working","detail":"terminal process","active":true,"task":"Write docs","lane":""}]
 ```
 
+## `preview`
+
+`kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]`
+reads the screen and recent scrollback without sending input or changing focus or mode.
+The limit defaults to 40 and accepts 1 through 500. Missing, foreign-session and
+sidebar panes return exit 1 with no JSON.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1 |
+| `pane` | string | Requested pane ID, scoped to this server and session. |
+| `lines` | array of strings | At most N logical lines, oldest first. Soft wraps are joined. Trailing empty rows are omitted. Control characters and invisible direction overrides are replaced with spaces. |
+| `truncated` | bool | True when earlier logical lines were omitted by the limit. |
+
+```json
+{"version":1,"pane":"%3","lines":["Building","Done"],"truncated":false}
+```
+
 ## `home --groups FILE --json`
 
 An array of groups in display order: <!-- src/mux/home.rs grouped() -->
