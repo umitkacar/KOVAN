@@ -358,8 +358,15 @@ class NativeKeys(unittest.TestCase):
                 views.render_review(document, {})
 
     def test_review_viewer_q_esc_l153(self):
-        self.skipTest("Closing the Toolbelt is the native close action (separate PR); this view adds it once both "
-                      "are on main.")
+        # q closes the Toolbelt with the native close action (Esc cannot be bound by an HTML view).
+        from kovan_iterm2.server import _render
+        for document in (fixture("review"), dict(fixture("review"), files=[])):
+            with self.subTest(files=len(document["files"])):
+                body = _render("review", document, "/token/focus", "", "/token/native")
+                self.assertRegex(body, r'<form id="native-close" method="post" action="/token/native/close">'
+                                       r'<button type="submit" accesskey="q">')
+                self.assertIn('action="/token/native/back"', body)
+        self.assertNotIn("native-close", _render("review", fixture("review"), "/token/focus", ""))
 
     def test_demo_examples_enter_l161(self):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")

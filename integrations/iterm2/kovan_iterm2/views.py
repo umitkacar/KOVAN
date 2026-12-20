@@ -1061,13 +1061,13 @@ def _review_files(document: Any) -> list[dict[str, Any]]:
     return checked
 
 
-def render_review(document: Any, navigation: dict[str, str] | None = None) -> str:
+def render_review(document: Any, navigation: dict[str, str] | None = None, native_url: str | None = None) -> str:
     """`kovan review --json` as a read-only Toolbelt viewer: one file at a time, j/k one line, page links,
     n/p next or previous file, g first line, ? the key list. The viewer never changes the repository."""
     files = _review_files(document)
     params = navigation or {}
     if not files:
-        return _document("REVIEW", _link("Refresh", "r", {}) + _empty("No changes."))
+        return _document("REVIEW", _link("Refresh", "r", {}) + _empty("No changes.") + _native_controls(native_url))
     raw = params.get("file", "")
     current = min(int(raw), len(files) - 1) if re.fullmatch(r"[0-9]{1,6}", raw) else 0
     chosen = files[current]
@@ -1109,4 +1109,4 @@ def render_review(document: Any, navigation: dict[str, str] | None = None) -> st
         body = '<pre class="review">' + "\n".join(rows) + "</pre>"
     heading = f'<h2 data-file="{current}">{_html(chosen["path"])} ({_html(chosen["status"])})</h2>'
     return _document("REVIEW", '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
-                     + f'<ol class="files">{listing}</ol>' + heading + body)
+                     + f'<ol class="files">{listing}</ol>' + heading + body + _native_controls(native_url))
