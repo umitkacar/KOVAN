@@ -259,6 +259,23 @@ def _document(title: str, body: str) -> str:
     )
 
 
+def _native_controls(native_url: str | None, *, close_key: str = "q") -> str:
+    """Two native iTerm2 actions as plain POST forms: return keyboard focus to the terminal (KOVAN's Tab, which an
+    HTML view cannot bind) and close the Toolbelt (KOVAN's q). No inputs: the server runs a fixed action."""
+    if native_url is None:
+        return ""
+    action = _focus_action(native_url)
+    shortcut = f' accesskey="{close_key}"' if close_key else ""
+    return (
+        '<nav class="native">'
+        f'<form id="native-back" method="post" action="{action}/back">'
+        '<button type="submit">Back to the terminal</button></form>'
+        f'<form id="native-close" method="post" action="{action}/close">'
+        f'<button type="submit"{shortcut}>Close the Toolbelt{" (" + close_key + ")" if close_key else ""}</button></form>'
+        "</nav>"
+    )
+
+
 def _empty(message: str) -> str:
     return f'<p class="empty">{_html(message)}</p>'
 
@@ -493,6 +510,7 @@ def render_sidebar(
     attention_only: bool = False,
     query: str = "",
     navigation: dict[str, str] | None = None,
+    native_url: str | None = None,
 ) -> str:
     """Render filtered panes in snapshot order."""
     action = _focus_action(focus_url)
@@ -530,7 +548,7 @@ def render_sidebar(
         if row is not None:             # `kovan next`: submits that pane's own row form (native focus POST)
             controls += (f'<button id="next" type="submit" form="pane-{row}">'
                          f'Next needing attention: {_html(target)}</button>')
-    return _document("PANES", controls + "".join(rows))
+    return _document("PANES", controls + "".join(rows) + _native_controls(native_url))
 
 
 _AUTOMATIC_LANE = {"working": "doing", "blocked": "review", "down": "review", "done": "done"}
@@ -543,7 +561,8 @@ def board_lane(pane: Pane) -> str:
     return pane.lane if pane.lane in _LANES else _AUTOMATIC_LANE.get(pane.state, "todo")
 
 
-def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
+def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
+                 native_url: str | None = None) -> str:
     """Render the four task lanes as `kovan board` does: a manual lane, else the lane of the state."""
     action = _focus_action(focus_url)
     snapshot = _panes(panes)
@@ -589,7 +608,7 @@ def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | Non
     if not snapshot:
         body += _empty("No panes.")
 
-    return _document("TASK BOARD", body)
+    return _document("TASK BOARD", body + _native_controls(native_url))
 
 
 def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str, str] | None:
@@ -639,7 +658,7 @@ def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) 
 
 
 def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
-                preview: Any = None) -> str:
+                preview: Any = None, native_url: str | None = None) -> str:
     """Group flat home records by group, preserving encounter order. With navigation preview=1 the selected pane's
     KOVAN preview (passed in as `preview`; None = unavailable) is shown above the list."""
     action = _focus_action(focus_url)
@@ -699,7 +718,10 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
         else:
             controls += " " + _link("Preview", "p", dict(params, preview="1"), f"#row-{at}")
     title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
-    return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
+    # In the desk rail q already returns to Home (KOVAN's rail key), so the close control has no shortcut there.
+    close_key = "" if (navigation or {}).get("rail") == "1" else "q"
+    return _document(title, controls + ("".join(sections) if sections else _empty("No sessions."))
+                     + _native_controls(native_url, close_key=close_key))
 
 
 def render_desk(snapshot: Any) -> str:
@@ -936,7 +958,7 @@ def _flow_record(value: Any, index: int) -> str:
     )
 
 
-def render_flow(history: Any) -> str:
+def render_flow(history: Any, *, native_url: str | None = None) -> str:
     """Render handoff history in input order, excluding notes entirely."""
     records = _array(_decode(history, "history"), "history")
     content = "".join(
@@ -944,10 +966,10 @@ def render_flow(history: Any) -> str:
         for index, value in enumerate(records)
     )
 
-    return _document("FLOW", content or _empty("No handoffs."))
+    return _document("FLOW", (content or _empty("No handoffs.")) + _native_controls(native_url))
 
 
-def render_project(snapshot: dict[str, Any], at: str = "") -> str:
+def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | None = None) -> str:
     """Show only public display fields from status, show and mail. Never issue a Flow mutation."""
     report = _field(snapshot, "report", dict, "flow")
     project = _text(report, "project", "report")
@@ -993,7 +1015,7 @@ def render_project(snapshot: dict[str, Any], at: str = "") -> str:
         sections.append(f'<h2>Unread {_number(mail, "unread", "mail")} · Quiet now: {quiet}</h2>')
         for item in _field(mail, "items", list, "mail"):
             sections.append(f'<p>{_html(item["id"])}</p>' + _event(item["event"]))
-    return _document("FLOW", "".join(sections))
+    return _document("FLOW", "".join(sections) + _native_controls(native_url))
 
 
 def _event(event: dict[str, Any]) -> str:
