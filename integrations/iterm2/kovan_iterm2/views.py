@@ -33,6 +33,7 @@ from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
+from .plain import INVISIBLE
 from .state import Pane, parse_list
 
 __all__ = [
@@ -75,21 +76,7 @@ _CSP = (
 # characters are already included in the control ranges.
 _CONTROL_OR_SPACE = re.compile(r"[\x00-\x1f\x7f-\x9f\s]")
 
-# Keep combining marks and joiners, including U+200C and U+200D.
-_INVISIBLE = re.compile(
-    "["
-    "\u061c"
-    "\u180b-\u180f"
-    "\u200b"
-    "\u200e\u200f"
-    "\u202a-\u202e"
-    "\u2060-\u2069"
-    "\ufe00-\ufe0f"
-    "\ufeff"
-    "\U000e0000-\U000e007f"
-    "\U000e0100-\U000e01ef"
-    "]"
-)
+_INVISIBLE = INVISIBLE  # one set for views and native text (plain.py)
 
 _CSS = """
 :root {
