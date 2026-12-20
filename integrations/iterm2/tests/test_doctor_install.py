@@ -255,3 +255,43 @@ class Install(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from tests.test_core_link import installed_kovan  # noqa: E402
+
+KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class CheckUp(unittest.TestCase):
+    """`kovan-iterm2 check-up` = KOVAN's own check-up (unchanged, real binary) plus the iTerm2 checks (PARITY row 51)."""
+
+    def run_check_up(self, home, *args):
+        env = {"PATH": f"{KOVAN.parent}:/usr/bin:/bin", "HOME": str(home), "TMUX_TMPDIR": str(home), "LANG": "C.UTF-8"}
+        return subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "--kovan", str(KOVAN), "check-up", *args],
+                              cwd=HERE, env=env, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+
+    def test_check_up_with_iterm2_checks_l555(self):
+        import json
+        home = private_dir("kcu-")
+        out = self.run_check_up(home, "--json")
+        report = json.loads(out.stdout)
+        own = json.loads(subprocess.run([str(KOVAN), "check-up", "--json"], capture_output=True, text=True,
+                                        env={"PATH": f"{KOVAN.parent}:/usr/bin:/bin", "HOME": str(home)},
+                                        stdin=subprocess.DEVNULL, timeout=120).stdout)
+        self.assertEqual([c["id"] for c in report["kovan"]["checks"]], [c["id"] for c in own["checks"]])
+        names = {c["id"]: c["status"] for c in report["iterm2"]}
+        self.assertEqual(names["AutoLaunch entry"], "fail", "a fresh HOME has no launcher")
+        self.assertFalse(report["ready"])
+        self.assertEqual(out.returncode, 1)
+        launcher = home / doctor.AUTOLAUNCH
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text(doctor.MARK + "\n")
+        report = json.loads(self.run_check_up(home, "--json").stdout)
+        self.assertEqual({c["id"]: c["status"] for c in report["iterm2"]}["AutoLaunch entry"], "ok")
+        self.assertEqual(report["ready"], report["kovan"]["ready"] and all(c["status"] == "ok" for c in report["iterm2"]))
+        text = self.run_check_up(home)
+        self.assertIn("kovan core:", text.stdout)
+        self.assertIn("AutoLaunch entry:", text.stdout)
+        smoke = self.run_check_up(home, "--json", "--smoke")
+        self.assertIn("smoke", json.dumps(json.loads(smoke.stdout)["kovan"]), "--smoke reaches KOVAN's own check")

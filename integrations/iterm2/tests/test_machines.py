@@ -2,6 +2,7 @@
 
 The probe runs the real `test -x` on a temporary tree laid out like the remote host (the ssh hop itself is not run here:
 `local_probe` executes the command after the host argument, which is exactly what ssh would run there)."""
+import json
 import os
 import subprocess
 import sys
@@ -263,3 +264,323 @@ class Commands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Routes(unittest.TestCase):
+    """docs/machines.md "Prefer Ethernet, then Wi-Fi, then Tailscale" (PARITY row 194), with KOVAN's own vectors from
+    src/mux/machines.rs (ssh_routes_* tests), so the front end moves to the next alias exactly when KOVAN does."""
+
+    def setUp(self):
+        self.root = private_dir("kr-")
+
+    def load(self, text):
+        return mm.load(write(self.root / "machines.toml", text))
+
+    def test_prefer_ethernet_then_wi_fi_then_tailscal_l150(self):
+        for value in ['"wired"', '["wired", "wifi", "tail"]']:
+            (m,) = self.load(f'[[machine]]\nname = "desk"\nssh = {value}\n')
+            self.assertEqual(m.ssh, tuple(value.strip("[]").replace('"', "").replace(" ", "").split(",")))
+        for value in ['""', "[]", '["a", ""]', '["a", "a"]']:
+            with self.assertRaisesRegex(LinkError, "SSH route"):
+                self.load(f'[[machine]]\nname = "desk"\nssh = {value}\n')
+        with self.assertRaises(LinkError):
+            self.load('[[machine]]\nname = "one"\nssh = ["wired", "wifi"]\n[[machine]]\nname = "two"\nssh = "wifi"\n')
+        with self.assertRaises(LinkError):
+            self.load('[[machine]]\nname = "desk"\nssh = ["wired", 3]\n')
+
+    def test_the_dial_classifier_matches_kovan(self):
+        banner = "Connection timed out during banner exchange"
+        end = "Connection to UNKNOWN port 65535 timed out"
+        jump = "Authenticated to jump ([127.0.0.1]:22) using publickey."
+        for text in [banner, f"{banner}\n{end}\n", f"{jump}\r\n{banner}\r\n{end}\r\n", f"{jump}\n{banner}",
+                     f"{banner}\nConnection to example port 22 timed out"]:
+            self.assertEqual(mm.connection_failure(text.encode()), "connection timed out", repr(text))
+        for text in [end, "Connection closed by example", f"{jump}\nAuthenticated to target\n{banner}\n{end}",
+                     f"{banner}\nAuthenticated to target", f"{banner}\n{end}\nextra", f"{banner}\n\n",
+                     f"{banner}\nConnection to example port invalid timed out",
+                     f"{banner}\nConnection to example port  timed out", f"{banner}\nConnection to  port 22 timed out"]:
+            self.assertIsNone(mm.connection_failure(text.encode()), repr(text))
+        jump_r = jump + "\r\n"
+        failure = "channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\n"
+        closed = ("kex_exchange_identification: Connection closed by remote host\r\n"
+                  "Connection closed by UNKNOWN port 65535\r\n")
+        for text in [failure, jump_r + failure, jump_r + failure + closed,
+                     "channel 0: open failed: administratively prohibited: open failed\nstdio forwarding failed"]:
+            self.assertEqual(mm.connection_failure(text.encode()), "jump forwarding failed", repr(text))
+        for text in [f"{jump_r}Authenticated to target\n{failure}", f"{jump_r}target: Permission denied (publickey).\n{failure}",
+                     f"{jump_r}{failure}remote program exited", f"{jump_r}stdio forwarding failed",
+                     "channel 0: open failed: connect failed: Connection refused"]:
+            self.assertIsNone(mm.connection_failure(text.encode()), repr(text))
+        self.assertEqual(mm.connection_failure(b"ssh: connect to host example port 22: Connection refused\r\n"),
+                         "connection refused")
+        for text in ["", "Permission denied", "Connection reset by peer",
+                     "Authenticated to example\nssh: connect to host example port 22: Connection refused",
+                     "ssh: connect to host example port 22: unexpected error"]:
+            self.assertIsNone(mm.connection_failure(text.encode()), repr(text))
+
+    def run_routes(self, refuse):
+        """The first alias meets the real ssh client (an .invalid name never resolves: a real dial error); a later alias
+        runs its payload locally, as ssh would on that host; `refuse` aliases answer like an authentication refusal."""
+        calls = []
+
+        def run(argv, **kwargs):
+            host = argv[argv.index("--") + 1]
+            calls.append((host, argv[argv.index("-o", argv.index("BatchMode=yes")) + 1]))
+            if host.endswith(".invalid"):
+                return subprocess.run(argv, **kwargs)
+            if host in refuse:
+                return subprocess.CompletedProcess(argv, 255, b"", b"Permission denied (publickey).\r\n")
+            return local_probe(argv, **kwargs)
+        return run, calls
+
+    def test_a_dial_error_moves_on_and_the_chosen_route_carries_the_window(self):
+        m = mm.Machine(name="Mac", ssh=("mac-wired.invalid", "mac-wifi"), program="/opt/kovan/bin/kovan")
+        run, calls = self.run_routes(refuse=())
+        self.assertEqual(mm.choose_route(m, run), "mac-wifi")
+        self.assertEqual(calls, [("mac-wired.invalid", "ConnectTimeout=2"), ("mac-wifi", "ConnectTimeout=4")])
+        argv = mm.machine_argv(m, "kovan", "/core", run=run)
+        self.assertEqual(argv[argv.index("--") + 1], "mac-wifi")
+        self.assertEqual(argv[argv.index("--") + 2:], mm.monitor_argv(m.program, m.target()))
+
+    def test_an_authentication_refusal_stops_without_trying_the_next_route(self):
+        m = mm.Machine(name="Mac", ssh=("mac-wired", "mac-wifi"), program="/opt/kovan/bin/kovan")
+        run, calls = self.run_routes(refuse=("mac-wired",))
+        with self.assertRaisesRegex(LinkError, "no SSH route answered") as caught:
+            mm.choose_route(m, run)
+        self.assertEqual([c[0] for c in calls], ["mac-wired"])
+        self.assertNotIn("publickey", str(caught.exception), "raw SSH diagnostics never leave")
+
+    def test_a_single_alias_is_used_as_given_with_no_probe(self):
+        m = mm.Machine(name="Mac", ssh="mac-ts", program="/opt/kovan/bin/kovan")
+        self.assertEqual(mm.choose_route(m, lambda *a, **k: self.fail("probed")), "mac-ts")
+
+
+class Colony(unittest.TestCase):
+    """docs/machines.md "Navigate across machines" (PARITY row 190): the ownership label is display only."""
+
+    def test_navigate_across_machines_l50(self):
+        root = private_dir("kc-")
+        machines = mm.load(write(root / "machines.toml", f"""
+[[machine]]
+name = "laptop"
+colony = "ours"
+ssh = "team-laptop"
+program = "/opt/kovan/bin/kovan"
+
+[[machine]]
+name = "partner"
+colony = "outside"
+ssh = "partner-box"
+program = "/opt/kovan/bin/kovan"
+
+[[machine]]
+name = "local"
+socket = "{root}/local.sock"
+"""))
+        self.assertEqual([mm.window_title(m) for m in machines],
+                         ["KOVAN laptop (our colonies)", "KOVAN partner (outside)", "KOVAN local"])
+        unlabelled = [mm.machine_argv(mm.Machine(**{**m.__dict__, "colony": None}), "kovan", "/core", probe=False)
+                      for m in machines[:2]]
+        self.assertEqual([mm.machine_argv(m, "kovan", "/core", probe=False) for m in machines[:2]], unlabelled,
+                         "a label never changes the window command")
+        with self.assertRaises(LinkError):
+            mm.load(write(root / "bad.toml", '[[machine]]\nname = "x"\ncolony = "theirs"\n'))
+
+
+class Parse(unittest.TestCase):
+    """KOVAN's machine JSON read by the front end (docs/json-api.md "Machines"; PARITY rows 175-178)."""
+
+    def test_parse_pin_l149(self):
+        pin = mm.parse_pin("14586.1797741937.0.0.3.14588")
+        self.assertEqual((pin.server, pin.started, pin.session, pin.window, pin.pane, pin.pid),
+                         (14586, 1797741937, 0, 0, 3, 14588))
+        self.assertEqual(mm.parse_pin(pin.__dict__), pin)
+        self.assertEqual(pin.encode(), "14586.1797741937.0.0.3.14588")
+        for bad in ("014586.1797741937.0.0.3.14588", "+14586.1797741937.0.0.3.14588", "1.2.3.4.5", "1.2.3.4.5.6.7",
+                    "0.1797741937.0.0.3.1", "1.0.0.0.3.1", "1.2.3.4.5.-6", "1.2.3.4.5.6 ", "4294967296.2.3.4.5.6",
+                    "1.2.3.4.5.١"):
+            with self.subTest(pin=bad), self.assertRaises(LinkError):
+                mm.parse_pin(bad)
+        good = {"server": 1, "started": 2, "session": 3, "window": 4, "pane": 5, "pid": 6}
+        for bad in ({**good, "extra": 1}, {k: v for k, v in good.items() if k != "pid"}, {**good, "pane": True},
+                    {**good, "pane": "5"}, {**good, "server": 0}, {**good, "window": -1}, [1, 2, 3, 4, 5, 6]):
+            with self.subTest(pin=bad), self.assertRaises(LinkError):
+                mm.parse_pin(bad)
+
+    ROW = {"active": True, "available": True, "name": "zsh %0", "session": "studio", "state": "shell", "task": "",
+           "pin": {"pane": 0, "pid": 14588, "server": 14586, "session": 0, "started": 1797741937, "window": 0},
+           "target": "east/14586.1797741937.0.0.0.14588", "viewport": [80, 25]}
+
+    def inventory(self, **change):
+        status = {"machine": "east", "online": True, "panes": [self.ROW], "route": None, **change}
+        return json.dumps({"complete": status["online"], "machines": [status], "version": 1})
+
+    def test_parse_machines_file_json_l160(self):
+        inv = mm.parse_inventory(self.inventory())
+        (st,) = inv.machines
+        self.assertEqual((inv.complete, st.machine, st.online, st.route), (True, "east", True, None))
+        self.assertEqual(st.panes[0].target, f"east/{st.panes[0].pin.encode()}")
+        offline = json.dumps({"complete": False, "version": 1, "machines": [
+            {"machine": "east", "online": False, "panes": [], "route": None, "error": "connection refused"}]})
+        self.assertFalse(mm.parse_inventory(offline).complete)
+        bad_rows = [{**self.ROW, "target": "west/14586.1797741937.0.0.0.14588"}, {**self.ROW, "state": "busy"},
+                    {**self.ROW, "available": 1}, {**self.ROW, "viewport": [80]}, {**self.ROW, "pin": "1.2.3"},
+                    {k: v for k, v in self.ROW.items() if k != "task"}]
+        for row in bad_rows:
+            with self.subTest(row=row), self.assertRaises(LinkError):
+                mm.parse_inventory(self.inventory(panes=[row]))
+        for text in (self.inventory(online=False), self.inventory(panes=[self.ROW, self.ROW]),
+                     self.inventory(route="bad host"), self.inventory().replace('"version": 1', '"version": 2'),
+                     self.inventory().replace('"complete": true', '"complete": false'), "[]", "not json"):
+            with self.subTest(text=text[:60]), self.assertRaises(LinkError):
+                mm.parse_inventory(text)
+        with self.assertRaises(LinkError):
+            mm.parse_inventory(self.inventory(), [mm.Machine(name="west", socket="/s")])
+
+    def test_parse_transfer_l181(self):
+        text = '{"request":"review-01","id":"h1797741948133000001","to":"14667.1797741937.0.0.0.14675","state":"pending"}'
+        receipt = mm.parse_receipt(text, "review-01")
+        self.assertEqual((receipt.id, receipt.to.pane, receipt.state), ("h1797741948133000001", 0, "pending"))
+        with self.assertRaisesRegex(LinkError, "another request"):
+            mm.parse_receipt(text, "review-02")
+        for bad in (text.replace('"pending"', '""'), text[:-1] + ',"x":1}', text.replace("14667.", "014667."),
+                    '{"request":"r","id":"h","to":"1.2.3.4.5.6"}', "refused conflict", ""):
+            with self.subTest(text=bad), self.assertRaises(LinkError):
+                mm.parse_receipt(bad)
+
+    def test_parse_roster_json_l198(self):
+        plain = ('[{"codename":"reviewer","role":"worker","terminal_backend":"tmux","agent_ready":true,"alive":true},'
+                 '{"codename":"builder","role":"captain","terminal_backend":"tmux","agent_ready":false,"alive":true}]')
+        self.assertEqual([s.line() for s in mm.parse_roster(plain)],
+                         ["reviewer · worker · tmux · ready", "builder · captain · tmux · present"])
+        local = ('[{"agent_ready":false,"alive":false,"codename":"helper","registered":true,"role":"worker",'
+                 '"terminal_backend":"tmux"},{"agent_ready":false,"alive":false,"codename":"t3x","pane_present":true,'
+                 '"registered":false,"role":"local-only","session":"studio","terminal_backend":"tmux"}]')
+        self.assertEqual([s.line() for s in mm.parse_roster(local)],
+                         ["helper · worker · tmux · offline", "t3x · local only · unregistered"])
+        for bad in (plain.replace("true,", '"yes",', 1), plain.replace('"role":"worker",', ""),
+                    local.replace('"alive":false,"codename":"t3x"', '"alive":true,"codename":"t3x"'),
+                    local.replace('"local-only"', '"worker"'), plain.replace('"alive":true}', '"alive":true,"pin":1}', 1),
+                    "{}", "[1]"):
+            with self.subTest(text=bad[:70]), self.assertRaises(LinkError):
+                mm.parse_roster(bad)
+        self.assertFalse(any(hasattr(s, attr) for s in mm.parse_roster(plain) for attr in ("pin", "socket", "target")),
+                         "a roster row is never a target")
+
+
+from tests.test_core_link import installed_kovan  # noqa: E402
+
+KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class Live(unittest.TestCase):
+    """The machines family against the installed KOVAN on two private servers (no stand-ins): every result is compared
+    with the same call made to kovan directly. Two local servers exercise KOVAN's routing, not a real network."""
+
+    def setUp(self):
+        from kovan_iterm2 import core_link as cl
+        self.dir = private_dir("kml-")
+        self.core = str(cl.checked_core(KOVAN))
+        (self.dir / "bin").mkdir()
+        self.env = {"PATH": f"{self.dir / 'bin'}:{KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir),
+                    "TMUX_TMPDIR": str(self.dir), "XDG_STATE_HOME": str(self.dir / "state"),
+                    "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.a, self.b = str(self.dir / "a"), str(self.dir / "b")
+        for sock in (self.a, self.b):
+            self.addCleanup(subprocess.run, [self.core, "-S", sock, "kill-server"], env=self.env, capture_output=True)
+            self.assertEqual(self.kovan("-S", sock, "start", "--detach", "studio").returncode, 0)
+        self.file = write(self.dir / "m.toml", f'[[machine]]\nname = "east"\nsocket = "{self.a}"\n\n'
+                                                f'[[machine]]\nname = "west"\nsocket = "{self.b}"\n')
+
+    def kovan(self, *args):
+        return subprocess.run([str(KOVAN), *args], env=self.env, capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", *args], cwd=HERE, env=self.env,
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+
+    def test_verb_machines_l407(self):
+        out = self.cli("machines", str(self.file), "--json")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        inv = mm.parse_inventory(out.stdout, mm.load(self.file))
+        self.assertEqual([st.machine for st in inv.machines], ["east", "west"])
+        self.assertTrue(all(st.online and st.panes for st in inv.machines))
+        text = self.cli("machines", str(self.file), "--list")
+        self.assertEqual(text.stdout.rstrip("\n"), self.kovan("machines", str(self.file)).stdout.rstrip("\n"))
+        subprocess.run([self.core, "-S", self.b, "kill-server"], env=self.env, capture_output=True)
+        down = self.cli("machines", str(self.file), "--list")
+        self.assertEqual(down.returncode, 1, "a partial inventory exits 1, as kovan does")
+        self.assertIn("west · unavailable", down.stdout)
+        self.assertNotIn("KOVAN", down.stdout + down.stderr, "the inventory never opens a window")
+
+    def targets(self):
+        inv = mm.parse_inventory(self.kovan("machines", str(self.file), "--json").stdout)
+        return inv.machines[0].panes[0], inv.machines[1].panes[0]
+
+    def test_verb_transfer_l443(self):
+        self.assertEqual(self.kovan("-S", self.a, "-t", "studio", "task", "%0", "Check checkout rounding").returncode, 0)
+        source, dest = self.targets()
+        out = self.cli("transfer", str(self.file), source.target, dest.target, "--id", "review-01", "--note",
+                       "Compare cart and receipt", "--stage", "verify")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        receipt = mm.parse_receipt(out.stdout, "review-01")
+        self.assertEqual((receipt.to, receipt.state), (dest.pin, "pending"))
+        again = self.cli("transfer", str(self.file), source.target, dest.target, "--id", "review-01", "--note",
+                         "Compare cart and receipt", "--stage", "verify")
+        self.assertEqual(mm.parse_receipt(again.stdout, "review-01"), receipt, "the same request returns the same receipt")
+        conflict = self.cli("transfer", str(self.file), source.target, dest.target, "--id", "review-01", "--note",
+                            "Different", "--stage", "verify")
+        self.assertEqual((conflict.returncode, conflict.stdout), (1, ""))
+        self.assertIn("conflict", conflict.stderr)
+        inbox = json.loads(self.kovan("-S", self.b, "-t", "studio", "inbox", "--json").stdout)
+        self.assertIn(receipt.id, json.dumps(inbox), "the destination holds the pending handoff to accept")
+
+    def test_propose_a_task_across_endpoints_l112(self):
+        source, dest = self.targets()
+        out = self.cli("transfer", str(self.file), source.target, dest.target, "--id", "empty-01", "--note", "n")
+        self.assertNotEqual(out.returncode, 0, "a source without a task proposes nothing")
+        self.assertEqual(out.stdout, "")
+
+    def mesh_list(self, *rows):
+        script = self.dir / "bin" / "mesh-list"
+        script.write_text("#!/bin/sh\ncat <<'EOF'\n" + "\n".join(rows) + "\nEOF\n")
+        script.chmod(0o755)
+
+    def test_verb_roster_l431(self):
+        self.mesh_list('{"codename":"reviewer","role":"worker","terminal_backend":"tmux","agent_ready":true,"alive":true}',
+                       '{"codename":"builder","role":"captain","terminal_backend":"tmux","agent_ready":false,"alive":false}')
+        for extra in ((), ("--local",)):
+            out = self.cli("-S", self.a, "roster", *extra)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout, self.kovan("-S", self.a, "roster", *extra).stdout)
+            js = self.cli("-S", self.a, "roster", *extra, "--json")
+            self.assertEqual(mm.parse_roster(js.stdout), mm.parse_roster(self.kovan("-S", self.a, "roster", *extra,
+                                                                                    "--json").stdout))
+
+    def test_optional_roster_l134(self):
+        out, own = self.cli("roster"), self.kovan("roster")
+        self.assertNotEqual(out.returncode, 0, "without mesh-list there is no roster")
+        self.assertEqual((out.returncode, out.stderr), (own.returncode, own.stderr), "KOVAN's own refusal, unchanged")
+        self.mesh_list('{"codename":"reviewer","role":"worker","terminal_backend":"tmux","agent_ready":true}')
+        self.assertNotEqual(self.cli("roster", "--json").returncode, 0, "a row without all five fields is refused")
+        self.assertEqual(self.cli("roster", "--pin").returncode, 2)
+
+    def test_verb_remote_l541(self):
+        out = self.cli("remote", "--print", "build-box", "studio")
+        self.assertEqual(out.stdout, self.kovan("remote", "--print", "build-box", "studio").stdout)
+        self.assertEqual(self.cli("remote", "--print", "build-box").stdout,
+                         self.kovan("remote", "--print", "build-box").stdout)
+        for bad in (("bad host",), ("-oProxyCommand=x",), ("build-box", "-x"), ("a@b@c",)):
+            self.assertEqual(self.cli("remote", "--print", *bad).returncode, 2, bad)
+            self.assertNotEqual(self.kovan("remote", "--print", *bad).returncode, 0, bad)
+
+    def test_flow_via_l501(self):
+        local = self.cli("-S", self.b, "flow", "studio", "status")
+        self.assertEqual((local.returncode, local.stdout), (0, self.kovan("-S", self.b, "flow", "studio", "status").stdout))
+        via = self.cli("flow", "--via", str(self.file), "west", "studio", "status")
+        self.assertEqual(via.returncode, 0, via.stderr)
+        self.assertEqual(json.loads(via.stdout), json.loads(local.stdout))
+        refused = self.cli("flow", "--via", str(self.file), "west", "studio", "jump", "x")
+        self.assertNotEqual(refused.returncode, 0, "jump is refused remotely, as in kovan")

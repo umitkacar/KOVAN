@@ -98,5 +98,45 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if all(ok for ok, _, _ in results) else 1
 
 
+def check_up_main(argv: list[str] | None = None) -> int:
+    """`kovan-iterm2 check-up [--json] [--smoke]`: KOVAN's own offline check-up (docs/cli.md "Doctor and check-up"),
+    then the iTerm2 checks above. Ready only when both are; --smoke is KOVAN's isolated tmux session, never a user's."""
+    import json
+    p = argparse.ArgumentParser(prog="kovan-iterm2 check-up", description=check_up_main.__doc__.splitlines()[0])
+    p.add_argument("--kovan", metavar="PATH")
+    p.add_argument("--machines", metavar="FILE")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--smoke", action="store_true")
+    a = p.parse_args(argv)
+    try:
+        exe = str(kovan_executable(a.kovan))
+    except LinkError as exc:
+        print(f"kovan-iterm2: {exc}", file=sys.stderr)
+        return 1
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    done = subprocess.run([exe, "check-up", "--json", *(["--smoke"] if a.smoke else [])], capture_output=True,
+                          text=True, env=env, stdin=subprocess.DEVNULL, timeout=120)
+    try:
+        report = json.loads(done.stdout)
+        kovan_ready = report["ready"] is True and done.returncode == 0
+        if not isinstance(report.get("checks"), list) or report.get("ready") is not (done.returncode == 0):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        print(f"kovan-iterm2: kovan check-up gave no valid JSON (exit {done.returncode})", file=sys.stderr)
+        return 1
+    results = checks(Path(os.path.expanduser("~")), a.kovan, a.machines)
+    ready = kovan_ready and all(ok for ok, _, _ in results)
+    if a.json:
+        print(json.dumps({"ready": ready, "kovan": report,
+                          "iterm2": [{"id": name, "status": "ok" if ok else "fail", "message": detail}
+                                     for ok, name, detail in results]}, sort_keys=True))
+    else:
+        for item in report["checks"]:
+            print(f"{'OK  ' if item.get('status') != 'fail' else 'FAIL'} kovan {item.get('id')}: {item.get('message')}")
+        for ok, name, detail in results:
+            print(f"{'OK  ' if ok else 'FAIL'} {name}: {detail}")
+    return 0 if ready else 1
+
+
 if __name__ == "__main__":
     sys.exit(main())
