@@ -15,6 +15,8 @@ For a read-only provider snapshot, pipe `claude agents --json` to
 `kovan observe codex`. Add `--v2` before the provider for a normalized view.
 `kovan observe --catalog` lists public states and their evidence requirements.
 `kovan observe --replay claude|codex` checks one caller-correlated event history.
+`kovan observe --timeline SOURCE` reads ordered samples for one subject. Sources
+are `kovan`, `herdr`, `orca`, `ruflo`, `ruflo-task` and `t3`.
 See the [twenty-label trigger map and replay example](agent-state-v2.md).
 
 ```text
@@ -309,7 +311,7 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 
 | Option | Meaning |
 | --- | --- |
-| `--until` | Required. Distinct comma-separated states from `idle`, `working`, `blocked`, `done`, `down`, `unknown`. |
+| `--until` | Required. Distinct comma-separated states from `idle`, `working`, `background`, `waiting`, `blocked`, `done`, `down`, `unknown`. |
 | `--timeout-ms N` | Budget in milliseconds, digits only, default 30000. `0` times out immediately. |
 | `--json` | Print a JSON object instead of text. |
 

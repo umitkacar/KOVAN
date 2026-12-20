@@ -37,11 +37,18 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
                 for state in list.split(',') {
                     if !matches!(
                         state,
-                        "idle" | "working" | "blocked" | "done" | "down" | "unknown"
+                        "idle"
+                            | "working"
+                            | "background"
+                            | "waiting"
+                            | "blocked"
+                            | "done"
+                            | "down"
+                            | "unknown"
                     ) || states.contains(&state)
                     {
                         return Err(invalid(
-                            "choose distinct states from idle, working, blocked, done, down, unknown",
+                            "choose distinct states from idle, working, background, waiting, blocked, done, down, unknown",
                         ));
                     }
                     states.push(state);
@@ -154,12 +161,22 @@ fn remaining(end: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
+// Preserve existing working matches. Refine only for explicitly requested modes.
+fn observed_state<'a>(states: &[&str], pane: &'a Pane) -> &'a str {
+    let mode = super::home::activity::label(&pane.state, pane.activity.work_mode);
+    if states.contains(&mode) {
+        mode
+    } else {
+        &pane.state
+    }
+}
+
 /// A failed capture reads `unknown` but proves nothing about the pane (#60):
 /// it never satisfies a wait, even `--until unknown`; the wait keeps polling
 /// and reports the detail if it times out. The typed read status decides;
 /// `detail` is display text only (#65).
 fn satisfied(states: &[&str], pane: &Pane) -> bool {
-    states.contains(&pane.state.as_str()) && pane.read_status != ReadStatus::Unavailable
+    states.contains(&observed_state(states, pane)) && pane.read_status != ReadStatus::Unavailable
 }
 
 fn observe(
@@ -195,7 +212,7 @@ fn observe(
         );
         // Decide on the typed status before the display fields are moved out (#65).
         let matched = satisfied(&opts.states, &pane);
-        *last = pane.state;
+        *last = observed_state(&opts.states, &pane).to_owned();
         *last_detail = pane.detail;
         if matched {
             // Capture may have raced a move, exit or respawn. Verify membership
@@ -220,10 +237,11 @@ fn observe(
                         remaining(end)?,
                         &super::home::activity::Feed::load(),
                     );
-                    let same = again.state == *last && satisfied(&opts.states, &again);
+                    let confirmed_state = observed_state(&opts.states, &again);
+                    let same = confirmed_state == *last && satisfied(&opts.states, &again);
                     if !same {
                         // Report the reading that blocked the match, not the first one.
-                        *last = again.state;
+                        *last = confirmed_state.to_owned();
                         *last_detail = again.detail;
                     }
                     same
@@ -316,6 +334,24 @@ mod tests {
         let row = seen("unknown", "snapshot unavailable", ReadStatus::Ok);
         assert!(satisfied(&["unknown"], &row));
         assert!(!satisfied(&["idle"], &row));
+    }
+    #[test]
+    fn explicit_modes_are_distinct_and_legacy_working_is_unchanged() {
+        use super::super::home::activity::WorkMode;
+        let mut pane = seen("working", "busy", ReadStatus::Ok);
+        assert!(!satisfied(&["background", "waiting"], &pane));
+        for (mode, expected) in [
+            (WorkMode::Background, "background"),
+            (WorkMode::Waiting, "waiting"),
+        ] {
+            pane.activity.work_mode = Some(mode);
+            assert!(satisfied(&[expected], &pane));
+            assert_eq!(observed_state(&["working"], &pane), "working");
+            assert_eq!(observed_state(&["background", "waiting"], &pane), expected);
+            assert!(satisfied(&["working"], &pane));
+        }
+        pane.read_status = ReadStatus::Unavailable;
+        assert!(!satisfied(&["waiting"], &pane));
     }
     #[test]
     fn flags_have_one_unambiguous_meaning() {

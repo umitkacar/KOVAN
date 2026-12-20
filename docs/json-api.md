@@ -114,8 +114,10 @@ The desks and board show **BACKGROUND** (compact **BG**) when only background wo
 indicated, or **WAITING** when the agent explicitly waits for background
 agents. A live foreground turn can coexist with background jobs. A job count
 alone cannot establish a live turn, completion or availability. Older peers
-without this field keep the original status. Scheduling and wait predicates
-still use the conservative state. A missing mode is not proof of a live turn.
+without this field keep the original status. Scheduling and the existing
+`--until working` predicate still use the conservative state. Explicitly
+requesting `--until background,waiting` returns the matching mode in
+`wait.state`. A missing mode provides no evidence of a live turn.
 
 ## `inbox --json`
 

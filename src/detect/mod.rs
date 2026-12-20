@@ -5,6 +5,7 @@
 
 pub mod launcher;
 mod manifest;
+mod startup;
 
 pub fn canonical_agent(name: &str) -> Option<&'static str> {
     let name = normalized_agent_lookup_name(name);
@@ -282,6 +283,9 @@ pub fn classify_with_progress(
         {
             return ("blocked".into(), "codex_scrolled".into());
         }
+    }
+    if let Some(reason) = startup::blocked(id, screen) {
+        return ("blocked".into(), reason.into());
     }
     let (state, rule) = manifest::evaluate(
         id,

@@ -1,4 +1,4 @@
-# KOVAN Agent State Engine v2 • Claude Code and Codex
+# KOVAN Agent State Engine v2 • observations and transitions
 
 ## Decision
 
@@ -80,10 +80,75 @@ idle or completed provider observation can display `done` for that attempt.
 
 The catalog has 20 labels. Twelve have a mapping from at least one provider,
 four more require replay events (queued, testing, monitoring and delegated).
-Standby, scheduled, stalled and offline remain reserved for explicit duty,
-schedule, progress and endpoint evidence. Unsupported labels stay visible
-with `supported=false`. Unknown, stopped and interrupted are preserved outside
-the catalog. No label authorizes automatic assignment.
+Standby, scheduled, stalled and offline require external records supplied to
+the timeline command. The catalog marks these with
+`requires_external_evidence=true`. Support means a parser exists. It does
+not imply automatic collection. Unknown, stopped, cancelled, down and
+interrupted are preserved outside the catalog. No label authorizes assignment.
+
+## Compare observations over time
+
+`kovan observe --timeline SOURCE` accepts one JSON array on stdin. It reads
+1–4096 samples, at most 2 MiB. Each sample contains an integer `at_ms` and
+one `row` object, or an explicit null for an absent observation. Use a single
+subject per run and strictly increasing nonnegative timestamps. Keep different
+hosts, restarts, task attempts and session generations in separate runs.
+The CLI rejects mismatched IDs and timestamps. It does not echo IDs, source
+text, commands, replies or arbitrary status strings.
+
+```sh
+kovan observe --timeline ruflo <<'JSON'
+[
+  {"at_ms":10,"row":{"agentId":"example","status":"idle"}},
+  {"at_ms":35,"row":{"agentId":"example","status":"busy"}},
+  {"at_ms":58,"row":{"agentId":"example","status":"busy"}},
+  {"at_ms":80,"row":{"agentId":"example","status":"idle"}}
+]
+JSON
+```
+
+This produces three segments. The middle segment has `signal=busy`,
+`primary=working`, two samples, `first_ms=35` and `last_ms=58`. These
+timestamps bound observations. The actual transition may have occurred
+between polls. The result always carries `verification=unverified` and
+`dispatch=false`. Use the separate replay command for receipt validation.
+
+| Source | One row and stable key | What the public engine preserves |
+|---|---|---|
+| `herdr` | Agent row, `pane_id` + `agent_status` | Idle, working, blocked, done and unknown. A negative `interactive_ready` vetoes idle. Even a positive value cannot prove authentication. |
+| `orca` | Agent row, `orcaSessionId` + `state` | Working, waiting, blocked, done, interrupted and failed. An empty list becomes a null sample for the tracked subject. |
+| `ruflo` | Agent status row, `agentId` + `status` | Busy becomes working. Registration alone gives unknown. A return to idle says nothing about the answer. |
+| `ruflo-task` | Task row, `taskId` + `status` | Pending, queued and assigned retain separate signals. Running, completed, failed and cancelled remain distinguishable. |
+| `t3` | `threadId` + `status`, or a thread-show object with a nested `thread` | Waiting for a child or a user overrides a running label. A known approval takes priority. An explicit context-size failure carries `cause=context_limit`. |
+| `kovan` | One list row, `id` + `state` | Background and waiting refine working when `work_mode` is present. |
+
+Use the product's own export and select the intended row. The timeline reader
+does not launch other products, register hooks or modify existing terminals.
+The live KOVAN CLI also supports `wait %0 --until background,waiting --json`.
+The older `--until working` keeps matching both modes for compatibility.
+
+### Optional evidence on one sample
+
+All time fields use the same millisecond clock as `at_ms`. Each annotation
+applies only to its own sample. Source identity, lease authenticity and the
+independence of probes are the caller's responsibility.
+
+| Evidence example | Rule |
+|---|---|
+| `{"kind":"duty","until_ms":5000}` | Idle becomes standby before expiry. |
+| `{"kind":"schedule","due_ms":5000}` | Idle becomes scheduled before the due time. |
+| `{"kind":"progress","last_ms":30,"deadline_ms":100,"heartbeat_until_ms":200}` | Working becomes stalled only at or after the missed progress deadline, with the last progress before that deadline and a still-valid heartbeat. A wait, approval or unknown observation cannot satisfy this rule. |
+| `{"kind":"endpoint","failed_probes":2,"until_ms":5000}` | A missing row can become offline after at least two reported failed probes, before expiry. A single miss stays unknown. |
+
+For example, a monitor with no new output is not sufficient evidence of a
+stall. Supply a progress record only if a meaningful progress check is due.
+
+Reference interfaces include [Herdr agent states](https://herdr.dev/tui/docs/concepts/),
+[Orca sessions](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/model/agents-sessions.mdx),
+[Ruflo agents](https://github.com/ruvnet/ruflo/blob/main/v3/mcp/tools/agent-tools.ts),
+[Ruflo tasks](https://github.com/ruvnet/ruflo/blob/main/v3/mcp/tools/task-tools.ts)
+and [T3 thread status](https://github.com/pingdotgg/t3code/blob/main/packages/client-runtime/src/state/threadStatus.ts).
+These are independent products. Versions and surfaces can differ.
 
 ### Replay contract
 

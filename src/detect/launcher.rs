@@ -1,4 +1,4 @@
-//! Process hints for native Claude and Node launchers. This is a display hint, never
+//! Process hints for native Claude and foreground launchers. This is a display hint, never
 //! proof of identity. Never read argv, environ, file descriptors or terminals.
 
 fn native_claude(pid: u32, name: &str) -> Option<&'static str> {
@@ -48,7 +48,7 @@ fn executable(_: u32) -> Option<std::path::PathBuf> {
 pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
     let name = command.rsplit('/').next()?;
     #[cfg(target_os = "linux")]
-    if pane_pid != 0 && linux::supported(name) {
+    if pane_pid != 0 && (linux::supported(name) || linux::shell_executable(pane_pid)) {
         return linux::lookup(pane_pid);
     }
     native_claude(pane_pid, name)
@@ -61,13 +61,32 @@ mod linux {
     const MAX_TASKS: usize = 32;
     const MAX_CHILDREN: usize = 32;
     const MAX_BYTES: usize = 4096;
+    const MAX_HOPS: usize = 4;
 
-    pub(super) fn node(name: &str) -> bool {
+    fn node(name: &str) -> bool {
         matches!(name, "node" | "nodejs")
     }
 
+    fn shell(name: &str) -> bool {
+        matches!(
+            name.strip_prefix('-').unwrap_or(name),
+            "bash" | "sh" | "dash" | "zsh"
+        )
+    }
+
+    // A shebang script can have a script name in comm. Only accept the
+    // interpreter behind it when the executable is a known shell.
+    pub(super) fn shell_executable(pid: u32) -> bool {
+        super::executable(pid)
+            .is_some_and(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(shell))
+    }
+
     pub(super) fn supported(name: &str) -> bool {
-        node(name) || matches!(name, "bash" | "-bash")
+        node(name) || shell(name) || name == "timeout"
+    }
+
+    fn wrapper(p: &Process) -> bool {
+        supported(&p.name) || shell_executable(p.pid)
     }
 
     fn agent(name: &str) -> Option<&'static str> {
@@ -137,7 +156,7 @@ mod linux {
             && leader.pid == pane.foreground
             && leader.group == pane.foreground
             && (leader.pid == pane.pid || leader.parent == pane.pid)
-            && supported(&leader.name)
+            && wrapper(leader)
     }
 
     // Linux tracks direct children per spawning thread. A missing file
@@ -189,14 +208,6 @@ mod linux {
         process(child.pid).filter(|now| now == child)
     }
 
-    fn wrapped_node(parent: &Process, child: &Process) -> bool {
-        matches!(parent.name.as_str(), "bash" | "-bash")
-            && node(&child.name)
-            && child.parent == parent.pid
-            && child.group == parent.group
-            && same_terminal(parent, child)
-    }
-
     // Follow only the foreground leader's direct ancestors. Nested login
     // shells can have separate process groups on the same controlling tty.
     fn shell_chain(
@@ -213,7 +224,7 @@ mod linux {
             let parent = read_process(next)?;
             if parent.pid != next
                 || !same_terminal(pane, &parent)
-                || !matches!(parent.name.as_str(), "bash" | "-bash")
+                || !(shell(&parent.name) || shell_executable(parent.pid))
             {
                 return None;
             }
@@ -227,31 +238,37 @@ mod linux {
         let pane = process(pid)?;
         let leader = process(pane.foreground)?;
         let chain = shell_chain(&pane, &leader, process)?;
-        // A foreground Bash wrapper may hold a native agent directly
-        // or a single Node launcher. Every hop must stay on this terminal.
-        let direct = only_child(&leader)?;
-        let launch = if wrapped_node(&leader, &direct) {
-            &direct
-        } else {
-            &leader
-        };
-        let nested;
-        let child = if launch.pid == leader.pid {
-            &direct
-        } else {
-            nested = only_child(launch)?;
-            &nested
-        };
-        let kind = agent(&child.name).or_else(|| super::native_claude(child.pid, &child.name))?;
-        if process(launch.pid)? != *launch
-            || process(leader.pid)? != leader
-            || process(pid)? != pane
-            || process(child.pid)? != *child
-            || chain.iter().any(|p| process(p.pid).as_ref() != Some(p))
-        {
-            return None;
+        // Only a unique same-job path can identify an agent. A Node process
+        // must launch the agent directly, never an arbitrary script tree.
+        let mut path = vec![leader];
+        for _ in 0..MAX_HOPS {
+            let parent = path.last()?;
+            let child = only_child(parent)?;
+            if let Some(kind) =
+                agent(&child.name).or_else(|| super::native_claude(child.pid, &child.name))
+            {
+                // Recheck the entire path, including start times and sibling
+                // ambiguity, before trusting a snapshot taken over many reads.
+                path.push(child);
+                for pair in path.windows(2).rev() {
+                    if only_child(&pair[0])? != pair[1] {
+                        return None;
+                    }
+                }
+                if process(path[0].pid)? != path[0]
+                    || process(pid)? != pane
+                    || chain.iter().any(|p| process(p.pid).as_ref() != Some(p))
+                {
+                    return None;
+                }
+                return Some(kind);
+            }
+            if node(&parent.name) || !wrapper(&child) {
+                return None;
+            }
+            path.push(child);
         }
-        Some(kind)
+        None
     }
 
     #[cfg(test)]
@@ -314,14 +331,14 @@ mod linux {
             let pane = row(10, "bash", 1, 10);
             let leader = row(20, "bash", 10, 20);
             assert!(launcher(&pane, &leader));
-            assert!(wrapped_node(&leader, &row(21, "node", 20, 20)));
-            assert!(!wrapped_node(&leader, &row(21, "node", 20, 21)));
-            assert!(!wrapped_node(&leader, &row(21, "node", 10, 20)));
-            assert!(!wrapped_node(&leader, &row(21, "codex", 20, 20)));
-            assert!(!wrapped_node(&leader, &row(21, "node-helper", 20, 20)));
+            assert!(candidate(&leader, &[row(21, "node", 20, 20)]).is_some());
+            assert!(candidate(&leader, &[row(21, "node", 20, 21)]).is_none());
+            assert!(candidate(&leader, &[row(21, "node", 10, 20)]).is_none());
+            assert!(!supported("codex"));
+            assert!(!supported("node-helper"));
             let mut other = row(21, "node", 20, 20);
             other.session += 1;
-            assert!(!wrapped_node(&leader, &other));
+            assert!(candidate(&leader, &[other]).is_none());
         }
 
         #[test]
