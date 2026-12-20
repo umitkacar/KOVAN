@@ -35,6 +35,13 @@ reject f started job1 alice 1
 reject f seen job1 bob 1
 reject f seen job1 alice 2
 for _ in 1 2; do f mail alice | jq -e '.unread==1' >/dev/null; done
+f mail alice | jq -e 'has("quiet_window") and .quiet_window == null' >/dev/null
+f quiet alice 22 7 | jq -e '. == [22,7]' >/dev/null
+for _ in 1 2; do
+    f mail alice | jq -e '.quiet_window == [22,7] and (.quiet | type) == "boolean" and .unread == 1' >/dev/null
+done
+f quiet alice 0 0 | jq -e '. == [0,0]' >/dev/null
+f mail alice | jq -e 'has("quiet_window") and .quiet_window == null and .quiet == false' >/dev/null
 f seen job1 alice 1 >/dev/null
 f mail alice | jq -e '.unread==0' >/dev/null
 f accept job1 alice 1 |jq -e '.state=="accepted"' >/dev/null

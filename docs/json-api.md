@@ -284,7 +284,14 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | `workers[]` | object | `name`, `server` (tmux server PID of the bound pane), `pane` (`%N`), `skill`, `enabled`, `source` (`state_source` of the pane: `pane`, `report`, `background`, `activity`, or `disconnected`), `sampled_ms`, `age_ms`, `stale` (no live observation, or older than 5 s), `eligible` (would receive work now), `state` (Row state or `offline`), `unread` (integer). |
 | `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`, `server` (number or null: the tmux server pid recorded when the job was assigned; null before assignment). The text view prints it in a SERVER column, `-` when unknown. |
 
-**Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "items": [{id, attempt, title, event, state}]}`. `quiet` reports whether `NAME` is muted at the current UTC hour. `watch` and `serve` print each new item once, as its own line, while not muted.
+**Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "quiet_window": [FROM, TO] | null, "items": [{id, attempt, title, event, state}]}`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `quiet` | bool | Whether `NAME` is muted at the current UTC hour. |
+| `quiet_window` | array or null | Configured UTC hours, start inclusive and end exclusive. `[22, 7]` spans midnight. Unset or cleared (`quiet NAME 0 0`) returns `null`. Reading does not change the window. |
+
+`watch` and `serve` print each new item once, as its own line, while not muted.
 
 Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 
