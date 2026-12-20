@@ -147,6 +147,34 @@ Add this stanza to your configuration only when the host is ready. A server name
 
 SSH commands use batch mode. There is no interactive password prompt in the rail. Inventory and task proposals use a non-interactive stream. The selected attachment gets a PTY. Check network access and the remote installation with the host operator before enabling it. Two local source servers exercise the same routing logic, but do not test a real network or remote OS.
 
+### Prefer Ethernet, then Wi-Fi, then Tailscale
+
+Keep a single alias such as `ssh = "Mac-ts"` or list trusted aliases for
+the **same machine and server** in priority order:
+
+```toml
+[[machine]]
+name = "Mac"
+ssh = ["Mac-dl380", "Mac-wifi", "Mac-ts"]
+```
+
+KOVAN follows the order you supply. Empty lists, blank aliases and duplicate
+routes are invalid. Each route gets a two-second SSH connection timeout,
+except the last (four seconds). The desk remembers the last connected route
+in memory and checks earlier routes again at most once every 60 seconds.
+A fresh process starts at the first alias.
+
+`kovan machines FILE` shows `Mac · online via Mac-wifi`. The rail shows
+the alias too. JSON includes `route` (null for a local or offline machine).
+An offline entry reports the attempted aliases and short failure reasons.
+
+Only an SSH exit of 255 with empty stdout and a recognized connection or
+name-resolution error allows fallback. Authentication refusals, ambiguous
+disconnects and remote errors stop the attempt. For multiple routes, Flow,
+transfers and interactive joins first run a non-interactive `true` probe
+without the payload. The selected route gets the actual request once.
+If the connection then drops, check task history before taking further action.
+
 ## Propose a task across endpoints
 
 Use the two local example servers above. Read the actual pane IDs from `kovan -L desk-a -t studio list` and `kovan -L desk-b -t studio list`. The following example assumes the source pane is %0. Replace it if different.

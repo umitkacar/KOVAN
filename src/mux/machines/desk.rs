@@ -206,7 +206,7 @@ pub(super) fn open(path: &str, mesh: bool) -> io::Result<()> {
 enum Probe {
     #[default]
     Connecting,
-    Failed(io::ErrorKind, Option<SystemTime>),
+    Failed(io::Error, Option<SystemTime>),
     Ready(Vec<Row>),
 }
 impl Probe {
@@ -217,7 +217,7 @@ impl Probe {
                 *seen = Some(SystemTime::now());
                 Probe::Ready(rows)
             }
-            Err(e) => Probe::Failed(e.kind(), *seen),
+            Err(e) => Probe::Failed(e, *seen),
         }
     }
     fn rows(&self) -> &[Row] {
@@ -229,8 +229,11 @@ impl Probe {
     /// The machine heading. An offline host names why it is offline.
     fn heading(&self, machine: &str) -> String {
         match self {
-            Probe::Failed(kind, _) => {
-                format!("{machine} · {}", reason_in(*kind, crate::i18n::Lang::from_env()))
+            Probe::Failed(error, _) => {
+                format!(
+                    "{machine} · {}",
+                    reason_in(error.kind(), crate::i18n::Lang::from_env())
+                )
             }
             _ => machine.to_owned(),
         }
@@ -311,11 +314,19 @@ impl Host {
     fn append(&self, out: &mut Vec<Item>, current: &str) {
         let machine = &self.route.name;
         let snapshot = self.latest.lock().unwrap();
+        let heading = match (&*snapshot, self.route.current_route()) {
+            (Probe::Ready(_), Some(alias)) => {
+                let via = crate::i18n::Msg::ViaRoute.text(crate::i18n::Lang::from_env());
+                format!("{machine} · {via} {alias}")
+            }
+            (Probe::Failed(error, _), Some(_)) => format!("{machine} · {error}"),
+            _ => snapshot.heading(machine),
+        };
         let rows = snapshot.rows();
         if let Some((label, state)) = snapshot.placeholder() {
             out.push(Item {
                 jobs: None,
-                group: snapshot.heading(machine),
+                group: heading.clone(),
                 label,
                 state: state.into(),
                 key: format!("{machine}/-"),
@@ -333,7 +344,7 @@ impl Host {
             let key = format!("{machine}/{}", row.pin.encode());
             out.push(Item {
                 jobs: row.jobs,
-                group: format!("{machine} · {}", row.team.as_ref().unwrap_or(&row.session)),
+                group: format!("{heading} · {}", row.team.as_ref().unwrap_or(&row.session)),
                 label: row.name.clone(),
                 state: crate::mux::home::activity::label(&row.state, row.work_mode).to_owned(),
                 active: row.active
@@ -608,6 +619,25 @@ mod tests {
     }
 
     #[test]
+    fn ssh_route_is_visible_without_changing_the_selection_key() {
+        let mut endpoint = host(Probe::Ready(Vec::new()));
+        endpoint.route = toml::from_str("name='east'\nssh=['wired','wifi']").unwrap();
+        endpoint
+            .route
+            .ssh
+            .as_ref()
+            .unwrap()
+            .state
+            .lock()
+            .unwrap()
+            .connected(1, std::time::Instant::now());
+        let mut out = Vec::new();
+        endpoint.append(&mut out, "");
+        assert_eq!(out[0].group, "east · via wifi");
+        assert_eq!(out[0].key, "east/-");
+    }
+
+    #[test]
     fn a_host_still_probing_is_not_reported_offline() {
         // #66: before the first probe returns, the rail said "No connection".
         let mut out = Vec::new();
@@ -617,7 +647,7 @@ mod tests {
         assert_ne!(out[0].state, "offline");
 
         let mut out = Vec::new();
-        host(Probe::Failed(io::ErrorKind::Other, None)).append(&mut out, "");
+        host(Probe::Failed(io::ErrorKind::Other.into(), None)).append(&mut out, "");
         assert_eq!(
             (out[0].label.as_str(), out[0].state.as_str()),
             ("No connection", "offline")
@@ -669,7 +699,7 @@ mod tests {
         // #175: the same rows in Turkish.
         let tr = crate::i18n::Lang::Tr;
         assert_eq!(
-            Probe::Failed(io::ErrorKind::Other, None).placeholder_in(tr),
+            Probe::Failed(io::ErrorKind::Other.into(), None).placeholder_in(tr),
             Some(("Bağlantı yok".into(), "offline"))
         );
         assert_eq!(Probe::Connecting.placeholder_in(tr).unwrap().0, "Bağlanıyor…");

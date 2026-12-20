@@ -134,6 +134,7 @@ catalog! {
     LastSeen => "last seen", "son görülme";
     NoPanes => "No panes", "Panel yok";
     SshRefused => "ssh refused", "ssh reddetti";
+    ViaRoute => "via", "üzerinden";
     Timeout => "timeout", "zaman aşımı";
     VersionMismatch => "version mismatch", "sürüm uyuşmuyor";
     ProgramMissing => "program missing", "program yok";
