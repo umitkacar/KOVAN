@@ -183,7 +183,14 @@ A pane is addressed across machines by a **Pin**, as an object or encoded as `SE
 
 `{"version": 1, "complete": BOOL, "machines": [Status...]}`. `complete` is false when any machine is offline, and the command then exits 1. <!-- src/mux/machines.rs:331-386 -->
 
-**Status**: `machine` (configured name), `online` (bool), `panes` (array of Row, empty when offline).
+**Status**:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `machine` | string | Configured name. |
+| `mode` | string | `interactive` when the desk configuration grants input (`input = true`), otherwise `monitor`. Independent of connectivity. |
+| `online` | bool | Whether the inventory request succeeded. |
+| `panes` | array of Row | Empty when offline. |
 
 **Row**: <!-- src/mux/machines.rs:137-155, 166-233 -->
 

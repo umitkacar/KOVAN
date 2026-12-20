@@ -72,6 +72,7 @@ Masaüstü son başarılı yolu bellekte tutar. Daha öncelikli yolları en fazl
 60 saniyede bir yeniden dener. Yeni bir süreç ilk takma addan başlar.
 
 `kovan machines DOSYA` çıktısında örneğin `Mac · online via Mac-wifi` görünür.
+`kovan machines DOSYA --json` çıktısında her makinenin `mode` alanı, `input = true` ise `interactive`, aksi hâlde `monitor` değerini alır. Bu izin, bağlantı durumundan bağımsızdır.
 Yan panelde de seçilen yol gösterilir. JSON çıktısındaki `route` alanı yerel
 veya çevrimdışı makinelerde `null` olur. Çevrimdışı makine için denenen
 yollar ve her denemenin kısa hata açıklaması listelenir.
