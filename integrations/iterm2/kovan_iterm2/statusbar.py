@@ -44,7 +44,10 @@ def text(pane: Pane, narrow: bool = False) -> str:
     return label
 
 
-def _report(text: str) -> str:
+REPORT_EFFECT_MS = 30_000      # docs/cli.md `report`: a fresh report decides the state for 30 seconds
+
+
+def _report(text: str, now_ms: int | None = None) -> str:
     """KOVAN's `@kovan-report` text (TIMESTAMP_MS/AGENT/STATE, docs/json-api.md `report`) as "last report HH:MM:SSZ
     AGENT STATE". A stored report can outlive its 30-second effect, so it is shown as the last report, not the state.
     Anything that does not have that shape is shown as plain text."""
@@ -55,7 +58,11 @@ def _report(text: str) -> str:
             when = datetime.fromtimestamp(int(stamp) / 1000, UTC).strftime("%H:%M:%SZ")
         except (OverflowError, OSError, ValueError):
             when = f"t={stamp}"
-        return f"last report {when} {_plain(agent)} {_plain(state)}"
+        if now_ms is None:
+            import time
+            now_ms = int(time.time() * 1000)
+        expired = " (expired)" if now_ms - int(stamp) > REPORT_EFFECT_MS else ""
+        return f"last report {when} {_plain(agent)} {_plain(state)}{expired}"
     return f"last report {_plain(text)}"
 
 
