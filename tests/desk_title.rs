@@ -2,6 +2,8 @@
 //! shown on the right after a stable prefix, and is restored on close.
 #![cfg(unix)]
 
+mod common;
+
 use std::{
     env, fs,
     io::ErrorKind,
@@ -25,7 +27,10 @@ fn strict(flag: Option<std::ffi::OsString>) -> bool {
 }
 
 fn skip(why: &str) {
-    assert!(!strict(env::var_os(STRICT)), "{STRICT} is set and this test cannot run: {why}");
+    assert!(
+        !strict(env::var_os(STRICT)),
+        "{STRICT} is set and this test cannot run: {why}"
+    );
     eprintln!("SKIP {why}");
 }
 
@@ -175,6 +180,8 @@ impl Drop for Studio {
                     .output();
             }
         }
+        // #78: the test's own root (sockets, HOME, TMPDIR) goes too (#139 review D7).
+        common::remove_root(&self.dir);
     }
 }
 
@@ -252,6 +259,50 @@ fn a_launcher_can_name_the_stable_prefix() {
     ]);
     let shown = "KOVAN • Operator]2;x — studio / first";
     studio.eventually(shown, || studio.title() == shown);
+    // Close the desk, so its private server does not outlive the test (#139 review D7).
+    studio.keys(&["F9"]);
+    thread::sleep(Duration::from_millis(150));
+    studio.keys(&["q"]);
+    studio.eventually("the desk to close", || !studio.running());
+}
+
+/// The title follows a window switch made outside the desk, in a session
+/// with more than one window (#139 review D3).
+#[test]
+fn desk_title_follows_a_foreign_window_switch() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    let mut first = vec!["-f", "/dev/null", "new-session", "-d", "-s", "studio"];
+    first.extend(["-n", "first", "-x", "100", "-y", "24", "/bin/cat", "-u"]);
+    studio.tmux("work", &first);
+    let second = [
+        "new-window",
+        "-d",
+        "-t",
+        "=studio:",
+        "-n",
+        "second",
+        "/bin/cat",
+        "-u",
+    ];
+    studio.tmux("work", &second);
+    let work = studio.socket("work");
+    let before = studio.launch(&[KOVAN, "-S", &work, "-t", "studio", "desk", "--interactive"]);
+    let shown = format!("{PREFIX} — studio / first");
+    studio.eventually(&shown, || studio.title() == shown);
+
+    studio.tmux("work", &["select-window", "-t", "=studio:second"]);
+    let shown = format!("{PREFIX} — studio / second");
+    studio.eventually(&shown, || studio.title() == shown);
+    studio.tmux("work", &["select-window", "-t", "=studio:first"]);
+    let shown = format!("{PREFIX} — studio / first");
+    studio.eventually(&shown, || studio.title() == shown);
+
+    studio.keys(&["F9"]);
+    thread::sleep(Duration::from_millis(150));
+    studio.keys(&["q"]);
+    studio.eventually("the restored title", || studio.title() == before);
 }
 
 /// A launcher that finds its window by title keeps its own name on the
