@@ -50,6 +50,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
   kovan observe claude|codex            Project provider JSON from stdin without attaching
   kovan observe --catalog               List state names and evidence sources
+  kovan observe --timeline SOURCE       Summarize ordered status samples for one subject
   kovan observe --v2|--replay claude|codex  Normalize a snapshot or replay one task
   kovan board [--print]                Task board for panes in this session
   kovan task %ID TITLE                 Assign a local task title to a pane
@@ -98,6 +99,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
   kovan observe claude|codex            Standart girdiden sağlayıcı durumlarını oku
   kovan observe --catalog               Durum adlarını ve kanıt kaynaklarını listele
+  kovan observe --timeline SOURCE       Tek bir hedefin sıralı durum kayıtlarını özetle
   kovan observe --v2|--replay claude|codex  Anlık durumu veya tek görev geçmişini yorumla
   kovan board [--print]                Bu oturumdaki paneller için görev panosu
   kovan task %ID TITLE                 Bir panele yerel görev başlığı ver
@@ -1333,6 +1335,9 @@ pub fn run() -> io::Result<()> {
             crate::observe::run(provider, crate::observe::Mode::Legacy)?
         }
         ["observe", "--catalog"] if mux.socket.is_empty() => crate::observe::catalog(),
+        ["observe", "--timeline", source] if mux.socket.is_empty() => {
+            crate::observe::run(source, crate::observe::Mode::Timeline)?
+        }
         ["observe", "--v2", provider @ ("claude" | "codex")] if mux.socket.is_empty() => {
             crate::observe::run(provider, crate::observe::Mode::Snapshot)?
         }

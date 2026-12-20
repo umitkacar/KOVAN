@@ -9,6 +9,7 @@ mod basic;
 mod claude;
 mod codex;
 mod petri;
+mod timeline;
 use claude::claude;
 use codex::codex;
 
@@ -47,6 +48,7 @@ pub enum Mode {
     Legacy,
     Snapshot,
     Replay,
+    Timeline,
 }
 
 pub fn catalog() {
@@ -60,6 +62,7 @@ pub fn run(provider: &str, mode: Mode) -> io::Result<()> {
     }
     let data = read_input(input.lock())?;
     let result = match mode {
+        Mode::Timeline => timeline::project(provider, &data)?,
         Mode::Legacy => project(provider, &data)?,
         Mode::Snapshot => basic::normalize(project(provider, &data)?, None),
         Mode::Replay => {

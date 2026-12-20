@@ -32,7 +32,8 @@ pub(super) fn catalog() -> Value {
         .map(|(state, source)| {
             json!({
                 "state":state, "evidence":source,
-                "supported":matches!(*source,"provider"|"replay"|"provider_or_replay")
+                "supported":true,
+                "requires_external_evidence":matches!(*source,"duty_record"|"schedule"|"progress_deadline"|"endpoint_health")
             })
         })
         .collect();
