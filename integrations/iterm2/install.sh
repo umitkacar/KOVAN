@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the KOVAN iTerm2 front end for this user.
 #
-#   integrations/iterm2/install.sh [--prefix DIR] [--no-deps] [--dry-run]
+#   integrations/iterm2/install.sh [--prefix DIR] [--kovan PATH] [--no-deps] [--dry-run]
 #
 # 1. A virtual environment at PREFIX/venv (default ~/.local/share/kovan-iterm2) with iterm2 and its dependencies at
 #    the exact versions and hashes of requirements.lock (pip --require-hashes); this package
@@ -9,7 +9,9 @@
 # 2. An iTerm2 AutoLaunch entry, ~/Library/Application Support/iTerm2/Scripts/AutoLaunch/kovan_iterm2.py, that hands
 #    over to that environment's Python. iTerm2 passes its own connection settings in the environment, so the hand-over
 #    keeps the connection.
-# 3. `kovan-iterm2 doctor` at the end (its findings are printed; they do not undo the install).
+# 3. PREFIX/kovan.path: the kovan this front end uses (--kovan, else the kovan on PATH now). iTerm2 started from the
+#    Dock runs AutoLaunch with launchd's PATH, which lacks ~/.local/bin; the record lets the Toolbelt start there.
+# 4. `kovan-iterm2 doctor` at the end (its findings are printed; they do not undo the install).
 # --no-deps skips the network install of iterm2: the environment then sees the system Python's packages, for offline
 #   machines where iterm2 is already installed. Those packages are NOT pinned by requirements.lock: the hash lock covers
 #   only the default (network) install.
@@ -24,13 +26,15 @@ umask 077
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 PREFIX="${HOME}/.local/share/kovan-iterm2"
 DEPS=1
+KOVAN=""
 DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) [ $# -ge 2 ] || { echo "install.sh: --prefix needs a value" >&2; exit 64; }; PREFIX=$2; shift 2;;
     --no-deps) DEPS=0; shift;;
     --dry-run) DRY=1; shift;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0;;
+    --kovan) [ $# -ge 2 ] || { echo "install.sh: --kovan needs a value" >&2; exit 64; }; KOVAN=$2; shift 2;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0;;
     *) echo "install.sh: unknown option $1" >&2; exit 64;;
   esac
 done
@@ -47,13 +51,23 @@ for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
 done
 [ -n "$PYTHON" ] || { echo "install.sh: Python 3.11 or newer is required" >&2; exit 69; }
 
+# The kovan to record: the one given, else the one on PATH now (absent is allowed: doctor then says so).
+if [ -z "$KOVAN" ]; then KOVAN=$(command -v kovan 2>/dev/null || true); fi
+if [ -n "$KOVAN" ]; then
+  case "$KOVAN" in /*) ;; *) echo "install.sh: --kovan must be absolute" >&2; exit 64;; esac
+  case "$KOVAN" in *[!A-Za-z0-9/._\ -]*) echo "install.sh: --kovan may hold only letters, digits, space and / . _ -" >&2; exit 64;; esac
+  if [ ! -f "$KOVAN" ] || [ ! -x "$KOVAN" ]; then echo "install.sh: $KOVAN is not an executable file" >&2; exit 66; fi
+fi
+
 LAUNCH_DIR="${HOME}/Library/Application Support/iTerm2/Scripts/AutoLaunch"
 LAUNCHER="${LAUNCH_DIR}/kovan_iterm2.py"
 MARK="# kovan-iterm2 AutoLaunch entry (written by integrations/iterm2/install.sh)"
 VENV="${PREFIX}/venv"
 WRAPPER="${PREFIX}/bin/kovan-iterm2"
 
-for path in "$PREFIX" "$PREFIX/bin" "$WRAPPER" "$LAUNCHER"; do
+PIN="${PREFIX}/kovan.path"
+
+for path in "$PREFIX" "$PREFIX/bin" "$WRAPPER" "$LAUNCHER" "$PIN"; do
   if [ -L "$path" ]; then echo "install.sh: $path is a symbolic link; refused" >&2; exit 73; fi
 done
 # The prefix and the folders the launcher runs code from: each must be yours and closed to group and others, or another
@@ -93,6 +107,7 @@ fi
 if [ "$DRY" = 1 ]; then
   echo "would copy: $HERE/kovan_iterm2 into the environment"
   echo "would write: $WRAPPER"
+  [ -z "$KOVAN" ] || echo "would write: $PIN ($KOVAN)"
 else
   SITE=$("$VENV/bin/python" -P -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
   if [ -d "$SITE/kovan_iterm2" ]; then mv "$SITE/kovan_iterm2" "$(mktemp -d "$SITE/.kovan_iterm2.old.XXXXXX")/"; fi
@@ -102,6 +117,14 @@ else
   printf '#!/bin/sh\nexec "%s" -P -m kovan_iterm2.cli "$@"\n' "$VENV/bin/python" > "$tmp"
   chmod 755 "$tmp"
   mv -f "$tmp" "$WRAPPER"
+  if [ -n "$KOVAN" ]; then
+    tmp=$(mktemp "$PREFIX/.kovan.path.XXXXXX"); TMPFILES="$TMPFILES $tmp"
+    printf '%s\n' "$KOVAN" > "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$PIN"
+  elif [ -e "$PIN" ]; then
+    mv "$PIN" "$(mktemp -d "$PREFIX/.kovan.path.old.XXXXXX")/"   # a stale record must not outlive a pin-less install
+  fi
 fi
 
 if [ -e "$LAUNCHER" ] && [ "$(head -n 1 "$LAUNCHER" 2>/dev/null)" != "$MARK" ]; then

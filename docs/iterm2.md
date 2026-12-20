@@ -11,6 +11,14 @@
 - A `tmux -CC` attach is a normal, writable client: every native split it opens accepts typing. So the front end uses `tmux -CC` **only** where KOVAN allows typing: your personal server, as with `kovan desk --interactive`, and personal machines with `input = true` (see [Machines](machines.md)). A socket managed by an activity feed is monitor only, unless its owner grants keyboard access in the operator file; KOVAN never attaches a typing client to it.
 - Everything else stays read-only and is **never attached with `tmux -CC`**: a monitor, a shared server, a managed socket, or a machine without `input = true`. Those are shown only through KOVAN's own monitor (`kovan desk`) or from JSON. A read-only tmux client is not used for this, because such a client can switch its own read-only flag off and type.
 
+## Install with one command
+
+From a source checkout on a Mac with iTerm2, `bash Install.command` builds KOVAN and then installs this front end for that `kovan` (`integrations/iterm2/install.sh --prefix PREFIX/share/kovan-iterm2 --kovan PREFIX/bin/kovan`). It writes an iTerm2 AutoLaunch entry, so after you restart iTerm2 the KOVAN views are in View > Show Toolbelt and notifications start, without a separate command. The installed `kovan` is recorded in `PREFIX/share/kovan-iterm2/kovan.path`, because iTerm2 started from the Dock does not see `~/.local/bin` on its PATH.
+
+- `KOVAN_ITERM2=0 bash Install.command` skips the front end; `KOVAN_ITERM2=1` installs it even where iTerm2 is not in `/Applications` or `~/Applications`.
+- Native release archives do not carry `integrations/`; with one, run `integrations/iterm2/install.sh --kovan "$HOME/.local/bin/kovan"` from a checkout.
+- The Python API stays your choice: `kovan-iterm2 doctor` tells you when it is off; the installer never turns it on.
+
 ## Requirements
 
 - macOS with iTerm2 and its Python API enabled (Settings > General > Magic > Enable Python API). The Python API lets scripts read and control your terminal: enable it only if you trust the scripts you run, and keep iTerm2's script approval prompts on.

@@ -127,6 +127,49 @@ class Install(unittest.TestCase):
         self.assertEqual(launcher.read_text(), "print('mine')\n")
         self.assertIn("left unchanged", run.stderr)
 
+    def fake_kovan(self, name="kovan"):
+        exe = self.home / "kovan-prefix" / "bin" / name
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(0o755)
+        return exe
+
+    def test_kovan_given_is_recorded_for_autolaunch(self):
+        prefix, exe = self.home / "prefix", self.fake_kovan()
+        run = self.install("--prefix", str(prefix), "--no-deps", "--kovan", str(exe))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        pin = prefix / "kovan.path"
+        self.assertEqual(pin.read_text(), f"{exe}\n")
+        self.assertEqual(oct(pin.stat().st_mode & 0o777), "0o600")
+        # The installed package finds that kovan with an empty PATH, as iTerm2 started from the Dock runs it.
+        found = subprocess.run([str(prefix / "venv/bin/python"), "-P", "-c",
+                                "import kovan_iterm2.core_link as c; print(c.kovan_executable())"],
+                               capture_output=True, text=True, env={"PATH": "", "HOME": str(self.home)},
+                               timeout=30, cwd="/")
+        self.assertEqual(found.stdout.strip(), str(exe), found.stderr)
+
+    def test_kovan_on_path_is_recorded_and_a_pinless_reinstall_drops_the_record(self):
+        prefix, exe = self.home / "prefix", self.fake_kovan()
+        self.env["PATH"] = f"{exe.parent}:{self.env['PATH']}"
+        run = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((prefix / "kovan.path").read_text(), f"{exe}\n")
+        exe.rename(exe.with_name("gone"))
+        again = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertFalse((prefix / "kovan.path").exists(), "no kovan now: the old record is moved aside")
+
+    def test_bad_kovan_is_refused_and_writes_nothing(self):
+        exe = self.fake_kovan()
+        plain = self.fake_kovan("plain")
+        plain.chmod(0o644)
+        for bad, code in (("relative/kovan", 64), (str(exe) + "$x", 64), (str(self.home / "absent"), 66),
+                          (str(plain), 66)):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.install("--prefix", str(self.home / "prefix"), "--kovan", bad).returncode, code)
+        self.assertEqual(self.install("--kovan").returncode, 64)
+        self.assertFalse((self.home / "prefix").exists())
+
     def test_bad_options_are_refused(self):
         self.assertEqual(self.install("--prefix").returncode, 64)
         self.assertEqual(self.install("--prefix", "relative").returncode, 64)

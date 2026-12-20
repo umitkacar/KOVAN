@@ -1,4 +1,6 @@
 """Toolbelt plain logic (the iTerm2 calls run in the real-window check, not here)."""
+import asyncio
+import inspect
 import unittest
 
 from kovan_iterm2 import toolbelt as tb
@@ -40,3 +42,26 @@ class Toolbelt(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoLaunchEntry(unittest.TestCase):
+    def test_the_toolbelt_starts_with_iterm2(self):
+        from kovan_iterm2 import autolaunch, toolbelt
+        self.assertIn("toolbelt", autolaunch.MODULES)
+        self.assertTrue(inspect.iscoroutinefunction(toolbelt.autolaunch))
+
+    def test_a_missing_kovan_ends_only_the_toolbelt(self):
+        import contextlib
+        import io
+        import os
+
+        from kovan_iterm2 import toolbelt
+        saved = os.environ.get("PATH")
+        os.environ["PATH"] = ""
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                asyncio.run(toolbelt.autolaunch(None))      # returns, never raises into the AutoLaunch gather
+        finally:
+            os.environ["PATH"] = saved or ""
+        self.assertIn("Toolbelt not started", err.getvalue())

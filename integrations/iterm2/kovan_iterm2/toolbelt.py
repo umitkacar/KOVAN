@@ -153,23 +153,12 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
-    cli = parser()
-    a = cli.parse_args(argv)
-    if a.flow_member and not a.flow_project:
-        cli.error("--flow-member requires --flow-project")
-    try:
-        target = cl.check_target(cl.Target(a.server, a.socket, a.session))
-        kovan = cl.kovan_executable(a.kovan)
-        core = cl.checked_core(kovan)
-    except (cl.LinkError, OSError) as exc:
-        print(f"kovan-iterm2: {exc}", file=sys.stderr)
-        return 2
-    try:
-        import iterm2
-    except ImportError:
-        print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
-        return 2
+def build(a: argparse.Namespace):
+    """The view server and the coroutine that registers the views and posts notifications, from parsed options.
+    Raises LinkError or OSError for a refusal the person must see."""
+    target = cl.check_target(cl.Target(a.server, a.socket, a.session))
+    kovan = cl.kovan_executable(a.kovan)
+    core = cl.checked_core(kovan)
     from .server import KovanSource, ViewServer
 
     base = [str(kovan), *target.route()]
@@ -199,6 +188,39 @@ def main(argv: list[str] | None = None) -> int:
         from .attention import NotificationPolicy
         await watch_inbox(connection, client, lambda: session_source("inbox"), NotificationPolicy())  # runs until exit
 
+    return server, run
+
+
+async def autolaunch(connection) -> None:
+    """Started by the iTerm2 AutoLaunch entry (autolaunch.py) when iTerm2 starts: the Toolbelt views for KOVAN's
+    default server, with the kovan recorded at install time. A refusal is printed to iTerm2's Script Console and ends
+    only this module."""
+    try:
+        server, run = build(parser().parse_args([]))
+    except (cl.LinkError, OSError) as exc:
+        print(f"kovan-iterm2: Toolbelt not started: {exc}", file=sys.stderr, flush=True)
+        return
+    try:
+        await run(connection)
+    finally:
+        server.stop()
+
+
+def main(argv: list[str] | None = None) -> int:
+    cli = parser()
+    a = cli.parse_args(argv)
+    if a.flow_member and not a.flow_project:
+        cli.error("--flow-member requires --flow-project")
+    try:
+        import iterm2
+    except ImportError:
+        print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
+        return 2
+    try:
+        server, run = build(a)
+    except (cl.LinkError, OSError) as exc:
+        print(f"kovan-iterm2: {exc}", file=sys.stderr)
+        return 2
     try:
         iterm2.run_until_complete(run)
     finally:

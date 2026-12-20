@@ -92,6 +92,19 @@ class CoreLookup(unittest.TestCase):
             cl.checked_core(kovan)
         self.assertIn("lib/kovan/tmux", str(caught.exception))
 
+    def test_the_install_record_comes_before_path_and_a_bad_record_is_ignored(self):
+        recorded = executable(self.root / "pinned/bin/kovan")
+        pin = self.root / "kovan.path"
+        pin.write_text(f"{recorded}\n")
+        self.assertEqual(cl.kovan_executable(None, pin), recorded)
+        given = executable(self.root / "given/bin/kovan")
+        self.assertEqual(cl.kovan_executable(str(given), pin), given, "an explicit --kovan wins")
+        for bad in ("relative/kovan\n", f"{recorded}\n{given}\n", ""):
+            with self.subTest(bad=bad):
+                pin.write_text(bad)
+                self.assertIsNone(cl.pinned_kovan(pin))
+        self.assertIsNone(cl.pinned_kovan(self.root / "absent"))
+
     def test_kovan_executable_needs_a_real_executable(self):
         with self.assertRaises(cl.LinkError):
             cl.kovan_executable(str(self.root / "absent"))

@@ -52,10 +52,29 @@ def session_name(name: str) -> str:
     return name
 
 
-def kovan_executable(explicit: str | None = None) -> Path:
-    """The kovan executable: the one given, else the first on PATH. Made absolute but not resolved through links, as
-    KOVAN's own current_exe() sees it when started through the same path."""
-    found = explicit if explicit is not None else shutil.which("kovan")
+PIN_NAME = "kovan.path"
+
+
+def pin_file() -> Path:
+    """install.sh writes the kovan it was installed with to PREFIX/kovan.path; this package runs from PREFIX/venv."""
+    return Path(sys.prefix).parent / PIN_NAME
+
+
+def pinned_kovan(pin: Path | None = None) -> str | None:
+    """The kovan recorded at install time, or None when there is no readable record. iTerm2 started from the Dock or
+    Finder runs AutoLaunch scripts with launchd's PATH, which lacks the user's ~/.local/bin, so PATH alone cannot
+    find KOVAN there."""
+    try:
+        text = (pin or pin_file()).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return text if text.startswith("/") and "\n" not in text else None
+
+
+def kovan_executable(explicit: str | None = None, pin: Path | None = None) -> Path:
+    """The kovan executable: the one given, else the one recorded at install time, else the first on PATH. Made
+    absolute but not resolved through links, as KOVAN's own current_exe() sees it when started through the same path."""
+    found = explicit if explicit is not None else (pinned_kovan(pin) or shutil.which("kovan"))
     if not found:
         raise LinkError("kovan is not installed (no kovan on PATH; pass --kovan PATH)")
     path = Path(found).absolute()

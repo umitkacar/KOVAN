@@ -6,7 +6,7 @@ Use a regular terminal outside tmux. You can try the demo without a model accoun
 
 | What you have | How to install | What you need |
 | --- | --- | --- |
-| A source checkout on Ubuntu or macOS | `bash Install.command` | Rust and native build tools |
+| A source checkout on Ubuntu or macOS | `bash Install.command` | Rust and native build tools; on a Mac with iTerm2 it also installs the [iTerm2 front end](iterm2.md#install-with-one-command) |
 | A matching native archive | Extract it and run `bash Install.command` | Runtime libraries for the build host |
 | A local Ubuntu package | Install the `.deb` with APT | Administrator access on the target machine |
 
