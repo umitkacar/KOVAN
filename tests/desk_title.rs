@@ -41,18 +41,41 @@ struct Studio {
     dir: PathBuf,
 }
 
+fn private_root(stamp: u128) -> PathBuf {
+    let mut base = env::temp_dir();
+    if !base.is_absolute() || base.as_os_str().len() > 55 {
+        base = PathBuf::from("/tmp");
+    }
+    // Parallel tests can share a clock tick. Reserve each name atomically.
+    for suffix in 0..100 {
+        let dir = base.join(format!("kd-{}-{stamp:x}-{suffix}", std::process::id()));
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create test root {dir:?}: {e}"),
+        }
+    }
+    panic!("all temporary names in use")
+}
+
+#[test]
+fn identical_clock_ticks_get_distinct_roots() {
+    let first = common::Root(private_root(42));
+    let second = common::Root(private_root(42));
+    assert_ne!(first.0, second.0);
+    for dir in [&first.0, &second.0] {
+        assert!(dir.is_dir());
+        assert!(dir.join("screen").as_os_str().len() < 104);
+    }
+}
+
 impl Studio {
     fn start() -> Option<Self> {
-        let mut base = env::temp_dir();
-        if !base.is_absolute() || base.as_os_str().len() > 55 {
-            base = PathBuf::from("/tmp");
-        }
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = base.join(format!("kd-{}-{stamp:x}", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let dir = private_root(stamp);
         let studio = Self { dir };
         let version = studio.command("work").arg("-V").output();
         if matches!(&version, Err(e) if e.kind() == ErrorKind::NotFound) {
