@@ -44,6 +44,21 @@ def text(pane: Pane, narrow: bool = False) -> str:
     return label
 
 
+def _report(text: str) -> str:
+    """KOVAN's `@kovan-report` text (TIMESTAMP_MS/AGENT/STATE, docs/json-api.md `report`) as "last report HH:MM:SSZ
+    AGENT STATE". A stored report can outlive its 30-second effect, so it is shown as the last report, not the state.
+    Anything that does not have that shape is shown as plain text."""
+    stamp, sep1, rest = text.partition("/")
+    agent, sep2, state = rest.partition("/")
+    if sep1 and sep2 and stamp.isdigit() and agent and state:
+        try:
+            when = datetime.fromtimestamp(int(stamp) / 1000, UTC).strftime("%H:%M:%SZ")
+        except (OverflowError, OSError, ValueError):
+            when = f"t={stamp}"
+        return f"last report {when} {_plain(agent)} {_plain(state)}"
+    return f"last report {_plain(text)}"
+
+
 def explain(pane: Pane) -> str:
     parts = []
     if pane.pane_state != pane.state:
@@ -52,6 +67,8 @@ def explain(pane: Pane) -> str:
         parts.append(f"source {_plain(pane.state_source)}")
     if pane.state_reason:
         parts.append(f"reason {_plain(pane.state_reason)}")
+    if pane.report:
+        parts.append(_report(pane.report))
     feed = _FEED.get(pane.activity_status, _plain(pane.activity_status))
     if pane.activity_status in ("fresh", "unmapped"):
         count = "no count" if pane.job_count is None else f"{pane.job_count} jobs"

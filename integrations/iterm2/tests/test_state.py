@@ -199,3 +199,44 @@ class GroupsFileLive(unittest.TestCase):
         out = self.home('[[group]]\nname = "X"\nsession = "studio"\ncolour = "red"\n')
         self.assertEqual(out.returncode, 1)
         self.assertIn("expected [[group]] entries", out.stderr)
+
+
+@unittest.skipUnless(_KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class ReportLive(unittest.TestCase):
+    """Pane option `@kovan-report` (cli.md, KOVAN J1): `kovan report` inside a pane, read back from `list --json`."""
+
+    def setUp(self):
+        self.dir = private_dir("krp-")
+        self.socket = str(self.dir / "s")
+        self.core = str(_cl.checked_core(_KOVAN))
+        self.env = {"PATH": f"{_KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_RUNTIME_DIR": str(self.dir), "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.addCleanup(subprocess.run, [self.core, "-S", self.socket, "kill-server"], env=self.env,
+                        capture_output=True, check=False)
+        subprocess.run([str(_KOVAN), "-S", self.socket, "start", "--detach", "studio"], env=self.env,
+                       capture_output=True, timeout=30, check=True)
+
+    def panes(self):
+        out = subprocess.run([str(_KOVAN), "-S", self.socket, "-t", "studio", "list"], env=self.env,
+                             capture_output=True, timeout=30, check=True)
+        return parse_list(out.stdout)
+
+    def test_option_report_l587(self):
+        import time
+
+        from kovan_iterm2 import statusbar
+        pane = self.panes()[0]
+        if "report" not in json.loads(subprocess.run(
+                [str(_KOVAN), "-S", self.socket, "-t", "studio", "list"], env=self.env, capture_output=True,
+                timeout=30, check=True).stdout)[0]:
+            self.skipTest("NOT RUN: this kovan predates the list `report` field (KOVAN J1)")
+        self.assertIsNone(pane.report)
+        subprocess.run([self.core, "-S", self.socket, "send-keys", "-t", pane.id, "kovan report codex blocked",
+                        "Enter"], env=self.env, capture_output=True, timeout=10, check=True)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not self.panes()[0].report:
+            time.sleep(0.1)
+        report = self.panes()[0].report
+        self.assertRegex(report or "", r"^[0-9]{13}/codex/blocked$")
+        line = statusbar.explain(self.panes()[0])
+        self.assertRegex(line, r"last report [0-9]{2}:[0-9]{2}:[0-9]{2}Z codex blocked")

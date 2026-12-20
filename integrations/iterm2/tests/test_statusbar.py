@@ -68,6 +68,19 @@ class Feed(unittest.TestCase):
         self.assertNotRegex(line, "[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
+class Report(unittest.TestCase):
+    def test_a_report_is_the_last_report_with_its_time_agent_and_state(self):
+        line = statusbar.explain(pane(report="1797741937000/codex/blocked"))
+        self.assertIn("last report 04:45:37Z codex blocked", line)
+
+    def test_no_report_adds_nothing_and_an_odd_one_is_plain(self):
+        self.assertNotIn("last report", statusbar.explain(pane(report=None)))
+        self.assertIn("last report 99999999999999999999 x", statusbar.explain(pane(report="99999999999999999999 x")))
+        odd = statusbar.explain(pane(report="\u202ehello\x07/a"))
+        self.assertIn("last report hello/a", odd)
+        self.assertIn("t=", statusbar.explain(pane(report=f"{10**30}/codex/idle")))
+
+
 class Combined(unittest.TestCase):
     def test_combined_state_l605(self):
         # state is the combined state; pane_state, source and reason say why
