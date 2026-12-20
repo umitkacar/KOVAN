@@ -33,6 +33,8 @@
 
 ## Quick start
 
+On macOS, see the [optional native iTerm2 preview](docs/iterm2.md#install-with-one-command) for tabs, splits and Toolbelt views.
+
 **Try it without an API key.** The offline demo opens three example terminals on a dedicated tmux server. It uses local sample conversations and never contacts a model provider.
 
 ### One-command install on Ubuntu and macOS

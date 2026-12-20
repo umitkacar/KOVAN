@@ -5,15 +5,18 @@ cd "$(dirname "$0")"
 if [[ $# -gt 1 || ${1:-} == --help ]]; then
     echo 'Usage: bash Install.command [absolute-install-prefix]'
     echo 'Default: $HOME/.local. Does not edit shell profiles or replace different files.'
-    echo 'On macOS with iTerm2 installed, a source checkout also installs the iTerm2 front end'
-    echo '(integrations/iterm2) for that kovan. KOVAN_ITERM2=0 skips it; KOVAN_ITERM2=1 installs it without iTerm2.'
+    echo 'On macOS set KOVAN_ITERM2=1 to include the iTerm2 preview and AutoLaunch entry.'
     exit "$(( $# > 1 ? 2 : 0 ))"
 fi
 prefix=${1:-"$HOME/.local"}
 [[ $prefix == /* && $prefix != / ]] || { echo "Choose an absolute install prefix" >&2; exit 2; }
-iterm2_mode=${KOVAN_ITERM2:-auto}
-[[ $iterm2_mode == auto || $iterm2_mode == 0 || $iterm2_mode == 1 ]] || {
+iterm2_mode=${KOVAN_ITERM2:-0}
+[[ $iterm2_mode == 0 || $iterm2_mode == 1 ]] || {
     echo "KOVAN_ITERM2 must be 0, 1 or unset" >&2; exit 2; }
+if [[ $iterm2_mode == 1 && ( $(uname -s) != Darwin || ! -f integrations/iterm2/install.sh || -f PLATFORM ) ]]; then
+    echo 'The iTerm2 preview requires a macOS source checkout.' >&2
+    exit 2
+fi
 if [[ -f PLATFORM ]]; then
     platform="$(uname -s)-$(uname -m)"
     [[ $(cat PLATFORM) == "$platform" ]] || {
@@ -68,8 +71,7 @@ else
 fi
 "$prefix/bin/kovan" doctor
 # The iTerm2 front end ships with source checkouts (native archives do not carry integrations/).
-if [[ $(uname -s) == Darwin && $iterm2_mode != 0 && -f integrations/iterm2/install.sh ]] &&
-   [[ $iterm2_mode == 1 || -d /Applications/iTerm.app || -d "$HOME/Applications/iTerm.app" ]]; then
+if [[ $iterm2_mode == 1 ]]; then
     printf '\nInstalling the iTerm2 front end\n'
     sh integrations/iterm2/install.sh --prefix "$prefix/share/kovan-iterm2" --kovan "$prefix/bin/kovan" || {
         echo "KOVAN is installed in $prefix; the iTerm2 front end was not (see above)." >&2; exit 1; }

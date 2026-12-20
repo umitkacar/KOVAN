@@ -23,7 +23,10 @@ set -eu
 # would come out group-writable and the next run would refuse its own environment).
 umask 077
 
-HERE=$(cd "$(dirname "$0")" && pwd -P)
+case "$0" in
+  /*) HERE=$(dirname "$0") ;;
+  *) HERE="$PWD/$(dirname "$0")" ;;
+esac
 PREFIX="${HOME}/.local/share/kovan-iterm2"
 DEPS=1
 KOVAN=""
@@ -67,7 +70,7 @@ WRAPPER="${PREFIX}/bin/kovan-iterm2"
 
 PIN="${PREFIX}/kovan.path"
 
-for path in "$PREFIX" "$PREFIX/bin" "$WRAPPER" "$LAUNCHER" "$PIN"; do
+for path in "$PREFIX" "$PREFIX/bin" "$WRAPPER" "$LAUNCHER" "$PIN" "$VENV" "$VENV/lib64"; do
   if [ -L "$path" ]; then echo "install.sh: $path is a symbolic link; refused" >&2; exit 73; fi
 done
 # The prefix and the folders the launcher runs code from: each must be yours and closed to group and others, or another
@@ -88,16 +91,14 @@ if [ -d "$VENV" ]; then
   fi
 fi
 
-TMPFILES=""
-cleanup() { for f in $TMPFILES; do [ -e "$f" ] && mv "$f" "$f.unused" 2>/dev/null; done; return 0; }
-trap cleanup EXIT INT TERM
-
 run() { if [ "$DRY" = 1 ]; then echo "would run: $*"; else "$@"; fi; }
 
 if [ ! -e "$PREFIX" ]; then
   run mkdir -p "$PREFIX"
   [ "$DRY" = 1 ] || chmod 700 "$PREFIX"            # only a directory this script created
 fi
+# Linux venv creates a lib64 link even with --copies unless a directory exists.
+if [ "$(uname -s)" = Linux ]; then run mkdir -p "$VENV/lib64"; fi
 if [ "$DEPS" = 1 ]; then
   run "$PYTHON" -m venv --copies "$VENV"
   run "$VENV/bin/python" -m pip install --quiet --no-cache-dir --require-hashes -r "$HERE/requirements.lock"
@@ -108,48 +109,13 @@ if [ "$DRY" = 1 ]; then
   echo "would copy: $HERE/kovan_iterm2 into the environment"
   echo "would write: $WRAPPER"
   [ -z "$KOVAN" ] || echo "would write: $PIN ($KOVAN)"
-else
-  SITE=$("$VENV/bin/python" -P -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
-  if [ -d "$SITE/kovan_iterm2" ]; then mv "$SITE/kovan_iterm2" "$(mktemp -d "$SITE/.kovan_iterm2.old.XXXXXX")/"; fi
-  cp -R "$HERE/kovan_iterm2" "$SITE/kovan_iterm2"
-  mkdir -p "$PREFIX/bin"
-  tmp=$(mktemp "$PREFIX/bin/.kovan-iterm2.XXXXXX"); TMPFILES="$TMPFILES $tmp"
-  printf '#!/bin/sh\nexec "%s" -P -m kovan_iterm2.cli "$@"\n' "$VENV/bin/python" > "$tmp"
-  chmod 755 "$tmp"
-  mv -f "$tmp" "$WRAPPER"
-  if [ -n "$KOVAN" ]; then
-    tmp=$(mktemp "$PREFIX/.kovan.path.XXXXXX"); TMPFILES="$TMPFILES $tmp"
-    printf '%s\n' "$KOVAN" > "$tmp"
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$PIN"
-  elif [ -e "$PIN" ]; then
-    mv "$PIN" "$(mktemp -d "$PREFIX/.kovan.path.old.XXXXXX")/"   # a stale record must not outlive a pin-less install
-  fi
-fi
-
-if [ -e "$LAUNCHER" ] && [ "$(head -n 1 "$LAUNCHER" 2>/dev/null)" != "$MARK" ]; then
-  echo "install.sh: $LAUNCHER exists and was not written by this script; left unchanged" >&2
-elif [ "$DRY" = 1 ]; then
   echo "would write: $LAUNCHER"
-else
-  mkdir -p "$LAUNCH_DIR"
-  tmp=$(mktemp "${LAUNCH_DIR}/.kovan_iterm2.XXXXXX"); TMPFILES="$TMPFILES $tmp"
-  cat > "$tmp" <<EOF
-$MARK
-import os
-import sys
-
-python = "$VENV/bin/python"
-if os.access(python, os.X_OK):
-    os.execv(python, [python, "-P", "-m", "kovan_iterm2.autolaunch"])
-sys.exit("kovan-iterm2: the environment is missing; run integrations/iterm2/install.sh")
-EOF
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$LAUNCHER"
+  echo "would run: $VENV/bin/python -P -m kovan_iterm2.doctor"
+  exit 0
 fi
 
-if [ "$DRY" = 1 ]; then
-  echo "would run: $VENV/bin/python -P -m kovan_iterm2.doctor"
-elif ! (cd / && "$VENV/bin/python" -P -m kovan_iterm2.doctor); then
+# Stage regular files in their destination directories, also for paths with spaces.
+"$VENV/bin/python" -I "$HERE/install_files.py" "$PREFIX" "$LAUNCHER" "$MARK" "$KOVAN"
+if ! "$VENV/bin/python" -I -m kovan_iterm2.doctor; then
   echo "install.sh: installed; doctor reported the items above to fix" >&2
 fi

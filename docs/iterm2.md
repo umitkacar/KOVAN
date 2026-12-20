@@ -2,7 +2,11 @@
 
 # iTerm2 front end · preview (not released)
 
-`kovan-iterm2` is a planned front end that shows a KOVAN workspace with native iTerm2 tabs, splits, badges and notifications on macOS. KOVAN's own code and its bundled tmux are not modified by it; like any tmux client, it can change the focused pane and window sizes. This page describes the **target** behaviour. Nothing here is released yet: until a part ships, use the [existing launcher](machines.md#open-the-rail-in-iterm2) and the terminal screens.
+The optional Python front end opens personal workspaces as native tabs and splits
+with tmux control mode. It includes Toolbelt views, badges, inbox notifications
+and session font controls. Use the [terminal desk](machines.md#open-the-rail-in-iterm2)
+for the persistent two-pane layout. The native preview does not yet match every
+terminal shortcut, Flow action or focus behavior. See [open questions](#open-questions-in-the-preview).
 
 ## Rules the front end keeps
 
@@ -13,9 +17,20 @@
 
 ## Install with one command
 
-From a source checkout on a Mac with iTerm2, `bash Install.command` builds KOVAN and then installs this front end for that `kovan` (`integrations/iterm2/install.sh --prefix PREFIX/share/kovan-iterm2 --kovan PREFIX/bin/kovan`). It writes an iTerm2 AutoLaunch entry, so after you restart iTerm2 the KOVAN views are in View > Show Toolbelt and notifications start, without a separate command. The installed `kovan` is recorded in `PREFIX/share/kovan-iterm2/kovan.path`, because iTerm2 started from the Dock does not see `~/.local/bin` on its PATH.
+On macOS, run the following from a source checkout with the build prerequisites installed.
+This explicitly opts into the Python integration and its iTerm2 AutoLaunch entry.
 
-- `KOVAN_ITERM2=0 bash Install.command` skips the front end; `KOVAN_ITERM2=1` installs it even where iTerm2 is not in `/Applications` or `~/Applications`.
+```sh
+KOVAN_ITERM2=1 bash Install.command
+"$HOME/.local/share/kovan-iterm2/bin/kovan-iterm2" doctor
+```
+
+A plain `bash Install.command` installs only the core and terminal client. Choose a fresh
+absolute prefix if a different version is already installed. The preview stores
+the KOVAN path in `PREFIX/share/kovan-iterm2/kovan.path` for launches from the Dock.
+After a normal iTerm2 restart, check the Script Console and View > Show Toolbelt.
+An existing unrelated AutoLaunch script at the same path is preserved.
+
 - Native release archives do not carry `integrations/`; with one, run `integrations/iterm2/install.sh --kovan "$HOME/.local/bin/kovan"` from a checkout.
 - The Python API stays your choice: `kovan-iterm2 doctor` tells you when it is off; the installer never turns it on.
 
@@ -23,9 +38,19 @@ From a source checkout on a Mac with iTerm2, `bash Install.command` builds KOVAN
 
 - macOS with iTerm2 and its Python API enabled (Settings > General > Magic > Enable Python API). The Python API lets scripts read and control your terminal: enable it only if you trust the scripts you run, and keep iTerm2's script approval prompts on.
 - The `iterm2` Python package (2.13 or later) and Python 3.11 or later.
-- The same KOVAN version on every machine you open. Check each with `kovan doctor`. Planned: `kovan-iterm2 doctor` adds three checks (Python API enabled, `iterm2` package importable, a `tmux -CC` attach to the KOVAN core succeeds).
+- Matching KOVAN installations on both hosts. Check each with `kovan doctor`.
+  The separate `kovan-iterm2 doctor` checks the Python package, core executable,
+  API preference and AutoLaunch file. Run the window test separately.
 
-## Planned mapping
+## Verify a development checkout
+
+In `integrations/iterm2`, use `python3 -B -m unittest discover -s tests -t .`
+with an installed KOVAN on PATH. Check the skip reasons in verbose mode.
+On a Mac with the Python API enabled, `python3 -B tests/e2e_iterm2.py` opens
+temporary windows on a private server and checks reuse, monitor isolation and cleanup.
+This test does not exercise every Toolbelt view.
+
+## Feature map and targets
 
 | KOVAN | iTerm2 (planned) |
 | --- | --- |
