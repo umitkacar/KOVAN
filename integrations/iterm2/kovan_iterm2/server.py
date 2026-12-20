@@ -107,6 +107,12 @@ class KovanSource:
             snapshot["mail"] = self._json([*prefix, "mail", member])
         return snapshot
 
+    def preview(self, session: str, pane_id: str) -> Any:
+        """`kovan -t SESSION preview %ID --json`: read only (no input, no focus or mode change)."""
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,47}", session) or not _PANE_ID.fullmatch(pane_id):
+            raise ValueError("Invalid preview target")
+        return self._json(["-t", session, "preview", pane_id, "--json", "--lines", "40"])
+
     def _json(self, arguments: list[str], ok: tuple[int, ...] = (0,)) -> Any:
         result = subprocess.run(
             [*self._prefix, *arguments],
@@ -119,7 +125,7 @@ class KovanSource:
         return json.loads(result.stdout)
 
 
-NAVIGATION_KEYS = frozenset({"q", "attention", "workspace", "at", "lane", "rail"})
+NAVIGATION_KEYS = frozenset({"q", "attention", "workspace", "at", "lane", "rail", "preview"})
 
 
 def _navigation(parameters: dict[str, list[str]]) -> dict[str, str]:
@@ -149,6 +155,9 @@ def _render(
         return views.render_board(snapshot, focus_url=focus_url, navigation=navigation)
 
     if name == "home":
+        if isinstance(snapshot, dict) and "home" in snapshot:
+            return views.render_home(snapshot["home"], focus_url=focus_url, navigation=navigation,
+                                     preview=snapshot.get("preview"))
         return views.render_home(snapshot, focus_url=focus_url, navigation=navigation)
 
     if name == "inbox":
@@ -410,6 +419,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 snapshot = owner._flow_source(thread)
             else:
                 snapshot = owner._source(name)
+                if name == "home" and owner._preview_source is not None:
+                    snapshot = owner._with_preview(snapshot, query)
             document = _render(
                 name,
                 snapshot,
@@ -460,6 +471,7 @@ class ViewServer:
         focus: Callable[[str], bool],
         *,
         flow_source: Callable[[str], Any] | None = None,
+        preview_source: Callable[[str, str], Any] | None = None,
         host: str = _HOST,
         port: int = 0,
     ) -> None:
@@ -468,6 +480,7 @@ class ViewServer:
 
         self._source = source
         self._flow_source = flow_source
+        self._preview_source = preview_source
         self._focus = focus
         self._host = host
         self._port = port
@@ -516,6 +529,20 @@ class ViewServer:
                     thread.join()
                 self._httpd = None
                 self._thread = None
+
+    def _with_preview(self, groups: Any, query: str) -> Any:
+        """Home with preview=1: fetch the selected pane's preview; a failed read shows as unavailable (None)."""
+        navigation = _navigation(parse_qs(query, keep_blank_values=True))
+        if navigation.get("preview") != "1":
+            return groups
+        selected = views.home_selection(groups, navigation)
+        if selected is None:
+            return groups
+        try:
+            preview = self._preview_source(*selected)
+        except Exception:  # noqa: BLE001 - a pane that closed or left the session must not break Home
+            preview = None
+        return {"home": groups, "preview": preview}
 
     def url(self, name: str) -> str:
         """Return the complete capability URL for a running server's view."""

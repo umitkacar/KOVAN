@@ -129,6 +129,9 @@ create_host() {
 }
 create_host "$east" Alpha
 create_host "$west" Beta
+grep -v '^input =' "$file" > "$root/observe.toml"
+"$bin" machines "$file" --json | jq -e '(.machines | map(.mode)) == ["interactive", "interactive"]' >/dev/null
+"$bin" machines "$root/observe.toml" --json | jq -e '(.machines | map(.mode)) == ["monitor", "monitor"]' >/dev/null
 reject() {
     if "$@" > "$root/rejected.log" 2>&1; then echo 'Expected rejection' >&2; exit 1; fi
 }
@@ -185,7 +188,6 @@ choose() {
     done
     screen; return 1
 }
-grep -v '^input =' "$file" > "$root/observe.toml"
 start_desk "$root/observe.toml"
 wait_text Alpha
 wait_text Beta

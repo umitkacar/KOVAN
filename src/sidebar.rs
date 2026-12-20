@@ -39,6 +39,24 @@ pub struct Row {
     pub active: bool,
 }
 
+fn alert(state: &str) -> bool {
+    matches!(state, "blocked" | "down")
+}
+
+fn unread_candidate(state: &str, active: bool, has_agent: bool) -> bool {
+    !active && has_agent && matches!(state, "idle" | "done")
+}
+
+fn newly_unseen(state: &str, previous: Option<&str>) -> bool {
+    (previous == Some("working") && state == "idle")
+        || (state == "done" && previous != Some("done"))
+}
+
+/// A one-shot reader has the same history as a newly opened sidebar.
+pub(crate) fn snapshot_attention(state: &str, active: bool, has_agent: bool) -> bool {
+    alert(state) || (unread_candidate(state, active, has_agent) && newly_unseen(state, None))
+}
+
 impl Row {
     fn badge(&self) -> (&'static str, u8) {
         match self.state.as_str() {
@@ -55,7 +73,7 @@ impl Row {
     }
 
     fn attention(&self) -> bool {
-        matches!(self.state.as_str(), "blocked" | "down")
+        alert(&self.state)
     }
 
     fn matches(&self, needle: &str) -> bool {
@@ -233,25 +251,21 @@ impl List {
         self.unseen.retain(|id| {
             rows.iter().any(|r| {
                 &r.id == id
-                    && !r.active
-                    && r.agent.is_some()
-                    && matches!(r.state.as_str(), "idle" | "done")
+                    && unread_candidate(&r.state, r.active, r.agent.is_some())
                     && prior
                         .iter()
                         .any(|old| &old.id == id && old.agent == r.agent)
             })
         });
         for row in &rows {
-            if row.active || row.agent.is_none() {
+            if !unread_candidate(&row.state, row.active, row.agent.is_some()) {
                 continue;
             }
             let previous = prior
                 .iter()
-                .find(|old| old.id == row.id && old.agent == row.agent);
-            let finished =
-                previous.is_some_and(|old| old.state == "working" && row.state == "idle");
-            let explicit = row.state == "done" && previous.is_none_or(|old| old.state != "done");
-            if finished || explicit {
+                .find(|old| old.id == row.id && old.agent == row.agent)
+                .map(|old| old.state.as_str());
+            if newly_unseen(&row.state, previous) {
                 self.unseen.insert(row.id.clone());
             }
         }

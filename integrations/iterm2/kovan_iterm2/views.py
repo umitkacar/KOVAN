@@ -396,7 +396,7 @@ def _position(query: dict[str, str], count: int) -> int:
     return min(index, max(0, count - 1))
 
 
-def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -> str:
+def _navigation(query: dict[str, str], count: int, *, search=False, groups=(), attention_rows=()) -> str:
     # Preserve only recognized fields. Movement is a GET, never an implicit focus.
     links = [_link("Refresh", "r", query)]
     rail = query.get("rail") == "1" and bool(groups)
@@ -410,7 +410,7 @@ def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -
             toggle["attention"] = "1"
         links.extend([_link("All states" if "attention" not in toggle else "Needs You", "n", toggle),
                       _link("Clear", "", {}), ('<details><summary accesskey="?">Help</summary>'
-                      'Use browser access keys: / search, n attention, j/k move, r refresh. '
+                      'Use browser access keys: / search, n attention, a next attention, j/k move, r refresh. '
                       'Tab to a pane and press Enter to focus it.</details>')])
         if groups:
             links.append(_link("Home" if rail else "Desk rail", "q" if rail else "", {} if rail else {"rail": "1"}))
@@ -427,11 +427,20 @@ def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -
         ):
             at = min(count - 1, max(0, target))
             links.append(_link(label, key, dict(query, at=str(at)), f"#row-{at}"))
+        if attention_rows:                        # sidebar 'a': the next row that needs you, wrapping to the first
+            at = next((i for i in attention_rows if i > pos), attention_rows[0])
+            links.append(_link("Next attention", "a", dict(query, at=str(at)), f"#row-{at}"))
     return '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
 
 
+def needs_you(pane: Pane) -> bool:
+    """KOVAN's sidebar attention: the pane's own flag from list --json (alert or unread, KOVAN J2) when KOVAN sends
+    it; an older KOVAN without the field falls back to the states that always need you."""
+    return pane.attention if pane.attention is not None else pane.state in _ATTENTION
+
+
 def _matches(pane: Pane, query: dict[str, str], *context: str) -> bool:
-    if query.get("attention") == "1" and pane.state not in _ATTENTION:
+    if query.get("attention") == "1" and not needs_you(pane):
         return False
     needle = _clean(query.get("q", "")).casefold()
     fields = (pane.id, pane.name, pane.window, pane.task, pane.state, pane.agent or "shell", *context)
@@ -477,6 +486,19 @@ def _focus_form(pane: Pane, action: str, *, card: bool = False,
     )
 
 
+def next_attention(panes: Any) -> str | None:
+    """The pane `kovan next` focuses (docs/cli.md, `next`): the next pane after the active one that is blocked,
+    else the next one that is done, in list order and wrapping around; None when no other pane needs attention."""
+    snapshot = list(_panes(panes))
+    start = next((index for index, pane in enumerate(snapshot) if pane.active), -1)
+    ring = snapshot[start + 1:] + snapshot[:start + 1]
+    for wanted in ("blocked", "done"):
+        found = next((pane.id for pane in ring if pane.state == wanted and not pane.active), None)
+        if found is not None:
+            return found
+    return None
+
+
 def render_sidebar(
     panes: Any,
     *,
@@ -512,9 +534,15 @@ def render_sidebar(
 
     controls = ""
     if navigation is not None:
-        controls = _navigation(navigation, len(matches), search=True)
+        attention_rows = tuple(i for i, pane in enumerate(matches) if needs_you(pane))
+        controls = _navigation(navigation, len(matches), search=True, attention_rows=attention_rows)
         controls += "".join(f'<button type="submit" form="pane-{i}">{_html(window)}</button>'
                             for window, i in buttons.items())
+        target = next_attention(panes)
+        row = next((index for index, pane in enumerate(matches) if pane.id == target), None)
+        if row is not None:             # `kovan next`: submits that pane's own row form (native focus POST)
+            controls += (f'<button id="next" type="submit" form="pane-{row}">'
+                         f'Next needing attention: {_html(target)}</button>')
     return _document("PANES", controls + "".join(rows))
 
 
@@ -577,8 +605,56 @@ def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | Non
     return _document("TASK BOARD", body)
 
 
-def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
-    """Group flat home records by group, preserving encounter order."""
+def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str, str] | None:
+    """(session, pane id) of the selected Home row, with exactly the filters and order render_home uses."""
+    params = navigation or {}
+    records = _array(_decode(groups, "home"), "home")
+    workspaces: dict[str, str] = {}
+    rows: list[tuple[str, str]] = []
+    for index, value in enumerate(records):
+        where = f"home[{index}]"
+        row = _object(value, where)
+        group = _text(row, "group", where)
+        session = _text(row, "session", where)
+        number = workspaces.setdefault(group, str(len(workspaces) + 1))
+        if params.get("workspace", "0") not in ("0", number) or _field(row, "unavailable", bool, where):
+            continue
+        snapshot = _panes(_field(row, "panes", list, where), f"{where}.panes")
+        rows.extend((session, pane.id) for pane in snapshot if _matches(pane, params, session, group))
+    if not rows:
+        return None
+    return rows[_position(params, len(rows))]
+
+
+def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) -> str:
+    """KOVAN `preview --json` (version 1) as a passive, escaped block. Ordinary keys never reach the pane."""
+    close = _link("Close preview", "p", {k: v for k, v in params.items() if k != "preview"}, f"#row-{at}")
+    if not isinstance(value, dict):
+        return f'<section class="preview" data-state="unavailable"><p>Preview unavailable.</p>{close}</section>'
+    where = "preview"
+    if value.get("version") != 1:
+        raise ValueError("preview.version: expected 1")
+    pane = _text(value, "pane", where)
+    lines = _field(value, "lines", list, where)
+    if not all(isinstance(line, str) for line in lines):
+        raise ValueError("preview.lines: expected strings")
+    truncated = _field(value, "truncated", bool, where)
+    if selected is not None and pane != selected:
+        raise ValueError("preview.pane: not the selected pane")
+    note = '<p class="truncated">Earlier lines are not shown.</p>' if truncated else ""
+    text = "\n".join(_html(_clean(line)) for line in lines)
+    return (
+        f'<section class="preview" data-pane="{_html(pane)}">'
+        f"<h2>Preview {_html(pane)}</h2>{note}<pre>{text}</pre>"
+        f'<button type="submit" form="pane-{at}">[ Open ]</button> · {close}'
+        "</section>"
+    )
+
+
+def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
+                preview: Any = None) -> str:
+    """Group flat home records by group, preserving encounter order. With navigation preview=1 the selected pane's
+    KOVAN preview (passed in as `preview`; None = unavailable) is shown above the list."""
     action = _focus_action(focus_url)
     records = _array(_decode(groups, "home"), "home")
     grouped: dict[str, list[str]] = {}
@@ -628,6 +704,13 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
     ]
 
     controls = _navigation(params, count, search=True, groups=workspaces) if navigation is not None else ""
+    if navigation is not None and count:
+        at = _position(params, count)
+        if params.get("preview") == "1":
+            selected = home_selection(groups, params)
+            controls += _preview(preview, selected[1] if selected else None, at, params)
+        else:
+            controls += " " + _link("Preview", "p", dict(params, preview="1"), f"#row-{at}")
     title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
     return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
 
