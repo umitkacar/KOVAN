@@ -8,6 +8,7 @@ to every kovan call and to the tmux -CC attach. Verbs:
     start [NAME] [--no-attach] [--dry-run]   kovan start --detach NAME, then attach iTerm2 (default NAME: main)
     demo [--no-attach] [--dry-run]           kovan demo --detach (server kovan-demo, session demo), then attach iTerm2
     open | machines | doctor | toolbelt | zoom   the front end's own commands (see VERB --help)
+    keys detach|new-tab|zoom                 Ctrl-b d/c/z under tmux -CC, through this client's iTerm2 gateway
     check-up [--json] [--smoke]              KOVAN's check-up, then the iTerm2 checks; ready only when both are
     list | classify | wait | report | flow   passed to kovan unchanged, with the global options; the exit code is kovan's
     roster [--local] [--json]                kovan roster, its JSON checked; rows are read only, never a target
@@ -37,7 +38,7 @@ from . import __version__
 from . import core_link as cl
 
 PASS_THROUGH = ("list", "classify", "wait", "report", "flow", "save-workspace")
-OWN = ("open", "machines", "doctor", "toolbelt", "zoom", "check-up")
+OWN = ("open", "machines", "doctor", "toolbelt", "zoom", "check-up", "keys")
 DEMO_SERVER, DEMO_SESSION = "kovan-demo", "demo"
 DEFAULT_SERVER = "kovan"      # where `kovan start` keeps a session when no server option is given (src/mux.rs)
 
@@ -285,11 +286,12 @@ def main(argv: list[str] | None = None) -> int:
         if verb in OWN:
             module = {"open": cl}.get(verb)
             if module is None:
-                from . import doctor, machines, toolbelt, zoom
+                from . import doctor, machines, tmux_keys, toolbelt, zoom
                 if verb == "check-up":
                     return doctor.check_up_main((["--kovan", g["kovan"]] if g["kovan"] else []) + rest)
-                module = {"machines": machines, "doctor": doctor, "toolbelt": toolbelt, "zoom": zoom}[verb]
-            routed = verb in ("open", "toolbelt")
+                module = {"machines": machines, "doctor": doctor, "toolbelt": toolbelt, "zoom": zoom,
+                          "keys": tmux_keys}[verb]
+            routed = verb in ("open", "toolbelt", "keys")
             return module.main((route(g) if routed else []) +
                                (["--kovan", g["kovan"]] if g["kovan"] and routed else []) + rest)
         kovan = str(cl.kovan_executable(g["kovan"]))

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
+from kovan_iterm2 import core_link as cl
 from kovan_iterm2.server import _render
 
 
@@ -309,11 +310,42 @@ class NativeKeys(unittest.TestCase):
     def test_demo_examples_q_l163(self):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
 
+    # Managed-session prefix chords: under tmux -CC they reach the program, so `kovan-iterm2 keys` sends them through
+    # this client's iTerm2 gateway (ManagedSessionKeys below; live evidence in reports/SPIKE-keys-tonyukuk-20261220).
     def test_managed_session_ctrl_b_d_l171(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("detach"), "detach-client")
 
     def test_managed_session_ctrl_b_c_l172(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("new-tab"), "new-window")
 
     def test_managed_session_ctrl_b_z_l173(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("zoom"), "resize-pane -Z")
+
+
+class ManagedSessionKeys(unittest.TestCase):
+    """PARITY rows 148-150: under tmux -CC Ctrl-b reaches the program, so `kovan-iterm2 keys` sends the fixed tmux
+    command through this client's own iTerm2 gateway. Live evidence (private server, real iTerm2): reports/
+    SPIKE-keys-tonyukuk-20261220 (new-window -> native tab; resize-pane -Z toggles window_zoomed_flag; detach-client ->
+    0 clients, panes and pids unchanged). Here: the fixed command set, the refusals, and that nothing else is sendable."""
+
+    def test_the_three_prefix_keys_map_to_fixed_tmux_commands(self):
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.COMMANDS, {"detach": "detach-client", "new-tab": "new-window",
+                                              "zoom": "resize-pane -Z"})
+        for bad in ("send-keys", "kill-server", "detach; kill-server", "", "Detach"):
+            with self.assertRaises(cl.LinkError):
+                tmux_keys.command(bad)
+
+    def test_dry_run_prints_the_command_and_sends_nothing(self):
+        import subprocess, sys
+        here = Path(__file__).resolve().parents[1]
+        for action, expected in (("detach", "detach-client"), ("new-tab", "new-window"), ("zoom", "resize-pane -Z")):
+            out = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", action, "--dry-run"],
+                                 cwd=here, capture_output=True, text=True, timeout=30)
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, expected))
+        bad = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", "kill-server"], cwd=here,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(bad.returncode, 2)
