@@ -228,6 +228,102 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def state_dir(create: bool = True):
+    """This user's private kovan-iterm2 state directory (mode 0700, owned by this user), or a LinkError."""
+    import os
+    import stat
+    from pathlib import Path
+
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "kovan-iterm2"
+    if create:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = os.lstat(base)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise cl.LinkError(f"{base} must be a private directory of this user (mode 0700)")
+    return base
+
+
+VIEWS_FILE = "toolbelt-views.json"
+
+
+def process_command(pid: int) -> str | None:
+    """The full command line of a process of this user (`ps -o command=`), or None."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = out.stdout.strip()
+    return line if out.returncode == 0 and line and "\n" not in line else None
+
+
+def write_views_file(server, names: list[str]) -> None:
+    """Record this Toolbelt process and its registered view URLs (0600, atomic) so `kovan-iterm2 home` can reveal a
+    registered view; removed again when the process ends (forget_views_file)."""
+    import json
+    import os
+    import tempfile
+
+    base = state_dir()
+    command = process_command(os.getpid())
+    if command is None:
+        return                              # without our own command line a stale record could not be told apart
+    record = {"pid": os.getpid(), "command": command, "views": {name: server.url(name) for name in names}}
+    fd, temporary = tempfile.mkstemp(dir=base, prefix=".views-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(record, f)
+    os.replace(temporary, base / VIEWS_FILE)
+
+
+def forget_views_file() -> None:
+    import contextlib
+    import json
+    import os
+
+    try:
+        path = state_dir(create=False) / VIEWS_FILE
+        with contextlib.suppress(OSError, ValueError):
+            if json.loads(path.read_text()).get("pid") == os.getpid():
+                path.unlink()              # only this process's own record (a newer Toolbelt may have replaced it)
+    except (OSError, cl.LinkError):
+        pass
+
+
+def registered_view_url(name: str) -> str | None:
+    """The URL of a view a live Toolbelt process of this user registered, or None (no record, a stale record of a
+    dead process, a foreign or malformed file)."""
+    import json
+    import os
+    import stat
+
+    try:
+        path = state_dir(create=False) / VIEWS_FILE
+        info = os.lstat(path)                                   # a link is refused, never followed
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            return None
+        record = json.loads(path.read_text())
+        pid, url = record.get("pid"), record.get("views", {}).get(name)
+        if type(pid) is not int or pid <= 0 or not isinstance(url, str) or not url.startswith("http://127.0.0.1:"):
+            return None
+        os.kill(pid, 0)
+        command = record.get("command")
+        if not isinstance(command, str) or process_command(pid) != command:
+            return None                                         # the pid now belongs to another process
+    except (OSError, ValueError, AttributeError, cl.LinkError):
+        return None
+    return url
+
+
+async def reveal_view(connection, name: str, url: str) -> None:
+    """Show an already registered Toolbelt view: iTerm2 reveals a tool registered again under the same identifier."""
+    import iterm2
+
+    title = dict(VIEWS).get(name, name.capitalize())
+    await iterm2.tool.async_register_web_view_tool(connection, f"KOVAN {title}", tool_identifier(name), True, url)
+
+
 def _toml_string(text: str) -> str:
     """A TOML basic string: backslash and quote escaped (control characters never reach here: check_socket)."""
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
@@ -237,16 +333,9 @@ def _route_machines_file(target) -> str:
     """One private file per route, rewritten at each start, in a 0700 state directory of this user: no directory is
     left behind per start (a reader of #219). The directory must be a real directory owned by this user, mode 0700."""
     import hashlib
-    import os
-    import stat
     import tempfile
-    from pathlib import Path
 
-    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "kovan-iterm2"
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = os.lstat(base)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise cl.LinkError(f"{base} must be a private directory of this user (mode 0700)")
+    base = state_dir()
     name = target.server or "desk"      # a socket's file name need not pass the session-name rule
     line = (f"socket = {_toml_string(target.socket)}" if target.socket
             else f"server = {_toml_string(target.server or cl.DEFAULT_SERVER)}")
@@ -316,9 +405,13 @@ def build(a: argparse.Namespace):
         state["connection"], state["loop"] = connection, asyncio.get_running_loop()
         server.start()
         names = await register(connection, server)
+        write_views_file(server, names)
         print(f"kovan-iterm2: Toolbelt views registered: {', '.join(names)} (View > Show Toolbelt)", flush=True)
         from .attention import NotificationPolicy
-        await watch_inbox(connection, client, lambda: session_source("inbox"), NotificationPolicy())  # runs until exit
+        try:
+            await watch_inbox(connection, client, lambda: session_source("inbox"), NotificationPolicy())  # until exit
+        finally:
+            forget_views_file()
 
     return server, run
 
