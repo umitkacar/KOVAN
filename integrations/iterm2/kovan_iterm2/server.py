@@ -42,6 +42,8 @@ _CSP = (
 _SOURCE_ERROR = b"Unable to load view.\n"
 _FOCUS_ERROR = b"Unable to focus pane.\n"
 _NOT_SHOWN = b"Pane is not shown in iTerm2.\n"
+_NATIVE_ERROR = b"Unable to run the iTerm2 action.\n"
+NATIVE_ACTIONS = frozenset({"close", "back"})
 
 
 class KovanSource:
@@ -121,6 +123,7 @@ def _render(
     snapshot: Any,
     focus_url: str,
     query_string: str,
+    native_url: str | None = None,
 ) -> str:
     """Dispatch a snapshot to its corresponding pure HTML renderer."""
     parameters = parse_qs(query_string, keep_blank_values=True)
@@ -132,21 +135,22 @@ def _render(
             attention_only=parameters.get("attention", [""])[0] == "1",
             query=parameters.get("q", [""])[0],
             navigation=navigation,
+            native_url=native_url,
         )
 
     if name == "board":
-        return views.render_board(snapshot, focus_url=focus_url, navigation=navigation)
+        return views.render_board(snapshot, focus_url=focus_url, navigation=navigation, native_url=native_url)
 
     if name == "home":
-        return views.render_home(snapshot, focus_url=focus_url, navigation=navigation)
+        return views.render_home(snapshot, focus_url=focus_url, navigation=navigation, native_url=native_url)
 
     if name == "inbox":
         return views.render_inbox(snapshot)
 
     if name == "flow":
         if isinstance(snapshot, dict) and "report" in snapshot:
-            return views.render_project(snapshot, navigation.get("at", ""))
-        return views.render_flow(snapshot)
+            return views.render_project(snapshot, navigation.get("at", ""), native_url=native_url)
+        return views.render_flow(snapshot, native_url=native_url)
 
     raise ValueError("Unknown view")
 
@@ -401,6 +405,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 snapshot,
                 f"/{owner._token}/focus",
                 query,
+                f"/{owner._token}/native" if owner._native is not None else None,
             )
             body = document.encode("utf-8")
         except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
@@ -411,6 +416,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         route = self._route()
+        if route is not None and route[0].startswith("/native/"):
+            self._native_action(route[0][len("/native/"):])
+            return
         if route is None or route[0] != "/focus":
             self._reply(404)
             return
@@ -436,6 +444,25 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
         self._reply(303, location=self._return_path())
 
+    def _native_action(self, action: str) -> None:
+        """Run one fixed iTerm2 action (close the Toolbelt, back to the terminal); no body, nothing from the page."""
+        owner = self.server.owner
+        if owner._native is None or action not in NATIVE_ACTIONS:
+            self._reply(404)
+            return
+        if not self._same_origin():
+            self._reply(403)
+            return
+        try:
+            done = owner._native(action)
+        except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
+            self._reply(502, _NATIVE_ERROR)
+            return
+        if done is False:
+            self._reply(404, _NATIVE_ERROR)
+            return
+        self._reply(303, location=self._return_path())
+
 
 class ViewServer:
     """Manage a loopback-only HTTP server with a per-instance capability."""
@@ -446,6 +473,7 @@ class ViewServer:
         focus: Callable[[str], bool],
         *,
         flow_source: Callable[[str], Any] | None = None,
+        native: Callable[[str], bool] | None = None,
         host: str = _HOST,
         port: int = 0,
     ) -> None:
@@ -455,6 +483,7 @@ class ViewServer:
         self._source = source
         self._flow_source = flow_source
         self._focus = focus
+        self._native = native
         self._host = host
         self._port = port
         self._token = secrets.token_urlsafe(24)
