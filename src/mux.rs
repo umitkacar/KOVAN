@@ -192,6 +192,8 @@ struct Pane {
     task: String,
     #[serde(serialize_with = "display")]
     lane: String,
+    #[serde(serialize_with = "display_opt")]
+    report: Option<String>,
     /// Outcome of this scan's screen read. `detail` is display text only (#65).
     #[serde(skip_serializing)]
     read_status: ReadStatus,
@@ -806,6 +808,7 @@ impl Mux {
             kind,
             state,
             detail,
+            report: (!entry.report.is_empty()).then(|| entry.report.to_owned()),
             read_status,
             active: entry.active,
             window: format!("{} {}", entry.index, entry.window_name),
@@ -1746,6 +1749,7 @@ mod tests {
             active: false,
             task: String::new(),
             lane: String::new(),
+            report: None,
             read_status: ReadStatus::Ok,
         })
         .unwrap();
@@ -1769,11 +1773,12 @@ mod tests {
             active: false,
             task: dirty.into(),
             lane: dirty.into(),
+            report: Some(dirty.into()),
             read_status: ReadStatus::Ok,
         };
         let json = serde_json::to_string(&pane).unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        for key in ["name", "window", "agent", "detail", "task", "lane"] {
+        for key in ["name", "window", "agent", "detail", "task", "lane", "report"] {
             let text = value[key].as_str().unwrap();
             assert_eq!(text, inbox::clean(dirty), "{key}");
             assert!(

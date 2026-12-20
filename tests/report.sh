@@ -26,6 +26,11 @@ wait_line() {
     return 1
 }
 wait_line READY
+report=$(tmux -S "$socket" show-options -pqv -t "$pane" @kovan-report)
+[[ $report == */claude/blocked ]] || fail
+"$bin" -S "$socket" list | jq -e --arg p "$pane" --arg report "$report" '
+    any(.[]; .id==$p and .report==$report)
+' >/dev/null
 tmux -S "$socket" copy-mode -t "$pane"
 "$bin" -S "$socket" -t states list | jq -e --arg p "$pane" '
     length==2 and any(.[]; .id==$p and .state=="blocked" and .agent=="claude" and .detail=="pane_report")
@@ -39,6 +44,9 @@ tmux -S "$socket" copy-mode -t "$pane"
 tmux -S "$socket" send-keys -t "$pane" -X cancel
 touch "$dir/continue"
 wait_line CLEARED
+"$bin" -S "$socket" list | jq -e --arg p "$pane" '
+    any(.[]; .id==$p and has("report") and .report==null)
+' >/dev/null
 "$bin" -S "$socket" list | jq -e --arg p "$pane" 'any(.[]; .id==$p and .state=="unknown")' >/dev/null
 tmux -S "$socket" set-option -pt "$pane" @kovan-report '1000/claude/working'
 "$bin" -S "$socket" list | jq -e --arg p "$pane" 'any(.[]; .id==$p and .state=="unknown")' >/dev/null

@@ -44,3 +44,5 @@ bir oturuma ait panel için komut JSON yazmadan 1 koduyla çıkar.
 | BİTTİ | Tur sonucu verdi |
 
 Makine listesinde **RO** yalnız izlenen bir makineyi gösterir; o makinenin satırları durum kelimesinden sonra **%** taşır.
+
+`kovan list` çıktısında `report`, panelin denetim karakterlerinden arındırılmış `@kovan-report` metnidir. Değer yoksa `null` döner. Raporun duruma etkisi 30 saniye sonra biter, metin temizlenene kadar görünür.
