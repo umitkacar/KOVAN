@@ -1086,13 +1086,44 @@ fn jump_forwarding_failed(message: &str) -> bool {
     lines.next().is_none()
 }
 
+fn banner_exchange_timed_out(message: &str) -> bool {
+    let mut lines = message.lines().peekable();
+    // A jump login can precede the target banner, but never a second login.
+    lines.next_if(|line| {
+        line.strip_prefix("Authenticated to ")
+            .is_some_and(|hop| !hop.trim().is_empty() && !hop.contains('\r'))
+    });
+    if lines.next() != Some("Connection timed out during banner exchange") {
+        return false;
+    }
+    let Some(detail) = lines.next() else {
+        return true;
+    };
+    let Some((host, port)) = detail
+        .strip_prefix("Connection to ")
+        .and_then(|s| s.strip_suffix(" timed out"))
+        .and_then(|s| s.rsplit_once(" port "))
+    else {
+        return false;
+    };
+    !host.trim().is_empty()
+        && !host.contains('\r')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && lines.next().is_none()
+}
+
 fn connection_failure(stderr: &[u8]) -> Option<&'static str> {
     // Ambiguous exits, authentication failures and disconnects after login
     // must stop. Never publish raw SSH diagnostics (hosts, paths, banners).
     if stderr.len() > 4096 {
         return None;
     }
-    let message = std::str::from_utf8(stderr).ok()?.trim_end();
+    let message = std::str::from_utf8(stderr).ok()?;
+    if banner_exchange_timed_out(message) {
+        return Some("connection timed out");
+    }
+    let message = message.trim_end();
     if message.contains(['\r', '\n']) {
         return jump_forwarding_failed(message).then_some("jump forwarding failed");
     }
@@ -1254,6 +1285,38 @@ mod tests {
             "2.3.4.5.6.7",
             "--operator"
         ]));
+    }
+
+    #[test]
+    fn ssh_routes_require_banner_evidence_for_a_proxy_timeout() {
+        let banner = "Connection timed out during banner exchange";
+        let end = "Connection to UNKNOWN port 65535 timed out";
+        let jump = "Authenticated to jump ([127.0.0.1]:22) using publickey.";
+        for text in [
+            banner.to_owned(),
+            format!("{banner}\n{end}\n"),
+            format!("{jump}\r\n{banner}\r\n{end}\r\n"),
+            format!("{jump}\n{banner}"),
+            format!("{banner}\nConnection to example port 22 timed out"),
+        ] {
+            assert_eq!(
+                connection_failure(text.as_bytes()),
+                Some("connection timed out")
+            );
+        }
+        for text in [
+            end.to_owned(),
+            "Connection closed by example".into(),
+            format!("{jump}\nAuthenticated to target\n{banner}\n{end}"),
+            format!("{banner}\nAuthenticated to target"),
+            format!("{banner}\n{end}\nextra"),
+            format!("{banner}\n\n"),
+            format!("{banner}\nConnection to example port invalid timed out"),
+            format!("{banner}\nConnection to example port  timed out"),
+            format!("{banner}\nConnection to  port 22 timed out"),
+        ] {
+            assert_eq!(connection_failure(text.as_bytes()), None, "{text:?}");
+        }
     }
 
     #[test]
