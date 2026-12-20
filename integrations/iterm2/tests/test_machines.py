@@ -450,7 +450,9 @@ class Parse(unittest.TestCase):
                 mm.parse_inventory(self.inventory(panes=[row]))
         for text in (self.inventory(online=False), self.inventory(panes=[self.ROW, self.ROW]),
                      self.inventory(route="bad host"), self.inventory().replace('"version": 1', '"version": 2'),
-                     self.inventory().replace('"complete": true', '"complete": false'), "[]", "not json"):
+                     self.inventory().replace('"complete": true', '"complete": false'), "[]", "not json",
+                     self.inventory().replace('"version": 1', '"version": true'),
+                     self.inventory().replace('"version": 1', '"version": "1"')):
             with self.subTest(text=text[:60]), self.assertRaises(LinkError):
                 mm.parse_inventory(text)
         with self.assertRaises(LinkError):

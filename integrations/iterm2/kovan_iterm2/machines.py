@@ -430,7 +430,9 @@ def parse_inventory(text: str | bytes, configured: list[Machine] | None = None) 
         data = json.loads(text)
     except (ValueError, UnicodeDecodeError):
         raise LinkError("invalid inventory") from None
-    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("complete"), bool) \
+    # type check: True == 1 in Python, so a boolean version must not pass as 1
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1 \
+            or not isinstance(data.get("complete"), bool) \
             or not isinstance(data.get("machines"), list):
         raise LinkError("invalid inventory")
     statuses = []
