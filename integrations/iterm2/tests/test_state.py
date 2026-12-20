@@ -1,11 +1,16 @@
 """Contract tests for snapshots from a private KOVAN 0.9.0-alpha.3 server."""
 
 import json
+import re
+import subprocess
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from kovan_iterm2 import core_link as _cl
+from kovan_iterm2 import views as _views
 from kovan_iterm2.state import Event, Pane, SnapshotError, STYLES, diff, parse_list
+from tests.test_core_link import installed_kovan, private_dir
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -129,3 +134,68 @@ class StateTests(unittest.TestCase):
         events = diff(parse_list(AFTER), parse_list(BEFORE))
         self.assertEqual([e.kind for e in events],
                          ["vanished", "state_changed", "state_changed", "state_changed", "appeared"])
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Groups file keys (docs/desk.md "Groups file"): the installed kovan reads the file; the Home view shows its groups.
+_KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(_KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class GroupsFileLive(unittest.TestCase):
+    def setUp(self):
+        self.dir = private_dir("kgr-")
+        self.socket = str(self.dir / "s")
+        self.core = str(_cl.checked_core(_KOVAN))
+        self.env = {"PATH": f"{_KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_RUNTIME_DIR": str(self.dir), "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.addCleanup(self.core_cmd, "kill-server")
+        subprocess.run([str(_KOVAN), "-S", self.socket, "start", "--detach", "studio"], env=self.env,
+                       capture_output=True, timeout=30, check=True)
+        self.core_cmd("rename-window", "-t", "studio:0", "web")
+        self.core_cmd("new-window", "-t", "studio", "-n", "api")
+        self.core_cmd("new-window", "-t", "studio", "-n", "docs")
+
+    def core_cmd(self, *args):
+        return subprocess.run([self.core, "-S", self.socket, *args], env=self.env, capture_output=True, text=True,
+                              timeout=10, check=False)
+
+    def home(self, toml):
+        groups = self.dir / "groups.toml"
+        groups.write_text(toml)
+        out = subprocess.run([str(_KOVAN), "-S", self.socket, "home", "--groups", str(groups), "--json"],
+                             env=self.env, capture_output=True, text=True, timeout=30, check=False)
+        return out
+
+    def headings_and_windows(self, out):
+        self.assertEqual(out.returncode, 0, out.stderr)
+        html = _views.render_home(out.stdout, focus_url="/token/focus", navigation={})
+        sections = re.findall(r'<section class="group"><h2>([^<]*)</h2>(.*?)</section></section>', html, re.DOTALL)
+        return [(name, re.findall(r'<span class="meta">([^<]*)</span>', body)) for name, body in sections]
+
+    def test_groups_key_name_l145(self):
+        # `name` is the heading, in file order.
+        out = self.home('[[group]]\nname = "Frontend"\nsession = "studio"\nwindows = ["web"]\n\n'
+                        '[[group]]\nname = "Backend"\nsession = "studio"\n')
+        self.assertEqual([name for name, _ in self.headings_and_windows(out)], ["Frontend", "Backend"])
+
+    def test_groups_key_session_l146(self):
+        # `session` picks the panes; a group for a session that does not exist shows no heading, and the panes stay
+        # under their own session's heading.
+        out = self.home('[[group]]\nname = "Ghost"\nsession = "nope"\n')
+        groups = self.headings_and_windows(out)
+        self.assertNotIn("Ghost", [name for name, _ in groups])
+        self.assertEqual([name for name, _ in groups], ["studio"])
+
+    def test_groups_key_windows_l147(self):
+        # `windows` takes exactly those windows in order; the next group without it takes the remaining panes.
+        out = self.home('[[group]]\nname = "Frontend"\nsession = "studio"\nwindows = ["web"]\n\n'
+                        '[[group]]\nname = "Backend"\nsession = "studio"\n')
+        groups = dict(self.headings_and_windows(out))
+        self.assertEqual(groups["Frontend"], ["0 web"])
+        self.assertEqual(groups["Backend"], ["1 api", "2 docs"])
+
+    def test_an_unknown_groups_key_is_refused_by_kovan(self):
+        out = self.home('[[group]]\nname = "X"\nsession = "studio"\ncolour = "red"\n')
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("expected [[group]] entries", out.stderr)
