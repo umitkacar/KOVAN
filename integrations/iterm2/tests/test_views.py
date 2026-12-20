@@ -341,6 +341,42 @@ class ViewTests(unittest.TestCase):
             ["Blocked", "Done", "Down"],
         )
 
+    def test_sidebar_attention_follows_kovan_flag_when_present(self):
+        # KOVAN J2 (list --json "attention"): an unread working pane needs you; a seen done pane does not.
+        source = fixture("list.json")[0]
+        panes = [
+            dict(source, id="%0", state="working", attention=True),
+            dict(source, id="%1", state="done", attention=False),
+            dict(source, id="%2", state="blocked", attention=True),
+            dict(source, id="%3", state="idle", attention=False),
+        ]
+        document = Document(views.render_sidebar(panes, focus_url=_FOCUS, attention_only=True))
+        self.assert_focus_forms(document, ["%0", "%2"])
+
+    def test_sidebar_next_attention_key_moves_to_the_next_flagged_row(self):
+        import re as _re
+
+        source = fixture("list.json")[0]
+        flags = [False, True, False, True, False]
+        panes = [dict(source, id=f"%{i}", state="working", attention=f) for i, f in enumerate(flags)]
+
+        def target(at):
+            html = views.render_sidebar(panes, focus_url=_FOCUS, navigation={"at": str(at)})
+            m = _re.search(r'<a accesskey="a" href="\?[^"]*?at=([0-9]+)[^"]*">Next attention</a>', html)
+            self.assertIsNotNone(m, "the sidebar offers 'a'")
+            return int(m.group(1))
+
+        self.assertEqual(target(0), 1)
+        self.assertEqual(target(1), 3)
+        self.assertEqual(target(3), 1, "wraps to the first row that needs you")
+        none = views.render_sidebar([dict(p, attention=False) for p in panes], focus_url=_FOCUS, navigation={"at": "0"})
+        self.assertNotIn('accesskey="a"', none, "no row needs you: no 'a' link")
+
+    def test_pane_attention_must_be_a_boolean(self):
+        source = dict(fixture("list.json")[0], attention="yes")
+        with self.assertRaises(ValueError):
+            views.render_sidebar([source], focus_url=_FOCUS)
+
     def test_sidebar_query_matches_name_task_or_window(self):
         panes = fixture("list-board.json")
         cases = [
