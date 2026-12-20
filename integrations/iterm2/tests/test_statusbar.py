@@ -1,0 +1,86 @@
+"""Status bar text for one pane, built from KOVAN list fields only (docs/cli.md:591-616)."""
+
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from kovan_iterm2 import statusbar
+from kovan_iterm2.state import parse_list
+
+FIXTURES = Path(__file__).with_name("fixtures")
+AGENT = parse_list((FIXTURES / "list-before.json").read_bytes())[2]  # %2, codex, working
+SHELL = parse_list((FIXTURES / "list-before.json").read_bytes())[0]  # %0, bash, no agent
+
+
+def pane(**changes):
+    return replace(AGENT, **changes)
+
+
+class Rail(unittest.TestCase):
+    def test_in_the_rail_l613(self):
+        # N JOB / N JOBS, N◆ when narrow
+        self.assertEqual(statusbar.text(pane(job_count=1)), "Working · 1 JOB")
+        self.assertEqual(statusbar.text(pane(job_count=3)), "Working · 3 JOBS")
+        self.assertEqual(statusbar.text(pane(job_count=3), narrow=True), "Working 3◆")
+        # ◇ before the label: a recognized agent whose window is missing from a valid feed
+        self.assertTrue(statusbar.text(pane(activity_status="unmapped")).startswith("◇ "))
+        # ? before the label: the feed is unavailable
+        self.assertTrue(statusbar.text(pane(activity_status="unavailable")).startswith("? "))
+        # ? after the label: an idle title without a confirmed empty composer
+        idle_title = pane(state="unknown", state_reason="idle_title_without_empty_composer")
+        self.assertEqual(statusbar.text(idle_title), "Unknown?")
+
+    def test_markers_need_a_recognized_agent(self):
+        self.assertEqual(statusbar.text(replace(SHELL, activity_status="unmapped")), "Shell")
+        self.assertEqual(statusbar.text(replace(SHELL, activity_status="unavailable")), "Shell")
+
+    def test_no_jobs_shows_no_job_badge(self):
+        self.assertEqual(statusbar.text(pane(job_count=0)), "Working")
+        self.assertEqual(statusbar.text(pane(job_count=None)), "Working")
+
+
+class Feed(unittest.TestCase):
+    def test_the_activity_feed_l593(self):
+        # a fresh observation names its time and count; no feed says so; null is not zero
+        fresh = pane(activity_status="fresh", job_count=2, activity_observed_at=1_700_000_000)
+        self.assertIn("2 jobs", statusbar.explain(fresh))
+        self.assertIn("fresh", statusbar.explain(fresh))
+        self.assertIn("feed off", statusbar.explain(pane(activity_status="disabled")))
+        missing = statusbar.explain(pane(activity_status="fresh", job_count=None))
+        zero = statusbar.explain(pane(activity_status="fresh", job_count=0))
+        self.assertIn("no count", missing)
+        self.assertIn("0 jobs", zero)
+        self.assertNotEqual(missing, zero)
+
+    def test_an_out_of_range_observation_time_does_not_break_the_line(self):
+        line = statusbar.explain(pane(activity_status="fresh", job_count=1, activity_observed_at=10**18))
+        self.assertIn("t=1000000000000000000", line)
+
+    def test_unavailable_and_unmapped_are_explained(self):
+        self.assertIn("feed unavailable", statusbar.explain(pane(activity_status="unavailable")))
+        self.assertIn("window missing from the feed", statusbar.explain(pane(activity_status="unmapped")))
+
+
+class Combined(unittest.TestCase):
+    def test_combined_state_l605(self):
+        # state is the combined state; pane_state, source and reason say why
+        p = pane(state="working", pane_state="idle", state_source="background",
+                 state_reason="active_background_jobs", activity_status="fresh", job_count=1)
+        line = statusbar.explain(p)
+        self.assertTrue(statusbar.text(p).startswith("Working"))
+        self.assertIn("screen idle", line)
+        self.assertIn("background", line)
+        self.assertIn("active_background_jobs", line)
+
+    def test_screen_state_is_omitted_when_equal(self):
+        line = statusbar.explain(pane(state="idle", pane_state="idle", state_source="pane", state_reason="ready"))
+        self.assertNotIn("screen", line)
+
+    def test_reason_text_is_plain(self):
+        line = statusbar.explain(pane(state_reason="a\nb\x1b[31m"))
+        self.assertNotIn("\n", line)
+        self.assertNotIn("\x1b", line)
+
+
+if __name__ == "__main__":
+    unittest.main()
