@@ -329,6 +329,44 @@ def _toml_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def session_groups(session_names: list[str]) -> str:
+    """KOVAN groups TOML with one group per session (name = session), the same picture Home gives for panes no
+    group claims. Names that fail KOVAN's session rule are skipped; at least one session is required."""
+    names = []
+    for name in session_names:
+        try:
+            names.append(cl.session_name(name))
+        except cl.LinkError:
+            continue
+    if not names:
+        raise ValueError("no KOVAN session on this server yet")
+    return "".join(f"[[group]]\nname = {_toml_string(n)}\nsession = {_toml_string(n)}\n\n" for n in names)
+
+
+def _session_groups_file(core, target) -> str:
+    """Write session_groups() for the sessions on this route to one private file per route in the state directory
+    (atomic replace) and return its path; read again at every Home request, so new sessions appear."""
+    import hashlib
+    import os
+    import subprocess
+    import tempfile
+
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    run = subprocess.run([str(core), "-f", "/dev/null", *target.route(), "list-sessions", "-F", "#{session_name}"],
+                         capture_output=True, text=True, timeout=5, env=env, stdin=subprocess.DEVNULL)
+    if run.returncode != 0:
+        raise ValueError("no KOVAN server on this route yet")
+    text = session_groups(run.stdout.splitlines())
+    base = state_dir()
+    route = target.socket or f"-L {target.server or cl.DEFAULT_SERVER}"
+    path = base / f"home-{hashlib.sha256(route.encode()).hexdigest()[:16]}.toml"
+    fd, temporary = tempfile.mkstemp(dir=base, prefix=".home-")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(temporary, path)
+    return str(path)
+
+
 def _route_machines_file(target) -> str:
     """One private file per route, rewritten at each start, in a 0700 state directory of this user: no directory is
     left behind per start (a reader of #219). The directory must be a real directory owned by this user, mode 0700."""
@@ -379,7 +417,9 @@ def build(a: argparse.Namespace):
     scoped = base + (["-t", target.session] if target.session else [])
     # KOVAN accepts -t before list, inbox and history but not before home (docs/cli.md, global options).
     desk = desk_config(target, kovan, core, getattr(a, "desk_machines", None))
-    session_source, home_source = KovanSource(scoped, a.groups), KovanSource(base, a.groups, desk)
+    default_groups = None if a.groups else (lambda: _session_groups_file(core, target))
+    session_source = KovanSource(scoped, a.groups)
+    home_source = KovanSource(base, a.groups, desk, default_groups=default_groups)
     client = cl.attach_argv(core, target)
     state: dict = {}
 

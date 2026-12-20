@@ -55,12 +55,15 @@ class KovanSource:
         kovan_argv_prefix: list[str],
         groups_file: str | None,
         desk: dict[str, Any] | None = None,
+        default_groups=None,
     ) -> None:
         if not kovan_argv_prefix:
             raise ValueError("kovan_argv_prefix must not be empty")
 
         self._prefix = tuple(kovan_argv_prefix)
         self._groups_file = groups_file
+        # Called for Home when no groups file was given: returns a groups file with one group per session.
+        self._default_groups = default_groups
         # {"file": machines file, "inputs": {name: bool}, "kinds": {name: "ssh"|"local"}, "start": session or None}
         self._desk = desk
 
@@ -72,9 +75,12 @@ class KovanSource:
         elif name == "flow":
             arguments = ["history", "--json"]
         elif name == "home":
-            if self._groups_file is None:
+            groups = self._groups_file
+            if groups is None and self._default_groups is not None:
+                groups = self._default_groups()
+            if groups is None:
                 raise ValueError("home requires a groups file")
-            arguments = ["home", "--groups", self._groups_file, "--json"]
+            arguments = ["home", "--groups", groups, "--json"]
         elif name == "desk":
             if self._desk is None:
                 raise ValueError("desk requires a machines file")
