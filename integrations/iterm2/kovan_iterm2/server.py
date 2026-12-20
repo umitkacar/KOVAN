@@ -515,6 +515,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 snapshot = owner._optional_sources[name]()
             else:
                 snapshot = owner._source(name)
+                if name == "home":
+                    snapshot = owner._remember_home(snapshot)
                 if name == "home" and owner._preview_source is not None:
                     snapshot = owner._with_preview(snapshot, query)
             document = _render(
@@ -593,6 +595,7 @@ class ViewServer:
         preview_source: Callable[[str, str], Any] | None = None,
         review_source: Callable[[], Any] | None = None,
         fleet_source: Callable[[], Any] | None = None,
+        lifetime_of: Callable[[str], Any] | None = None,
         native: Callable[[str], bool] | None = None,
         host: str = _HOST,
         port: int = 0,
@@ -610,6 +613,9 @@ class ViewServer:
         self._host = host
         self._port = port
         self._token = secrets.token_urlsafe(24)
+        self._home_memory: dict[tuple[Any, Any], tuple[list, int, Any]] = {}
+        self._lifetime_of = lifetime_of
+        self._memory_lock = threading.Lock()      # not self._lock: stop() holds that while joining request threads
         self._httpd: _HTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -654,6 +660,42 @@ class ViewServer:
                     thread.join()
                 self._httpd = None
                 self._thread = None
+
+    def _remember_home(self, groups: Any) -> Any:
+        """KOVAN's desk STALE rule (desk.md: a session that did not answer shows its last good read): keep the last
+        readable panes of each (socket, session); a session that comes back unavailable gets them with stale_ms, the
+        time of that read. Without a previous read it stays unavailable."""
+        import time
+
+        if not isinstance(groups, list) or self._lifetime_of is None:
+            return groups              # without the server's lifetime a remembered %N could name another pane
+        now = int(time.time() * 1000)
+        lifetimes: dict[Any, Any] = {}
+
+        def lifetime(socket: Any) -> Any:
+            if socket not in lifetimes:
+                lifetimes[socket] = self._lifetime_of(socket) if isinstance(socket, str) else None
+            return lifetimes[socket]
+
+        result = []
+        with self._memory_lock:
+            for row in groups:
+                if not isinstance(row, dict):
+                    result.append(row)
+                    continue
+                key = (row.get("socket"), row.get("session"))   # one entry per session of one server
+                if row.get("unavailable") is False and isinstance(row.get("panes"), list):
+                    current = lifetime(row.get("socket"))
+                    if current is not None:
+                        self._home_memory[key] = (row["panes"], now, current)
+                elif row.get("unavailable") is True and key in self._home_memory:
+                    panes, seen, then = self._home_memory[key]
+                    if lifetime(row.get("socket")) == then:
+                        row = {**row, "unavailable": False, "panes": panes, "stale_ms": seen}
+                    else:
+                        del self._home_memory[key]              # the server restarted: its old %N mean nothing
+                result.append(row)
+        return result
 
     def _with_preview(self, groups: Any, query: str) -> Any:
         """Home with preview=1: fetch the selected pane's preview; a failed read shows as unavailable (None)."""
