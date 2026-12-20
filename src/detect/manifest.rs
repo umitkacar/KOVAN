@@ -327,7 +327,11 @@ fn bundled_rules_are_compatible() {
 // `final_timer_is_live` must agree: whatever the rule matches, the helper parses.
 #[test]
 fn codex_timer_helper_agrees_with_the_bundled_rule() {
-    let content = BUNDLED_MANIFESTS.iter().find(|(id, _)| *id == "codex").unwrap().1;
+    let content = BUNDLED_MANIFESTS
+        .iter()
+        .find(|(id, _)| *id == "codex")
+        .unwrap()
+        .1;
     let engine = load("codex", content).unwrap();
     let (rule, compiled) = engine
         .rules
@@ -352,7 +356,9 @@ fn codex_timer_helper_agrees_with_the_bundled_rule() {
         "Build finished (3s) then",
         "x",
     ];
-    let timers = ["0s", "12s", "1m 2s", "1h 2m 3s", "2h 5s", "12", "1m", "12 s", "1.5s"];
+    let timers = [
+        "0s", "12s", "1m 2s", "1h 2m 3s", "2h 5s", "12", "1m", "12 s", "1.5s",
+    ];
     let hints = [
         "",
         " • esc to interrupt",
@@ -361,7 +367,13 @@ fn codex_timer_helper_agrees_with_the_bundled_rule() {
         " - esc to interrupt",
         " • esc to cancel",
     ];
-    let suffixes = ["", " · 1 background terminal running", " · a (3s)", " ·", " extra"];
+    let suffixes = [
+        "",
+        " · 1 background terminal running",
+        " · a (3s)",
+        " ·",
+        " extra",
+    ];
     let ends = ["", "   ", "\t", "\r"];
     let tails = [
         "",
@@ -423,15 +435,24 @@ fn codex_timer_helper_agrees_with_the_bundled_rule() {
         }
     }
     // The corpus exercises both readings; an empty loop would prove nothing.
-    assert!(matched > 5_000 && live > 1_000 && summaries > 1_000, "{matched} {live} {summaries}");
+    assert!(
+        matched > 5_000 && live > 1_000 && summaries > 1_000,
+        "{matched} {live} {summaries}"
+    );
 
     // Fixed points of the agreement.
     for (line, reading) in [
         ("• Working (12s • esc to interrupt)", Some(true)),
         ("• Working (12s • esc to interrupt)   ", Some(true)),
-        ("Working (1h 2m 3s • ctrl+x to interrupt) · 1 job\r", Some(true)),
+        (
+            "Working (1h 2m 3s • ctrl+x to interrupt) · 1 job\r",
+            Some(true),
+        ),
         ("passed (12s)", Some(false)),
-        ("• Read docs (5s • esc to interrupt) passed (12s)", Some(false)),
+        (
+            "• Read docs (5s • esc to interrupt) passed (12s)",
+            Some(false),
+        ),
         ("• Working (12s • esc to interrupt) · job (3s)", Some(true)),
         ("• Working (12s) · job (3s • esc to interrupt)", Some(true)),
         ("Working (0s) · ", Some(false)),
@@ -447,9 +468,18 @@ fn codex_timer_helper_agrees_with_the_bundled_rule() {
     }
     assert_eq!(codex_timer(""), CodexTimer::Unparsed);
     assert_eq!(codex_timer("no timer here"), CodexTimer::Unparsed);
-    assert_eq!(codex_timer("passed (1s)\nWorking (2s)"), CodexTimer::HintlessWorking);
-    assert_eq!(codex_timer("Working (2s)\npassed (1s)"), CodexTimer::HintlessWorking);
-    assert_eq!(codex_timer("passed (1s)\nok (2s • esc to interrupt)"), CodexTimer::Live);
+    assert_eq!(
+        codex_timer("passed (1s)\nWorking (2s)"),
+        CodexTimer::HintlessWorking
+    );
+    assert_eq!(
+        codex_timer("Working (2s)\npassed (1s)"),
+        CodexTimer::HintlessWorking
+    );
+    assert_eq!(
+        codex_timer("passed (1s)\nok (2s • esc to interrupt)"),
+        CodexTimer::Live
+    );
 }
 
 #[test]

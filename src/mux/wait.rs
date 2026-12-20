@@ -302,7 +302,10 @@ mod tests {
         }
         // Other unknown readings still match an explicit request.
         let ok = |state: &str, detail: &str| seen(state, detail, ReadStatus::Ok);
-        assert!(satisfied(&["unknown"], &ok("unknown", "unrecognized process")));
+        assert!(satisfied(
+            &["unknown"],
+            &ok("unknown", "unrecognized process")
+        ));
         assert!(satisfied(&["unknown"], &ok("unknown", "pane in mode")));
         assert!(satisfied(&["idle"], &ok("idle", "prompt")));
         assert!(!satisfied(&["idle"], &ok("working", "spinner")));

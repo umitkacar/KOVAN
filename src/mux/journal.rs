@@ -444,7 +444,7 @@ pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
                         io::ErrorKind::TimedOut,
                         "state lock timed out after 10s; retry the command",
                     ),
-                ))
+                ));
             }
         }
     }
