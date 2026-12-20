@@ -21,7 +21,8 @@ trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
 # Use the real SSH client for the closed loopback endpoints. The successful
 # endpoint and remote failures are local programs, with no login or keys.
 (
-    export REAL_SSH=$(command -v ssh)
+    REAL_SSH=$(command -v ssh)
+    export REAL_SSH
     export KOVAN_SSH_CONFIG="$root/ssh.conf" TRACE="$root/routes.log"
     port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
     cat >"$KOVAN_SSH_CONFIG" <<EOF
@@ -47,7 +48,16 @@ case "$2" in
     tail) printf '{"version":1,"panes":[]}' ;;
     rejected) exit 42 ;;
     silent) exit 255 ;;
-    partial) printf x; exit 255 ;;
+    partial) printf x; echo 'ssh: connect to host test port 22: Connection refused' >&2; exit 255 ;;
+    action)
+        if [[ $3 == true ]]; then exit 0; fi
+        cat > "$TRACE.body"
+        echo 'ssh: connect to host test port 22: Connection refused' >&2
+        exit 255 ;;
+    join)
+        if [[ $3 == true ]]; then exit 0; fi
+        printf '%s\n' "${original[@]}" >"$TRACE.join"
+        exit 255 ;;
     *) exit 99 ;;
 esac
 SH
@@ -62,6 +72,9 @@ SH
     jq -e '.complete and .machines[0].online and .machines[0].route=="tail"' "$root/result.json" >/dev/null
     [[ $(cat "$TRACE") == $'wired 2\nwifi 2\ntail 4' ]] || fail "route order or timeout"
     "$bin" machines "$root/routes.toml" | grep -F 'Mac · online via tail'
+    routes '"tail"'
+    "$bin" machines "$root/routes.toml" --json | jq -e '.machines[0].route=="tail"' >/dev/null
+    [[ $(cat "$TRACE") == 'tail 4' ]] || fail "legacy timeout"
     for bad in rejected silent partial; do
         routes "[\"$bad\",\"tail\"]"
         if "$bin" machines "$root/routes.toml" --json >"$root/result.json" 2>&1; then fail "retried $bad"; fi
@@ -70,6 +83,17 @@ SH
     routes '["wired","wifi"]'
     if "$bin" machines "$root/routes.toml" >"$root/result.txt" 2>&1; then fail "offline success"; fi
     grep -E 'wired.*wifi' "$root/result.txt" >/dev/null
+    routes '["wired","action","tail"]'
+    if "$bin" flow --via "$root/routes.toml" Mac demo status >"$root/flow.txt" 2>&1; then fail "lost receipt"; fi
+    [[ $(cat "$TRACE") == $'wired 2\naction 2\naction 2' ]] || fail "flow action repeated"
+    jq -e '.==["demo","status"]' "$TRACE.body" >/dev/null
+    grep 'delivery unconfirmed' "$root/flow.txt" >/dev/null
+    : >"$TRACE"
+    endpoint='{"name":"Mac","ssh":["wired","join","tail"],"operator":true,"input":true}'
+    if "$bin" internal-machines join-routes "$endpoint" 2.3.4.5.6.7 0; then fail "lost join"; fi
+    [[ $(cat "$TRACE") == $'wired 2\njoin 2\njoin 2' ]] || fail "interactive retry"
+    grep -Fx -- -tt "$TRACE.join" >/dev/null
+    [[ $(tail -3 "$TRACE.join") == $'machine-join\n2.3.4.5.6.7\n--operator' ]] || fail "operator pin changed"
     echo 'PASS  ordered SSH routes, timeout policy, failures and no replay'
 )
 
