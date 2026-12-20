@@ -45,11 +45,13 @@ unknown fields never imply readiness. See [provider semantics](agent-state-v2.md
 | `id` | string | Pane ID, `%N`. Valid only on this server, and only until it restarts. |
 | `name` | string | `@kovan-name` if set, otherwise `AGENT %N`, otherwise `COMMAND %N` (`shell %N` without a command). |
 | `window` | string | `WINDOW_INDEX WINDOW_NAME`. |
+| `report` | string or null | Sanitized `@kovan-report` text (`TIMESTAMP_MS/AGENT/STATE`), or null when unset or empty. A stored report can outlive its 30-second effect on state. |
 | `agent` | string or null | Canonical agent name (`claude`, `codex`, `gemini`, …), or null. |
 | `kind` | string | What runs in the pane, recognised from its process: `agent` when `agent` is set; `terminal` when the foreground command is a known shell (`bash`, `zsh`, `fish`, …) or a known terminal tool or dashboard (`htop`, `top`, `watch`, `less`, `vim`, `k9s`, …); otherwise `unknown`. The list of terminal commands is closed (`terminal_command` in `src/detect/mod.rs`): interpreters and wrappers such as `node`, `python` or `ssh` are not on it, so an agent hidden behind a wrapper reads `unknown`, never `terminal`. `kind` is independent of `state`: a `terminal` pane normally reads `unknown` (`terminal process`), reads `working` with background jobs and `down` once its process exits. The sidebar, Home and desk badge **SHELL** is older and broader: it marks every `unknown` pane without an agent, whatever its `kind`. |
 | `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
 | `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `terminal process` (a `terminal` pane), `unrecognized process` (neither an agent nor a known terminal command), `snapshot unavailable`, or a detection rule ID. |
 | `active` | bool | Active pane of the active window. |
+| `attention` | bool | Marked on a fresh sidebar scan: blocked, down, or an inactive agent reporting done. A snapshot cannot see a running sidebar’s remembered working-to-idle transitions. |
 | `task` | string | `@kovan-task`, empty if none. |
 | `lane` | string | Pinned board lane (`todo`, `doing`, `review`, `done`) or empty for automatic. |
 | `pane_state` | string | The terminal reading before activity evidence is applied. |
@@ -66,6 +68,24 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 [{"pane_state":"unknown","codename":null,"job_count":2,"activity_status":"fresh","activity_observed_at":1797376347,
   "state_source":"background","state_reason":"active_background_jobs","id":"%0","name":"cat %0","window":"0 work",
   "agent":null,"kind":"terminal","state":"working","detail":"terminal process","active":true,"task":"Write docs","lane":""}]
+```
+
+## `preview`
+
+`kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]`
+reads the screen and recent scrollback without sending input or changing focus or mode.
+The limit defaults to 40 and accepts 1 through 500. Missing, foreign-session and
+sidebar panes return exit 1 with no JSON.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1 |
+| `pane` | string | Requested pane ID, scoped to this server and session. |
+| `lines` | array of strings | At most N logical lines, oldest first. Soft wraps are joined. Trailing empty rows are omitted. Control characters and invisible direction overrides are replaced with spaces. |
+| `truncated` | bool | True when earlier logical lines were omitted by the limit. |
+
+```json
+{"version":1,"pane":"%3","lines":["Building","Done"],"truncated":false}
 ```
 
 ## `home --groups FILE --json`
@@ -183,7 +203,14 @@ A pane is addressed across machines by a **Pin**, as an object or encoded as `SE
 
 `{"version": 1, "complete": BOOL, "machines": [Status...]}`. `complete` is false when any machine is offline, and the command then exits 1. <!-- src/mux/machines.rs:331-386 -->
 
-**Status**: `machine` (configured name), `online` (bool), `panes` (array of Row, empty when offline).
+**Status**:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `machine` | string | Configured name. |
+| `mode` | string | `interactive` when the desk configuration grants input (`input = true`), otherwise `monitor`. Independent of connectivity. |
+| `online` | bool | Whether the inventory request succeeded. |
+| `panes` | array of Row | Empty when offline. |
 
 **Row**: <!-- src/mux/machines.rs:137-155, 166-233 -->
 
@@ -257,7 +284,14 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | `workers[]` | object | `name`, `server` (tmux server PID of the bound pane), `pane` (`%N`), `skill`, `enabled`, `source` (`state_source` of the pane: `pane`, `report`, `background`, `activity`, or `disconnected`), `sampled_ms`, `age_ms`, `stale` (no live observation, or older than 5 s), `eligible` (would receive work now), `state` (Row state or `offline`), `unread` (integer). |
 | `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`, `server` (number or null: the tmux server pid recorded when the job was assigned; null before assignment). The text view prints it in a SERVER column, `-` when unknown. |
 
-**Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "items": [{id, attempt, title, event, state}]}`. `quiet` reports whether `NAME` is muted at the current UTC hour. `watch` and `serve` print each new item once, as its own line, while not muted.
+**Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "quiet_window": [FROM, TO] | null, "items": [{id, attempt, title, event, state}]}`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `quiet` | bool | Whether `NAME` is muted at the current UTC hour. |
+| `quiet_window` | array or null | Configured UTC hours, start inclusive and end exclusive. `[22, 7]` spans midnight. Unset or cleared (`quiet NAME 0 0`) returns `null`. Reading does not change the window. |
+
+`watch` and `serve` print each new item once, as its own line, while not muted.
 
 Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 
@@ -266,3 +300,23 @@ Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 ## Files written by KOVAN
 
 Both files are private (directory 0700, files 0600) under `$XDG_STATE_HOME/kovan/` or `~/.local/state/kovan/`. Their layout matches the records above. Each write replaces the file atomically, but prefer `history` and `flow ... show`, which also validate the contents. Details are in [architecture.md](architecture.md#data-and-journals).
+
+## `review --json`
+
+`kovan review [--staged | --pr NUMBER [--repo OWNER/REPO]] --json` prints one
+document without opening the viewer. The patch comes from the same Git or
+GitHub command as the text view. An empty diff gives an empty `files` array.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1 |
+| `source` | object | `kind` is `unstaged`, `staged` or `pr`. `pr` is the PR number or null. `repo` is the explicit owner/repository or null. |
+| `files` | array | Each file has `path`, `old_path` (previous name for a rename, otherwise null), `status` (`modified`, `added`, `deleted` or `renamed`), `binary` (boolean) and `hunks`. |
+| `hunks` | array | Each hunk has its unified diff `header` and ordered `lines`. Binary files and pure renames have no hunks. |
+| `lines` | array | Each line has `kind` (`context`, `add` or `del`) and `text` without the leading marker. Git’s missing-final-newline annotation is omitted. |
+
+`kovan review --prs [--repo OWNER/REPO] --json` returns `{"version":1,"prs":[]}`
+when there are no open pull requests. Each of up to 50 rows carries
+`number`, `title`, `author`, `isDraft`, `state`, `headRefName`, `baseRefName`,
+`additions` and `deletions` from GitHub. Text uses the viewer’s display
+sanitizer, including ␉ for tabs and ␍ for carriage returns.

@@ -60,16 +60,42 @@ async def owned_connections(connection, argv: list[str]) -> list[str]:
 INBOX_EVERY = 2.0  # seconds between two `kovan inbox --json` reads
 
 
-def poll_once(read_inbox, policy) -> tuple:
+def poll_once(read_inbox, policy, log=None) -> tuple:
     """One poll: read KOVAN's inbox, let the attention policy pick what is new. A read or parse failure sends
-    nothing and leaves the policy's history as it was (attention.py: partial reports never change history)."""
+    nothing and leaves the policy's history as it was (attention.py: partial reports never change history); `log`
+    (a StateLog) hears the failure class or the recovery, so a lasting failure is reported once, not every round."""
+    import subprocess
+
     from .attention import parse_inbox
 
     try:
         inbox = parse_inbox(read_inbox())
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as exc:
+        if log is not None:
+            log.failed(type(exc).__name__)
         return ()
+    if log is not None:
+        log.ok()
     return policy.update(inbox).notifications  # an incomplete report gives no notifications (attention.py)
+
+
+class StateLog:
+    """Prints a line only when the inbox state changes (unavailable for a reason, or back), never once per round:
+    with no KOVAN server yet (AutoLaunch starts with iTerm2) the round fails every INBOX_EVERY seconds."""
+
+    def __init__(self, write=None):
+        self.write = write or (lambda line: print(line, file=sys.stderr, flush=True))
+        self.last: str | None = None
+
+    def failed(self, reason: str) -> None:
+        if reason != self.last:
+            self.write(f"kovan-iterm2: KOVAN inbox unavailable ({reason}); notifications wait for it")
+            self.last = reason
+
+    def ok(self) -> None:
+        if self.last is not None:
+            self.write("kovan-iterm2: KOVAN inbox available again; notifications resumed")
+            self.last = None
 
 
 def pick_gateway(connections, owned) -> str | None:
@@ -96,9 +122,10 @@ async def watch_inbox(connection, argv: list[str], read_inbox, policy, every: fl
 
     from . import notify
 
+    log = StateLog()
     while True:
         try:
-            items = await asyncio.to_thread(poll_once, read_inbox, policy)
+            items = await asyncio.to_thread(poll_once, read_inbox, policy, log)
             if items:
                 own = await gateway_session(connection, argv)
                 if own is not None:
@@ -232,7 +259,8 @@ def build(a: argparse.Namespace):
     def flow(thread: str):
         return home_source.flow(a.flow_project, a.flow_member, thread)
 
-    server = ViewServer(source, focus, flow_source=flow if a.flow_project else None)
+    server = ViewServer(source, focus, flow_source=flow if a.flow_project else None,
+                        preview_source=home_source.preview)
 
     async def run(connection):
         state["connection"], state["loop"] = connection, asyncio.get_running_loop()

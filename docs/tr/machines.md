@@ -42,6 +42,10 @@ kovan desk --machines machines.toml   # en az 60 sütun
 
 `examples/iterm2-desk.py` masayı ayrı bir iTerm2 sekmesinde açar; ayrıntılar İngilizce sayfadaki "Open the rail in iTerm2" bölümündedir.
 
+## Akış bildirimleri
+
+`kovan flow PROJE mail AD` komutu, ayarı değiştirmeden bildirimlerin sessize alındığı UTC saatlerini `quiet_window` alanında gösterir. Örneğin `[22, 7]` gece 22.00’den ertesi sabah 07.00’ye kadar geçerlidir. Aralık ayarlanmadığında veya `quiet AD 0 0` ile temizlendiğinde değer `null` olur. `quiet` ise bildirimlerin şu anda sessizde olup olmadığını gösterir.
+
 ## SSH makinesi
 
 Uzak makineye aynı KOVAN sürümünü kurun; `kovan` etkileşimsiz PATH üzerinde olsun ve çalışma alanı orada açık olsun. Parolasız (etkileşimsiz) giriş yapan güvenilir bir SSH takma adı kullanın:
@@ -72,6 +76,7 @@ Masaüstü son başarılı yolu bellekte tutar. Daha öncelikli yolları en fazl
 60 saniyede bir yeniden dener. Yeni bir süreç ilk takma addan başlar.
 
 `kovan machines DOSYA` çıktısında örneğin `Mac · online via Mac-wifi` görünür.
+`kovan machines DOSYA --json` çıktısında her makinenin `mode` alanı, `input = true` ise `interactive`, aksi hâlde `monitor` değerini alır. Bu izin, bağlantı durumundan bağımsızdır.
 Yan panelde de seçilen yol gösterilir. JSON çıktısındaki `route` alanı yerel
 veya çevrimdışı makinelerde `null` olur. Çevrimdışı makine için denenen
 yollar ve her denemenin kısa hata açıklaması listelenir.

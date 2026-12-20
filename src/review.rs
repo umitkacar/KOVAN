@@ -7,7 +7,7 @@ use crossterm::{
     style::{Color, Print, ResetColor, Stylize},
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     io::{self, IsTerminal, Read, Write},
@@ -23,6 +23,7 @@ const HELP: &str = "kovan review                     Unstaged changes to tracked
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
+Add --json to any review command for one JSON document without the viewer.
 Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carriage return.
 GitHub views use the configured gh CLI. Pipe output for plain text.";
 const FIELDS: &str =
@@ -159,12 +160,14 @@ fn github(repo: Option<&str>, args: &[&str]) -> io::Result<Vec<u8>> {
     )
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Author {
     login: String,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Pull {
     number: u64,
@@ -210,6 +213,195 @@ fn clean(s: &str) -> String {
             _ => c,
         })
         .collect()
+}
+
+#[derive(Serialize)]
+struct ChangedFile<'a> {
+    path: String,
+    old_path: Option<String>,
+    status: &'static str,
+    binary: bool,
+    hunks: Vec<Hunk<'a>>,
+}
+
+#[derive(Serialize)]
+struct Hunk<'a> {
+    header: &'a str,
+    lines: Vec<PatchLine<'a>>,
+}
+
+#[derive(Serialize)]
+struct PatchLine<'a> {
+    kind: &'static str,
+    text: &'a str,
+}
+
+// Git may C-quote pathnames, including octal escapes for UTF-8 bytes.
+fn pathname(raw: &str) -> String {
+    let Some(quoted) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return clean(raw);
+    };
+    let mut bytes = quoted.bytes();
+    let mut path = Vec::new();
+    while let Some(byte) = bytes.next() {
+        if byte != b'\\' {
+            path.push(byte);
+            continue;
+        }
+        let Some(escape) = bytes.next() else {
+            return clean(raw);
+        };
+        path.push(match escape {
+            b't' => b'\t',
+            b'r' => b'\r',
+            b'a' | b'b' | b'f' | b'n' | b'v' => b'\n',
+            b'0'..=b'3' => {
+                let (Some(b @ b'0'..=b'7'), Some(c @ b'0'..=b'7')) = (bytes.next(), bytes.next())
+                else {
+                    return clean(raw);
+                };
+                (escape - b'0') * 64 + (b - b'0') * 8 + (c - b'0')
+            }
+            other => other,
+        });
+    }
+    clean(&String::from_utf8_lossy(&path))
+}
+
+// Git leaves spaces unquoted. For unchanged names both header paths have
+// equal width, even if a directory within the name is itself called "b".
+fn header_path(header: &str) -> io::Result<String> {
+    let invalid = || io::Error::other("unsupported review diff header");
+    let pair = header.strip_prefix("diff --git ").ok_or_else(invalid)?;
+    let middle = pair.len() / 2;
+    if pair.as_bytes().get(middle) == Some(&b' ') {
+        let old = pathname(&pair[..middle]);
+        let new = pathname(&pair[middle + 1..]);
+        if old == new {
+            return Ok(new);
+        }
+        if let (Some((_, left)), Some((_, right))) = (old.split_once('/'), new.split_once('/')) {
+            if left == right {
+                return Ok(right.to_owned());
+            }
+        }
+    }
+    // Rename/copy metadata supplies both names when the paths differ.
+    Ok(String::new())
+}
+
+fn changed_file(lines: &[String]) -> io::Result<ChangedFile<'_>> {
+    let mut file = ChangedFile {
+        path: header_path(&lines[0])?,
+        old_path: None,
+        status: "modified",
+        binary: false,
+        hunks: Vec::new(),
+    };
+    for line in &lines[1..] {
+        if line.starts_with("@@ ") {
+            file.hunks.push(Hunk {
+                header: line,
+                lines: Vec::new(),
+            });
+        } else if let Some(hunk) = file.hunks.last_mut() {
+            let kind = match line.as_bytes().first() {
+                Some(b' ') => "context",
+                Some(b'+') => "add",
+                Some(b'-') => "del",
+                // Git's no-final-newline marker carries no file content.
+                Some(b'\\') => continue,
+                _ => return Err(io::Error::other("unsupported review hunk line")),
+            };
+            hunk.lines.push(PatchLine {
+                kind,
+                text: &line[1..],
+            });
+        } else if line.starts_with("new file mode ") || line == "--- /dev/null" {
+            file.status = "added";
+        } else if line.starts_with("deleted file mode ") || line == "+++ /dev/null" {
+            file.status = "deleted";
+        } else if let Some(old) = line.strip_prefix("rename from ") {
+            file.old_path = Some(pathname(old));
+        } else if let Some(new) = line.strip_prefix("rename to ") {
+            file.path = pathname(new);
+            file.status = "renamed";
+        } else if let Some(new) = line.strip_prefix("copy to ") {
+            file.path = pathname(new);
+            file.status = "added";
+        } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
+            file.binary = true;
+        }
+    }
+    if file.path.is_empty() {
+        return Err(io::Error::other("unsupported review file path"));
+    }
+    Ok(file)
+}
+
+fn pulls(repo: Option<&str>) -> io::Result<Vec<Pull>> {
+    let data = github(
+        repo,
+        &[
+            "pr", "list", "--state", "open", "--limit", "50", "--json", FIELDS,
+        ],
+    )?;
+    serde_json::from_slice(&data).map_err(|_| io::Error::other("unexpected GitHub PR list"))
+}
+
+fn clean_metadata(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::String(s) => *s = clean(s),
+        Value::Object(map) => map.values_mut().for_each(clean_metadata),
+        Value::Array(items) => items.iter_mut().for_each(clean_metadata),
+        _ => {}
+    }
+}
+
+fn list_json(prs: Vec<Pull>) -> io::Result<serde_json::Value> {
+    let mut doc = serde_json::json!({"version": 1, "prs": serde_json::to_value(prs)?});
+    clean_metadata(&mut doc);
+    Ok(doc)
+}
+
+fn review_json(source: Source<'_>) -> io::Result<serde_json::Value> {
+    let (kind, pr, repo) = match source {
+        Source::Local(staged) => (if staged { "staged" } else { "unstaged" }, None, None),
+        Source::Github {
+            number: Some(n),
+            repo,
+        } => ("pr", Some(n), repo),
+        Source::Github { number: None, repo } => return list_json(pulls(repo)?),
+    };
+    let view = Review::load(source)?;
+    view.patch_json(kind, pr, repo)
+}
+
+impl Review {
+    fn patch_json(
+        &self,
+        kind: &str,
+        pr: Option<&str>,
+        repo: Option<&str>,
+    ) -> io::Result<serde_json::Value> {
+        if self.files.first() != Some(&0) && self.lines != ["No changes."] {
+            return Err(io::Error::other("unsupported review diff format"));
+        }
+        let files = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, &start)| {
+                let end = self.files.get(i + 1).copied().unwrap_or(self.lines.len());
+                changed_file(&self.lines[start..end])
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let pr = pr.map(|n| n.parse::<u32>().expect("validated PR number"));
+        Ok(
+            serde_json::json!({"version":1,"source":{"kind":kind,"pr":pr,"repo":repo},"files":files}),
+        )
+    }
 }
 
 struct Review {
@@ -283,14 +475,7 @@ impl Review {
                 Self::patch(pr.summary(), &bytes)
             }
             Source::Github { number: None, repo } => {
-                let data = github(
-                    repo,
-                    &[
-                        "pr", "list", "--state", "open", "--limit", "50", "--json", FIELDS,
-                    ],
-                )?;
-                let prs: Vec<Pull> = serde_json::from_slice(&data)
-                    .map_err(|_| io::Error::other("unexpected GitHub PR list"))?;
+                let prs = pulls(repo)?;
                 let mut lines: Vec<_> = prs.iter().map(Pull::summary).collect();
                 if lines.is_empty() {
                     lines.push("No open pull requests.".into());
@@ -504,6 +689,12 @@ pub fn run(args: &[&str]) -> io::Result<()> {
         println!("{HELP}");
         return Ok(());
     }
+    if let Some(index) = args.iter().position(|s| *s == "--json") {
+        let mut flags = args.to_vec();
+        flags.remove(index);
+        let result = review_json(parse(&flags)?)?;
+        return writeln!(io::stdout().lock(), "{result}");
+    }
     let view = Review::load(parse(args)?)?;
     if io::stdin().is_terminal() && io::stdout().is_terminal() {
         return interactive(view);
@@ -519,6 +710,64 @@ pub fn run(args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pr_patch_uses_viewer_lines_and_keeps_hunk_boundaries() {
+        let patch = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@ fn\n--- old\n+++ new\n@@ -12 +12 @@\n-\told\r\n+diff --git a/b b/b\n\\ No newline at end of file\n";
+        let view = Review::patch("PR".into(), patch).unwrap();
+        let value = view
+            .patch_json("pr", Some("17"), Some("owner/project"))
+            .unwrap();
+        assert_eq!(
+            value["source"],
+            serde_json::json!({"kind":"pr","pr":17,"repo":"owner/project"})
+        );
+        assert_eq!(value["files"].as_array().unwrap().len(), 1);
+        let file = &value["files"][0];
+        assert_eq!(file["path"], "a");
+        assert_eq!(
+            file["hunks"],
+            serde_json::json!([
+                {"header":"@@ -1 +1 @@ fn","lines":[{"kind":"del","text":"-- old"},{"kind":"add","text":"++ new"}]},
+                {"header":"@@ -12 +12 @@","lines":[{"kind":"del","text":"␉old␍"},{"kind":"add","text":"diff --git a/b b/b"}]}
+            ])
+        );
+    }
+
+    #[test]
+    fn pr_list_preserves_fields_and_cleans_nested_display_text() {
+        let prs: Vec<Pull> = serde_json::from_value(serde_json::json!([{
+            "number":4,"title":"fix\tme","author":{"login":"a","name":"b\r","id":"f"},
+            "isDraft":false,"state":"OPEN","headRefName":"test","baseRefName":"main",
+            "additions":1,"deletions":0
+        }]))
+        .unwrap();
+        let doc = list_json(prs).unwrap();
+        assert_eq!(doc["version"], 1);
+        assert_eq!(
+            doc["prs"][0]["author"],
+            serde_json::json!({"login":"a","name":"b␍","id":"f"})
+        );
+        assert_eq!(doc["prs"][0]["title"], "fix␉me");
+        assert_eq!(doc["prs"][0]["headRefName"], "test");
+        assert_eq!(list_json(vec![]).unwrap()["prs"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn quoted_and_space_containing_paths_are_unambiguous() {
+        assert_eq!(
+            header_path(r#"diff --git "a/\303\251\tfile" "b/\303\251\tfile""#).unwrap(),
+            "é␉file"
+        );
+        assert_eq!(
+            header_path("diff --git a/x b/file b/x b/file").unwrap(),
+            "x b/file"
+        );
+        assert_eq!(
+            header_path("diff --git dir/name dir/name").unwrap(),
+            "dir/name"
+        );
+    }
 
     #[test]
     fn selects_one_read_only_source() {
