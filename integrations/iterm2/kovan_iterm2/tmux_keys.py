@@ -28,17 +28,29 @@ def command(action: str) -> str:
     return COMMANDS[action]
 
 
-async def send(connection, argv: list[str], action: str) -> str:
-    """Send the fixed command through this client's own tmux gateway; refuse when iTerm2 shows no such client."""
-    import iterm2
-    from .toolbelt import owned_connections
+class ITerm2Api:
+    """The two iTerm2 reads `send` needs, behind one narrow seam so the identity checks are testable without iTerm2."""
 
-    owned = await owned_connections(connection, argv)
+    async def owned(self, connection, argv: list[str]) -> list[str]:
+        from .toolbelt import owned_connections
+        return await owned_connections(connection, argv)
+
+    async def connections(self, connection) -> list:
+        import iterm2
+        return await iterm2.async_get_tmux_connections(connection)
+
+
+async def send(connection, argv: list[str], action: str, api: ITerm2Api | None = None) -> str:
+    """Send the fixed command through this client's own tmux gateway. Exactly one owned connection, and only the
+    connection with that id gets it: a tmux -CC client of another server (or a forged marker) never does."""
+    api = api or ITerm2Api()
+    text = command(action)
+    owned = await api.owned(connection, argv)
     if len(owned) != 1:
-        raise cl.LinkError("no iTerm2 tmux connection of this client: open it with `kovan-iterm2 open` first")
-    for c in await iterm2.async_get_tmux_connections(connection):
+        raise cl.LinkError("no single iTerm2 tmux connection of this client: open it with `kovan-iterm2 open` first")
+    for c in await api.connections(connection):
         if c.connection_id == owned[0]:
-            await c.async_send_command(command(action))
+            await c.async_send_command(text)
             return owned[0]
     raise cl.LinkError("the tmux connection closed")
 

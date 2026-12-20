@@ -369,3 +369,48 @@ class ManagedSessionKeys(unittest.TestCase):
         bad = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", "kill-server"], cwd=here,
                              capture_output=True, text=True, timeout=30)
         self.assertEqual(bad.returncode, 2)
+
+
+class GatewayIdentity(unittest.TestCase):
+    """#227 read: send() reaches exactly the one connection this client owns (owned_connections: marker + running
+    process, tested in test_toolbelt). The seam is ITerm2Api; these stand-ins only record what they are sent."""
+
+    class Conn:
+        def __init__(self, cid):
+            self.connection_id, self.sent = cid, []
+
+        async def async_send_command(self, text):
+            self.sent.append(text)
+
+    class Api:
+        def __init__(self, owned, conns):
+            self._owned, self._conns = owned, conns
+
+        async def owned(self, connection, argv):
+            return list(self._owned)
+
+        async def connections(self, connection):
+            return list(self._conns)
+
+    def run_send(self, owned, conns, action="detach"):
+        import asyncio
+        from kovan_iterm2 import tmux_keys
+        return asyncio.run(tmux_keys.send(None, ["tmux"], action, api=self.Api(owned, conns)))
+
+    def test_only_the_owned_connection_gets_the_command(self):
+        foreign, mine = self.Conn("tmux"), self.Conn("tmux (2)")
+        self.assertEqual(self.run_send(["tmux (2)"], [foreign, mine]), "tmux (2)")
+        self.assertEqual((foreign.sent, mine.sent), ([], ["detach-client"]), "another -CC client gets nothing")
+
+    def test_zero_or_two_owned_connections_are_refused_and_nothing_is_sent(self):
+        a, b = self.Conn("a"), self.Conn("b")
+        for owned in ([], ["a", "b"]):
+            with self.subTest(owned=owned), self.assertRaises(cl.LinkError):
+                self.run_send(owned, [a, b])
+        self.assertEqual((a.sent, b.sent), ([], []))
+
+    def test_an_owned_id_that_is_gone_is_refused(self):
+        other = self.Conn("other")
+        with self.assertRaisesRegex(cl.LinkError, "closed"):
+            self.run_send(["gone"], [other])
+        self.assertEqual(other.sent, [])
