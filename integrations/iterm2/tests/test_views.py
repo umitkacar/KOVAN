@@ -25,10 +25,13 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
+from kovan_iterm2 import core_link as _cl
 from kovan_iterm2 import views
 from kovan_iterm2.state import parse_list
+from tests.test_core_link import installed_kovan, private_dir
 
 
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "views"
@@ -1159,3 +1162,126 @@ class ViewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Planned CLI rows: the verbs stay KOVAN's CLI; the views show their effect. Every test drives the installed KOVAN
+# against a private server (own HOME, TMUX_TMPDIR and -S socket) and renders what KOVAN prints. No stand-ins.
+_KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(_KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class LiveVerbs(unittest.TestCase):
+    def setUp(self):
+        self.dir = private_dir("kvv-")
+        self.socket = str(self.dir / "s")
+        self.core = str(_cl.checked_core(_KOVAN))
+        self.env = {"PATH": f"{_KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_RUNTIME_DIR": str(self.dir), "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        self.addCleanup(self.run_core, "-S", self.socket, "kill-server")
+        self.kovan_ok("start", "--detach", "t1", scoped=False)
+        for _ in range(2):
+            self.run_core("-S", self.socket, "split-window", "-t", "t1")
+        self.panes = [pane.id for pane in parse_list(self.kovan_ok("list"))]
+        self.assertEqual(len(self.panes), 3)
+
+    def run_core(self, *args):
+        return subprocess.run([self.core, *args], env=self.env, capture_output=True, text=True, timeout=10,
+                              check=False)
+
+    def kovan(self, *args, scoped=True):
+        route = ["-S", self.socket] + (["-t", "t1"] if scoped else [])
+        return subprocess.run([str(_KOVAN), *route, *args], env=self.env, capture_output=True, text=True, timeout=60,
+                              check=False)
+
+    def kovan_ok(self, *args, scoped=True):
+        out = self.kovan(*args, scoped=scoped)
+        self.assertEqual(out.returncode, 0, f"kovan {' '.join(args)}: {out.stderr}")
+        return out.stdout
+
+    def board(self):
+        return Document(views.render_board(self.kovan_ok("list"), focus_url=_FOCUS))
+
+    def lane_titles(self, document, lane):
+        return [(form["fields"]["pane-id"], form["fields"]["title"]) for form in document.lanes[lane]]
+
+    def handoff(self, title="Write the CLI reference"):
+        source, target = self.panes[0], self.panes[1]
+        self.kovan_ok("task", source, title)
+        record = json.loads(self.kovan_ok("handoff", source, target, "--note", "Check flags", "--stage", "verify",
+                                          "--json"))
+        return record["id"], source, target
+
+    def inbox(self):
+        return Document(views.render_inbox(self.kovan_ok("inbox", "--json")))
+
+    def test_verb_board_l232(self):
+        # The Board view takes its lanes from KOVAN's own list: a pinned lane wins, else the state's lane.
+        self.kovan_ok("task", self.panes[0], "Draft")
+        self.kovan_ok("task", self.panes[1], "Ship")
+        self.kovan_ok("lane", self.panes[1], "done")
+        document = self.board()
+        self.assertEqual(list(document.lanes), ["todo", "doing", "review", "done"])
+        self.assertIn((self.panes[1], "Ship"), self.lane_titles(document, "done"))
+        self.assertNotIn((self.panes[1], "Ship"), self.lane_titles(document, "todo"))
+
+    def test_verb_task_l242(self):
+        self.kovan_ok("task", self.panes[0], "Write the CLI reference")
+        titles = [title for lane in ("todo", "doing", "review", "done") for _, title in self.lane_titles(self.board(), lane)]
+        self.assertIn("Write the CLI reference", titles)
+        self.kovan_ok("task", "--clear", self.panes[0])
+        titles = [title for lane in ("todo", "doing", "review", "done") for _, title in self.lane_titles(self.board(), lane)]
+        self.assertNotIn("Write the CLI reference", titles)
+
+    def test_verb_lane_l253(self):
+        self.kovan_ok("task", self.panes[0], "Check flags")
+        self.kovan_ok("lane", self.panes[0], "review")
+        self.assertIn((self.panes[0], "Check flags"), self.lane_titles(self.board(), "review"))
+        self.kovan_ok("lane", self.panes[0], "auto")
+        self.assertNotIn((self.panes[0], "Check flags"), self.lane_titles(self.board(), "review"))
+
+    def test_verb_handoff_l344(self):
+        record, _source, _target = self.handoff()
+        document = self.inbox()
+        handoffs = [r for r in document.records if r["attrs"].get("data-kind") == "handoff"]
+        self.assertEqual(len(handoffs), 1)
+        text = " ".join(handoffs[0]["text"])
+        self.assertIn("Write the CLI reference", text)
+        self.assertIn(record, text)
+        self.assertNotIn("Check flags", text)                  # notes never reach a view
+
+    def test_verb_accept_l359(self):
+        record, _, target = self.handoff()
+        self.kovan_ok("accept", record)
+        self.assertEqual([r for r in self.inbox().records if r["attrs"].get("data-kind") == "handoff"], [])
+        titles = {pane: title for lane in ("todo", "doing", "review", "done")
+                  for pane, title in self.lane_titles(self.board(), lane)}
+        self.assertEqual(titles.get(target), "Write the CLI reference")
+
+    def test_verb_cancel_l369(self):
+        record, _, target = self.handoff()
+        self.kovan_ok("cancel", record)
+        self.assertEqual([r for r in self.inbox().records if r["attrs"].get("data-kind") == "handoff"], [])
+        titles = {pane: title for lane in ("todo", "doing", "review", "done")
+                  for pane, title in self.lane_titles(self.board(), lane)}
+        self.assertNotEqual(titles.get(target), "Write the CLI reference")   # no pane changed: name fallback stays
+
+    def test_verb_restore_l379(self):
+        record, _, _ = self.handoff()
+        self.kovan_ok("accept", record)
+        child = json.loads(self.kovan_ok("restore", record, self.panes[2], "--json"))
+        self.assertEqual(child["parent"], record)
+        titles = {pane: title for lane in ("todo", "doing", "review", "done")
+                  for pane, title in self.lane_titles(self.board(), lane)}
+        self.assertEqual(titles.get(self.panes[2]), "Write the CLI reference")
+
+    def test_verb_history_l395(self):
+        record, _, _ = self.handoff()
+        self.kovan_ok("accept", record)
+        self.run_core("-S", self.socket, "kill-server")
+        out = self.kovan("history", "--json", scoped=False)      # the journal needs no tmux server
+        self.assertEqual(out.returncode, 0, out.stderr)
+        document = Document(views.render_flow(out.stdout))
+        texts = [" ".join(r["text"]) for r in document.records]
+        self.assertTrue(any(record in text for text in texts), texts)
+        self.assertFalse(any("Check flags" in text for text in texts))
