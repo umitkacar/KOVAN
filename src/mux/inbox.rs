@@ -429,6 +429,7 @@ mod tests {
             active: true,
             task: "Layout\u{202e}fix".into(),
             lane: String::new(),
+            report: None,
             read_status: ReadStatus::Ok,
         }
     }

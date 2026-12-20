@@ -286,6 +286,7 @@ mod tests {
             active: false,
             task: String::new(),
             lane: String::new(),
+            report: None,
             read_status,
         }
     }

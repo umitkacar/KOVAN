@@ -1321,6 +1321,7 @@ mod tests {
             kind: crate::mux::Kind::Agent,
             task: "Review changes".into(),
             lane: String::new(),
+            report: None,
             read_status: crate::mux::ReadStatus::Ok,
         };
         Space {
