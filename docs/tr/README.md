@@ -2,6 +2,8 @@
 
 KOVAN, tmux üzerinde çalışan kodlama ajanlarını (Claude, Codex ve diğerleri) tek bir kenar çubuğundan izlemenizi ve yönetmenizi sağlar.
 
+`kovan list` çıktısında `attention`, yeni açılan kenar çubuğunun dikkat işaretini gösterir. Engellenmiş veya kapanmış panellerde ve işi biten ajanın etkin olmayan panelinde `true` döner. Tek tarama, açık kenar çubuğunun hatırladığı çalışma durumundan boşa geçişleri göstermez.
+
 ## Dil
 
 ```sh

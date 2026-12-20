@@ -50,6 +50,7 @@ unknown fields never imply readiness. See [provider semantics](agent-state-v2.md
 | `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
 | `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `terminal process` (a `terminal` pane), `unrecognized process` (neither an agent nor a known terminal command), `snapshot unavailable`, or a detection rule ID. |
 | `active` | bool | Active pane of the active window. |
+| `attention` | bool | Marked on a fresh sidebar scan: blocked, down, or an inactive agent reporting done. A snapshot cannot see a running sidebar’s remembered working-to-idle transitions. |
 | `task` | string | `@kovan-task`, empty if none. |
 | `lane` | string | Pinned board lane (`todo`, `doing`, `review`, `done`) or empty for automatic. |
 | `pane_state` | string | The terminal reading before activity evidence is applied. |
