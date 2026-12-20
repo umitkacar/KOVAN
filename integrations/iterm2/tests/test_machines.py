@@ -350,6 +350,25 @@ class Routes(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], ["mac-wired"])
         self.assertNotIn("publickey", str(caught.exception), "raw SSH diagnostics never leave")
 
+    def test_an_exit_255_with_output_is_not_a_dial_error(self):
+        """KOVAN's exchange: only exit 255 with EMPTY stdout may count as a dial failure (output means the far side ran)."""
+        m = mm.Machine(name="Mac", ssh=("mac-wired", "mac-wifi"), program="/opt/kovan/bin/kovan")
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv[argv.index("--") + 1])
+            return subprocess.CompletedProcess(argv, 255, b"partial reply",
+                                               b"ssh: connect to host mac-wired port 22: Connection refused\n")
+        with self.assertRaisesRegex(LinkError, "no SSH route answered"):
+            mm.choose_route(m, run)
+        self.assertEqual(calls, ["mac-wired"])
+
+    def test_a_stderr_over_4096_bytes_is_never_classified(self):
+        refused = b"ssh: connect to host example port 22: Connection refused"
+        self.assertEqual(mm.connection_failure(refused), "connection refused")
+        self.assertIsNone(mm.connection_failure(refused + b" " * (4097 - len(refused))))
+        self.assertEqual(mm.connection_failure(refused + b" " * (4096 - len(refused))), "connection refused")
+
     def test_a_single_alias_is_used_as_given_with_no_probe(self):
         m = mm.Machine(name="Mac", ssh="mac-ts", program="/opt/kovan/bin/kovan")
         self.assertEqual(mm.choose_route(m, lambda *a, **k: self.fail("probed")), "mac-ts")

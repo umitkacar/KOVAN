@@ -33,6 +33,7 @@ from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
+from .plain import INVISIBLE
 from .state import Pane, parse_list
 
 __all__ = [
@@ -75,21 +76,7 @@ _CSP = (
 # characters are already included in the control ranges.
 _CONTROL_OR_SPACE = re.compile(r"[\x00-\x1f\x7f-\x9f\s]")
 
-# Keep combining marks and joiners, including U+200C and U+200D.
-_INVISIBLE = re.compile(
-    "["
-    "\u061c"
-    "\u180b-\u180f"
-    "\u200b"
-    "\u200e\u200f"
-    "\u202a-\u202e"
-    "\u2060-\u2069"
-    "\ufe00-\ufe0f"
-    "\ufeff"
-    "\U000e0000-\U000e007f"
-    "\U000e0100-\U000e01ef"
-    "]"
-)
+_INVISIBLE = INVISIBLE  # one set for views and native text (plain.py)
 
 _CSS = """
 :root {
@@ -605,8 +592,56 @@ def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | Non
     return _document("TASK BOARD", body)
 
 
-def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
-    """Group flat home records by group, preserving encounter order."""
+def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str, str] | None:
+    """(session, pane id) of the selected Home row, with exactly the filters and order render_home uses."""
+    params = navigation or {}
+    records = _array(_decode(groups, "home"), "home")
+    workspaces: dict[str, str] = {}
+    rows: list[tuple[str, str]] = []
+    for index, value in enumerate(records):
+        where = f"home[{index}]"
+        row = _object(value, where)
+        group = _text(row, "group", where)
+        session = _text(row, "session", where)
+        number = workspaces.setdefault(group, str(len(workspaces) + 1))
+        if params.get("workspace", "0") not in ("0", number) or _field(row, "unavailable", bool, where):
+            continue
+        snapshot = _panes(_field(row, "panes", list, where), f"{where}.panes")
+        rows.extend((session, pane.id) for pane in snapshot if _matches(pane, params, session, group))
+    if not rows:
+        return None
+    return rows[_position(params, len(rows))]
+
+
+def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) -> str:
+    """KOVAN `preview --json` (version 1) as a passive, escaped block. Ordinary keys never reach the pane."""
+    close = _link("Close preview", "p", {k: v for k, v in params.items() if k != "preview"}, f"#row-{at}")
+    if not isinstance(value, dict):
+        return f'<section class="preview" data-state="unavailable"><p>Preview unavailable.</p>{close}</section>'
+    where = "preview"
+    if value.get("version") != 1:
+        raise ValueError("preview.version: expected 1")
+    pane = _text(value, "pane", where)
+    lines = _field(value, "lines", list, where)
+    if not all(isinstance(line, str) for line in lines):
+        raise ValueError("preview.lines: expected strings")
+    truncated = _field(value, "truncated", bool, where)
+    if selected is not None and pane != selected:
+        raise ValueError("preview.pane: not the selected pane")
+    note = '<p class="truncated">Earlier lines are not shown.</p>' if truncated else ""
+    text = "\n".join(_html(_clean(line)) for line in lines)
+    return (
+        f'<section class="preview" data-pane="{_html(pane)}">'
+        f"<h2>Preview {_html(pane)}</h2>{note}<pre>{text}</pre>"
+        f'<button type="submit" form="pane-{at}">[ Open ]</button> · {close}'
+        "</section>"
+    )
+
+
+def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
+                preview: Any = None) -> str:
+    """Group flat home records by group, preserving encounter order. With navigation preview=1 the selected pane's
+    KOVAN preview (passed in as `preview`; None = unavailable) is shown above the list."""
     action = _focus_action(focus_url)
     records = _array(_decode(groups, "home"), "home")
     grouped: dict[str, list[str]] = {}
@@ -656,8 +691,53 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
     ]
 
     controls = _navigation(params, count, search=True, groups=workspaces) if navigation is not None else ""
+    if navigation is not None and count:
+        at = _position(params, count)
+        if params.get("preview") == "1":
+            selected = home_selection(groups, params)
+            controls += _preview(preview, selected[1] if selected else None, at, params)
+        else:
+            controls += " " + _link("Preview", "p", dict(params, preview="1"), f"#row-{at}")
     title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
     return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
+
+
+def render_desk(snapshot: Any) -> str:
+    """KOVAN's desk rail from `machines FILE --json` (docs/desk.md "Which desk do I want?", "Machine desk").
+
+    Read only by construction: no form, no link that posts, nothing that reaches a pane. Rows are grouped as
+    `machine · session`; a monitor-only machine is marked RO and each of its rows ends with %, so a row you can only
+    watch never looks like one you could type into; an unreachable machine stays listed as OFFLINE. With a start
+    session (-t), that session's rows come first and are marked."""
+    from .machines import parse_inventory
+
+    desk = _object(snapshot, "desk")
+    inventory = parse_inventory(json.dumps(_object(desk.get("inventory"), "desk.inventory")))
+    inputs = _object(desk.get("inputs", {}), "desk.inputs")
+    kinds = _object(desk.get("kinds", {}), "desk.kinds")
+    start = desk.get("start")
+    sections = []
+    for status in inventory.machines:
+        writable = inputs.get(status.machine) is True
+        kind = "External" if kinds.get(status.machine) == "ssh" else "Host"
+        heading = f"{status.machine} · {kind}" + ("" if writable else " · RO")
+        if not status.online:
+            sections.append(f'<section class="group"><h2>{_html(heading)}</h2><p class="unavailable">OFFLINE</p></section>')
+            continue
+        rows = sorted(status.panes, key=lambda r: r.session != start) if start else list(status.panes)
+        sessions: dict[str, list[str]] = {}
+        for row in rows:
+            mark = "" if writable else " %"
+            sessions.setdefault(row.session, []).append(
+                f'<p class="pane"><span>{_html(row.name)}</span> '
+                f'<span class="state" style="color:{_state_color(row.state)}">'
+                f"{_html(row.state.upper() + mark)}</span></p>")
+        body = "".join(
+            f'<section class="session"><h3>{_html(status.machine + " · " + session)}'
+            f'{" ▶" if session == start else ""}</h3>{"".join(items)}</section>'
+            for session, items in sessions.items())
+        sections.append(f'<section class="group"><h2>{_html(heading)}</h2>{body or _empty("No panes.")}</section>')
+    return _document("DESK", "".join(sections) + '<p class="empty">Read only</p>')
 
 
 def _age(milliseconds: int) -> str:

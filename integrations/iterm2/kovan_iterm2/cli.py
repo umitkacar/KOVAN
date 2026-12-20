@@ -13,6 +13,15 @@ to every kovan call and to the tmux -CC attach. Verbs:
     roster [--local] [--json]                kovan roster, its JSON checked; rows are read only, never a target
     transfer FILE FROM TO --id ID --note T [--stage S]   kovan transfer; its one receipt checked and printed
     remote [--print] HOST [NAME]             a new iTerm2 window running KOVAN's `ssh -t -- HOST kovan start NAME`
+    save-workspace NAME                      passed to kovan (with -L/-S and -t): a private layout checkpoint
+    recover-workspace NAME SESSION [--no-attach] [--dry-run]
+                                             kovan recover-workspace, then attach iTerm2 to SESSION (native tabs)
+    launch AGENT DIR TASK [--print]          a new iTerm2 window running KOVAN's own launch preview (the person
+                                             presses Enter there); then `open -t SESSION` gives native tabs
+    desk [--interactive | --machines FILE] [--groups FILE] [--monitor] [--dry-run]
+                                             KOVAN's desk: a read-only Toolbelt rail (Desk view; with --groups the Home
+                                             view's desk rail); --interactive is a native split you type in, on a
+                                             personal server only (refused on a managed socket, as in KOVAN)
 
 --no-attach runs the KOVAN step and prints the attach command instead of opening iTerm2; --dry-run prints both commands
 and runs nothing. The front end never sends keys to a pane: attaching gives a person native tabs and splits, nothing more.
@@ -27,7 +36,7 @@ import sys
 from . import __version__
 from . import core_link as cl
 
-PASS_THROUGH = ("list", "classify", "wait", "report", "flow")
+PASS_THROUGH = ("list", "classify", "wait", "report", "flow", "save-workspace")
 OWN = ("open", "machines", "doctor", "toolbelt", "zoom", "check-up")
 DEMO_SERVER, DEMO_SESSION = "kovan-demo", "demo"
 DEFAULT_SERVER = "kovan"      # where `kovan start` keeps a session when no server option is given (src/mux.rs)
@@ -167,6 +176,91 @@ def remote(g: dict, rest: list[str]) -> int:
     return 0 if results else 1
 
 
+AGENTS = ("shell", "codex", "claude")
+
+
+def launch(g: dict, kovan: str, rest: list[str]) -> int:
+    """docs/workspace-recovery.md "Preview a task": KOVAN's launch needs a regular terminal outside tmux and a person at
+    the preview (Enter launches, q cancels). The front end opens that terminal as a new iTerm2 window; it types nothing."""
+    preview = rest[:1] == ["--print"]
+    args = rest[1:] if preview else rest
+    if g["server"] or g["socket"] or g["session"]:
+        raise UsageError("launch uses the personal kovan server: no -L, -S or -t (as in KOVAN)")
+    if len(args) != 3:
+        raise UsageError("launch AGENT DIR TASK [--print]")
+    agent, directory, task = args
+    if agent not in AGENTS:
+        raise UsageError("AGENT is shell, codex or claude")
+    if not os.path.isabs(directory) or not os.path.isdir(directory):
+        raise UsageError("DIR must be an existing absolute directory")
+    if not 1 <= len(task) <= 120 or not task.isprintable() or task.startswith("-") or task.endswith(";"):
+        raise UsageError("TASK: 1-120 printable characters, no leading dash, no trailing semicolon")
+    argv = [kovan, "launch", agent, directory, task]
+    if preview:
+        print(cl.window_command(argv))
+        return 0
+    try:
+        import iterm2
+    except ImportError:
+        print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
+        return 2
+    results: list[str] = []
+
+    async def run(connection):
+        results.append(await cl.open_window(connection, argv, f"KOVAN launch {agent}"))
+
+    iterm2.run_until_complete(run)
+    print(f"kovan-iterm2: launch preview {results[0] if results else 'not opened'}; press Enter there to start")
+    return 0 if results else 1
+
+
+MANAGED_DESK = "Managed desks are read-only. Use the authorized input client."
+
+
+def desk(g: dict, rest: list[str]) -> int:
+    """docs/desk.md "Which desk do I want?". The read-only forms never attach a tmux client: the Toolbelt reads KOVAN's
+    JSON only (Desk view from `machines FILE --json`; with --groups the Home view's desk rail from `home --groups FILE
+    --json`). --interactive attaches tmux -CC (native splits that take typing) on a personal server only."""
+    flags, values, i = set(), {}, 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg in ("--interactive", "--monitor", "--dry-run"):
+            flags.add(arg)
+        elif arg in ("--groups", "--machines") and i + 1 < len(rest):
+            values[arg] = rest[i + 1]
+            i += 1
+        else:
+            raise UsageError(f"unexpected argument {arg}")
+        i += 1
+    if "--interactive" in flags and ({"--monitor"} & flags or "--machines" in values):
+        raise UsageError("--interactive takes no --monitor or --machines")
+    if "--machines" in values and (g["server"] or g["socket"] or g["session"] or "--groups" in values):
+        raise UsageError("--machines names its own endpoints: no -L, -S, -t or --groups")
+    if "--monitor" in flags and not (g["socket"] and "--groups" in values):
+        raise UsageError("--monitor needs -S SOCKET and --groups FILE, in this order (as kovan desk)")
+    if not (g["server"] or g["socket"] or "--machines" in values):
+        g = {**g, "server": "default"}      # kovan desk uses tmux's default server unless -L or -S is given
+    kovan_opt = ["--kovan", g["kovan"]] if g["kovan"] else []
+    if "--interactive" in flags:
+        target = cl.check_target(cl.Target(g["server"], g["socket"], g["session"]))
+        kovan = cl.kovan_executable(g["kovan"])
+        core = cl.checked_core(kovan)
+        if cl.managed(kovan, cl.socket_path(core, target)):
+            print(f"kovan-iterm2: {MANAGED_DESK}", file=sys.stderr)
+            return 1
+        return cl.main(route(g) + kovan_opt + (["--dry-run"] if "--dry-run" in flags else []))
+    args = route(g) + kovan_opt + (["--groups", values["--groups"]] if "--groups" in values else []) + (
+        ["--desk-machines", values["--machines"]] if "--machines" in values else [])
+    view = "Home (desk rail)" if "--groups" in values else "Desk"
+    if "--dry-run" in flags:
+        print(shlex.join(["kovan-iterm2", "toolbelt", *args]))
+        print(f"view: KOVAN {view} (read only)")
+        return 0
+    from . import toolbelt
+    print(f"kovan-iterm2: open View > Show Toolbelt > KOVAN {view}", file=sys.stderr)
+    return toolbelt.main(args)
+
+
 def version(g: dict) -> int:
     print(f"kovan-iterm2 {__version__}")
     try:
@@ -207,6 +301,20 @@ def main(argv: list[str] | None = None) -> int:
             return transfer(g, kovan, rest)
         if verb == "remote":
             return remote(g, rest)
+        if verb == "desk":
+            return desk(g, rest)
+        if verb == "recover-workspace":
+            if g["session"]:
+                raise UsageError("recover-workspace takes the new session as SESSION, not -t")
+            names = [a for a in rest if not a.startswith("--")]
+            if len(names) != 2:
+                raise UsageError("recover-workspace NAME SESSION [--no-attach] [--dry-run]")
+            session = cl.session_name(names[1])
+            server = None if (g["server"] or g["socket"]) else "default"   # KOVAN's core default server outside tmux
+            return start_like(g, [kovan, *route(g), "recover-workspace", names[0], session], server, session,
+                              [a for a in rest if a.startswith("--")])
+        if verb == "launch":
+            return launch(g, kovan, rest)
         if verb == "start":
             if g["session"]:
                 raise UsageError("start takes the session as NAME, not -t")

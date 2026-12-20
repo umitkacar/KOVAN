@@ -8,13 +8,13 @@ explain() is the longer line that says why (the rail's bottom line).
 Nothing here reads the screen or sends input to a pane.
 """
 
-import re
 from datetime import UTC, datetime
 
 from .badges import style_of
+from .plain import UNSAFE
 from .state import Pane
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+_CONTROL = UNSAFE  # controls, separators and invisible direction characters (plain.py)
 _FEED = {
     "disabled": "feed off",
     "fresh": "feed fresh",
