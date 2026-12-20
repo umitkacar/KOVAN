@@ -133,6 +133,13 @@ class NativeKeys(unittest.TestCase):
         self.assertNotIn("preview=1", close.group(1))
         self.assertIn("q=studio", close.group(1))                           # the rest of the view state stays
 
+    def test_home_preview_refuses_an_unknown_contract_version(self):
+        # Same gap the Review view had: `"version": true` passed because True == 1 in Python.
+        for version in (2, None, "1", True):
+            data = dict(fixture("preview-studio-0"), version=version)
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "preview.version"):
+                page("home", data, preview="1")
+
     def test_home_pgup_pgdn_l56(self):
         # Moving while previewing keeps the preview open on the next selection (j/k and the page links).
         shown = page("home", fixture("preview-studio-0"), preview="1")
