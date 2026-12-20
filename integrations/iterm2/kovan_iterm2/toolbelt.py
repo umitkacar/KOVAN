@@ -18,9 +18,10 @@ import re
 import sys
 
 from . import core_link as cl
+from .server import REGISTRY as _REGISTRY
 
-VIEWS = (("sidebar", "Sidebar"), ("board", "Board"), ("home", "Home"), ("inbox", "Inbox"), ("flow", "Flow"),
-         ("desk", "Desk"))
+# Toolbelt order and titles come from the server's registry; VIEWS lists the views every server has.
+VIEWS = tuple((view.name, view.title) for view in _REGISTRY if not view.optional)
 PANE = re.compile(r"%([0-9]{1,9})\Z")
 
 
@@ -203,8 +204,8 @@ async def register(connection, server) -> list[str]:
     import iterm2
 
     names = []
-    views = VIEWS + ((("review", "Review"),) if getattr(server, "_review_source", None) is not None else ())
-    for name, title in views:
+    for view in server.available_views():
+        name, title = view.name, view.title
         await iterm2.tool.async_register_web_view_tool(connection, f"KOVAN {title}", tool_identifier(name), False,
                                                        server.url(name))
         names.append(name)
