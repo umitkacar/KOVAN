@@ -154,3 +154,45 @@ class Desk(unittest.TestCase):
             self.assertEqual(self.cli("-S", self.sock, "desk", *bad).returncode, 2, bad)
         self.assertEqual(self.cli("-L", "kovan", "desk", "--groups", str(groups), "--monitor").returncode, 2,
                          "the monitor needs -S, as kovan desk")
+
+
+@unittest.skipUnless(KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class DeskFile(unittest.TestCase):
+    """The #219 read's LATER items: a managed socket is never shown writable, one file per route (no directory left per
+    start), and a socket path is written as an escaped TOML string."""
+
+    def setUp(self):
+        self.dir = private_dir("kdf-")
+        self.env = {"PATH": f"{KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_STATE_HOME": str(self.dir / "state"), "LANG": "C.UTF-8"}
+        old = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(self.env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        self.core = cl.checked_core(KOVAN)
+
+    def test_a_managed_local_socket_is_shown_read_only(self):
+        file = self.dir / "m.toml"
+        file.write_text(f'[[machine]]\nname = "mine"\nsocket = "{self.dir / "s"}"\ninput = true\n')
+        self.assertEqual(toolbelt.desk_config(cl.Target(), KOVAN, self.core, str(file))["inputs"], {"mine": True})
+        os.environ["KOVAN_ACTIVITY_FILE"] = str(self.dir / "feed")
+        self.assertEqual(toolbelt.desk_config(cl.Target(), KOVAN, self.core, str(file))["inputs"], {"mine": False},
+                         "an activity feed makes the socket monitor only, so the rail shows RO and %")
+
+    def test_one_file_per_route_and_the_socket_path_escaped(self):
+        odd = self.dir / 'with "quote" and \\ back'
+        odd.mkdir(mode=0o700)
+        target = cl.Target(socket=str(odd / "s"))
+        first = toolbelt.desk_config(target, KOVAN, self.core, None)["file"]
+        second = toolbelt.desk_config(target, KOVAN, self.core, None)["file"]
+        self.assertEqual(first, second, "the same route reuses its file")
+        state = self.dir / "state" / "kovan-iterm2"
+        self.assertEqual(sorted(p.name for p in state.iterdir()), [Path(first).name], "nothing left behind per start")
+        self.assertEqual(oct(state.stat().st_mode & 0o777), "0o700")
+        self.assertEqual(oct(Path(first).stat().st_mode & 0o777), "0o600")
+        self.assertEqual(mm.load(first)[0].socket, str(odd / "s"), "the quote and backslash survive as data")
+        other = toolbelt.desk_config(cl.Target(server="kovan"), KOVAN, self.core, None)["file"]
+        self.assertNotEqual(other, first)
+        os.chmod(state, 0o755)
+        with self.assertRaises(cl.LinkError):
+            toolbelt.desk_config(target, KOVAN, self.core, None)

@@ -183,24 +183,45 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _toml_string(text: str) -> str:
+    """A TOML basic string: backslash and quote escaped (control characters never reach here: check_socket)."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _route_machines_file(target) -> str:
+    """One private file per route, rewritten at each start, in a 0700 state directory of this user: no directory is
+    left behind per start (a reader of #219). The directory must be a real directory owned by this user, mode 0700."""
+    import hashlib
+    import os
+    import stat
+    import tempfile
+    from pathlib import Path
+
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "kovan-iterm2"
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = os.lstat(base)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise cl.LinkError(f"{base} must be a private directory of this user (mode 0700)")
+    name = target.server or "desk"      # a socket's file name need not pass the session-name rule
+    line = (f"socket = {_toml_string(target.socket)}" if target.socket
+            else f"server = {_toml_string(target.server or cl.DEFAULT_SERVER)}")
+    route = target.socket or f"-L {target.server or cl.DEFAULT_SERVER}"
+    path = base / f"desk-{hashlib.sha256(route.encode()).hexdigest()[:16]}.toml"
+    fd, temporary = tempfile.mkstemp(dir=base, prefix=".desk-")
+    with os.fdopen(fd, "w") as f:
+        f.write(f'[[machine]]\nname = "{name}"\n{line}\ninput = true\n')
+    os.replace(temporary, path)
+    return str(path)
+
+
 def desk_config(target, kovan, core, machines_file: str | None) -> dict:
     """What the Desk view reads: KOVAN's machines inventory for the given file, or for this one server (written to a
     private file in a 0700 directory, as `kovan desk` reads one server). A machine is shown writable only when it is
     configured with input = true and, for a local route, its socket is not managed by an activity feed."""
-    import os
-    import tempfile
-    from pathlib import Path
     from . import machines as mm
 
     if machines_file is None:
-        directory = tempfile.mkdtemp(prefix="kovan-iterm2-desk-")
-        os.chmod(directory, 0o700)
-        name = target.server or "desk"      # a socket's file name need not pass the session-name rule
-        line = f'socket = "{target.socket}"' if target.socket else f'server = "{target.server or cl.DEFAULT_SERVER}"'
-        machines_file = str(Path(directory) / "desk.toml")
-        fd = os.open(machines_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(f'[[machine]]\nname = "{name}"\n{line}\ninput = true\n')
+        machines_file = _route_machines_file(target)
     machines = mm.load(machines_file)
     inputs = {}
     for m in machines:
