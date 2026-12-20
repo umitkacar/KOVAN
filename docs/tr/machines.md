@@ -54,3 +54,31 @@ server = "kovan"
 ```
 
 Sunucu adı verilmezse `kovan` kullanılır; yerel bir Unix soketi için `server` ya da `ssh` yerine `socket = "/mutlak/yol"` yazılır. SSH komutları toplu kipte çalışır; rayda parola sorulmaz.
+
+### Önce Ethernet, sonra Wi-Fi ve Tailscale
+
+`ssh = "Mac-ts"` biçiminde tek bir takma ad kullanabilir veya **aynı makineye
+ve aynı sunucuya** ulaşan güvenilir SSH yollarını öncelik sırasıyla yazabilirsiniz.
+
+```toml
+[[machine]]
+name = "Mac"
+ssh = ["Mac-dl380", "Mac-wifi", "Mac-ts"]
+```
+
+KOVAN verdiğiniz sırayı izler. Boş liste, boş takma ad ve yinelenen yol
+kabul edilmez. SSH bağlantı süresi son yol için dört, diğerleri için iki saniyedir.
+Masaüstü son başarılı yolu bellekte tutar. Daha öncelikli yolları en fazla
+60 saniyede bir yeniden dener. Yeni bir süreç ilk takma addan başlar.
+
+`kovan machines DOSYA` çıktısında örneğin `Mac · online via Mac-wifi` görünür.
+Yan panelde de seçilen yol gösterilir. JSON çıktısındaki `route` alanı yerel
+veya çevrimdışı makinelerde `null` olur. Çevrimdışı makine için denenen
+yollar ve her denemenin kısa hata açıklaması listelenir.
+
+KOVAN yalnızca SSH 255 koduyla sonlandığında, standart çıktı boşken ve
+bağlantı ya da ad çözümleme hatası kesin olarak tanındığında sıradaki yola
+geçer. Kimlik doğrulama reddinde, belirsiz kopmalarda ve uzak komut hatalarında
+durur. Birden çok yol varsa Flow, görev devri ve etkileşimli bağlantı önce
+veri göndermeden `true` komutuyla bağlantıyı sınar. Asıl istek seçilen yola
+bir kez gönderilir. Ardından bağlantı koparsa işlem yapmadan önce görev geçmişini inceleyin.
