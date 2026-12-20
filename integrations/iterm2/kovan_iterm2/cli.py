@@ -1,5 +1,8 @@
 """kovan-iterm2: one entry point for KOVAN's native iTerm2 front end.
 
+    Where KOVAN's bare `kovan` opens Home (outside tmux) or the sidebar (inside tmux), run `kovan-iterm2 home` or
+    `kovan-iterm2 sidebar`: they show those Toolbelt views. Without a verb this help is printed.
+
     kovan-iterm2 [-L SERVER | -S SOCKET] [-t SESSION] [--kovan PATH] VERB [ARGS...]
 
 Global options keep KOVAN's fixed order (server selector, then -t, then the verb; docs/cli.md) and are passed unchanged
