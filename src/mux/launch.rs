@@ -384,7 +384,10 @@ mod tests {
         // review item 4: "project-2" begins with the text "project" but is not inside it
         assert_eq!(shared_row(&live(&twin), &real), None);
         assert_eq!(shared_row(&live(&real), &twin), None);
-        assert_eq!(shared_row(&live(&real), &real).as_deref(), Some("claude in s %1"));
+        assert_eq!(
+            shared_row(&live(&real), &real).as_deref(),
+            Some("claude in s %1")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
     #[test]

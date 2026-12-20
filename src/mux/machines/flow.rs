@@ -597,8 +597,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     .any(|j| j.project == project && j.worker == *name && j.holds_slot()),
                 "worker has an active task",
             )?;
-            check_target(mux, &row.pin)
-                .map_err(|e| super::refuse("unavailable", e))?;
+            check_target(mux, &row.pin).map_err(|e| super::refuse("unavailable", e))?;
             db.workers
                 .retain(|w| w.project != project || w.name != *name);
             let w = Worker {
@@ -619,8 +618,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 .find(|w| w.project == project && w.name == *name)
                 .ok_or_else(|| io::Error::other("unknown worker"))?;
             if *op == "resume" {
-                check_target(mux, &w.pin)
-                    .map_err(|e| super::refuse("unavailable", e))?;
+                check_target(mux, &w.pin).map_err(|e| super::refuse("unavailable", e))?;
             }
             w.enabled = *op == "resume";
             json!(w)
@@ -1092,7 +1090,10 @@ mod tests {
         // No code: the old value on the wire and the old text for the caller.
         let plain = evaluate(&mux, "studio", &["show", "x"], &mut db).unwrap_err();
         assert_eq!(refusal_code(&plain), plain.kind().to_string());
-        assert_eq!(refusal_text(Some("other error")), "coordinator refused request");
+        assert_eq!(
+            refusal_text(Some("other error")),
+            "coordinator refused request"
+        );
         assert_eq!(refusal_text(None), "coordinator refused request");
     }
     fn accepted() -> Job {

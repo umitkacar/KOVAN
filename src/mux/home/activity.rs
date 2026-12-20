@@ -528,7 +528,8 @@ mod tests {
         assert_eq!(entries.len(), 4);
         for (_, entry) in &entries[..3] {
             assert_eq!(
-                feed.reading_for(entry, "idle", "live_prompt_box", crate::mux::ReadStatus::Ok).job_count,
+                feed.reading_for(entry, "idle", "live_prompt_box", crate::mux::ReadStatus::Ok)
+                    .job_count,
                 None
             );
         }
@@ -593,7 +594,11 @@ mod tests {
         assert_eq!(in_mode.state, "working");
         // No other arm reads a screen, so none reports a failed read.
         for (command, dead) in [("claude", "1"), ("htop", "0"), ("node", "0")] {
-            assert_eq!(pane(command, dead, "0").read_status, ReadStatus::Ok, "{command}");
+            assert_eq!(
+                pane(command, dead, "0").read_status,
+                ReadStatus::Ok,
+                "{command}"
+            );
         }
     }
 }

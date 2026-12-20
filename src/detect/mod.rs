@@ -417,7 +417,10 @@ fn refine(
             // "Working (12s)" status, never under a bare duration, which also
             // ends finished summaries.
             if recent.get(prompt + 1).is_some_and(|s| s.starts_with('↳')) {
-                let above = recent[prompt + 1..].iter().copied().find(|s| !s.starts_with('↳'));
+                let above = recent[prompt + 1..]
+                    .iter()
+                    .copied()
+                    .find(|s| !s.starts_with('↳'));
                 if above.is_some_and(|s| {
                     manifest::final_timer_is_live(s) == Some(true)
                         || manifest::hintless_working_timer(s)
@@ -868,7 +871,10 @@ mod tests {
             let (state, rule) = classify("codex", &screen, "host");
             assert_eq!(state, "working", "{screen}");
             assert!(
-                matches!(rule.as_str(), "screen_working_fallback" | "codex_active_footer"),
+                matches!(
+                    rule.as_str(),
+                    "screen_working_fallback" | "codex_active_footer"
+                ),
                 "{rule} {screen}"
             );
         }
@@ -1075,7 +1081,14 @@ mod tests {
         let boxed =
             "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n? for shortcuts";
         let refined = |status: &str, rule: &str| {
-            super::refine("codex", &format!("{status}\n{boxed}"), "", "", "unknown", rule)
+            super::refine(
+                "codex",
+                &format!("{status}\n{boxed}"),
+                "",
+                "",
+                "unknown",
+                rule,
+            )
         };
         for rule in ["no_match", "osc_title_idle", "ambiguous_elapsed_summary"] {
             assert_eq!(
@@ -1130,11 +1143,17 @@ mod tests {
         }
         // A quoted hint before the line's own duration is not chrome (#48).
         assert_eq!(
-            read("• Read docs (5s • esc to interrupt) passed (12s)", "no_match"),
+            read(
+                "• Read docs (5s • esc to interrupt) passed (12s)",
+                "no_match"
+            ),
             is("idle", "codex_empty_composer")
         );
         assert_eq!(
-            read("• Read docs (5s • esc to interrupt) works (12s)", "no_match"),
+            read(
+                "• Read docs (5s • esc to interrupt) works (12s)",
+                "no_match"
+            ),
             is("unknown", "no_match")
         );
         // N2: under a queued message only a live timer or Codex's own Working
@@ -1145,7 +1164,10 @@ mod tests {
                 is("working", "codex_active_footer"),
             ),
             ("• Working (12s)", is("working", "codex_active_footer")),
-            ("• Ran cargo test (12s)", is("unknown", "codex_queued_input")),
+            (
+                "• Ran cargo test (12s)",
+                is("unknown", "codex_queued_input"),
+            ),
             ("passed (12s)", is("unknown", "codex_queued_input")),
             ("• Reading files", is("unknown", "codex_queued_input")),
         ] {
@@ -1172,7 +1194,14 @@ mod tests {
                 );
             }
             assert_eq!(
-                super::refine("codex", &screen, "host", "", "unknown", "ambiguous_elapsed_summary"),
+                super::refine(
+                    "codex",
+                    &screen,
+                    "host",
+                    "",
+                    "unknown",
+                    "ambiguous_elapsed_summary"
+                ),
                 ready,
                 "{screen}"
             );
@@ -1739,7 +1768,15 @@ mod tests {
             .map(|n| n.to_string())
             .chain(["", "-1", "x", "0;0"].map(String::from))
             .collect();
-        for state in ["hidden", "indeterminate", "normal", "error", "paused", "", "other"] {
+        for state in [
+            "hidden",
+            "indeterminate",
+            "normal",
+            "error",
+            "paused",
+            "",
+            "other",
+        ] {
             let bars = percents
                 .iter()
                 .map(|percent| format!("{state}:{percent}"))

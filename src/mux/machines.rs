@@ -903,7 +903,9 @@ fn transfer(args: &[&str]) -> io::Result<()> {
             "unavailable" => "unavailable: the target cannot be confirmed; refresh its pin",
             _ => "recheck the target, task and request ID",
         };
-        return Err(io::Error::other(format!("destination refused the proposal; {hint}")));
+        return Err(io::Error::other(format!(
+            "destination refused the proposal; {hint}"
+        )));
     }
     let receipt: Receipt = serde_json::from_slice(&output)?;
     if receipt.request != *request

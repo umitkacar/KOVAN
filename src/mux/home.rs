@@ -179,14 +179,21 @@ type SessionRead = (SessionKey, String, Mux, Vec<Pane>, bool, bool);
 /// #11: reads sessions in parallel under one deadline. A session that misses it keeps its last
 /// good panes, marked stale; one still being read from an earlier scan gets no second reader.
 /// `read` is `Mux::list` in production; a test passes a reader it can slow down.
-fn read_sessions<R>(named: Vec<(SessionKey, String, Mux)>, read: R, deadline: Instant) -> Vec<SessionRead>
+fn read_sessions<R>(
+    named: Vec<(SessionKey, String, Mux)>,
+    read: R,
+    deadline: Instant,
+) -> Vec<SessionRead>
 where
     R: Fn(&Mux) -> io::Result<Vec<Pane>> + Clone + Send + 'static,
 {
     let mut jobs = Vec::new();
     let mut slots = Vec::new();
     for (key, _, mux) in &named {
-        let fresh = in_flight().lock().map(|mut busy| busy.insert(key.clone())).unwrap_or(false);
+        let fresh = in_flight()
+            .lock()
+            .map(|mut busy| busy.insert(key.clone()))
+            .unwrap_or(false);
         if !fresh {
             slots.push(None);
             continue;
@@ -207,7 +214,10 @@ where
     let mut out = Vec::new();
     for ((key, name, mux), slot) in named.into_iter().zip(slots) {
         let result = slot.and_then(|i| reads[i].take());
-        let cached = last_good().lock().ok().and_then(|last| last.get(&key).cloned());
+        let cached = last_good()
+            .lock()
+            .ok()
+            .and_then(|last| last.get(&key).cloned());
         let (panes, unavailable, stale) = scan_result(result, cached.as_ref());
         out.push((key, name, mux, panes, unavailable, stale));
     }
@@ -1234,8 +1244,16 @@ mod tests {
         };
         let named = || {
             vec![
-                (("-L test-11".into(), "$91".into()), "quick".into(), quick.mux.clone()),
-                (("-L test-11".into(), "$92".into()), "slow".into(), slow.mux.clone()),
+                (
+                    ("-L test-11".into(), "$91".into()),
+                    "quick".into(),
+                    quick.mux.clone(),
+                ),
+                (
+                    ("-L test-11".into(), "$92".into()),
+                    "slow".into(),
+                    slow.mux.clone(),
+                ),
             ]
         };
         let flags = |out: &[SessionRead]| -> Vec<(usize, bool, bool)> {
@@ -1243,11 +1261,23 @@ mod tests {
         };
         // First scan: the quick session is fresh; the slow one has nothing yet.
         let started = Instant::now();
-        let first = read_sessions(named(), reader.clone(), Instant::now() + Duration::from_millis(150));
-        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+        let first = read_sessions(
+            named(),
+            reader.clone(),
+            Instant::now() + Duration::from_millis(150),
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
         assert_eq!(flags(&first), [(1, false, false), (0, true, false)]);
         // While that read runs, a second scan starts no second reader for it.
-        let second = read_sessions(named(), reader.clone(), Instant::now() + Duration::from_millis(50));
+        let second = read_sessions(
+            named(),
+            reader.clone(),
+            Instant::now() + Duration::from_millis(50),
+        );
         assert_eq!(flags(&second), [(1, false, false), (0, true, false)]);
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         // Once it finished, a scan that misses it again shows its last good read as stale.
@@ -1278,9 +1308,15 @@ mod tests {
         let key: SessionKey = ("-L test-release".into(), "$77".into());
         assert!(in_flight().lock().unwrap().insert(key.clone()));
         let guard = Release(key.clone());
-        assert!(!in_flight().lock().unwrap().insert(key.clone()), "still in flight");
+        assert!(
+            !in_flight().lock().unwrap().insert(key.clone()),
+            "still in flight"
+        );
         drop(guard);
-        assert!(in_flight().lock().unwrap().insert(key.clone()), "freed when the read ends");
+        assert!(
+            in_flight().lock().unwrap().insert(key.clone()),
+            "freed when the read ends"
+        );
         in_flight().lock().unwrap().remove(&key);
     }
 
@@ -1296,7 +1332,11 @@ mod tests {
             vec![Box::new(quick), Box::new(slow), Box::new(quick)];
         let started = Instant::now();
         let got = gather(jobs, Instant::now() + Duration::from_millis(300));
-        assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "{:?}",
+            started.elapsed()
+        );
         assert_eq!(got, [Some("quick"), None, Some("quick")]);
         // Parallel, not serial: three 200 ms jobs finish well inside 500 ms together.
         let nap = || {
@@ -1304,9 +1344,16 @@ mod tests {
             1
         };
         let started = Instant::now();
-        let got = gather(vec![nap, nap, nap], Instant::now() + Duration::from_millis(2000));
+        let got = gather(
+            vec![nap, nap, nap],
+            Instant::now() + Duration::from_millis(2000),
+        );
         assert_eq!(got, [Some(1), Some(1), Some(1)]);
-        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
     }
     fn space(socket: &str, sid: &str, name: &str) -> Space {
         let pane = Pane {
@@ -1472,7 +1519,10 @@ mod tests {
             })
         })?;
         assert_eq!(opened(open).as_deref(), Some("$2 %7"));
-        assert_eq!(asked, 2, "the second Enter is read and dropped before opening");
+        assert_eq!(
+            asked, 2,
+            "the second Enter is read and dropped before opening"
+        );
         assert!(!view.editing);
 
         // Keys that never stop: nothing opens and the search line stays.
