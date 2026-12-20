@@ -74,6 +74,10 @@ and task fields. A watch can coexist with an idle process. An approval request
 takes priority over a watch. Sending a request alone produces a wait, not
 evidence of a running child.
 
+When a verified attempt is replayed alongside a busy provider, the live activity
+stays primary (for example, `working`) and `task.verified` stays true. Only an
+idle or completed provider observation can display `done` for that attempt.
+
 The catalog has 20 labels. Twelve have a mapping from at least one provider,
 four more require replay events (queued, testing, monitoring and delegated).
 Standby, scheduled, stalled and offline remain reserved for explicit duty,

@@ -94,7 +94,13 @@ fn turn_completion_does_not_verify_a_task_or_finish_its_child() {
     assert_eq!(out["observations"][0]["signals"]["signal"], "done");
     assert_eq!(out["task"]["child"], "running");
     assert_eq!(out["task"]["verified"], false);
-    let good = replay(&[
+    let out = observe(&["--replay", "codex"], verified_replay(), true);
+    assert_eq!(out["task"]["verified"], true);
+    assert_eq!(out["observations"][0]["primary"], "done");
+}
+
+fn verified_replay() -> Value {
+    replay(&[
         "queued",
         "started",
         "review_started",
@@ -102,11 +108,24 @@ fn turn_completion_does_not_verify_a_task_or_finish_its_child() {
         "test_passed",
         "review_passed",
         "verified",
-    ]);
-    assert_eq!(
-        observe(&["--replay", "codex"], good, true)["task"]["verified"],
-        true
-    );
+    ])
+}
+
+#[test]
+fn verified_replay_preserves_live_activity() {
+    let mut data = verified_replay();
+    for (status, primary) in [("busy", "working"), ("idle", "done")] {
+        data["snapshot"] = json!([{"kind":"interactive","pid":10,"status":status}]);
+        let out = observe(&["--replay", "claude"], data.clone(), true);
+        assert_eq!(out["task"]["verified"], true);
+        assert_eq!(out["observations"][0]["signals"]["process"], status);
+        assert_eq!(out["observations"][0]["primary"], primary);
+    }
+    data["snapshot"] = json!({"method":"turn/started","params":{
+        "threadId":"PRIVATE","turn":{"status":"inProgress"}}});
+    let out = observe(&["--replay", "codex"], data, true);
+    assert_eq!(out["task"]["verified"], true);
+    assert_eq!(out["observations"][0]["primary"], "working");
 }
 
 #[test]
