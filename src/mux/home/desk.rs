@@ -40,6 +40,23 @@ fn title_part(text: &str) -> String {
     part.trim_end_matches([';', ' ']).to_owned()
 }
 
+/// How long a title the server refused waits before it is tried again.
+const TITLE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether the desk should write `current` now: it differs from what is
+/// shown, and it is not a title refused less than `TITLE_RETRY` ago (#139 review D4).
+fn title_due(
+    current: &str,
+    shown: &str,
+    refused: Option<&(String, std::time::Instant)>,
+    now: std::time::Instant,
+) -> bool {
+    current != shown
+        && !refused.is_some_and(|(title, at)| {
+            title == current && now.saturating_duration_since(*at) < TITLE_RETRY
+        })
+}
+
 /// The window title for the pane this desk shows: the row that carries the
 /// active marker, which the rail derives from the validated source client.
 fn title(prefix: &str, items: &[Item]) -> String {
@@ -581,6 +598,9 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
     let mut previous_width = 0;
     let prefix = title_prefix();
     let mut shown = prefix.clone();
+    // A title the server refused is tried again only after a pause, not on
+    // every tick; a different title is tried at once (#139 review D4).
+    let mut refused: Option<(String, std::time::Instant)> = None;
     let result = rail::run_with_agents(
         move || {
             let pane = worker
@@ -615,10 +635,19 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
             let items = worker.snapshot(&config)?;
             // The title names the pane on the right, whoever switched it (#32).
             let current = title(&prefix, &items);
-            if current != shown {
-                let name = ["set-option", "-t", "desk", "@kovan-title", &current];
+            if title_due(
+                &current,
+                &shown,
+                refused.as_ref(),
+                std::time::Instant::now(),
+            ) {
+                // `=desk:` is the exact session, never a prefix match (#139 review D5).
+                let name = ["set-option", "-t", "=desk:", "@kovan-title", &current];
                 if worker.outside.query(&name).is_ok() {
                     shown = current;
+                    refused = None;
+                } else {
+                    refused = Some((current, std::time::Instant::now()));
                 }
             }
             Ok(items)
@@ -631,13 +660,40 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         |key, agent| conn.start(key, agent),
     );
     if conn.check().is_ok() {
-        let _ = conn.outside.query(&["detach-client", "-s", "desk"]);
+        let _ = conn.outside.query(&["detach-client", "-s", "=desk"]);
     }
     result
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_title_waits_before_it_is_tried_again() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        assert!(!super::title_due("a", "a", None, t0));
+        assert!(super::title_due("b", "a", None, t0));
+        let refused = ("b".to_owned(), t0);
+        assert!(!super::title_due(
+            "b",
+            "a",
+            Some(&refused),
+            t0 + Duration::from_secs(1)
+        ));
+        assert!(super::title_due(
+            "c",
+            "a",
+            Some(&refused),
+            t0 + Duration::from_secs(1)
+        ));
+        assert!(super::title_due(
+            "b",
+            "a",
+            Some(&refused),
+            t0 + super::TITLE_RETRY
+        ));
+    }
+
     use super::*;
 
     fn item(group: &str, label: &str, active: bool) -> Item {
