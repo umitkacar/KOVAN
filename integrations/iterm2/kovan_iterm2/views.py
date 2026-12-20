@@ -638,7 +638,7 @@ def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) 
     if not isinstance(value, dict):
         return f'<section class="preview" data-state="unavailable"><p>Preview unavailable.</p>{close}</section>'
     where = "preview"
-    if value.get("version") != 1:
+    if type(value.get("version")) is not int or value["version"] != 1:     # True == 1 in Python: check the type
         raise ValueError("preview.version: expected 1")
     pane = _text(value, "pane", where)
     lines = _field(value, "lines", list, where)
