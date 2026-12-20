@@ -5,10 +5,13 @@ fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 # One fixed root per user, reused and overwritten on every run (KOVAN #216): a per-run mktemp root left a 59 MB
 # copy of the binary behind each time. Nothing is deleted; the run holds a lock so two runs never share it.
-root="${TMPDIR:-/tmp}/kv-doctor-$(id -u)"
-if [[ -e $root || -L $root ]] && { [[ -L $root || ! -d $root || ! -O $root ]]; }; then fail "unsafe test root $root"; fi
+# Short name: the smoke socket lives below this root and must stay under the 103-byte socket path limit.
+root="${TMPDIR:-/tmp}/kvd$(id -u)"
+if [[ -L $root ]] || { [[ -e $root ]] && [[ ! -d $root || ! -O $root ]]; }; then fail "unsafe test root $root"; fi
 mkdir -p -m 0700 "$root"
-exec 9>"$root.lock"
+# Re-check after mkdir, then lock INSIDE the private root (a lock file in the shared TMPDIR could be a planted link).
+if [[ -L $root || ! -d $root || ! -O $root ]]; then fail "unsafe test root $root"; fi
+exec 9>"$root/lock"
 flock 9
 export HOME="$root" TMPDIR="$root" XDG_STATE_HOME="$root/state"
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
