@@ -1,5 +1,6 @@
 """Status bar text for one pane, built from KOVAN list fields only (docs/cli.md:591-616)."""
 
+import json
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -87,6 +88,34 @@ class Combined(unittest.TestCase):
         line = statusbar.explain(pane(state_reason="a\nb\x1b[31m"))
         self.assertNotIn("\n", line)
         self.assertNotIn("\x1b", line)
+
+
+class PaneReport(unittest.TestCase):
+    """KOVAN J1: list --json "report" is the pane's @kovan-report (TIMESTAMP_MS/AGENT/STATE); its effect lasts 30 s."""
+
+    def test_a_fresh_report_is_explained(self):
+        line = statusbar.explain(pane(report="1797760000000/claude/blocked"), now_ms=1797760010000)
+        self.assertIn("report claude blocked at", line)
+        self.assertNotIn("expired", line)
+
+    def test_a_report_older_than_30_seconds_is_marked_expired(self):
+        line = statusbar.explain(pane(report="1797760000000/claude/blocked"), now_ms=1797760031000)
+        self.assertIn("(expired)", line)
+
+    def test_no_report_adds_nothing_and_an_odd_one_is_shown_plain(self):
+        line = statusbar.explain(pane(report=None), now_ms=0)
+        self.assertFalse(any(part.startswith("report ") for part in line.split(" · ")), line)
+        self.assertEqual(statusbar.report_line("odd‮text", 0), "report oddtext", "direction characters removed")
+
+    def test_the_report_is_parsed_from_list_json(self):
+        from kovan_iterm2.state import parse_list
+
+        doc = json.loads((FIXTURES / "views" / "list.json").read_text())
+        doc[0]["report"] = "1797760000000/codex/working"
+        self.assertEqual(parse_list(json.dumps(doc))[0].report, "1797760000000/codex/working")
+        doc[0]["report"] = 5
+        with self.assertRaises(ValueError):
+            parse_list(json.dumps(doc))
 
 
 if __name__ == "__main__":

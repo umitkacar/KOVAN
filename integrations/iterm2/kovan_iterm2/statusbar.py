@@ -44,7 +44,27 @@ def text(pane: Pane, narrow: bool = False) -> str:
     return label
 
 
-def explain(pane: Pane) -> str:
+REPORT_LIFE_MS = 30_000  # KOVAN: a report's effect on the state ends after 30 seconds (docs/json-api.md "report")
+
+
+def report_line(report: str | None, now_ms: int) -> str | None:
+    """KOVAN's @kovan-report (J1, TIMESTAMP_MS/AGENT/STATE) as "report AGENT STATE at HH:MM:SSZ", marked expired after
+    30 seconds (the text can outlive its effect). An unparsable report is shown as plain text, never dropped."""
+    if not report:
+        return None
+    stamp, _, rest = report.partition("/")
+    agent, _, state = rest.partition("/")
+    if not (stamp.isascii() and stamp.isdigit() and agent and state):
+        return f"report {_plain(report)}"
+    try:
+        at = datetime.fromtimestamp(int(stamp) / 1000, UTC).strftime("%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        at = f"t={stamp}"
+    expired = " (expired)" if now_ms - int(stamp) > REPORT_LIFE_MS else ""
+    return f"report {_plain(agent)} {_plain(state)} at {at}{expired}"
+
+
+def explain(pane: Pane, now_ms: int | None = None) -> str:
     parts = []
     if pane.pane_state != pane.state:
         parts.append(f"screen {pane.pane_state}")
@@ -63,6 +83,11 @@ def explain(pane: Pane) -> str:
                 seen = f"t={pane.activity_observed_at}"
             feed += f" at {seen}"
     parts.append(feed)
+    if now_ms is None:
+        now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    line = report_line(pane.report, now_ms)
+    if line is not None:
+        parts.append(line)
     return " · ".join(parts)
 
 
