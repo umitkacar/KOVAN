@@ -986,11 +986,19 @@ impl Mux {
             // A length the user chose is kept. The hint is added only if it fits there.
             let room = STATUS_RIGHT_LENGTH.parse::<u32>().unwrap_or(u32::MAX);
             let fits = ours || length.parse::<u32>().is_ok_and(|cells| cells >= room);
-            if fits && shown("status-right").is_ok_and(|value| value == STATUS_RIGHT_BEFORE_HINT) {
+            // Both sides are trimmed: the stored text ends in a space, and whether
+            // `query` keeps trailing spaces must not decide the upgrade (#140 defect 8).
+            let before = STATUS_RIGHT_BEFORE_HINT.trim_end();
+            if fits && shown("status-right").is_ok_and(|value| value.trim_end() == before) {
                 self.query(&["set-option", "-t", &sid, "status-right", STATUS_RIGHT])?;
                 if ours {
-                    let length = ["status-right-length", STATUS_RIGHT_LENGTH];
-                    self.query(&["set-option", "-t", &sid, length[0], length[1]])?;
+                    self.query(&[
+                        "set-option",
+                        "-t",
+                        &sid,
+                        "status-right-length",
+                        STATUS_RIGHT_LENGTH,
+                    ])?;
                 }
             }
             if demo {

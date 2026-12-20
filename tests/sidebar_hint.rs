@@ -37,7 +37,7 @@ impl Studio {
         let studio = Self { dir };
         let version = studio.command("tmux", "work").arg("-V").output();
         if matches!(&version, Err(e) if e.kind() == ErrorKind::NotFound) {
-            eprintln!("SKIP sidebar hint integration: tmux unavailable");
+            common::skip("sidebar hint integration: tmux unavailable");
             return None;
         }
         Some(studio)
@@ -236,6 +236,16 @@ fn a_window_without_its_sidebar_names_kovan_open() {
 
 #[test]
 fn closing_the_sidebar_tells_the_attached_client_how_to_reopen() {
+    close_with("q");
+}
+
+/// The docs promise the hint for **q** and for **Esc** (#140 defect 3).
+#[test]
+fn closing_with_escape_tells_the_attached_client_too() {
+    close_with("Escape");
+}
+
+fn close_with(key: &str) {
     let Some(studio) = Studio::start() else {
         return;
     };
@@ -283,7 +293,7 @@ fn closing_the_sidebar_tells_the_attached_client_how_to_reopen() {
     });
     assert!(!screen().contains("Sidebar closed"), "{}", screen());
 
-    studio.tmux(&["send-keys", "-t", &side[0], "q"]);
+    studio.tmux(&["send-keys", "-t", &side[0], key]);
     studio.eventually("the closing hint", || {
         screen().contains("Sidebar closed. Run kovan open to bring it back")
     });
@@ -420,4 +430,12 @@ fn the_closing_hint_goes_to_the_client_of_its_own_session() {
     });
     let other = studio.screen("screen2");
     assert!(!other.contains("Sidebar closed"), "{other}");
+}
+
+#[test]
+fn a_strict_run_refuses_to_skip() {
+    assert!(!common::strict(None));
+    assert!(!common::strict(Some("".into())));
+    assert!(!common::strict(Some("0".into())));
+    assert!(common::strict(Some("1".into())));
 }
