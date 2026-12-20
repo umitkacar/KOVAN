@@ -236,6 +236,16 @@ fn a_window_without_its_sidebar_names_kovan_open() {
 
 #[test]
 fn closing_the_sidebar_tells_the_attached_client_how_to_reopen() {
+    close_with("q");
+}
+
+/// The docs promise the hint for **q** and for **Esc** (#140 defect 3).
+#[test]
+fn closing_with_escape_tells_the_attached_client_too() {
+    close_with("Escape");
+}
+
+fn close_with(key: &str) {
     let Some(studio) = Studio::start() else {
         return;
     };
@@ -283,7 +293,7 @@ fn closing_the_sidebar_tells_the_attached_client_how_to_reopen() {
     });
     assert!(!screen().contains("Sidebar closed"), "{}", screen());
 
-    studio.tmux(&["send-keys", "-t", &side[0], "q"]);
+    studio.tmux(&["send-keys", "-t", &side[0], key]);
     studio.eventually("the closing hint", || {
         screen().contains("Sidebar closed. Run kovan open to bring it back")
     });
