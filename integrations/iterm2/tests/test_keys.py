@@ -146,6 +146,28 @@ class NativeKeys(unittest.TestCase):
         self.assertRegex(shown, r'accesskey="j" href="\?[^"]*preview=1[^"]*at=1#row-1"')
         self.assertRegex(shown, r'<a href="\?[^"]*preview=1[^"]*at=[0-9]+#row-[0-9]+">Next page</a>')
 
+    def test_home_item_l64(self):
+        # Search, then move among the matches: j/k (HTML cannot bind the arrows) keep the query and step the selection
+        # inside the filtered list only.
+        body = page("home", q="studio", at=1)
+        self.assertRegex(body, r'accesskey="k" href="\?q=studio&amp;at=0#row-0"')
+        self.assertRegex(body, r'accesskey="j" href="\?q=studio&amp;at=2#row-2"')
+        matches = re.findall(r'name="pane" value="(%[0-9]+)"', body)
+        self.assertEqual(len(matches), 12)                                       # the 12 studio panes only
+        last = page("home", q="guide", at=5)                                     # one match: j cannot leave it
+        self.assertRegex(last, r'accesskey="j" href="\?q=guide&amp;at=0#row-0"')
+
+    def test_home_enter_l65(self):
+        # Enter in the search box applies the search (a plain GET form); the selected match opens with o (its row's
+        # focus form), the same native focus request as Enter on a row.
+        body = page("home")
+        form = re.search(r'<form method="get">(.*?)</form>', body, re.DOTALL).group(1)
+        self.assertIn('type="search"', form)
+        self.assertIn('name="q"', form)
+        match = page("home", q="guide")
+        self.assertRegex(match, r'<form id="pane-0" [^>]*method="post"[^>]*><input type="hidden" name="pane" '
+                                r'value="%[0-9]+"><button id="row-0" accesskey="o"')
+
     def test_home_printable_characters_l62(self):
         self.assertIn('type="search"', page("home"))
         self.assertIn('value="İzmir &amp; &lt;x&gt;"', page("home", q="İzmir & <x>"))

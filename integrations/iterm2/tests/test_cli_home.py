@@ -146,3 +146,15 @@ class HomePassThrough(unittest.TestCase):
                  for g in json.loads(mine.stdout)]
         self.assertEqual(strip, [{k: v for k, v in g.items() if k != "panes"} | {"panes": [p["id"] for p in g["panes"]]}
                                  for g in json.loads(theirs.stdout)])
+
+
+class NoVerb(unittest.TestCase):
+    def test_verb_kovan_l73(self):
+        # KOVAN's bare `kovan` opens Home or the sidebar; the front end's bare call stays the help and names the two
+        # verbs that show those Toolbelt views (exit 2, as before: no verb is not a request).
+        out = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli"], cwd=HERE, env={"PATH": "/usr/bin:/bin"},
+                             capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(out.returncode, 2)
+        head = "\n".join(out.stdout.splitlines()[:5])
+        self.assertIn("kovan-iterm2 home", head)
+        self.assertIn("kovan-iterm2 sidebar", head)
