@@ -18,7 +18,8 @@ import sys
 
 from . import core_link as cl
 
-VIEWS = (("sidebar", "Sidebar"), ("board", "Board"), ("home", "Home"), ("inbox", "Inbox"), ("flow", "Flow"))
+VIEWS = (("sidebar", "Sidebar"), ("board", "Board"), ("home", "Home"), ("inbox", "Inbox"), ("flow", "Flow"),
+         ("desk", "Desk"))
 PANE = re.compile(r"%([0-9]{1,9})\Z")
 
 
@@ -177,7 +178,38 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--groups", metavar="FILE", help="KOVAN home groups file for the Home view")
     p.add_argument("--flow-project", metavar="NAME", help="Show live project status instead of handoff history")
     p.add_argument("--flow-member", metavar="NAME", help="Include unread mail for this project member")
+    p.add_argument("--desk-machines", metavar="FILE",
+                   help="machines file for the Desk view (default: this server alone, as `kovan desk`)")
     return p
+
+
+def desk_config(target, kovan, core, machines_file: str | None) -> dict:
+    """What the Desk view reads: KOVAN's machines inventory for the given file, or for this one server (written to a
+    private file in a 0700 directory, as `kovan desk` reads one server). A machine is shown writable only when it is
+    configured with input = true and, for a local route, its socket is not managed by an activity feed."""
+    import os
+    import tempfile
+    from pathlib import Path
+    from . import machines as mm
+
+    if machines_file is None:
+        directory = tempfile.mkdtemp(prefix="kovan-iterm2-desk-")
+        os.chmod(directory, 0o700)
+        name = target.server or "desk"      # a socket's file name need not pass the session-name rule
+        line = f'socket = "{target.socket}"' if target.socket else f'server = "{target.server or cl.DEFAULT_SERVER}"'
+        machines_file = str(Path(directory) / "desk.toml")
+        fd = os.open(machines_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(f'[[machine]]\nname = "{name}"\n{line}\ninput = true\n')
+    machines = mm.load(machines_file)
+    inputs = {}
+    for m in machines:
+        writable = m.input
+        if writable and m.ssh is None:
+            writable = not cl.managed(kovan, cl.socket_path(core, m.target()))
+        inputs[m.name] = writable
+    return {"file": machines_file, "inputs": inputs, "kinds": {m.name: "ssh" if m.ssh else "local" for m in machines},
+            "start": target.session}
 
 
 def build(a: argparse.Namespace):
@@ -191,7 +223,8 @@ def build(a: argparse.Namespace):
     base = [str(kovan), *target.route()]
     scoped = base + (["-t", target.session] if target.session else [])
     # KOVAN accepts -t before list, inbox and history but not before home (docs/cli.md, global options).
-    session_source, home_source = KovanSource(scoped, a.groups), KovanSource(base, a.groups)
+    desk = desk_config(target, kovan, core, getattr(a, "desk_machines", None))
+    session_source, home_source = KovanSource(scoped, a.groups), KovanSource(base, a.groups, desk)
     client = cl.attach_argv(core, target)
     state: dict = {}
 
@@ -200,7 +233,7 @@ def build(a: argparse.Namespace):
         return asyncio.run_coroutine_threadsafe(focus_pane(state["connection"], client, pane_id), loop).result(5)
 
     def source(name: str):
-        return (home_source if name == "home" else session_source)(name)
+        return (home_source if name in ("home", "desk") else session_source)(name)
 
     def flow(thread: str):
         return home_source.flow(a.flow_project, a.flow_member, thread)

@@ -715,6 +715,44 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
     return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
 
 
+def render_desk(snapshot: Any) -> str:
+    """KOVAN's desk rail from `machines FILE --json` (docs/desk.md "Which desk do I want?", "Machine desk").
+
+    Read only by construction: no form, no link that posts, nothing that reaches a pane. Rows are grouped as
+    `machine · session`; a monitor-only machine is marked RO and each of its rows ends with %, so a row you can only
+    watch never looks like one you could type into; an unreachable machine stays listed as OFFLINE. With a start
+    session (-t), that session's rows come first and are marked."""
+    from .machines import parse_inventory
+
+    desk = _object(snapshot, "desk")
+    inventory = parse_inventory(json.dumps(_object(desk.get("inventory"), "desk.inventory")))
+    inputs = _object(desk.get("inputs", {}), "desk.inputs")
+    kinds = _object(desk.get("kinds", {}), "desk.kinds")
+    start = desk.get("start")
+    sections = []
+    for status in inventory.machines:
+        writable = inputs.get(status.machine) is True
+        kind = "External" if kinds.get(status.machine) == "ssh" else "Host"
+        heading = f"{status.machine} · {kind}" + ("" if writable else " · RO")
+        if not status.online:
+            sections.append(f'<section class="group"><h2>{_html(heading)}</h2><p class="unavailable">OFFLINE</p></section>')
+            continue
+        rows = sorted(status.panes, key=lambda r: r.session != start) if start else list(status.panes)
+        sessions: dict[str, list[str]] = {}
+        for row in rows:
+            mark = "" if writable else " %"
+            sessions.setdefault(row.session, []).append(
+                f'<p class="pane"><span>{_html(row.name)}</span> '
+                f'<span class="state" style="color:{_state_color(row.state)}">'
+                f"{_html(row.state.upper() + mark)}</span></p>")
+        body = "".join(
+            f'<section class="session"><h3>{_html(status.machine + " · " + session)}'
+            f'{" ▶" if session == start else ""}</h3>{"".join(items)}</section>'
+            for session, items in sessions.items())
+        sections.append(f'<section class="group"><h2>{_html(heading)}</h2>{body or _empty("No panes.")}</section>')
+    return _document("DESK", "".join(sections) + '<p class="empty">Read only</p>')
+
+
 def _age(milliseconds: int) -> str:
     """Format an age using only the supplied snapshot value."""
     if milliseconds < 1000:

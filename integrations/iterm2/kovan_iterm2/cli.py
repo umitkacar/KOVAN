@@ -13,6 +13,10 @@ to every kovan call and to the tmux -CC attach. Verbs:
     roster [--local] [--json]                kovan roster, its JSON checked; rows are read only, never a target
     transfer FILE FROM TO --id ID --note T [--stage S]   kovan transfer; its one receipt checked and printed
     remote [--print] HOST [NAME]             a new iTerm2 window running KOVAN's `ssh -t -- HOST kovan start NAME`
+    desk [--interactive | --machines FILE] [--groups FILE] [--monitor] [--dry-run]
+                                             KOVAN's desk: a read-only Toolbelt rail (Desk view; with --groups the Home
+                                             view's desk rail); --interactive is a native split you type in, on a
+                                             personal server only (refused on a managed socket, as in KOVAN)
 
 --no-attach runs the KOVAN step and prints the attach command instead of opening iTerm2; --dry-run prints both commands
 and runs nothing. The front end never sends keys to a pane: attaching gives a person native tabs and splits, nothing more.
@@ -167,6 +171,53 @@ def remote(g: dict, rest: list[str]) -> int:
     return 0 if results else 1
 
 
+MANAGED_DESK = "Managed desks are read-only. Use the authorized input client."
+
+
+def desk(g: dict, rest: list[str]) -> int:
+    """docs/desk.md "Which desk do I want?". The read-only forms never attach a tmux client: the Toolbelt reads KOVAN's
+    JSON only (Desk view from `machines FILE --json`; with --groups the Home view's desk rail from `home --groups FILE
+    --json`). --interactive attaches tmux -CC (native splits that take typing) on a personal server only."""
+    flags, values, i = set(), {}, 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg in ("--interactive", "--monitor", "--dry-run"):
+            flags.add(arg)
+        elif arg in ("--groups", "--machines") and i + 1 < len(rest):
+            values[arg] = rest[i + 1]
+            i += 1
+        else:
+            raise UsageError(f"unexpected argument {arg}")
+        i += 1
+    if "--interactive" in flags and ({"--monitor"} & flags or "--machines" in values):
+        raise UsageError("--interactive takes no --monitor or --machines")
+    if "--machines" in values and (g["server"] or g["socket"] or g["session"] or "--groups" in values):
+        raise UsageError("--machines names its own endpoints: no -L, -S, -t or --groups")
+    if "--monitor" in flags and not (g["socket"] and "--groups" in values):
+        raise UsageError("--monitor needs -S SOCKET and --groups FILE, in this order (as kovan desk)")
+    if not (g["server"] or g["socket"] or "--machines" in values):
+        g = {**g, "server": "default"}      # kovan desk uses tmux's default server unless -L or -S is given
+    kovan_opt = ["--kovan", g["kovan"]] if g["kovan"] else []
+    if "--interactive" in flags:
+        target = cl.check_target(cl.Target(g["server"], g["socket"], g["session"]))
+        kovan = cl.kovan_executable(g["kovan"])
+        core = cl.checked_core(kovan)
+        if cl.managed(kovan, cl.socket_path(core, target)):
+            print(f"kovan-iterm2: {MANAGED_DESK}", file=sys.stderr)
+            return 1
+        return cl.main(route(g) + kovan_opt + (["--dry-run"] if "--dry-run" in flags else []))
+    args = route(g) + kovan_opt + (["--groups", values["--groups"]] if "--groups" in values else []) + (
+        ["--desk-machines", values["--machines"]] if "--machines" in values else [])
+    view = "Home (desk rail)" if "--groups" in values else "Desk"
+    if "--dry-run" in flags:
+        print(shlex.join(["kovan-iterm2", "toolbelt", *args]))
+        print(f"view: KOVAN {view} (read only)")
+        return 0
+    from . import toolbelt
+    print(f"kovan-iterm2: open View > Show Toolbelt > KOVAN {view}", file=sys.stderr)
+    return toolbelt.main(args)
+
+
 def version(g: dict) -> int:
     print(f"kovan-iterm2 {__version__}")
     try:
@@ -207,6 +258,8 @@ def main(argv: list[str] | None = None) -> int:
             return transfer(g, kovan, rest)
         if verb == "remote":
             return remote(g, rest)
+        if verb == "desk":
+            return desk(g, rest)
         if verb == "start":
             if g["session"]:
                 raise UsageError("start takes the session as NAME, not -t")

@@ -17,7 +17,7 @@ class Toolbelt(unittest.TestCase):
 
     def test_one_tool_per_view_with_a_stable_identifier(self):
         names = [n for n, _ in tb.VIEWS]
-        self.assertEqual(names, ["sidebar", "board", "home", "inbox", "flow"])
+        self.assertEqual(names, ["sidebar", "board", "home", "inbox", "flow", "desk"])
         ids = [tb.tool_identifier(n) for n in names]
         self.assertEqual(len(set(ids)), len(ids))
         for n in names:
