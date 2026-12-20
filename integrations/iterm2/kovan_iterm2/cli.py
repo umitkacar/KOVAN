@@ -8,6 +8,9 @@ to every kovan call and to the tmux -CC attach. Verbs:
     start [NAME] [--no-attach] [--dry-run]   kovan start --detach NAME, then attach iTerm2 (default NAME: main)
     demo [--no-attach] [--dry-run]           kovan demo --detach (server kovan-demo, session demo), then attach iTerm2
     open | machines | doctor | toolbelt | zoom   the front end's own commands (see VERB --help)
+    home [ARGS...]                           no ARGS: show the registered KOVAN Home view in the Toolbelt (exit 2 when
+                                             no Toolbelt of this user is running); with ARGS: kovan home ARGS unchanged
+    sidebar                                  show the registered KOVAN Sidebar view in the Toolbelt (exit 2 as for home)
     keys detach|new-tab|zoom                 Ctrl-b d/c/z under tmux -CC, through this client's iTerm2 gateway
     check-up [--json] [--smoke]              KOVAN's check-up, then the iTerm2 checks; ready only when both are
     list | classify | wait | report | flow   passed to kovan unchanged, with the global options; the exit code is kovan's
@@ -274,6 +277,38 @@ def version(g: dict) -> int:
     return 0 if out.returncode == 0 else 1
 
 
+def home(g: dict, rest: list[str], reveal=None) -> int:
+    """`kovan-iterm2 home`: with arguments KOVAN's own `home`; without, reveal the Toolbelt Home view natively."""
+    if rest:
+        kovan = str(cl.kovan_executable(g["kovan"]))
+        return subprocess.call([kovan, *route(g), "home", *rest])
+    return show_view("home", reveal)
+
+
+def show_view(name: str, reveal=None) -> int:
+    """Reveal a Toolbelt view that a running Toolbelt of this user registered (`home`, `sidebar`)."""
+    from . import toolbelt
+    title = dict(toolbelt.VIEWS)[name]
+    url = toolbelt.registered_view_url(name)
+    if url is None:
+        print(f"kovan-iterm2: no KOVAN Toolbelt of yours is running, so there is no {title} view to show. Start it "
+              "with `kovan-iterm2 toolbelt` (or restart iTerm2 with the KOVAN AutoLaunch entry), then run this "
+              "again.", file=sys.stderr)
+        return 2
+    if reveal is None:
+        try:
+            import iterm2
+        except ImportError:
+            print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
+            return 2
+
+        def reveal(view_url: str) -> None:
+            iterm2.run_until_complete(lambda connection: toolbelt.reveal_view(connection, name, view_url))
+    reveal(url)
+    print(f"kovan-iterm2: KOVAN {title} is shown in the Toolbelt (View > Show Toolbelt)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -294,6 +329,12 @@ def main(argv: list[str] | None = None) -> int:
             routed = verb in ("open", "toolbelt", "keys")
             return module.main((route(g) if routed else []) +
                                (["--kovan", g["kovan"]] if g["kovan"] and routed else []) + rest)
+        if verb == "home":
+            return home(g, rest)
+        if verb == "sidebar":
+            if rest:
+                raise UsageError("sidebar takes no arguments (KOVAN has no sidebar verb; it shows the Toolbelt view)")
+            return show_view("sidebar")
         kovan = str(cl.kovan_executable(g["kovan"]))
         if verb in PASS_THROUGH:
             return subprocess.call([kovan, *route(g), verb, *rest])
