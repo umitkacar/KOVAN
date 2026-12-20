@@ -113,6 +113,48 @@ def same_server(before: tuple[int, int] | None, after: tuple[int, int] | None) -
     return before if before == after else False
 
 
+def read_all(read_session: Callable[[str], str | bytes], sessions: Iterable[str], log=None) -> tuple[Pane, ...] | None:
+    """KOVAN's `list` prints ONE session (docs/cli.md list); the badges must cover every session of the server. Read
+    each session, keep its panes in order (pane ids are unique on one tmux server; the first read of an id wins).
+    A session that fails is skipped; when every session fails, or there is none, the round fails once in `log`."""
+    panes: dict[str, Pane] = {}
+    failure = None
+    read_any = False
+    for name in sessions:
+        try:
+            rows = parse_list(read_session(name))
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            failure = type(exc).__name__
+            continue
+        read_any = True
+        for pane in rows:
+            panes.setdefault(pane.id, pane)
+    if not read_any:
+        if log is not None:
+            log.failed(failure or "no session")
+        return None
+    if log is not None:
+        log.ok()
+    return tuple(panes.values())
+
+
+def server_sessions(core, target) -> list[str]:
+    """The session names on this route, from the core itself (no session on a missing server)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    try:
+        run = subprocess.run([str(core), "-f", "/dev/null", *target.route(), "list-sessions", "-F", "#{session_name}"],
+                             capture_output=True, text=True, timeout=5, env=env, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    names = []
+    for name in run.stdout.splitlines() if run.returncode == 0 else []:
+        try:
+            names.append(cl.session_name(name))
+        except cl.LinkError:
+            continue
+    return names
+
+
 async def owned_sessions(connection, base: list[str]) -> dict[int, str]:  # pragma: no cover - needs iTerm2
     """{pane number: session id} for every session of a tmux connection whose gateway is this core's client on this
     route (any session): the process is exactly that client and the gateway's marker is that client's identity."""
@@ -152,22 +194,23 @@ async def autolaunch(connection) -> None:  # pragma: no cover - needs iTerm2
     except (cl.LinkError, OSError) as exc:
         print(f"kovan-iterm2: state not started: {exc}", file=sys.stderr, flush=True)
         return
-    argv = [str(kovan), *target.route(), "list"]
+    argv = [str(kovan), *target.route()]
     base = cl.attach_argv(core, target)            # no session: every session of this server
     snapshot = Snapshot()
     component, coro, why = statusbar.register(connection, snapshot.pane_for)
     await component.async_register(connection, coro, onclick=why)
 
-    def read_list() -> bytes:
+    def read_session(name: str) -> bytes:
         env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
-        return subprocess.run(argv, capture_output=True, check=True, timeout=10, env=env,
+        return subprocess.run([*argv, "-t", name, "list"], capture_output=True, check=True, timeout=10, env=env,
                               stdin=subprocess.DEVNULL).stdout
 
     tracker, log = badges.Tracker(), StateLog(source="KOVAN list", waiting="badges and the status bar")
     while True:
         try:
             before = await asyncio.to_thread(cl.server_lifetime, core, target)
-            panes = await asyncio.to_thread(read_once, read_list, log)
+            names = await asyncio.to_thread(server_sessions, core, target)
+            panes = await asyncio.to_thread(read_all, read_session, names, log)
             lifetime = same_server(before, await asyncio.to_thread(cl.server_lifetime, core, target))
             if panes is not None:
                 sessions = await owned_sessions(connection, base)
