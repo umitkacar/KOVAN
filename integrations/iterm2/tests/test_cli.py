@@ -96,12 +96,13 @@ class Cli(unittest.TestCase):
 
     def test_verb_preview_passes_through(self):
         # KOVAN J3: `kovan -S SOCKET -t SESSION preview %ID --json` is read only; the front end passes it unchanged.
+        # The verb's own usage line, not the word: an older kovan's help says "previews" on the home line.
+        if "preview %ID" not in self.kovan("--help").stdout:
+            self.skipTest("NOT RUN: this kovan has no preview verb (KOVAN J3)")
         self.started("t1")
         pane = self.ids_states(self.kovan("-S", self.socket, "-t", "t1", "list").stdout)[0][0]
         args = ("-S", self.socket, "-t", "t1", "preview", pane, "--json", "--lines", "3")
         mine, theirs = self.cli(*args), self.kovan(*args)
-        if "preview" not in self.kovan("--help").stdout:
-            self.skipTest("NOT RUN: this kovan has no preview verb (KOVAN J3)")
         self.assertEqual(mine.returncode, theirs.returncode, mine.stderr)
         self.assertEqual(json.loads(mine.stdout)["pane"], json.loads(theirs.stdout)["pane"])
         self.assertEqual(self.cli("-S", self.socket, "-t", "t1", "preview", "%999999", "--json").returncode,
