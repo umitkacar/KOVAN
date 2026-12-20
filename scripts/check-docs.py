@@ -166,19 +166,21 @@ def check_tour():
     with (media / "kovan-tour.mp4").open("rb") as f:
         require(f.read(8)[4:] == b"ftyp", "Unexpected video header")
     require("film.addTextTrack('captions', 'English', 'en')" in page, "Missing English tour track")
+    require("film.addTextTrack('captions', 'Türkçe', 'tr')" in page, "Missing Turkish tour track")
     cues = json.loads(re.search(r"const timedText=(.*?);\n", page).group(1))
     require(len(cues) == 8 and cues[0][0] == 0 and cues[-1][1] == 31, "Check tour duration")
-    track = text(media / "kovan-en.vtt")
-    for idx, (start, end, en) in enumerate(cues):
+    tracks = {lang: text(media / f"kovan-{lang}.vtt") for lang in ("en", "tr")}
+    for idx, (start, end, en, tr) in enumerate(cues):
         require(start < end and (not idx or cues[idx - 1][1] == start), "Non-contiguous cues")
         timing = f"00:00:{start:02}.000 --> 00:00:{end:02}.000 line:13% align:center\n"
-        caption = track.partition(timing)[2].split("\n", 1)[0].strip()
-        require(bool(caption) and caption == en, f"Caption drift en/{idx}")
+        for lang, expected in (("en", en), ("tr", tr)):
+            caption = tracks[lang].partition(timing)[2].split("\n", 1)[0].strip()
+            require(bool(caption) and caption == expected, f"Caption drift {lang}/{idx}")
     record = json.loads(text(DOCS / "comparison-data.json"))
     for name, total in record["desktop_totals_19"].items():
         require(f"<div>{name}</div><span><i></i></span><b>{total} / 19</b>" in page,
                 f"Tour score mismatch for {name}")
-    print(f"PASS video and image signatures, 8 English captions and {len(record['tools'])} tour scores")
+    print(f"PASS video and image signatures, 8 English and 8 Turkish captions and {len(record['tools'])} tour scores")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ test: core
 KOVAN_BIN ?= $(OUT)/debug/kovan
 
 integration: core
+	bash tests/assertions.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
@@ -32,12 +33,16 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/move-recovery.sh
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/experience.py
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py
+	python3 tests/iterm2-desk.py
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/desk.sh operator
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/readonly.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workflow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/workspace.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/auto_checkpoint.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_shared.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/sidebar_race.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/flow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/machines.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/install.sh
@@ -51,6 +56,7 @@ check: core check-vendor
 	cargo clippy --offline --locked --all-targets -- -D warnings
 	$(MAKE) check-core
 	bash tests/source-path.sh
+	bash tests/core-links.sh
 
 PREFIX ?= $(HOME)/.local
 .PHONY: install

@@ -183,6 +183,78 @@ pub(super) fn bundled_ids() -> Vec<&'static str> {
     BUNDLED_MANIFESTS.iter().map(|(id, _)| *id).collect()
 }
 
+// For a line that ends in a Codex timer: whether that timer carries the
+// interrupt hint. None when the line has no such timer. The hint counts only
+// inside a timer that ends the line or is followed by a " · " status suffix:
+// text earlier on the line, as in "Read (esc to interrupt) passed (12s)", is
+// not chrome. Where both readings fit, as in
+// "Working (12s • esc to interrupt) · job (3s)", the live one is taken.
+pub(super) fn final_timer_is_live(line: &str) -> Option<bool> {
+    static TIMER: OnceLock<[Regex; 2]> = OnceLock::new();
+    // The same timer and suffix as the bundled rule. Trailing blanks are
+    // allowed after it, as the rule's own `\s*` allows them.
+    let [live, any] = TIMER.get_or_init(|| {
+        let timer = |hint| {
+            Regex::new(&format!(
+                r"^.* \((?:[0-9]+[hm] )*[0-9]+s{hint}\)(?: · [^\r\n]*)?[ \t\r]*$"
+            ))
+            .unwrap()
+        };
+        [
+            timer(r" • [^\r\n]+? to interrupt"),
+            timer(r"(?: • [^\r\n]+? to interrupt)?"),
+        ]
+    });
+    if live.is_match(line) {
+        Some(true)
+    } else {
+        any.is_match(line).then_some(false)
+    }
+}
+
+// What the text matched by Codex's `screen_working_fallback` rule shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CodexTimer {
+    // A line whose final timer carries the interrupt hint.
+    Live,
+    // No live line, and a "Working (12s)" status without the hint.
+    HintlessWorking,
+    // Only durations without the hint: finished summaries.
+    Summary,
+    // The rule matched, but no line parsed as a timer line. Not a summary.
+    Unparsed,
+}
+
+// Reads every line of the matched block, not only its first: the block starts
+// at the earliest line that can reach the end of the region, so a finished
+// summary can sit above the live status. Any live timer wins; a reading that
+// is not a confirmed summary must never be refined to idle.
+pub(super) fn codex_timer(block: &str) -> CodexTimer {
+    let mut reading = CodexTimer::Unparsed;
+    for line in block.lines() {
+        match final_timer_is_live(line) {
+            Some(true) => return CodexTimer::Live,
+            Some(false) if hintless_working_timer(line) => reading = CodexTimer::HintlessWorking,
+            Some(false) if reading == CodexTimer::Unparsed => reading = CodexTimer::Summary,
+            _ => {}
+        }
+    }
+    reading
+}
+
+// Codex's own live status label with a timer and no interrupt hint, as in
+// "• Working (12s)". The hint may be hidden or may not have fit, so this line
+// is never a finished summary that an empty composer could outrank.
+pub(super) fn hintless_working_timer(line: &str) -> bool {
+    static WORKING: OnceLock<Regex> = OnceLock::new();
+    WORKING
+        .get_or_init(|| {
+            Regex::new(r"^(?:[•◦][ \t]+)?Working \((?:[0-9]+[hm] )*[0-9]+s\)(?: · [^\r\n]*)?$")
+                .unwrap()
+        })
+        .is_match(line.trim().trim_end_matches('\r'))
+}
+
 pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'static str) {
     let Some(index) = BUNDLED_MANIFESTS.iter().position(|(name, _)| *name == id) else {
         return ("unknown", "no_manifest");
@@ -200,32 +272,27 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
         }
         // Inspect the actual timer match above the current composer. The
         // last line of the full screen is usually an unrelated status footer.
-        if id == "codex"
-            && rule.id == "screen_working_fallback"
-            && compiled
+        // A duration alone also ends finished summaries ("passed (12s)"), so
+        // only the interrupt hint of the live status line counts as working (#48).
+        if id == "codex" && rule.id == "screen_working_fallback" {
+            let block = compiled
                 .gate
                 .regex
                 .first()
                 .and_then(|re| re.find(text))
-                .and_then(|m| m.as_str().lines().next())
-                .and_then(|line| line.rsplit_once(" ("))
-                .is_some_and(|(label, elapsed)| {
-                    let label = label.to_ascii_lowercase();
-                    elapsed
-                        .split_once(')')
-                        .is_some_and(|(time, _)| time.ends_with('s'))
-                        && [
-                            " finished",
-                            " completed",
-                            " succeeded",
-                            " failed",
-                            " passed",
-                        ]
-                        .iter()
-                        .any(|suffix| label.ends_with(suffix))
-                })
-        {
-            return ("unknown", "ambiguous_elapsed_summary");
+                .map_or("", |m| m.as_str());
+            match codex_timer(block) {
+                CodexTimer::Live => {}
+                // "Working (12s)" may be a live status whose hint is hidden or
+                // did not fit: not confirmed working, and never refined to idle.
+                CodexTimer::HintlessWorking => {
+                    return ("unknown", "codex_hintless_working_timer");
+                }
+                CodexTimer::Summary => return ("unknown", "ambiguous_elapsed_summary"),
+                // Not understood: neither working nor a summary an empty
+                // composer may outrank.
+                CodexTimer::Unparsed => return ("unknown", "codex_unparsed_timer"),
+            }
         }
         let state = match rule.state {
             _ if rule.skip_state_update => "unknown",
@@ -254,6 +321,135 @@ fn bundled_rules_are_compatible() {
             "{id}"
         );
     }
+}
+
+// The timer of Codex's bundled `screen_working_fallback` rule and the copy in
+// `final_timer_is_live` must agree: whatever the rule matches, the helper parses.
+#[test]
+fn codex_timer_helper_agrees_with_the_bundled_rule() {
+    let content = BUNDLED_MANIFESTS.iter().find(|(id, _)| *id == "codex").unwrap().1;
+    let engine = load("codex", content).unwrap();
+    let (rule, compiled) = engine
+        .rules
+        .iter()
+        .find(|(rule, _)| rule.id == "screen_working_fallback")
+        .unwrap();
+    // The helper copies this part of the rule's source. An upstream change of
+    // the timer or its suffix fails here before it can disagree on a screen.
+    let timer = r"\((?:[0-9]+[hm] )*[0-9]+s(?: • [^\r\n]+? to interrupt)?\)(?: · [^\r\n]*)?";
+    assert_eq!(rule.regex.len(), 1);
+    assert_eq!(rule.regex[0].matches(timer).count(), 1, "{}", rule.regex[0]);
+    let bundled = compiled.gate.regex.first().unwrap();
+
+    let prefixes = ["", "• ", "◦ ", "  "];
+    let labels = [
+        "Working",
+        "Running tests",
+        "passed",
+        "Ran cargo test",
+        "Read (esc to interrupt) again",
+        "Read docs (5s • esc to interrupt) passed",
+        "Build finished (3s) then",
+        "x",
+    ];
+    let timers = ["0s", "12s", "1m 2s", "1h 2m 3s", "2h 5s", "12", "1m", "12 s", "1.5s"];
+    let hints = [
+        "",
+        " • esc to interrupt",
+        " • ctrl+x to interrupt",
+        " • press any key to interrupt",
+        " - esc to interrupt",
+        " • esc to cancel",
+    ];
+    let suffixes = ["", " · 1 background terminal running", " · a (3s)", " ·", " extra"];
+    let ends = ["", "   ", "\t", "\r"];
+    let tails = [
+        "",
+        "\n",
+        "\n\n",
+        "\nplain continuation",
+        "\n↳ queued: next step",
+        "\n• Queued follow-up inputs\n  more",
+        "\npassed (3s)",
+        "\nRunning (1m 2s • ctrl+x to interrupt)",
+        "\n• Done.",
+    ];
+    let (mut matched, mut live, mut summaries) = (0, 0, 0);
+    for prefix in prefixes {
+        for label in labels {
+            for time in timers {
+                for hint in hints {
+                    for suffix in suffixes {
+                        for end in ends {
+                            for tail in tails {
+                                let text =
+                                    format!("{prefix}{label} ({time}{hint}){suffix}{end}{tail}");
+                                let Some(found) = bundled.find(&text) else {
+                                    continue;
+                                };
+                                matched += 1;
+                                // Every line the rule starts its match on is a
+                                // timer line for the helper as well.
+                                let first = found.as_str().lines().next().unwrap_or_default();
+                                assert!(
+                                    final_timer_is_live(first).is_some(),
+                                    "rule matched, helper did not: {first:?} in {text:?}"
+                                );
+                                let reading = codex_timer(found.as_str());
+                                assert_ne!(reading, CodexTimer::Unparsed, "{text:?}");
+                                match reading {
+                                    CodexTimer::Live => live += 1,
+                                    CodexTimer::Summary => summaries += 1,
+                                    _ => {}
+                                }
+                                // Live exactly when a line of the block was
+                                // generated with a valid timer and the hint.
+                                let valid_time =
+                                    matches!(time, "0s" | "12s" | "1m 2s" | "1h 2m 3s" | "2h 5s");
+                                let ends_hint = hint.ends_with(" to interrupt");
+                                let own = valid_time && hint.starts_with(" • ") && ends_hint;
+                                // The rule's lazy hint may run from an earlier
+                                // timer on the line to the end of this one.
+                                let earlier =
+                                    label.contains("(5s • esc to interrupt)") && ends_hint;
+                                let first_live = found.start() == 0 && (own || earlier);
+                                let hinted = first_live || tail.contains(" to interrupt)");
+                                assert_eq!(reading == CodexTimer::Live, hinted, "{text:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The corpus exercises both readings; an empty loop would prove nothing.
+    assert!(matched > 5_000 && live > 1_000 && summaries > 1_000, "{matched} {live} {summaries}");
+
+    // Fixed points of the agreement.
+    for (line, reading) in [
+        ("• Working (12s • esc to interrupt)", Some(true)),
+        ("• Working (12s • esc to interrupt)   ", Some(true)),
+        ("Working (1h 2m 3s • ctrl+x to interrupt) · 1 job\r", Some(true)),
+        ("passed (12s)", Some(false)),
+        ("• Read docs (5s • esc to interrupt) passed (12s)", Some(false)),
+        ("• Working (12s • esc to interrupt) · job (3s)", Some(true)),
+        ("• Working (12s) · job (3s • esc to interrupt)", Some(true)),
+        ("Working (0s) · ", Some(false)),
+        ("• Working (12s • esc to cancel)", None),
+        ("• Working (12 seconds)", None),
+        ("• Working", None),
+    ] {
+        assert_eq!(final_timer_is_live(line), reading, "{line:?}");
+        // What the helper cannot parse, the rule does not match either.
+        if reading.is_none() {
+            assert!(bundled.find(line).is_none(), "{line:?}");
+        }
+    }
+    assert_eq!(codex_timer(""), CodexTimer::Unparsed);
+    assert_eq!(codex_timer("no timer here"), CodexTimer::Unparsed);
+    assert_eq!(codex_timer("passed (1s)\nWorking (2s)"), CodexTimer::HintlessWorking);
+    assert_eq!(codex_timer("Working (2s)\npassed (1s)"), CodexTimer::HintlessWorking);
+    assert_eq!(codex_timer("passed (1s)\nok (2s • esc to interrupt)"), CodexTimer::Live);
 }
 
 #[test]

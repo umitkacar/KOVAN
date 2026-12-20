@@ -2,6 +2,7 @@
 # Three test-only servers: terminal emulator, source, and Kovan's private layout.
 # The source contains only cat processes and never receives targeted input.
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-rail.XXXXXX")
 source_socket="$root/source.sock"
@@ -37,7 +38,7 @@ if [[ ${1:-} == operator ]]; then
             sleep .05
         done
         if tmux -S "$display" has-session -t '=display' 2>/dev/null; then exit 1; fi
-        [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]]
+        [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] || fail
     }
     deny "${args[@]}"
     printf 'socket = "%s"\nkeyboard = true\n' "$root/wrong.sock" > "$grant"
@@ -68,13 +69,13 @@ wait_text KOVAN
 # Only the rail can show the window in the other session.
 wait_text second
 client=$(tmux -S "$source_socket" list-clients -F '#{client_pid}')
-[[ -n "$client" ]]
+[[ -n "$client" ]] || fail
 flags=$(tmux -S "$source_socket" list-clients -F '#{client_flags}')
-[[ $flags == *ignore-size* && $flags != *read-only* ]]
+[[ $flags == *ignore-size* && $flags != *read-only* ]] || fail
 if [[ ${1:-} == operator ]]; then
     input / first
     wait_text "/ first"
-    [[ -z $(tmux -S "$source_socket" capture-pane -p -t studio:first) ]]
+    [[ -z $(tmux -S "$source_socket" capture-pane -p -t studio:first) ]] || fail
     input Enter
     sleep .15
 fi
@@ -91,20 +92,32 @@ for i in first second third; do
         [[ "$now" == "$client $i" ]] && break
         sleep .05
     done
-    [[ "$now" == "$client $i" ]]
+    [[ "$now" == "$client $i" ]] || fail
     sleep .1
     input -l "typed-$i"
     wait_text "typed-$i"
     wait_text KOVAN
 done
 for item in studio:first studio:third other:second; do
-    [[ $(tmux -S "$source_socket" capture-pane -p -t "$item") == "typed-${item#*:}" ]]
+    [[ $(tmux -S "$source_socket" capture-pane -p -t "$item") == "typed-${item#*:}" ]] || fail
 done
 input C-b d
 for try in {1..100}; do
     [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] && break
     sleep .05
 done
-[[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]]
-[[ $(ids) == "$before" ]]
+[[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] || fail
+[[ $(ids) == "$before" ]] || fail
 echo "PASS  persistent rail, three distinct input paths, same client and preserved sources"
+# #175: the same desk in Turkish, chosen by KOVAN_LANGUAGE.
+for try in {1..100}; do
+    tmux -S "$display" has-session -t '=display' 2>/dev/null || break
+    sleep .05
+done
+tmux -S "$display" kill-session -t '=display' 2>/dev/null || true
+tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
+    /usr/bin/env -u TMUX -u TMUX_PANE KOVAN_LANGUAGE=tr "$bin" -S "$source_socket" -t studio desk "${args[@]}"
+wait_text panel || fail "no Turkish pane count"
+wait_text " Ara " || fail "no Turkish rail footer"
+[[ $(screen) != *" panes"* ]] || fail "English pane count in a Turkish desk"
+echo "PASS  the desk speaks Turkish with KOVAN_LANGUAGE=tr"

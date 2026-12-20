@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Requires bash, jq, tmux and a built Kovan binary. Run from the project root.
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-./target/debug/kovan}
 name="kovan-smoke-$$-${RANDOM}-${RANDOM}"
@@ -35,7 +36,8 @@ wait_for_text() {
 wait_for_text "$pane" original-pane
 pid=$(tmux -L "$name" display-message -p -t "$pane" '#{pane_pid}')
 "$bin" -L "$name" list | jq -e --arg id "$pane" \
-    'length == 1 and .[0].id == $id and .[0].state == "unknown"' >/dev/null
+    'length == 1 and .[0].id == $id and .[0].state == "unknown" and .[0].agent == null
+        and .[0].kind == "terminal" and .[0].detail == "terminal process"' >/dev/null
 
 tmux -L "$name" set-option -p -t "$pane" @kovan-agent codex
 tmux -L "$name" set-option -p -t "$pane" @kovan-name 'Test agent'
@@ -43,7 +45,7 @@ tmux -L "$name" select-pane -t "$pane" -T 'Action Required'
 assert_agent() {
     "$bin" -L "$name" list | jq -e --arg id "$pane" '
         length == 1 and (.[0] |
-            .id == $id and .name == "Test agent" and .agent == "codex"
+            .id == $id and .name == "Test agent" and .agent == "codex" and .kind == "agent"
             and .state == "blocked" and .active == true)
     ' >/dev/null
 }
@@ -56,17 +58,17 @@ sidebar_id() {
 tmux -L "$name" set-option -w -t "$session" remain-on-exit on
 "$bin" -L "$name" open
 side=$(sidebar_id)
-[[ -n $side && $side != "$pane" ]]
+[[ -n $side && $side != "$pane" ]] || fail
 wait_for_text "$side" 'Test agent'
 "$bin" -L "$name" open
-[[ $(sidebar_id) == "$side" ]]
+[[ $(sidebar_id) == "$side" ]] || fail
 [[ $(tmux -L "$name" display-message -p -t "$pane" \
-    '#{window_panes} #{pane_active} #{pane_pid}') == "2 1 $pid" ]]
+    '#{window_panes} #{pane_active} #{pane_pid}') == "2 1 $pid" ]] || fail
 assert_agent
-[[ $(contents "$pane") == original-pane ]]
+[[ $(contents "$pane") == original-pane ]] || fail
 wait_for_text "$side" BLOCKED
-[[ $(tmux -L "$name" show-options -p -v -t "$side" remain-on-exit) == off ]]
-[[ $(tmux -L "$name" show-options -w -v -t "$session" remain-on-exit) == on ]]
+[[ $(tmux -L "$name" show-options -p -v -t "$side" remain-on-exit) == off ]] || fail
+[[ $(tmux -L "$name" show-options -w -v -t "$session" remain-on-exit) == on ]] || fail
 start=${EPOCHREALTIME:-}
 tmux -L "$name" select-pane -t "$pane" -T '⠋ running'
 wait_for_text "$side" WORKING
@@ -75,5 +77,5 @@ if [[ -n $start ]]; then
 fi
 tmux -L "$name" select-pane -t "$pane" -T 'ambiguous'
 wait_for_text "$side" UNKNOWN
-[[ $(contents "$pane") == original-pane ]]
+[[ $(contents "$pane") == original-pane ]] || fail
 echo 'PASS  classification, isolated tmux, sidebar transitions, idempotence, focus and original pane'

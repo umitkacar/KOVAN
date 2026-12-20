@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Exercise independent servers with deliberately overlapping pane IDs.
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-host.XXXXXX")
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state" TMUX_TMPDIR="$root"
 east="$root/e.sock"; west="$root/w.sock"; display="$root/screen.sock"
 file="$root/hosts.toml"
+north="$root/n.sock"
 cleanup() {
+    if [[ -S "$north" ]]; then tmux -S "$north" kill-session -t '=studio' || true; fi
     if [[ -S "$display" ]]; then tmux -S "$display" kill-session -t '=display' 2>/dev/null || true; fi
     if [[ -S "$east" ]]; then tmux -S "$east" kill-session -t '=studio' || true; fi
     if [[ -S "$west" ]]; then tmux -S "$west" kill-session -t '=studio' || true; fi
@@ -17,10 +20,12 @@ trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
 cat >"$file" <<EOF
 [[machine]]
 name = "east"
+colony = "ours"
 socket = "$east"
 input = true
 [[machine]]
 name = "west"
+colony = "outside"
 socket = "$west"
 input = true
 EOF
@@ -39,20 +44,24 @@ inventory=$("$bin" machines "$file")
 echo "$inventory"
 a=$(awk '$1 ~ /^east\//{print $1}' <<<"$inventory")
 b=$(awk '$1 ~ /^west\//{print $1}' <<<"$inventory")
-[[ -n "$a" && -n "$b" ]]
+[[ -n "$a" && -n "$b" ]] || fail
 reject "$bin" -S "$east" machine-join "${a#east/}"
 grep -q "explicit input" "$root/rejected.log"
 propose() {
     "$bin" transfer "$file" "$a" "$b" --id job-01 --note "$1" --stage verify
 }
 id=$(propose 'Compare results' | jq -er 'select(.state=="pending") | .id')
-[[ $(propose 'Compare results' | jq -er '.id') == "$id" ]]
+[[ $(propose 'Compare results' | jq -er '.id') == "$id" ]] || fail
 reject propose 'Conflicting replay'
+grep -q 'destination refused the proposal; conflict:' "$root/rejected.log" || fail "#59 conflict code: $(cat "$root/rejected.log")"
 "$bin" -S "$west" -t studio list | jq -e '.[0].task==""' >/dev/null
 "$bin" -S "$west" -t studio inbox --json | jq -e --arg id "$id" 'any(.items[]; .id==$id and .from=="east/%0" and .to=="west/%0" and .stage=="verify" and (has("note")|not))' >/dev/null
 reject "$bin" -S "$east" -t studio accept "$id"
 "$bin" -S "$west" -t studio accept "$id" --json | jq -e '.state=="accepted"' >/dev/null
 propose 'Compare results' | jq -e '.state=="accepted"' >/dev/null
+# #59: a new request to a destination that holds an accepted task is refused as busy.
+reject "$bin" transfer "$file" "$a" "$b" --id job-busy --note 'Second task' --stage verify
+grep -q 'destination refused the proposal; busy:' "$root/rejected.log" || fail "#59 busy code: $(cat "$root/rejected.log")"
 "$bin" -S "$west" -t studio list | jq -e '.[0].task=="Check both themes"' >/dev/null
 echo 'PASS  colliding pane IDs, receipt, idempotent retry, conflict and manual acceptance'
 
@@ -89,7 +98,7 @@ wait_text Beta
 input Enter
 sleep .2
 for sock in "$east" "$west"; do
-    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]]
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]] || fail
 done
 input q
 for try in {1..100}; do
@@ -107,6 +116,14 @@ tmux -S "$east" new-session -d -s hidden -n hidden /bin/cat -u
 "$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
 hidden=$("$bin" -S "$east" machine-inventory |jq -r '.panes[] |select(.session=="hidden") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")')
 reject "$bin" -S "$east" machine-join "$hidden" --operator
+# #147: a label-only grant (keyboard = false) names teams through the real
+# operator-inventory path, and an operator join stays refused.
+studio=$("$bin" -S "$east" machine-inventory | jq -r '.panes[] |select(.session=="studio") |.pin|[.server,.started,.session,.window,.pane,.pid]|join(".")' | head -1)
+printf 'socket="%s"\nkeyboard=false\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
+"$bin" -S "$east" operator-inventory | jq -e '(.panes | length)==1 and .panes[0].team=="Team"' >/dev/null
+reject "$bin" -S "$east" machine-join "$studio" --operator
+grep -q "keyboard disabled" "$root/rejected.log"
+printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
 tmux -S "$east" kill-session -t '=hidden'
 chmod 644 "$grant"
 reject "$bin" -S "$east" operator-inventory
@@ -116,9 +133,37 @@ operator = true
 ' "$file" > "$root/scoped.toml"
 file="$root/scoped.toml"
 echo 'PASS  scoped operator inventory, group, wrong-session and file-mode checks'
+create_host "$north" Gamma
+cat >> "$file" <<EOF
+[[machine]]
+name = "north"
+socket = "$north"
+EOF
 start_desk "$file"
 wait_text Alpha
 wait_text Beta
+wait_text Gamma
+wait_text Host
+wait_text 'OUR COLONIES'
+wait_text 'OUTSIDE COLONIES'
+# Resize the outer terminal as a font zoom would. The separator follows the
+# private desk width, without connecting a client to either source.
+for pair in 75:25 105:35 140:44; do
+    tmux -S "$display" resize-window -t '=display:' -x "${pair%:*}"
+    for try in {1..100}; do
+        line=$(screen | sed -n '3p')
+        [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
+        sleep .05
+    done
+    [[ ${line:${pair#*:}:1} == '│' ]] || fail
+done
+input 3
+input Enter
+wait_text 'monitor only'
+for sock in "$east" "$west" "$north"; do
+    [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]] || fail
+done
+echo 'PASS  machine shortcuts and adaptive rail at 75, 105 and 140 columns'
 for name in east west east; do
     case "$name" in
         east) sock=$east ;;
@@ -126,14 +171,26 @@ for name in east west east; do
     esac
     choose "$name" "$sock"
     sleep .15
-    [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]]
+    [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]] || fail
     input -l "typed-$name"
     wait_text "typed-$name"
     wait_text KOVAN
 done
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
-[[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]]
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]] || fail
+[[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]] || fail
 echo 'PASS  alternating real clients, rail retained, typing isolated'
+input F9
+input C
+wait_text 'Expand all machines'
+[[ -n $(tmux -S "$east" list-clients -F '#{client_pid}') ]] || fail
+input F10
+input -l 'still-connected'
+wait_text 'typed-easttyped-eaststill-connected'
+input F9
+input a
+wait_text Gamma
+wait_text Beta
+echo 'PASS  folding every machine retains the attached terminal and input route'
 # Another attached client changes the session's active window.
 other=$(tmux -S "$east" new-window -t studio: -n Elsewhere -P -F '#{pane_id}' /bin/cat -u)
 wait_text Elsewhere
@@ -142,18 +199,21 @@ for attempt in {1..65}; do
     if [[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]; then break; fi
     sleep .05
 done
-[[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]
-[[ -z $(tmux -S "$east" capture-pane -pt "$other") ]]
+[[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]] || fail
+[[ -z $(tmux -S "$east" capture-pane -pt "$other") ]] || fail
 echo 'PASS  reselect restores the requested source after an external window change'
 tmux -S "$west" kill-session -t '=studio'
-wait_text OFFLINE
+# A previously reachable machine shows its last successful poll (#148).
+wait_text 'west · endpoint error'
+wait_text 'No connection · last seen'
+wait_text 'OFF'
 wait_text Alpha
 if "$bin" machines "$file" --json >"$root/partial.json"; then exit 1; fi
 jq -e '(.complete|not) and .machines[0].online and (.machines[1].online|not)' "$root/partial.json" >/dev/null
 create_host "$west" Recovered
 wait_text Recovered
 reject "$bin" transfer "$file" "$a" "$b" --id job-02 --note 'No stale route'
-grep -q 'destination refused' "$root/rejected.log"
+grep -q 'destination refused the proposal; unavailable:' "$root/rejected.log" || fail "#59 unavailable code: $(cat "$root/rejected.log")"
 choose west "$west"
 input F9
 sleep .1
@@ -162,6 +222,6 @@ for try in {1..80}; do
     [[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] && break
     sleep .05
 done
-[[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]]
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]]
+[[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] || fail
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connected ]] || fail
 echo 'PASS  offline isolation, reconnect, stale target refusal and source survival'

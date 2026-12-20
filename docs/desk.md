@@ -56,6 +56,10 @@ kovan -L kovan desk --interactive --groups teams.toml   # options in this order
 
 The interactive desk starts a temporary tmux server. Its source client requests `ignore-size`. A first or last client can still affect the window size. Closing the desk leaves the source session running.
 
+The terminal's window title names the pane on the right, for example `KOVAN • Desk — studio / api-tests`, and changes when you switch. The part before the dash stays the same: `KOVAN • Desk`, or the value of the environment variable `KOVAN_DESK_TITLE`. This applies to `--interactive` and `--operator`.
+
+The desk replaces a title set by its launcher. If your launcher looks for an open desk by window title, for example `wmctrl -a 'KOVAN • Teams'`, start the desk with `KOVAN_DESK_TITLE='KOVAN • Teams'` so the window keeps that name. Without it the window is renamed `KOVAN • Desk — …` and the launcher no longer finds it. Details and an example are under [window title](cli.md#desk).
+
 | Mode | Right side | Typing on the right |
 | --- | --- | --- |
 | `kovan desk` | Rail only, regardless of other clients | No input to the source |
@@ -112,6 +116,7 @@ Every rail row ends with a state. Sidebar and Home use the same states, with the
 | **UNKNOWN** | A recognized agent, but its state could not be established: copy mode, an unreadable screen or no matching rule | Open it and look |
 | **SHELL** | No known agent was identified in the pane | Nothing, or [label the pane](#label-a-pane) if an agent runs behind a wrapper |
 | **DOWN** | tmux kept the pane after its process exited | Restart or close it |
+| **STALE** | The desk reads every session in parallel within 2 s; this session did not answer in time, so its rows are its last good read | Wait for the next refresh, or look at that session's server |
 
 How a state is chosen, in order:
 

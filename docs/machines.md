@@ -47,6 +47,44 @@ Start with at least 60 columns. The example enables input only on east. Use **F9
 
 An unavailable endpoint stays listed. The desk refreshes endpoints independently. After a disconnect, select an available row explicitly. It never routes keystrokes to the next host by itself. Reopen the desk to read a changed configuration.
 
+## Navigate across machines
+
+Set `colony = "ours"` or `colony = "outside"` in each machine entry to group
+the pinned rows by ownership. For example, a team laptop reached over SSH
+can be **External** under **OUR COLONIES**. In a mixed file, missing labels
+appear under **UNASSIGNED**. Without labels the original flat list remains.
+The numbers follow configuration order even when the display is grouped.
+Ownership labels never grant access or change keyboard permissions.
+
+For an attached SSH terminal, the desk uses the remote window dimensions
+to leave more space on the right. On local GNOME Terminal under X11, click
+**Fit** or press **F9** then **f** to fit a shared terminal. This reduces
+the local font by up to four steps per action when needed. Remote windows
+and other clients retain their existing size. Use **Reset** for the default
+font. Older endpoints without `viewport` data still support manual zoom.
+
+The machine list pins one row per endpoint above the scrolling teams when
+there is room. **Host** means a local connection and **External** means SSH.
+**RO** marks a monitor-only route, and each of its pane rows ends with **%** after the state, so a row you can only watch never looks like one you can type into. Counts are terminal panes, including shells.
+An ellipsis indicates a pending probe and **OFF** indicates a failed probe.
+
+Press **F9** to focus the list. Click a machine or press **1** through **9**
+in configuration order to jump to its first row. This clears the search and
+leaves the right terminal connected. Choose a writable pane with **Enter**.
+Use **F10** to return to the terminal. Search accepts digits literally.
+
+Click the **▾** or **▸** beside a machine to collapse or expand its teams.
+Click its name or use its number to expand and jump to it. Press **c** to
+collapse the selected machine, **C** to collapse all, or **a** to expand all.
+Search covers expanded teams. Collapsing only changes the list. Counts keep
+updating, the right terminal stays attached, and refreshes and zoom preserve
+the folds until you close the desk.
+
+Use the terminal's zoom shortcuts to change the font. The private divider
+adjusts on the next refresh when the column count changes. A manual divider
+position lasts until the next width change. Very short windows hide the
+pinned rows to preserve navigation.
+
 ## Open the rail in iTerm2
 
 Use the [iTerm2 launcher](../examples/iterm2-desk.py) with the iTerm2 Python API enabled on your Mac and the `iterm2` package installed in the interpreter. Run it from a regular terminal. Give the window at least 60 columns.
@@ -55,7 +93,7 @@ Use the [iTerm2 launcher](../examples/iterm2-desk.py) with the iTerm2 Python API
 python3 examples/iterm2-desk.py machines.toml --font-size 14
 ```
 
-The launcher opens a dedicated tab in the current window. Use `--new-window` to choose a separate window on first launch or `--bin /absolute/path/to/kovan` to choose an installation. Launching again with the same paths focuses the existing desk. Font and mouse settings apply only to its session. On keyboards where the function row controls media, use **Fn + F9** and **Fn + F10** or click directly in the rail and terminal.
+The launcher opens a dedicated tab in the current window. Use `--new-window` to choose a separate window on first launch or `--bin /absolute/path/to/kovan` to choose an installation. Launching again with the same paths focuses the existing desk. Font and mouse settings apply only to its session. Use `--profile NAME` to open the desk with an iTerm2 profile, for example a Dynamic Profile made from the same theme as your GNOME Terminal profile: the profile keeps its own font and colours, and the launcher sets only mouse reporting and title locking (`--font-size` then has no effect). On keyboards where the function row controls media, use **Fn + F9** and **Fn + F10** or click directly in the rail and terminal.
 
 Put both machines in the same file. Use trusted SSH configuration and the same version on both ends. A local example and a remote example follow.
 

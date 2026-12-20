@@ -8,7 +8,9 @@ use std::process::Command;
 fn subcommand_help_prints_that_command_and_exits_zero() {
     let root = std::env::temp_dir().join(format!("kovan-help-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    for command in ["desk", "board", "start", "wait", "history", "launch"] {
+    for command in [
+        "desk", "board", "start", "wait", "history", "launch", "observe",
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_kovan"))
             .args([command, "--help"])
             .env("TMUX_TMPDIR", &root)
