@@ -1062,6 +1062,30 @@ impl std::fmt::Display for DialFailure {
 }
 impl std::error::Error for DialFailure {}
 
+fn jump_forwarding_failed(message: &str) -> bool {
+    // One authenticated hop can precede a failed stdio channel. A second
+    // login, target refusal or unrelated diagnostic makes the result ambiguous.
+    let mut lines = message.lines().peekable();
+    lines.next_if(|line| line.starts_with("Authenticated to "));
+    let Some(reason) = lines
+        .next()
+        .and_then(|line| line.strip_prefix("channel 0: open failed: "))
+    else {
+        return false;
+    };
+    if !(reason.starts_with("connect failed: ")
+        || reason == "administratively prohibited"
+        || reason.starts_with("administratively prohibited: "))
+        || lines.next() != Some("stdio forwarding failed")
+    {
+        return false;
+    }
+    // The outer SSH client can also report its interrupted key exchange.
+    lines.next_if_eq(&"kex_exchange_identification: Connection closed by remote host");
+    lines.next_if_eq(&"Connection closed by UNKNOWN port 65535");
+    lines.next().is_none()
+}
+
 fn connection_failure(stderr: &[u8]) -> Option<&'static str> {
     // Ambiguous exits, authentication failures and disconnects after login
     // must stop. Never publish raw SSH diagnostics (hosts, paths, banners).
@@ -1070,7 +1094,7 @@ fn connection_failure(stderr: &[u8]) -> Option<&'static str> {
     }
     let message = std::str::from_utf8(stderr).ok()?.trim_end();
     if message.contains(['\r', '\n']) {
-        return None;
+        return jump_forwarding_failed(message).then_some("jump forwarding failed");
     }
     if message.starts_with("ssh: Could not resolve hostname ") {
         return Some("name resolution failed");
@@ -1230,6 +1254,30 @@ mod tests {
             "2.3.4.5.6.7",
             "--operator"
         ]));
+    }
+
+    #[test]
+    fn ssh_routes_distinguish_jump_login_from_target_login() {
+        let jump = "Authenticated to jump ([127.0.0.1]:22) using publickey.\r\n";
+        let failure = "channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\n";
+        let closed = "kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n";
+        for text in [
+            failure.to_owned(),
+            format!("{jump}{failure}"),
+            format!("{jump}{failure}{closed}"),
+            "channel 0: open failed: administratively prohibited: open failed\nstdio forwarding failed".into(),
+        ] {
+            assert_eq!(connection_failure(text.as_bytes()), Some("jump forwarding failed"));
+        }
+        for text in [
+            format!("{jump}Authenticated to target\n{failure}"),
+            format!("{jump}target: Permission denied (publickey).\n{failure}"),
+            format!("{jump}{failure}remote program exited"),
+            format!("{jump}stdio forwarding failed"),
+            "channel 0: open failed: connect failed: Connection refused".into(),
+        ] {
+            assert_eq!(connection_failure(text.as_bytes()), None);
+        }
     }
 
     #[test]

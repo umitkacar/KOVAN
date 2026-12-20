@@ -25,6 +25,7 @@ trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
     export REAL_SSH
     export KOVAN_SSH_CONFIG="$root/ssh.conf" TRACE="$root/routes.log"
     port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+    export CLOSED_PORT="$port"
     cat >"$KOVAN_SSH_CONFIG" <<EOF
 Host *
     HostName 127.0.0.1
@@ -48,6 +49,15 @@ case "$2" in
     tail) printf '{"version":1,"panes":[]}' ;;
     rejected) exit 42 ;;
     silent) exit 255 ;;
+    jump|jump-output|jump-auth|jump-exit)
+        echo "Authenticated to jump ([127.0.0.1]:22) using publickey." >&2
+        if [[ $2 == jump-auth ]]; then echo 'target: Permission denied (publickey).' >&2; exit 255; fi
+        python3 -c 'import errno, os, socket; s=socket.socket(); assert s.connect_ex(("127.0.0.1",int(os.environ["CLOSED_PORT"]))) == errno.ECONNREFUSED'
+        if [[ $2 == jump-output ]]; then printf x; fi
+        echo 'channel 0: open failed: connect failed: Connection refused' >&2
+        echo 'stdio forwarding failed' >&2
+        if [[ $2 == jump-exit ]]; then exit 42; fi
+        exit 255 ;;
     partial) printf x; echo 'ssh: connect to host test port 22: Connection refused' >&2; exit 255 ;;
     action)
         if [[ $3 == true ]]; then exit 0; fi
@@ -75,7 +85,11 @@ SH
     routes '"tail"'
     "$bin" machines "$root/routes.toml" --json | jq -e '.machines[0].route=="tail"' >/dev/null
     [[ $(cat "$TRACE") == 'tail 4' ]] || fail "legacy timeout"
-    for bad in rejected silent partial; do
+    routes '["jump","tail"]'
+    "$bin" machines "$root/routes.toml" --json >"$root/result.json"
+    jq -e '.complete and .machines[0].route=="tail"' "$root/result.json" >/dev/null
+    [[ $(cat "$TRACE") == $'jump 2\ntail 4' ]] || fail "jump channel did not fall back"
+    for bad in rejected silent partial jump-output jump-auth jump-exit; do
         routes "[\"$bad\",\"tail\"]"
         if "$bin" machines "$root/routes.toml" --json >"$root/result.json" 2>&1; then fail "retried $bad"; fi
         [[ $(cat "$TRACE") == "$bad 2" ]] || fail "duplicated remote program"
