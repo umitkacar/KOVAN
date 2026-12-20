@@ -170,6 +170,55 @@ class Install(unittest.TestCase):
         self.assertEqual(self.install("--kovan").returncode, 64)
         self.assertFalse((self.home / "prefix").exists())
 
+    def trash(self):
+        import platform
+        return self.home / ".Trash" if platform.system() == "Darwin" else self.home / ".local/share/Trash/files"
+
+    def test_uninstall_moves_launcher_and_prefix_to_the_trash(self):
+        prefix = self.home / "prefix"
+        self.assertEqual(self.install("--prefix", str(prefix), "--no-deps").returncode, 0)
+        launcher = self.home / doctor.AUTOLAUNCH
+        dry = self.install("--uninstall", "--prefix", str(prefix), "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(launcher.is_file() and prefix.is_dir(), "a dry run moves nothing")
+        run = self.install("--uninstall", "--prefix", str(prefix))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(launcher.exists())
+        self.assertFalse(prefix.exists())
+        moved = sorted(p.name.split(".")[0] for p in self.trash().iterdir())
+        self.assertEqual(moved, ["kovan-iterm2", "kovan_iterm2"], "both kept in the Trash, nothing deleted")
+        again = self.install("--uninstall", "--prefix", str(prefix))
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("nothing to uninstall", again.stdout)
+
+    def test_uninstall_leaves_foreign_files_and_refuses_a_foreign_prefix(self):
+        launcher = self.home / doctor.AUTOLAUNCH
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("print('mine')\n")
+        other = self.home / "notours"
+        other.mkdir()
+        (other / "keep.txt").write_text("x")
+        run = self.install("--uninstall", "--prefix", str(other))
+        self.assertEqual(run.returncode, 73, run.stderr)
+        self.assertTrue((other / "keep.txt").is_file())
+        self.assertEqual(launcher.read_text(), "print('mine')\n")
+        run = self.install("--uninstall", "--prefix", str(self.home / "absent"))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(launcher.read_text(), "print('mine')\n", "a foreign AutoLaunch file is never moved")
+        self.assertIn("left unchanged", run.stderr)
+        self.assertEqual(self.install("--uninstall", "--kovan", "/bin/sh").returncode, 64)
+
+    def test_a_prefix_under_a_linked_parent_installs(self):
+        # macOS ships /tmp as a link to /private/tmp; the test makes no link of its own.
+        if not os.path.islink("/tmp"):
+            self.skipTest("/tmp is not a link on this system")
+        holder = tempfile.TemporaryDirectory(dir="/tmp", prefix="ki-linked-")
+        self.addCleanup(holder.cleanup)
+        prefix = Path(holder.name) / "prefix"
+        run = self.install("--prefix", str(prefix), "--no-deps")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue((prefix / "bin/kovan-iterm2").is_file())
+
     def test_bad_options_are_refused(self):
         self.assertEqual(self.install("--prefix").returncode, 64)
         self.assertEqual(self.install("--prefix", "relative").returncode, 64)

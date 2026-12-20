@@ -33,6 +33,7 @@ An existing unrelated AutoLaunch script at the same path is preserved.
 
 - Native release archives do not carry `integrations/`; with one, run `integrations/iterm2/install.sh --kovan "$HOME/.local/bin/kovan"` from a checkout.
 - The Python API stays your choice: `kovan-iterm2 doctor` tells you when it is off; the installer never turns it on.
+- `integrations/iterm2/install.sh --uninstall [--prefix DIR]` moves the AutoLaunch entry and the front end's prefix to the Trash (nothing is deleted; an AutoLaunch file the installer did not write is left alone). Restart iTerm2 afterwards.
 
 ## Requirements
 

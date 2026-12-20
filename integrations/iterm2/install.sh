@@ -2,6 +2,7 @@
 # Install the KOVAN iTerm2 front end for this user.
 #
 #   integrations/iterm2/install.sh [--prefix DIR] [--kovan PATH] [--no-deps] [--dry-run]
+#   integrations/iterm2/install.sh --uninstall [--prefix DIR] [--dry-run]
 #
 # 1. A virtual environment at PREFIX/venv (default ~/.local/share/kovan-iterm2) with iterm2 and its dependencies at
 #    the exact versions and hashes of requirements.lock (pip --require-hashes); this package
@@ -18,6 +19,8 @@
 # Files are written only under PREFIX and as the AutoLaunch file (pip runs without a cache). PREFIX may hold only
 # letters, digits, space and / . _ -; a PREFIX, wrapper or launcher that is a symbolic link is refused, and an existing
 # AutoLaunch file whose first line is not this script's mark is left alone.
+# --uninstall moves this script's AutoLaunch entry and PREFIX to the Trash (~/.Trash on macOS, the XDG Trash on Linux);
+#   nothing is deleted, a foreign AutoLaunch file is left alone, and a PREFIX without bin/kovan-iterm2 is refused.
 set -eu
 # Everything this script creates is closed to group and others, whatever the caller's umask (with umask 002 a venv
 # would come out group-writable and the next run would refuse its own environment).
@@ -31,19 +34,54 @@ PREFIX="${HOME}/.local/share/kovan-iterm2"
 DEPS=1
 KOVAN=""
 DRY=0
+UNINSTALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix) [ $# -ge 2 ] || { echo "install.sh: --prefix needs a value" >&2; exit 64; }; PREFIX=$2; shift 2;;
     --no-deps) DEPS=0; shift;;
     --dry-run) DRY=1; shift;;
+    --uninstall) UNINSTALL=1; shift;;
     --kovan) [ $# -ge 2 ] || { echo "install.sh: --kovan needs a value" >&2; exit 64; }; KOVAN=$2; shift 2;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0;;
     *) echo "install.sh: unknown option $1" >&2; exit 64;;
   esac
 done
 case "$PREFIX" in /*) ;; *) echo "install.sh: --prefix must be absolute" >&2; exit 64;; esac
 # The prefix is written into generated shell and Python text: only characters that need no quoting in either.
 case "$PREFIX" in *[!A-Za-z0-9/._\ -]*) echo "install.sh: --prefix may hold only letters, digits, space and / . _ -" >&2; exit 64;; esac
+
+if [ "$UNINSTALL" = 1 ]; then
+  [ -z "$KOVAN" ] && [ "$DEPS" = 1 ] || { echo "install.sh: --uninstall takes only --prefix and --dry-run" >&2; exit 64; }
+  LAUNCHER="${HOME}/Library/Application Support/iTerm2/Scripts/AutoLaunch/kovan_iterm2.py"
+  MARK="# kovan-iterm2 AutoLaunch entry (written by integrations/iterm2/install.sh)"
+  if [ "$(uname -s)" = Darwin ]; then TRASH="${HOME}/.Trash"; else TRASH="${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files"; fi
+  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  for path in "$PREFIX" "$LAUNCHER" "$TRASH"; do
+    if [ -L "$path" ]; then echo "install.sh: $path is a symbolic link; refused" >&2; exit 73; fi
+  done
+  if [ -e "$PREFIX" ]; then
+    if [ ! -O "$PREFIX" ] || [ ! -f "$PREFIX/bin/kovan-iterm2" ]; then
+      echo "install.sh: $PREFIX is not a kovan-iterm2 prefix of yours (no bin/kovan-iterm2); refused" >&2; exit 73
+    fi
+  fi
+  moves=""
+  if [ -e "$LAUNCHER" ]; then
+    if [ "$(head -n 1 "$LAUNCHER" 2>/dev/null)" = "$MARK" ]; then moves=launcher
+    else echo "install.sh: $LAUNCHER was not written by this script; left unchanged" >&2; fi
+  fi
+  [ -e "$PREFIX" ] && moves="$moves prefix"
+  if [ -z "$moves" ]; then echo "install.sh: nothing to uninstall"; exit 0; fi
+  if [ "$DRY" = 1 ]; then
+    case "$moves" in *launcher*) echo "would move to the Trash: $LAUNCHER";; esac
+    case "$moves" in *prefix*) echo "would move to the Trash: $PREFIX";; esac
+    exit 0
+  fi
+  mkdir -p "$TRASH"
+  case "$moves" in *launcher*) mv "$LAUNCHER" "$TRASH/kovan_iterm2.py.$STAMP"; echo "moved to the Trash: $LAUNCHER";; esac
+  case "$moves" in *prefix*) mv "$PREFIX" "$TRASH/kovan-iterm2.$STAMP"; echo "moved to the Trash: $PREFIX";; esac
+  echo "Restart iTerm2 to stop a Toolbelt that is still running."
+  exit 0
+fi
 
 PYTHON=""
 for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
