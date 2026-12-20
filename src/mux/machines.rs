@@ -3,7 +3,7 @@
 mod desk;
 mod flow;
 mod roster;
-use super::{inbox::clean, journal, lifecycle, parse_inventory, session_name, Mux};
+use super::{inbox::clean, journal, lifecycle, parse_rows, session_name, Mux};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -12,25 +12,95 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use wait_timeout::ChildExt;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
-const PROTOCOL: u8 = 1;
+/// Transfer protocol. A bump must keep older journal records reading: Proposal::check(Gate::Stored)
+/// accepts 1..=PROTOCOL, but serde and the field rules still apply to old rows, so a bump that adds a
+/// required field or tightens a rule needs a migration of stored records (#62 follow-up).
+pub(super) const PROTOCOL: u8 = 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     machine: Vec<Machine>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Aliases {
+    Single(String),
+    Ordered(Vec<String>),
+}
+
 #[derive(Clone, Deserialize)]
+#[serde(from = "Aliases")]
+struct Routes {
+    aliases: Vec<String>,
+    state: Arc<Mutex<Preference>>,
+}
+
+impl Serialize for Routes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.aliases.serialize(serializer)
+    }
+}
+
+impl From<Aliases> for Routes {
+    fn from(aliases: Aliases) -> Self {
+        Self {
+            aliases: match aliases {
+                Aliases::Single(alias) => vec![alias],
+                Aliases::Ordered(list) => list,
+            },
+            state: Arc::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Routes {
+    fn from(alias: &str) -> Self {
+        Self::from(Aliases::Single(alias.to_owned()))
+    }
+}
+
+#[derive(Default)]
+struct Preference {
+    current: usize,
+    retry: Option<Instant>,
+}
+
+impl Preference {
+    fn start(&mut self, now: Instant) -> usize {
+        if self.retry.is_some_and(|when| now >= when) {
+            self.retry = Some(now + Duration::from_secs(60));
+            return 0;
+        }
+        self.current
+    }
+
+    fn connected(&mut self, index: usize, now: Instant) {
+        if index == 0 {
+            self.retry = None;
+        } else if index > self.current {
+            self.retry = Some(now + Duration::from_secs(60));
+        }
+        self.current = index;
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Machine {
     name: String,
+    // Display metadata only. SSH and keyboard permissions are independent.
+    colony: Option<Colony>,
     #[serde(default)]
-    ssh: Option<String>,
+    ssh: Option<Routes>,
     #[serde(default)]
     program: Option<String>,
     #[serde(default)]
@@ -41,6 +111,13 @@ struct Machine {
     input: bool,
     #[serde(default)]
     operator: bool,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Colony {
+    Ours,
+    Outside,
 }
 
 #[derive(Deserialize)]
@@ -63,7 +140,15 @@ struct Team {
 }
 
 impl Operator {
+    /// Input authorization (`machine-join --operator`): requires `keyboard = true`.
     fn load() -> io::Result<Self> {
+        Self::read()?.checked(true)
+    }
+    /// Inventory only: a `keyboard = false` grant may still name sessions and teams.
+    fn load_labels() -> io::Result<Self> {
+        Self::read()?.checked(false)
+    }
+    fn read() -> io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
         let exe = env::current_exe()?;
         let prefix = exe
@@ -83,25 +168,38 @@ impl Operator {
         let grant: Self = toml::from_str(&fs::read_to_string(file)?)
             .map_err(|_| io::Error::other("Invalid machine operator configuration"))?;
         super::validate_socket(&grant.socket)?;
-        if !grant.keyboard || grant.sessions.is_empty() {
+        Ok(grant)
+    }
+    fn checked(self, keyboard: bool) -> io::Result<Self> {
+        if (keyboard && !self.keyboard) || self.sessions.is_empty() {
             return Err(io::Error::other("Machine keyboard disabled"));
         }
-        for session in &grant.sessions {
+        for session in &self.sessions {
             session_name(session)?;
         }
-        Ok(grant)
+        Ok(self)
+    }
+    /// Inventory scope only: which rows a grant names. Input stays behind `permits`.
+    fn lists(&self, socket: &str, session: &str) -> bool {
+        self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
     fn permits(&self, socket: &str, session: &str) -> bool {
         self.keyboard && self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
+    /// Position of the first `[[group]]` table of the grant that claims this window.
+    fn slot(&self, session: &str, window: &str) -> Option<usize> {
+        self.group.iter().position(|g| {
+            g.session == session && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
+        })
+    }
     fn team(&self, session: &str, window: &str) -> Option<String> {
-        self.group
-            .iter()
-            .find(|g| {
-                g.session == session
-                    && (g.windows.is_empty() || g.windows.iter().any(|s| s == window))
-            })
-            .map(|g| clean(&g.name))
+        self.slot(session, window)
+            .map(|i| clean(&self.group[i].name))
+    }
+    /// tmux reports sessions by name; the desk reads in grant order (#145).
+    /// Stable: panes keep their tmux order inside a group, ungrouped panes go last.
+    fn arrange(&self, rows: &mut [Row]) {
+        rows.sort_by_key(|r| self.slot(&r.session, &r.window).unwrap_or(usize::MAX));
     }
 }
 
@@ -126,12 +224,21 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
     for m in hosts {
         session_name(&m.name)?;
         session_name(m.server())?;
+        if let Some(ssh) = &m.ssh {
+            if ssh.aliases.is_empty() {
+                return Err(io::Error::other("SSH route list must not be empty"));
+            }
+            for alias in &ssh.aliases {
+                if !crate::extras::host_name(alias) {
+                    return Err(io::Error::other("empty or invalid SSH route"));
+                }
+                if !routes.insert((Some(alias), &m.socket, m.server())) {
+                    return Err(io::Error::other("duplicate SSH route for this server"));
+                }
+            }
+        }
         if !names.insert(m.name.to_ascii_lowercase())
-            || (m.operator && !m.input)
-            || !routes.insert((&m.ssh, &m.socket, m.server()))
-            || m.ssh
-                .as_ref()
-                .is_some_and(|host| !crate::extras::host_name(host))
+            || (m.ssh.is_none() && !routes.insert((None, &m.socket, m.server())))
             || m.program.as_deref().is_some_and(|p| {
                 m.ssh.is_none()
                     || !p.starts_with('/')
@@ -204,6 +311,10 @@ impl Pin {
 #[derive(Serialize, Deserialize, Clone)]
 struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_mode: Option<super::home::activity::WorkMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    viewport: Option<(u16, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     jobs: Option<usize>,
@@ -238,13 +349,21 @@ fn scan_inventory(mux: &Mux, selected: Option<&[&Pin]>) -> io::Result<Inventory>
     read_rows(mux, selected, None)
 }
 
+fn remote_state(kind: super::Kind, state: String) -> String {
+    if kind == super::Kind::Terminal && state == "unknown" {
+        "shell".to_owned()
+    } else {
+        state
+    }
+}
+
 fn read_rows(
     mux: &Mux,
     selected: Option<&[&Pin]>,
     operator: Option<&Operator>,
 ) -> io::Result<Inventory> {
     let format = format!(
-        "#{{pid}} #{{start_time}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
+        "#{{pid}} #{{start_time}} #{{window_width}} #{{window_height}} #{{status}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
         super::PANE_FORMAT
     );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
@@ -252,17 +371,20 @@ fn read_rows(
     let feed = super::home::activity::Feed::load();
     let bad = || io::Error::other("invalid pane inventory");
     let now = lifecycle::now();
-    for line in raw.lines() {
-        let (prefix, body) = line.split_once('\x1f').ok_or_else(bad)?;
-        let mut head = prefix.splitn(3, ' ');
+    for (prefix, e) in parse_rows(&raw, true)? {
+        let mut head = prefix.splitn(6, ' ');
         let mut number = || head.next().ok_or_else(bad);
         let server = number()?.parse().map_err(|_| bad())?;
         let started = number()?.parse().map_err(|_| bad())?;
-        let session = clean(number()?);
-        let Some(e) = parse_inventory(body)?.pop() else {
-            continue;
+        let width: u16 = number()?.parse().map_err(|_| bad())?;
+        let height: u16 = number()?.parse().map_err(|_| bad())?;
+        let status = match number()? {
+            "off" => 0,
+            "on" => 1,
+            n => n.parse::<u16>().unwrap_or(1).min(5),
         };
-        if operator.is_some_and(|o| !o.permits(e.socket_path, e.session_name)) {
+        let session = clean(number()?);
+        if operator.is_some_and(|o| !o.lists(e.socket_path, e.session_name)) {
             continue;
         }
         let pin = Pin {
@@ -282,11 +404,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
-        let state = if p.agent.is_none() && p.state == "unknown" {
-            "shell".to_owned()
-        } else {
-            p.state
-        };
+        let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
         let safe_idle = selected.is_some()
@@ -300,6 +418,8 @@ fn read_rows(
                     .is_ok_and(|screen| flow::empty_composer(kind, &screen))
             });
         panes.push(Row {
+            work_mode: p.activity.work_mode,
+            viewport: Some((width, height.saturating_add(status))),
             team: operator.and_then(|o| o.team(e.session_name, e.window_name)),
             jobs: operator.and(p.activity.job_count),
             source: p.activity.state_source.to_owned(),
@@ -314,6 +434,9 @@ fn read_rows(
             target: String::new(),
             available: !e.dead && !e.in_mode && e.pid > 0,
         });
+    }
+    if let Some(grant) = operator {
+        grant.arrange(&mut panes);
     }
     Ok(Inventory {
         version: PROTOCOL,
@@ -340,8 +463,41 @@ impl Machine {
         self.server.as_deref().unwrap_or("kovan")
     }
     fn command(&self, verb: &str, pin: Option<&Pin>, tty: bool) -> io::Result<Command> {
-        let mut cmd = if let Some(host) = &self.ssh {
+        if let Some(routes) = &self.ssh {
+            if routes.aliases.len() > 1 && tty && self.input && verb == "machine-join" {
+                // Keep connection attempts in the attachment client, off the rail thread.
+                let pin = pin.ok_or_else(|| io::Error::other("missing join pin"))?;
+                let mut client = Command::new(env::current_exe()?);
+                client.env_remove("TMUX").env_remove("TMUX_PANE");
+                client.args([
+                    "internal-machines",
+                    "join-routes",
+                    &serde_json::to_string(self)?,
+                    &pin.encode(),
+                    &routes
+                        .state
+                        .lock()
+                        .unwrap()
+                        .start(Instant::now())
+                        .to_string(),
+                ]);
+                return Ok(client);
+            }
+        }
+        self.command_at(verb, pin, tty, 0)
+    }
+
+    fn command_at(
+        &self,
+        verb: &str,
+        pin: Option<&Pin>,
+        tty: bool,
+        index: usize,
+    ) -> io::Result<Command> {
+        let mut cmd = if let Some(routes) = &self.ssh {
+            let host = &routes.aliases[index];
             let mut c = Command::new("ssh");
+            c.env_remove("TMUX").env_remove("TMUX_PANE");
             if let Some(config) = env::var_os("KOVAN_SSH_CONFIG") {
                 let path = Path::new(&config);
                 if !path.is_absolute() || !path.is_file() || config.to_string_lossy().contains(';')
@@ -350,6 +506,11 @@ impl Machine {
                 }
                 c.arg("-F").arg(config);
             }
+            // Authenticated connections emit SSH's own login diagnostic. A
+            // remote stderr line alone must never masquerade as a dial error.
+            if routes.aliases.len() > 1 && !tty {
+                c.args(["-o", "LogLevel=VERBOSE"]);
+            }
             // Only fixed words, validated server names and numeric pins go
             // through the remote command line. Operator text travels on stdin.
             c.args([
@@ -357,15 +518,23 @@ impl Machine {
                 "-o",
                 "BatchMode=yes",
                 "-o",
-                "ConnectTimeout=4",
+                if index + 1 == routes.aliases.len() {
+                    "ConnectTimeout=4"
+                } else {
+                    "ConnectTimeout=2"
+                },
                 "-o",
                 "ServerAliveInterval=5",
                 "-o",
                 "ServerAliveCountMax=2",
                 "--",
                 host,
-                self.program.as_deref().unwrap_or("kovan"),
             ]);
+            if verb == "true" {
+                c.arg("true");
+                return Ok(c);
+            }
+            c.arg(self.program.as_deref().unwrap_or("kovan"));
             c
         } else {
             Command::new(env::current_exe()?)
@@ -400,23 +569,87 @@ impl Machine {
         pin: Option<&Pin>,
         input: Option<Vec<u8>>,
     ) -> io::Result<Vec<u8>> {
-        exchange(self.command(verb, pin, false)?, input)
+        let Some(routes) = &self.ssh else {
+            return exchange(self.command(verb, pin, false)?, input);
+        };
+        let start = routes.state.lock().unwrap().start(Instant::now());
+        let index = self.input_route(routes, start)?;
+        exchange(self.command_at(verb, pin, false, index)?, input)
+    }
+
+    fn current_route(&self) -> Option<&str> {
+        let routes = self.ssh.as_ref()?;
+        Some(&routes.aliases[routes.state.lock().unwrap().current])
+    }
+
+    // Never place a request body or an interactive terminal on a retryable
+    // command. After a successful probe, a dropped connection is final.
+    fn input_route(&self, routes: &Routes, start: usize) -> io::Result<usize> {
+        if routes.aliases.len() == 1 {
+            return Ok(0);
+        }
+        self.try_routes(routes, start, "true", |index, _| Ok(index))
+    }
+
+    fn try_routes<T>(
+        &self,
+        routes: &Routes,
+        start: usize,
+        verb: &str,
+        decode: impl FnOnce(usize, &[u8]) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let mut failures = Vec::new();
+        for (index, alias) in routes.aliases.iter().enumerate().skip(start) {
+            let attempt = self
+                .command_at(verb, None, false, index)
+                .and_then(|command| exchange(command, None));
+            match attempt {
+                Ok(bytes) => {
+                    routes
+                        .state
+                        .lock()
+                        .unwrap()
+                        .connected(index, Instant::now());
+                    return decode(index, &bytes).map_err(|error| {
+                        failures.push(format!("{alias}: {error}"));
+                        io::Error::new(error.kind(), failures.join(", "))
+                    });
+                }
+                Err(error) => {
+                    let retry = error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<DialFailure>());
+                    failures.push(format!("{alias}: {error}"));
+                    if !retry || index + 1 == routes.aliases.len() {
+                        return Err(io::Error::new(error.kind(), failures.join(", ")));
+                    }
+                }
+            }
+        }
+        Err(io::Error::other("invalid SSH route index"))
     }
     fn snapshot(&self) -> io::Result<Vec<Row>> {
-        let data = self.request(
-            if self.operator {
-                "operator-inventory"
-            } else {
-                "machine-inventory"
-            },
-            None,
-            None,
-        )?;
+        let verb = if self.operator {
+            "operator-inventory"
+        } else {
+            "machine-inventory"
+        };
+        if let Some(routes) = &self.ssh {
+            let start = routes.state.lock().unwrap().start(Instant::now());
+            return self.try_routes(routes, start, verb, |_, bytes| self.decode_inventory(bytes));
+        }
+        self.decode_inventory(&exchange(self.command(verb, None, false)?, None)?)
+    }
+
+    fn decode_inventory(&self, data: &[u8]) -> io::Result<Vec<Row>> {
         let mut snap: Inventory =
-            serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid inventory"))?;
+            serde_json::from_slice(data).map_err(|_| io::Error::other("invalid inventory"))?;
         let mut seen = HashSet::new();
         if snap.version != PROTOCOL {
-            return Err(io::Error::other("incompatible endpoint"));
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "incompatible endpoint",
+            ));
         }
         for row in &mut snap.panes {
             if !seen.insert((row.pin.session, row.pin.pane))
@@ -442,6 +675,9 @@ impl Machine {
 struct Status {
     machine: String,
     online: bool,
+    route: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
     panes: Vec<Row>,
 }
 fn list(file: &str, json: bool) -> io::Result<()> {
@@ -459,6 +695,11 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                 Ok(Status {
                     machine: m.name.clone(),
                     online: result.is_ok(),
+                    route: result
+                        .as_ref()
+                        .ok()
+                        .and_then(|_| m.current_route().map(str::to_owned)),
+                    error: result.as_ref().err().map(ToString::to_string),
                     panes: result.unwrap_or_default(),
                 })
             })
@@ -472,11 +713,11 @@ fn list(file: &str, json: bool) -> io::Result<()> {
         );
     } else {
         for host in rows {
-            println!(
-                "{} · {}",
-                host.machine,
-                if host.online { "online" } else { "unavailable" }
-            );
+            match (host.route, host.error) {
+                (Some(route), _) => println!("{} · online via {route}", host.machine),
+                (_, Some(error)) => println!("{} · unavailable: {error}", host.machine),
+                _ => println!("{} · online", host.machine),
+            }
             for p in host.panes {
                 println!(
                     "  {}/{}  {}  {}  {}",
@@ -484,7 +725,7 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                     p.pin.encode(),
                     p.session,
                     p.name,
-                    p.state
+                    super::home::activity::label(&p.state, p.work_mode)
                 );
             }
         }
@@ -516,12 +757,26 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         ("desk", [file, "--mesh"]) => desk::open(file, true),
         ("internal-machines", [file, "local"]) => desk::rail(mux, file, false),
         ("internal-machines", [file, "mesh"]) => desk::rail(mux, file, true),
+        ("internal-machines", ["join-routes", raw, encoded, start]) => {
+            let machine: Machine = serde_json::from_str(raw)?;
+            validate(std::slice::from_ref(&machine))?;
+            let pin = Pin::parse(encoded)?;
+            let routes = machine
+                .ssh
+                .as_ref()
+                .filter(|_| machine.input)
+                .ok_or_else(|| io::Error::other("explicit SSH input required"))?;
+            let index = machine.input_route(routes, start.parse().map_err(io::Error::other)?)?;
+            Err(machine
+                .command_at("machine-join", Some(&pin), true, index)?
+                .exec())
+        }
         ("machine-inventory", []) => {
             serde_json::to_writer(io::stdout().lock(), &inventory(mux)?)?;
             Ok(())
         }
         ("operator-inventory", []) => {
-            let grant = Operator::load()?;
+            let grant = Operator::load_labels()?;
             serde_json::to_writer(io::stdout().lock(), &read_rows(mux, None, Some(&grant))?)?;
             Ok(())
         }
@@ -639,10 +894,14 @@ fn transfer(args: &[&str]) -> io::Result<()> {
                 "no confirmed receipt; check destination history before retrying with the same ID",
             )
         })?;
-    if output == b"refused\n" {
-        return Err(io::Error::other(
-            "destination refused the proposal; recheck the target, task and request ID",
-        ));
+    if let Some(code) = refusal(&output) {
+        let hint = match code {
+            "conflict" => "conflict: this request ID is taken by another proposal; use a new ID",
+            "busy" => "busy: the target holds a task or handoff; retry later with the same ID",
+            "unavailable" => "unavailable: the target cannot be confirmed; refresh its pin",
+            _ => "recheck the target, task and request ID",
+        };
+        return Err(io::Error::other(format!("destination refused the proposal; {hint}")));
     }
     let receipt: Receipt = serde_json::from_slice(&output)?;
     if receipt.request != *request
@@ -658,14 +917,41 @@ fn transfer(args: &[&str]) -> io::Result<()> {
     println!("{}", serde_json::to_string(&receipt)?);
     Ok(())
 }
+/// Where a proposal comes from: the wire must speak the current protocol; a record already in the
+/// handoff journal was written under its own version and must still read after a bump (#62).
+#[derive(Clone, Copy)]
+enum Gate {
+    Wire,
+    Stored,
+}
 impl Proposal {
     pub(super) fn validate(&self) -> io::Result<()> {
+        self.check(PROTOCOL, Gate::Wire)
+    }
+    /// For a transfer read back from the handoff journal by a build whose protocol is `current`
+    /// (PROTOCOL in production): any version that build knows (1..=current), with every
+    /// field still checked. A record from a newer build is refused with a message that says so.
+    pub(super) fn validate_stored_at(&self, current: u8) -> io::Result<()> {
+        self.check(current, Gate::Stored)
+    }
+    fn check(&self, current: u8, gate: Gate) -> io::Result<()> {
+        if matches!(gate, Gate::Stored) && self.version > current {
+            return Err(io::Error::other(format!(
+                "a handoff record was written by a newer KOVAN (transfer protocol {}, this build {}); \
+                 run that version or newer",
+                self.version, current
+            )));
+        }
         session_name(&self.origin)?;
         session_name(&self.destination)?;
         session_name(&self.request)?;
         Pin::parse(&self.from)?;
         Pin::parse(&self.to)?;
-        if self.version != PROTOCOL
+        let known = match gate {
+            Gate::Wire => self.version == current,
+            Gate::Stored => (1..=current).contains(&self.version),
+        };
+        if !known
             || self.origin == self.destination
             || !journal::stage(&self.stage)
             || !journal::printable(&self.note, 1000)
@@ -687,6 +973,38 @@ pub(super) struct Receipt {
     pub to: String,
     pub state: String,
 }
+/// A refusal with a stable reason code (#59): "conflict", "busy" or "unavailable". The code
+/// lives in the error itself, so an operating system error is never mistaken for one.
+#[derive(Debug)]
+struct Refusal(&'static str, String);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+impl std::error::Error for Refusal {}
+/// Tag `e` with a reason code. Its kind and message stay as they were.
+pub(super) fn refuse(code: &'static str, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), Refusal(code, e.to_string()))
+}
+/// The code of a tagged refusal. `None` is an unknown reason; it is never guessed.
+fn reason(e: &io::Error) -> Option<&'static str> {
+    e.get_ref()
+        .and_then(|inner| inner.downcast_ref::<Refusal>())
+        .map(|r| r.0)
+}
+/// The reason in a destination's refusal line. An older destination sends no code and a
+/// newer one may send another: both read as "refused", reason unknown.
+fn refusal(output: &[u8]) -> Option<&'static str> {
+    let code = output.strip_prefix(b"refused")?.strip_suffix(b"\n")?;
+    match code {
+        b" conflict" => Some("conflict"),
+        b" busy" => Some("busy"),
+        b" unavailable" => Some("unavailable"),
+        _ if code.is_empty() || code[0] == b' ' => Some("refused"),
+        _ => None,
+    }
+}
 fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     let mut body = vec![];
     io::stdin().take(32769).read_to_end(&mut body)?;
@@ -702,12 +1020,17 @@ fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     let mut session = mux.clone();
     session.anchor = Some(format!("${}:", pin.session));
     let receipt = match journal::propose(&session, p, &from.id(), &pin.id(), || {
-        check_target(&session, pin)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "target unavailable"))
+        check_target(&session, pin).map_err(|_| {
+            let e = io::Error::new(io::ErrorKind::InvalidInput, "target unavailable");
+            refuse("unavailable", e)
+        })
     }) {
         Ok(row) => row,
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
-            println!("refused");
+            match reason(&e) {
+                Some(code) => println!("refused {code}"),
+                None => println!("refused"),
+            }
             return Ok(());
         }
         Err(e) => return Err(e),
@@ -716,7 +1039,81 @@ fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
     Ok(())
 }
 
+/// Reason class of a failed endpoint call, carried as the error kind so a
+/// caller can name it (#148). SSH reports its own failures as 255, after
+/// ConnectTimeout=4 when the host never answered, and the remote shell reports
+/// a missing or non-executable program as 127 or 126.
+fn fault(ssh: bool, code: Option<i32>, elapsed: Duration) -> io::ErrorKind {
+    match code {
+        Some(255) if ssh && elapsed >= Duration::from_secs(4) => io::ErrorKind::TimedOut,
+        Some(255) if ssh => io::ErrorKind::ConnectionRefused,
+        Some(126 | 127) if ssh => io::ErrorKind::NotFound,
+        _ => io::ErrorKind::Other,
+    }
+}
+
+#[derive(Debug)]
+struct DialFailure(&'static str);
+
+impl std::fmt::Display for DialFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for DialFailure {}
+
+fn jump_forwarding_failed(message: &str) -> bool {
+    // One authenticated hop can precede a failed stdio channel. A second
+    // login, target refusal or unrelated diagnostic makes the result ambiguous.
+    let mut lines = message.lines().peekable();
+    lines.next_if(|line| line.starts_with("Authenticated to "));
+    let Some(reason) = lines
+        .next()
+        .and_then(|line| line.strip_prefix("channel 0: open failed: "))
+    else {
+        return false;
+    };
+    if !(reason.starts_with("connect failed: ")
+        || reason == "administratively prohibited"
+        || reason.starts_with("administratively prohibited: "))
+        || lines.next() != Some("stdio forwarding failed")
+    {
+        return false;
+    }
+    // The outer SSH client can also report its interrupted key exchange.
+    lines.next_if_eq(&"kex_exchange_identification: Connection closed by remote host");
+    lines.next_if_eq(&"Connection closed by UNKNOWN port 65535");
+    lines.next().is_none()
+}
+
+fn connection_failure(stderr: &[u8]) -> Option<&'static str> {
+    // Ambiguous exits, authentication failures and disconnects after login
+    // must stop. Never publish raw SSH diagnostics (hosts, paths, banners).
+    if stderr.len() > 4096 {
+        return None;
+    }
+    let message = std::str::from_utf8(stderr).ok()?.trim_end();
+    if message.contains(['\r', '\n']) {
+        return jump_forwarding_failed(message).then_some("jump forwarding failed");
+    }
+    if message.starts_with("ssh: Could not resolve hostname ") {
+        return Some("name resolution failed");
+    }
+    let (_, reason) = message
+        .strip_prefix("ssh: connect to host ")?
+        .rsplit_once(": ")?;
+    match reason {
+        "Connection refused" => Some("connection refused"),
+        "Connection timed out" | "Operation timed out" => Some("connection timed out"),
+        "No route to host" | "Network is unreachable" | "Host is down" => Some("unreachable"),
+        _ => None,
+    }
+}
+
 fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+    let ssh = command.get_program() == "ssh";
+    let retryable = ssh && input.is_none();
+    let started = std::time::Instant::now();
     let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -724,8 +1121,20 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if retryable {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()?;
+    let diagnostics = child.stderr.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            pipe.by_ref().take(4097).read_to_end(&mut bytes)?;
+            io::copy(&mut pipe, &mut io::sink())?;
+            Ok::<_, io::Error>(bytes)
+        })
+    });
     let mut stdout = child.stdout.take().unwrap();
     let drain = thread::spawn(move || {
         let mut bytes = vec![];
@@ -746,17 +1155,35 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
                 .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
         }
     };
+    let bytes = drain
+        .join()
+        .map_err(|_| io::Error::other("response reader stopped"))??;
     if !status.success() {
-        return Err(io::Error::other("endpoint unavailable or request refused"));
+        if status.code() == Some(255) && bytes.is_empty() {
+            if let Some(pipe) = diagnostics {
+                let stderr = pipe
+                    .join()
+                    .map_err(|_| io::Error::other("SSH reader stopped"))??;
+                if let Some(reason) = connection_failure(&stderr) {
+                    let kind = if reason == "connection timed out" {
+                        io::ErrorKind::TimedOut
+                    } else {
+                        io::ErrorKind::ConnectionRefused
+                    };
+                    return Err(io::Error::new(kind, DialFailure(reason)));
+                }
+            }
+        }
+        return Err(io::Error::new(
+            fault(ssh, status.code(), started.elapsed()),
+            format!("endpoint unavailable or request refused ({status})"),
+        ));
     }
     if let Some(handle) = writer {
         handle
             .join()
             .map_err(|_| io::Error::other("request writer stopped"))??;
     }
-    let bytes = drain
-        .join()
-        .map_err(|_| io::Error::other("response reader stopped"))??;
     if bytes.len() as u64 > LIMIT {
         return Err(io::Error::other("oversized machine response"));
     }
@@ -767,8 +1194,188 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
 mod tests {
     use super::*;
     #[test]
+    fn ssh_routes_share_preference_and_rate_limit_failback() {
+        let host: Machine = toml::from_str("name='desk'\nssh=['wired','wifi','tail']").unwrap();
+        let worker = host.clone();
+        let now = Instant::now();
+        let routes = worker.ssh.as_ref().unwrap();
+        let mut state = routes.state.lock().unwrap();
+        assert_eq!(state.start(now), 0);
+        state.connected(2, now);
+        state.connected(2, now + Duration::from_secs(45));
+        assert_eq!(state.start(now + Duration::from_secs(59)), 2);
+        assert_eq!(state.start(now + Duration::from_secs(60)), 0);
+        assert_eq!(state.start(now + Duration::from_secs(61)), 2);
+        state.connected(1, now + Duration::from_secs(62));
+        drop(state);
+        assert_eq!(host.current_route(), Some("wifi"));
+        let mut state = routes.state.lock().unwrap();
+        assert_eq!(state.start(now + Duration::from_secs(119)), 1);
+        assert_eq!(state.start(now + Duration::from_secs(120)), 0);
+        state.connected(0, now + Duration::from_secs(120));
+        drop(state);
+        assert_eq!(host.current_route(), Some("wired"));
+    }
+
+    #[test]
+    fn ssh_routes_join_carries_the_pinned_target_and_selected_alias() {
+        let mut host: Machine = toml::from_str(
+            "name='desk'\nssh=['wired','wifi','tail']\noperator=true\nprogram='/opt/bin/kovan'",
+        )
+        .unwrap();
+        let pin = Pin::parse("2.3.4.5.6.7").unwrap();
+        assert!(host.command("machine-join", Some(&pin), true).is_err());
+        host.input = true;
+        host.ssh
+            .as_ref()
+            .unwrap()
+            .state
+            .lock()
+            .unwrap()
+            .connected(1, Instant::now());
+        let join = host.command("machine-join", Some(&pin), true).unwrap();
+        let args: Vec<_> = join.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert_eq!(&args[..2], ["internal-machines", "join-routes"]);
+        assert_eq!(&args[3..], ["2.3.4.5.6.7", "1"]);
+        let copy: Machine = serde_json::from_str(args[2]).unwrap();
+        validate(std::slice::from_ref(&copy)).unwrap();
+        let selected = copy
+            .command_at("machine-join", Some(&pin), true, 1)
+            .unwrap();
+        let words: Vec<_> = selected.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(words.contains(&"-tt"));
+        assert!(words.ends_with(&[
+            "--",
+            "wifi",
+            "/opt/bin/kovan",
+            "-L",
+            "kovan",
+            "machine-join",
+            "2.3.4.5.6.7",
+            "--operator"
+        ]));
+    }
+
+    #[test]
+    fn ssh_routes_distinguish_jump_login_from_target_login() {
+        let jump = "Authenticated to jump ([127.0.0.1]:22) using publickey.\r\n";
+        let failure = "channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\n";
+        let closed = "kex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n";
+        for text in [
+            failure.to_owned(),
+            format!("{jump}{failure}"),
+            format!("{jump}{failure}{closed}"),
+            "channel 0: open failed: administratively prohibited: open failed\nstdio forwarding failed".into(),
+        ] {
+            assert_eq!(connection_failure(text.as_bytes()), Some("jump forwarding failed"));
+        }
+        for text in [
+            format!("{jump}Authenticated to target\n{failure}"),
+            format!("{jump}target: Permission denied (publickey).\n{failure}"),
+            format!("{jump}{failure}remote program exited"),
+            format!("{jump}stdio forwarding failed"),
+            "channel 0: open failed: connect failed: Connection refused".into(),
+        ] {
+            assert_eq!(connection_failure(text.as_bytes()), None);
+        }
+    }
+
+    #[test]
+    fn ssh_routes_only_retry_unambiguous_dial_errors() {
+        assert_eq!(
+            connection_failure(b"ssh: connect to host example port 22: Connection refused\r\n"),
+            Some("connection refused")
+        );
+        for diagnostic in [
+            "",
+            "Permission denied",
+            "Connection reset by peer",
+            "Authenticated to example\nssh: connect to host example port 22: Connection refused",
+            "ssh: connect to host example port 22: unexpected error",
+        ] {
+            assert_eq!(connection_failure(diagnostic.as_bytes()), None);
+        }
+    }
+
+    #[test]
+    fn ssh_routes_accept_legacy_and_ordered_endpoints() {
+        for value in ["'wired'", "['wired', 'wifi', 'tail']"] {
+            let machine: Machine = toml::from_str(&format!("name='desk'\nssh={value}")).unwrap();
+            validate(&[machine]).unwrap();
+        }
+    }
+
+    #[test]
+    fn ssh_routes_reject_empty_and_duplicate_endpoints() {
+        for value in ["''", "[]", "['a', '']", "['a', 'a']"] {
+            let machine: Machine = toml::from_str(&format!("name='desk'\nssh={value}")).unwrap();
+            let error = validate(&[machine]).unwrap_err();
+            assert!(error.to_string().contains("SSH route"), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn ssh_routes_reject_overlapping_machine_aliases() {
+        let config: Config = toml::from_str(
+            "[[machine]]\nname='one'\nssh=['wired','wifi']\n[[machine]]\nname='two'\nssh='wifi'",
+        )
+        .unwrap();
+        assert!(validate(&config.machine).is_err());
+    }
+
+    fn proposal(version: u8) -> Proposal {
+        Proposal {
+            version,
+            request: "req-1".into(),
+            origin: "east".into(),
+            from: "2.3.4.5.6.7".into(),
+            destination: "west".into(),
+            to: "2.3.4.5.6.8".into(),
+            title: "build the parser".into(),
+            note: "handed over".into(),
+            stage: "build".into(),
+        }
+    }
+    #[test]
+    fn a_stored_transfer_is_checked_against_its_own_version() {
+        // #62: after a PROTOCOL bump a record written under an older version must still read,
+        // or every journal command fails; the wire still takes the current version only.
+        let next = PROTOCOL.checked_add(1).expect("room for a bump");
+        let old = proposal(PROTOCOL);
+        assert!(old.check(next, Gate::Stored).is_ok());
+        assert!(old.check(next, Gate::Wire).is_err());
+        assert!(old.check(PROTOCOL, Gate::Wire).is_ok());
+        assert!(
+            proposal(next).check(PROTOCOL, Gate::Wire).is_err(),
+            "no newer version on the wire"
+        );
+        assert!(proposal(0).check(next, Gate::Stored).is_err());
+        let newer = proposal(next)
+            .check(PROTOCOL, Gate::Stored)
+            .unwrap_err()
+            .to_string();
+        assert!(newer.contains("newer KOVAN"), "{newer}");
+        let mut bad = proposal(PROTOCOL);
+        bad.stage = "ship".into();
+        assert!(
+            bad.check(next, Gate::Stored).is_err(),
+            "fields are still checked"
+        );
+        assert!(proposal(PROTOCOL).validate_stored_at(PROTOCOL).is_ok());
+        assert!(proposal(PROTOCOL).validate().is_ok());
+    }
+    #[test]
+    fn only_recognised_terminals_are_published_as_shell() {
+        use super::super::Kind;
+        assert_eq!(remote_state(Kind::Terminal, "unknown".into()), "shell");
+        assert_eq!(remote_state(Kind::Unknown, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Agent, "unknown".into()), "unknown");
+        assert_eq!(remote_state(Kind::Terminal, "down".into()), "down");
+    }
+    #[test]
     fn endpoints_and_pins_are_explicit() {
         let mut host = Machine {
+            colony: None,
             name: "east".into(),
             ssh: Some("build-box".into()),
             program: None,
@@ -817,5 +1424,117 @@ mod tests {
             "2.3.4.5.6.7",
             "--interactive"
         ]));
+    }
+
+    #[test]
+    fn a_failed_exchange_keeps_its_reason_class() {
+        // #148: every non-zero exit was the same opaque error.
+        let quick = Duration::from_secs(1);
+        let slow = Duration::from_secs(4);
+        assert_eq!(
+            fault(true, Some(255), quick),
+            io::ErrorKind::ConnectionRefused
+        );
+        assert_eq!(fault(true, Some(255), slow), io::ErrorKind::TimedOut);
+        assert_eq!(fault(true, Some(127), quick), io::ErrorKind::NotFound);
+        assert_eq!(fault(true, Some(1), quick), io::ErrorKind::Other);
+        assert_eq!(fault(true, None, slow), io::ErrorKind::Other);
+        assert_eq!(fault(false, Some(255), slow), io::ErrorKind::Other);
+    }
+    #[test]
+    fn a_label_only_grant_names_rows_and_never_grants_input() {
+        // #147: `keyboard = false` may label inventory; joining stays refused.
+        let socket = "/tmp/kovan-desk/default";
+        let text = format!(
+            "socket = \"{socket}\"\nkeyboard = false\nsessions = [\"kovan\"]\n\
+             [[group]]\nsession = \"kovan\"\nname = \"Deneb\"\n"
+        );
+        let grant = || toml::from_str::<Operator>(&text).unwrap();
+        // `operator-inventory` path.
+        let labels = grant().checked(false).unwrap();
+        assert!(labels.lists(socket, "kovan"));
+        assert!(!labels.lists(socket, "other"));
+        assert_eq!(labels.team("kovan", "any"), Some(clean("Deneb")));
+        // `machine-join --operator` path: `load()` then `permits()`.
+        assert!(grant().checked(true).is_err());
+        assert!(!labels.permits(socket, "kovan"));
+        // A monitor-only route may ask for the labelled inventory, never for a join.
+        let host = Machine {
+            name: "east".into(),
+            ssh: Some("build-box".into()),
+            program: None,
+            socket: None,
+            server: None,
+            input: false,
+            operator: true,
+            colony: None,
+        };
+        assert!(validate(std::slice::from_ref(&host)).is_ok());
+        let pin = Pin::parse("2.3.4.5.6.7").unwrap();
+        assert!(host.command("machine-join", Some(&pin), true).is_err());
+    }
+    #[test]
+    fn a_refusal_keeps_its_reason_code() {
+        // #59: every transfer refusal was the bare line "refused".
+        let plain = io::Error::new(io::ErrorKind::InvalidInput, "destination already assigned");
+        assert_eq!(reason(&plain), None);
+        let busy = refuse("busy", plain);
+        assert_eq!(reason(&busy), Some("busy"));
+        assert_eq!(busy.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(busy.to_string(), "destination already assigned");
+        // An operating system error of a similar kind carries no code.
+        let os = io::Error::from(io::ErrorKind::AlreadyExists);
+        assert_eq!(reason(&os), None);
+        assert_eq!(refusal(b"refused conflict\n"), Some("conflict"));
+        assert_eq!(refusal(b"refused busy\n"), Some("busy"));
+        assert_eq!(refusal(b"refused unavailable\n"), Some("unavailable"));
+        // An older destination sends no code, a newer one may send another: unknown.
+        assert_eq!(refusal(b"refused\n"), Some("refused"));
+        assert_eq!(refusal(b"refused later\n"), Some("refused"));
+        assert_eq!(refusal(b"refusedX\n"), None);
+        assert_eq!(refusal(b"{\"request\":\"r\"}\n"), None);
+    }
+    #[test]
+    fn operator_rows_follow_the_grant_group_order() {
+        // #145: tmux reports sessions by name; the grant lists hpz before a2cc.
+        let grant: Operator = toml::from_str(concat!(
+            "socket = \"/tmp/kovan-test.sock\"\n",
+            "keyboard = true\n",
+            "sessions = [\"a2cc\", \"hpz\", \"mt\"]\n",
+            "[[group]]\nsession = \"hpz\"\nname = \"Vega\"\n",
+            "[[group]]\nsession = \"a2cc\"\nname = \"A2CC\"\n",
+        ))
+        .unwrap();
+        let row = |session: &str, pane: u32| Row {
+            work_mode: None,
+            team: None,
+            jobs: None,
+            session: session.into(),
+            name: String::new(),
+            state: "idle".into(),
+            task: String::new(),
+            pin: Pin {
+                server: 2,
+                started: 3,
+                session: 4,
+                window: 5,
+                pane,
+                pid: 7,
+            },
+            active: false,
+            target: String::new(),
+            available: true,
+            source: String::new(),
+            safe_idle: false,
+            window: "main".into(),
+            viewport: None,
+        };
+        let mut rows = vec![row("a2cc", 1), row("hpz", 2), row("hpz", 3), row("mt", 4)];
+        grant.arrange(&mut rows);
+        let seen: Vec<_> = rows
+            .iter()
+            .map(|r| (r.session.as_str(), r.pin.pane))
+            .collect();
+        assert_eq!(seen, [("hpz", 2), ("hpz", 3), ("a2cc", 1), ("mt", 4)]);
     }
 }

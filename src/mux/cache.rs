@@ -1,5 +1,5 @@
 //! Reuse only a classification, never screen text. The worker owns the cache.
-use super::{Entry, Mux};
+use super::{Entry, Mux, ReadStatus};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -19,6 +19,7 @@ struct Key {
 struct Value {
     token: String,
     title: String,
+    progress: String,
     at: Instant,
     pair: ResultPair,
 }
@@ -31,7 +32,7 @@ pub(super) fn detect(
     row: &Entry<'_>,
     agent: &str,
     read: impl FnOnce() -> Option<String>,
-) -> ResultPair {
+) -> (String, String, ReadStatus) {
     let key = Key {
         socket: mux.socket.clone(),
         session: row.session.into(),
@@ -40,6 +41,9 @@ pub(super) fn detect(
         pid: row.pid,
         agent: agent.into(),
     };
+    // Compare what the classifier is given, not tmux's raw text: the percent of an
+    // indeterminate bar, or of a hidden one, changes nothing in the reading.
+    let progress = crate::detect::osc_progress(row.progress);
     let valid = row.pid != 0
         && row
             .generation
@@ -54,18 +58,24 @@ pub(super) fn detect(
                     v.at.elapsed() < Duration::from_millis(800)
                         && v.token == row.generation
                         && v.title == row.title
+                        && v.progress == progress
                 })
                 .map(|v| v.pair.clone())
         });
-        if let Some(pair) = hit {
-            return pair;
+        if let Some((state, detail)) = hit {
+            return (state, detail, ReadStatus::Ok);
         }
     }
     let Some(screen) = read() else {
         CACHE.with(|cache| cache.borrow_mut().remove(&key));
-        return ("unknown".into(), "snapshot unavailable".into());
+        // The status carries the failure. The detail is display text only (#65).
+        return (
+            "unknown".into(),
+            "snapshot unavailable".into(),
+            ReadStatus::Unavailable,
+        );
     };
-    let pair = crate::detect::classify(agent, &screen, row.title);
+    let pair = crate::detect::classify_with_progress(agent, &screen, row.title, &progress);
     if valid {
         CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
@@ -77,13 +87,14 @@ pub(super) fn detect(
                 Value {
                     token: row.generation.into(),
                     title: row.title.into(),
+                    progress,
                     at: Instant::now(),
                     pair: pair.clone(),
                 },
             );
         });
     }
-    pair
+    (pair.0, pair.1, ReadStatus::Ok)
 }
 
 #[cfg(test)]
@@ -115,6 +126,7 @@ mod tests {
             sample: false,
             task: "",
             lane: "",
+            progress: "hidden:0",
             generation: "1:84:30",
         };
         assert_eq!(
@@ -141,5 +153,65 @@ mod tests {
         e.generation = ":84:30";
         let _ = detect(&mux, &e, "codex", || Some(String::new()));
         assert_eq!(detect(&mux, &e, "codex", || None).0, "unknown");
+        // #65: a failed read, a fresh read and a cache hit each report a typed status.
+        e.generation = "3:84:30";
+        assert_eq!(
+            detect(&mux, &e, "codex", || None).2,
+            ReadStatus::Unavailable
+        );
+        assert_eq!(
+            detect(&mux, &e, "codex", || Some(String::new())).2,
+            ReadStatus::Ok
+        );
+        assert_eq!(
+            detect(&mux, &e, "codex", || panic!(
+                "unchanged output was read again"
+            ))
+            .2,
+            ReadStatus::Ok
+        );
+    }
+
+    #[test]
+    fn a_changed_progress_bar_invalidates_the_cached_reading() {
+        let mux = Mux {
+            socket: vec![],
+            anchor: None,
+        };
+        let raw = |bar: &str| {
+            format!("$1 @1 %7 9 1:84:30 1 1 0 0 0 1 work kiro - 0 0 - - - - host test test {bar}")
+                .split(' ')
+                .map(|field| if field == "-" { "" } else { field })
+                .collect::<Vec<_>>()
+                .join("\x1f")
+        };
+        let read = |bar: &str, screen: Option<&str>| {
+            let raw = raw(bar);
+            let entry = crate::mux::parse_inventory(&raw).unwrap().remove(0);
+            detect(&mux, &entry, "kiro", || screen.map(str::to_owned))
+        };
+        assert_eq!(read("hidden:0", Some("")).0, "unknown");
+        // Same output generation and title: only the bar changed.
+        assert_eq!(
+            read("indeterminate:0", Some("")),
+            ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
+        );
+        assert_eq!(
+            read("indeterminate:0", None),
+            ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
+        );
+        // The cache holds the normalized payload. A raw value that maps to the same
+        // payload is not a change: no recapture, and a failed capture cannot be reached.
+        assert_eq!(
+            read("indeterminate:40", None),
+            ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
+        );
+        assert_eq!(read("hidden:0", Some("")).0, "unknown");
+        assert_eq!(read("hidden:40", None), ("unknown".into(), "no_match".into(), crate::mux::ReadStatus::Ok));
+        assert_eq!(read("normal:101", None), ("unknown".into(), "no_match".into(), crate::mux::ReadStatus::Ok));
+        assert_eq!(read(":", None), ("unknown".into(), "no_match".into(), crate::mux::ReadStatus::Ok));
+        // A different payload is a change and needs a fresh capture.
+        assert_eq!(read("indeterminate:0", None).1, "snapshot unavailable");
+        assert_eq!(read("indeterminate:0", None).2, crate::mux::ReadStatus::Unavailable);
     }
 }

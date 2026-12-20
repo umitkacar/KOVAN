@@ -20,6 +20,12 @@ This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.3, field by fi
 
 ## Versioning
 
+`kovan observe claude|codex` reads one JSON document up to 2 MiB. The
+preview returns `version: 1`, `provider`, `dispatch: false` and an ordered
+`observations` array. Claude rows have `kind`, `process`, `job` and
+`attention`. Codex returns one row with `scope` and `signal`. Missing or
+unknown fields never imply readiness. See [provider semantics](agent-state-v2.md).
+
 | Interface | Version marker | Notes |
 | --- | --- | --- |
 | `list`, `classify`, `inbox`, `wait`, `home --json` | none | Covered by the KOVAN release version (`kovan --version`). |
@@ -40,8 +46,9 @@ This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.3, field by fi
 | `name` | string | `@kovan-name` if set, otherwise `AGENT %N`, otherwise `COMMAND %N` (`shell %N` without a command). |
 | `window` | string | `WINDOW_INDEX WINDOW_NAME`. |
 | `agent` | string or null | Canonical agent name (`claude`, `codex`, `gemini`, …), or null. |
+| `kind` | string | What runs in the pane, recognised from its process: `agent` when `agent` is set; `terminal` when the foreground command is a known shell (`bash`, `zsh`, `fish`, …) or a known terminal tool or dashboard (`htop`, `top`, `watch`, `less`, `vim`, `k9s`, …); otherwise `unknown`. The list of terminal commands is closed (`terminal_command` in `src/detect/mod.rs`): interpreters and wrappers such as `node`, `python` or `ssh` are not on it, so an agent hidden behind a wrapper reads `unknown`, never `terminal`. `kind` is independent of `state`: a `terminal` pane normally reads `unknown` (`terminal process`), reads `working` with background jobs and `down` once its process exits. The sidebar, Home and desk badge **SHELL** is older and broader: it marks every `unknown` pane without an agent, whatever its `kind`. |
 | `state` | string | Combined state: `working`, `blocked`, `idle`, `done`, `down` or `unknown`. Equal to `pane_state` unless the activity feed changed it. |
-| `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `unrecognized process`, `snapshot unavailable`, or a detection rule ID. |
+| `detail` | string | Why: `pane process exited`, `pane_report`, `local_demo`, `pane in mode`, `terminal process` (a `terminal` pane), `unrecognized process` (neither an agent nor a known terminal command), `snapshot unavailable`, or a detection rule ID. |
 | `active` | bool | Active pane of the active window. |
 | `task` | string | `@kovan-task`, empty if none. |
 | `lane` | string | Pinned board lane (`todo`, `doing`, `review`, `done`) or empty for automatic. |
@@ -58,7 +65,7 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 ```json
 [{"pane_state":"unknown","codename":null,"job_count":2,"activity_status":"fresh","activity_observed_at":1797376347,
   "state_source":"background","state_reason":"active_background_jobs","id":"%0","name":"cat %0","window":"0 work",
-  "agent":null,"state":"working","detail":"unrecognized process","active":true,"task":"Write docs","lane":""}]
+  "agent":null,"kind":"terminal","state":"working","detail":"terminal process","active":true,"task":"Write docs","lane":""}]
 ```
 
 ## `home --groups FILE --json`
@@ -69,7 +76,7 @@ An array of groups in display order: <!-- src/mux/home.rs grouped() -->
 | --- | --- | --- |
 | `group` | string | Group name from the file, or the session name for ungrouped panes. |
 | `session` | string | Session name. |
-| `panes` | array of Pane | Same schema as `list`. |
+| `panes` | array of Pane | Same schema as `list`, including `kind`. |
 | `unavailable` | bool | The session's panes could not be read. |
 | `socket` | string | The tmux server the session lives on: the `-L` name or the `-S` path. |
 | `server_complete` | object | One key per server that answered or failed: `true` when every session on it was read, `false` when the server failed or a session was unavailable. A server that fails is listed even when another server answered; a default server that is not running is left out. |
@@ -78,7 +85,17 @@ A server named with `-L` or `-S` that is absent or fails is an error (exit 1), n
 
 ## `classify`
 
-`{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
+`{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched, `composer_has_text` when the agent's composer holds unsent text). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
+
+### Foreground and background work
+
+The optional `work_mode` on list and machine rows refines `state: "working"`.
+The desks and board show **BACKGROUND** (compact **BG**) when only background work is
+indicated, or **WAITING** when the agent explicitly waits for background
+agents. A live foreground turn can coexist with background jobs. A job count
+alone cannot establish a live turn, completion or availability. Older peers
+without this field keep the original status. Scheduling and wait predicates
+still use the conservative state. A missing mode is not proof of a live turn.
 
 ## `inbox --json`
 
@@ -98,8 +115,8 @@ One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
 
 | `kind` | `state` | Extra fields |
 | --- | --- | --- |
-| `pane` | `blocked`, `down` or `done` | `window` (string), `name` (string), `active` (bool) |
-| `handoff` | `pending` (open handoff, including `assigning`) | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
+| `pane` | `blocked`, `down`, `done` or `unsent input` (text typed in the composer and not sent; sorted with `done`) | `window` (string), `name` (string), `active` (bool) |
+| `handoff` | `pending` (open handoff), `assigning` (half-applied: the target was being assigned when the record stopped), `expired` or `orphaned`; `assigning`, `expired` and `orphaned` always set `needs_review` | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
 
 For a handoff item `id` is the journal ID and `session` the session name. Notes and `detail` are never included. With `--stale`, `items` holds only handoffs with `needs_review: true`, while the counts and `complete` are unchanged. `needs_review` is advisory and never closes a request.
 
@@ -198,7 +215,7 @@ Receipt (stdout of `transfer`):
 | `to` | string | Encoded destination pin. |
 | `state` | string | State of that handoff record (`pending` for a new proposal). |
 
-A refusal (`refused` on the destination) or a missing or mismatched receipt makes `transfer` exit 1 without JSON.
+A refusal or a missing or mismatched receipt makes `transfer` exit 1 without JSON. The destination writes `refused CODE`: `conflict` (the same ID was used with different content: do not retry with that ID), `busy` (the destination is already assigned or in use: retry the same command later), `unavailable` (the target pane is gone or no longer matches its pin: choose another target). A destination older than 0.9.0-alpha.3 writes a bare `refused`; a newer caller reads that as code `refused`. An older caller that meets `refused CODE` from a newer destination reports a JSON parse error instead of "refused" and still accepts no receipt, so upgrade both ends together.
 
 ### `roster --json`
 
@@ -238,13 +255,13 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | --- | --- | --- |
 | `project` | string | Project. |
 | `workers[]` | object | `name`, `server` (tmux server PID of the bound pane), `pane` (`%N`), `skill`, `enabled`, `source` (`state_source` of the pane: `pane`, `report`, `background`, `activity`, or `disconnected`), `sampled_ms`, `age_ms`, `stale` (no live observation, or older than 5 s), `eligible` (would receive work now), `state` (Row state or `offline`), `unread` (integer). |
-| `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`. |
+| `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`, `server` (number or null: the tmux server pid recorded when the job was assigned; null before assignment). The text view prints it in a SERVER column, `-` when unknown. |
 
 **Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "items": [{id, attempt, title, event, state}]}`. `quiet` reports whether `NAME` is muted at the current UTC hour. `watch` and `serve` print each new item once, as its own line, while not muted.
 
 Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 
-**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is a generic error category, not the message. <!-- src/mux/machines/flow.rs:772-787 -->
+**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is `conflict` (do not retry it unchanged), `busy` (retry the same command) or `unavailable` (check the pane first) when the coordinator knows the reason, otherwise a generic error category; never the message. <!-- src/mux/machines/flow.rs:772-787 -->
 
 ## Files written by KOVAN
 

@@ -38,7 +38,8 @@ Keep that output private if it contains real project names.
 | --- | --- | --- |
 | Home attaches without a rail | You selected a personal `kovan` or `kovan-demo` workspace | Use `kovan -L kovan desk` to monitor |
 | A new window has no sidebar | Sidebars belong to one window | Run `kovan open` in that window |
-| The sidebar closed after **Esc** | With no search and Needs You off, **Esc** closes the sidebar | Run `kovan open` again. In a demo, **Tab** in an example reopens it |
+| The sidebar closed after **Esc** | With no search and Needs You off, **Esc** closes the sidebar | Run `kovan open` again, as the closing message says. In a demo, **Tab** in an example reopens it |
+| The sidebar is gone and did not come back | It was closed or its pane was killed. KOVAN does not reopen it on its own | Run `kovan open` in that window, or `kovan start NAME` from a regular terminal. A session made by `kovan start` shows **kovan open  Sidebar** in its status bar while the current window has none |
 
 ## The desk does not start
 

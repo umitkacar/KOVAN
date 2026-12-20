@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 # Keep the full socket path below macOS's 104-byte limit. Count bytes,
 # since an inherited TMPDIR may contain multibyte characters.
@@ -21,18 +22,18 @@ if "$bin" -S "$socket" -t garden start --detach other 2>/dev/null; then exit 1; 
 "$bin" -S "$socket" -t garden list | jq -e 'length==1' >/dev/null
 before=$(tmux -S "$socket" list-panes -s -t garden: -F '#{pane_id} #{pane_pid}')
 "$bin" -S "$socket" start --detach garden
-[[ $(tmux -S "$socket" list-panes -s -t garden: -F '#{pane_id} #{pane_pid}') == "$before" ]]
-[[ $(tmux -S "$socket" show-options -v -t garden mouse) == on ]]
-[[ $(tmux -S "$socket" show-options -gv mouse) == off ]]
+[[ $(tmux -S "$socket" list-panes -s -t garden: -F '#{pane_id} #{pane_pid}') == "$before" ]] || fail
+[[ $(tmux -S "$socket" show-options -v -t garden mouse) == on ]] || fail
+[[ $(tmux -S "$socket" show-options -gv mouse) == off ]] || fail
 if "$bin" -S "$socket" start --detach 'no:bad' 2>/dev/null; then exit 1; fi
 if "$bin" -S "$socket" start --detach '-invalid' 2>/dev/null; then exit 1; fi
-[[ $(tmux -S "$socket" list-sessions -F '#{session_name}' | wc -l) -eq 2 ]]
-[[ $(tmux -S "$socket" list-panes -t neighbor: -F '#{pane_id}' | wc -l) -eq 1 ]]
+[[ $(tmux -S "$socket" list-sessions -F '#{session_name}' | wc -l) -eq 2 ]] || fail
+[[ $(tmux -S "$socket" list-panes -t neighbor: -F '#{pane_id}' | wc -l) -eq 1 ]] || fail
 "$bin" -S "$socket" -t neighbor open &
 first=$!
 "$bin" -S "$socket" -t neighbor open &
 second=$!
 wait "$first"
 wait "$second"
-[[ $(tmux -S "$socket" list-panes -t neighbor: -F '#{@kovan-sidebar}' | grep -c '^1$') -eq 1 ]]
+[[ $(tmux -S "$socket" list-panes -t neighbor: -F '#{@kovan-sidebar}' | grep -c '^1$') -eq 1 ]] || fail
 echo "PASS  dedicated shell, idempotent resume, session-local mouse, invalid names"
