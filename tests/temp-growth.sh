@@ -13,7 +13,7 @@ TMPDIR="$base" bash "$(dirname "$0")/doctor.sh" >/dev/null
 TMPDIR="$base" bash "$(dirname "$0")/doctor.sh" >/dev/null
 roots=0
 for entry in "$base"/kvd* "$base"/kv-doctor*; do
-    [[ -d $entry ]] && roots=$((roots + 1))
+    if [[ -d $entry ]]; then roots=$((roots + 1)); fi
 done
 [[ $roots -eq 1 ]] || fail "expected one reused doctor root in $base, found $roots"
 echo "PASS  doctor.sh reuses one test root (no per-run copy left behind)"

@@ -12,7 +12,10 @@ Notation: brackets mark optional parts and `A | B` means one of the two. Upperca
 
 For a read-only provider snapshot, pipe `claude agents --json` to
 `kovan observe claude`, or send one App Server notification to
-`kovan observe codex`. See the [twenty-label trigger map](agent-state-v2.md).
+`kovan observe codex`. Add `--v2` before the provider for a normalized view.
+`kovan observe --catalog` lists public states and their evidence requirements.
+`kovan observe --replay claude|codex` checks one caller-correlated event history.
+See the [twenty-label trigger map and replay example](agent-state-v2.md).
 
 ```text
 kovan [-L NAME | -S SOCKET] [-t SESSION] VERB [ARGS...]
