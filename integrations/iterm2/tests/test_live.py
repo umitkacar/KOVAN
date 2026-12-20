@@ -132,3 +132,14 @@ class ServerLifetime(unittest.TestCase):
         self.assertIs(live.same_server((1, 2), (3, 4)), False)
         self.assertIs(live.same_server(None, (3, 4)), False, "a server that appeared mid-read: skip")
         self.assertIsNone(live.same_server(None, None), "no server: plan without a lifetime")
+
+
+class MixedRound(unittest.TestCase):
+    def test_a_round_whose_server_changed_mid_read_plans_nothing_and_keeps_the_snapshot(self):
+        panes = live.read_once(list_doc)
+        number = badges.pane_number(panes[0].id)
+        tracker, snap = badges.Tracker(), live.Snapshot()
+        tracker.commit(live.plan_round(tracker, snap, panes, {number: "tab"}, (1, 1)))
+        self.assertEqual(live.plan_round(tracker, snap, (), {}, live.same_server((1, 1), (2, 2))), ())
+        self.assertEqual(snap.pane_for("tab").id, panes[0].id, "the last good snapshot stays")
+        self.assertEqual(live.plan_round(tracker, snap, panes, {number: "tab"}, (1, 1)), (), "nothing marked stale")
