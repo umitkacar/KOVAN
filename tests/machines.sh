@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Exercise independent servers with deliberately overlapping pane IDs.
 set -euo pipefail
+step=setup
+trap 'rc=$?; if (( rc != 0 )); then printf "FAIL %s: %s\n" "${0##*/}" "$step" >&2; fi' EXIT
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
@@ -20,9 +22,31 @@ cleanup() {
     if [[ -S "$east" ]]; then tmux -S "$east" kill-session -t '=studio' || true; fi
     if [[ -S "$west" ]]; then tmux -S "$west" kill-session -t '=studio' || true; fi
 }
-trap cleanup EXIT
+# Bash can report expansion errors inside a conditional without failing
+# the command. Never certify a step that emitted an unexpected diagnostic.
+diagnostics="$root/machines.stderr"
+completed=no
+finish() {
+    local rc=$?
+    exec 2>&3 3>&-
+    cleanup
+    if [[ -s $diagnostics ]]; then
+        cat "$diagnostics" >&2
+        rc=1
+    fi
+    if [[ $completed != yes && $rc == 0 ]]; then rc=1; fi
+    if (( rc != 0 )); then printf 'FAIL %s: %s\n' "${0##*/}" "$step" >&2; fi
+    exit "$rc"
+}
+pass_step() {
+    [[ ! -s $diagnostics ]] || exit 1
+    printf 'PASS  %s\n' "$step"
+}
+exec 3>&2 2>"$diagnostics"
+trap finish EXIT
 trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
 
+step='ordered SSH routes, timeout policy, failures and no replay'
 # Use the real SSH client for the closed loopback endpoints. The successful
 # endpoint and remote failures are local programs, with no login or keys.
 (
@@ -113,8 +137,10 @@ SH
     [[ $(cat "$TRACE") == $'wired 2\njoin 2\njoin 2' ]] || fail "interactive retry"
     grep -Fx -- -tt "$TRACE.join" >/dev/null
     [[ $(tail -3 "$TRACE.join") == $'machine-join\n2.3.4.5.6.7\n--operator' ]] || fail "operator pin changed"
-    echo 'PASS  ordered SSH routes, timeout policy, failures and no replay'
 )
+pass_step
+
+step='colliding pane IDs, receipt, idempotent retry, conflict and manual acceptance'
 
 cat >"$file" <<EOF
 [[machine]]
@@ -165,7 +191,9 @@ propose 'Compare results' | jq -e '.state=="accepted"' >/dev/null
 reject "$bin" transfer "$file" "$a" "$b" --id job-busy --note 'Second task' --stage verify
 grep -q 'destination refused the proposal; busy:' "$root/rejected.log" || fail "#59 busy code: $(cat "$root/rejected.log")"
 "$bin" -S "$west" -t studio list | jq -e '.[0].task=="Check both themes"' >/dev/null
-echo 'PASS  colliding pane IDs, receipt, idempotent retry, conflict and manual acceptance'
+pass_step
+
+step='default machine inventory attaches no clients'
 
 start_desk() {
     tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
@@ -206,7 +234,9 @@ for try in {1..100}; do
     if ! tmux -S "$display" has-session -t '=display' 2>/dev/null; then break; fi
     sleep .05
 done
-echo 'PASS  default machine inventory attaches no clients'
+pass_step
+
+step='scoped operator inventory, group, wrong-session and file-mode checks'
 for prefix in "$root/without-grant" "$root/endpoint"; do
     refresh_pair "$bin" "$prefix"
     bash scripts/install.sh "$bin" "$prefix" >/dev/null
@@ -237,7 +267,9 @@ sed '/name = "east"/a\
 operator = true
 ' "$file" > "$root/scoped.toml"
 file="$root/scoped.toml"
-echo 'PASS  scoped operator inventory, group, wrong-session and file-mode checks'
+pass_step
+
+step='machine shortcuts and adaptive rail at 75, 105 and 140 columns'
 create_host "$north" Gamma
 cat >> "$file" <<EOF
 [[machine]]
@@ -270,7 +302,9 @@ wait_text 'monitor only'
 for sock in "$east" "$west" "$north"; do
     [[ -z $(tmux -S "$sock" list-clients -F '#{client_pid}') ]] || fail
 done
-echo 'PASS  machine shortcuts and adaptive rail at 75, 105 and 140 columns'
+pass_step
+
+step='alternating real clients, rail retained, typing isolated'
 for name in east west east; do
     case "$name" in
         east) sock=$east ;;
@@ -285,7 +319,9 @@ for name in east west east; do
 done
 [[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]] || fail
 [[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]] || fail
-echo 'PASS  alternating real clients, rail retained, typing isolated'
+pass_step
+
+step='folding every machine retains the attached terminal and input route'
 input F9
 input C
 wait_text 'Expand all machines'
@@ -297,7 +333,9 @@ input F9
 input a
 wait_text Gamma
 wait_text Beta
-echo 'PASS  folding every machine retains the attached terminal and input route'
+pass_step
+
+step='reselect restores the requested source after an external window change'
 # Another attached client changes the session's active window.
 other=$(tmux -S "$east" new-window -t studio: -n Elsewhere -P -F '#{pane_id}' /bin/cat -u)
 wait_text Elsewhere
@@ -308,14 +346,17 @@ for attempt in {1..65}; do
 done
 [[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]] || fail
 [[ -z $(tmux -S "$east" capture-pane -pt "$other") ]] || fail
-echo 'PASS  reselect restores the requested source after an external window change'
+pass_step
+
+step='offline isolation, reconnect, stale target refusal and source survival'
 tmux -S "$west" kill-session -t '=studio'
 # A previously reachable machine shows its last successful poll (#148).
 wait_text 'west · endpoint error'
 wait_text 'No connection · last seen'
 wait_text 'OFF'
 wait_text Alpha
-if "$bin" machines "$file" --json >"$root/partial.json"; then exit 1; fi
+if "$bin" machines "$file" --json >"$root/partial.json" 2>"$root/partial.err"; then exit 1; fi
+grep -Fxq 'kovan: one or more machines unavailable' "$root/partial.err"
 jq -e '(.complete|not) and .machines[0].online and (.machines[1].online|not)' "$root/partial.json" >/dev/null
 create_host "$west" Recovered
 wait_text Recovered
@@ -331,4 +372,5 @@ for try in {1..80}; do
 done
 [[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] || fail
 [[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connected ]] || fail
-echo 'PASS  offline isolation, reconnect, stale target refusal and source survival'
+pass_step
+completed=yes
