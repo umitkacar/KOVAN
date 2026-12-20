@@ -109,3 +109,26 @@ class Reads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServerLifetime(unittest.TestCase):
+    """KOVAN's Pin: %N is only meaningful within one server lifetime (pid, start time)."""
+
+    def test_a_restarted_server_marks_the_old_tab_stale_instead_of_carrying_its_badge(self):
+        panes = live.read_once(list_doc)
+        number = badges.pane_number(panes[0].id)
+        tracker, snap = badges.Tracker(), live.Snapshot()
+        first = live.plan_round(tracker, snap, panes, {number: "tab-old"}, (100, 1))
+        tracker.commit(first)
+        self.assertIn("tab-old", [a.session for a in first])
+        restarted = live.plan_round(tracker, snap, panes, {number: "tab-old"}, (200, 2))
+        self.assertEqual({a.badge for a in restarted}, {badges.STALE_BADGE}, "old tabs stale, nothing carried over")
+        tracker.commit(restarted)
+        fresh = live.plan_round(tracker, snap, panes, {number: "tab-new"}, (200, 2))
+        self.assertIn("tab-new", [a.session for a in fresh])
+
+    def test_a_round_whose_server_changed_during_the_read_is_skipped(self):
+        self.assertEqual(live.same_server((1, 2), (1, 2)), (1, 2))
+        self.assertIs(live.same_server((1, 2), (3, 4)), False)
+        self.assertIs(live.same_server(None, (3, 4)), False, "a server that appeared mid-read: skip")
+        self.assertIsNone(live.same_server(None, None), "no server: plan without a lifetime")

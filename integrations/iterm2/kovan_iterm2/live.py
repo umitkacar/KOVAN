@@ -95,6 +95,20 @@ def owns(process: str | None, marker: object, base: list[str]) -> bool:
     return argv is not None and marker == cl.identity(argv)
 
 
+def plan_round(tracker, snapshot: Snapshot, panes: tuple[Pane, ...], sessions: dict[int, str],
+               lifetime: tuple[int, int] | None):
+    """One round's plan: the status bar snapshot and the badge changes, with the server's lifetime so a restarted
+    server (same %N, another pane; KOVAN's Pin) marks the old tabs stale instead of carrying their badges over."""
+    snapshot.update(panes, sessions)
+    return tracker.plan(panes, sessions, lifetime=lifetime)
+
+
+def same_server(before: tuple[int, int] | None, after: tuple[int, int] | None) -> tuple[int, int] | None | bool:
+    """The lifetime to plan with when the server did not change during the read; False when it did (skip the round:
+    the list may mix two servers). No server before and after gives None (plan without a lifetime)."""
+    return before if before == after else False
+
+
 async def owned_sessions(connection, base: list[str]) -> dict[int, str]:  # pragma: no cover - needs iTerm2
     """{pane number: session id} for every session of a tmux connection whose gateway is this core's client on this
     route (any session): the process is exactly that client and the gateway's marker is that client's identity."""
@@ -148,11 +162,12 @@ async def autolaunch(connection) -> None:  # pragma: no cover - needs iTerm2
     tracker, log = badges.Tracker(), StateLog(source="KOVAN list", waiting="badges and the status bar")
     while True:
         try:
+            before = await asyncio.to_thread(cl.server_lifetime, core, target)
             panes = await asyncio.to_thread(read_once, read_list, log)
-            if panes is not None:
+            lifetime = same_server(before, await asyncio.to_thread(cl.server_lifetime, core, target))
+            if panes is not None and lifetime is not False:
                 sessions = await owned_sessions(connection, base)
-                snapshot.update(panes, sessions)
-                actions = tracker.plan(panes, sessions)
+                actions = plan_round(tracker, snapshot, panes, sessions, lifetime)
                 if actions:
                     app = await iterm2.async_get_app(connection)
                     gone = set(await badges.apply(app, actions))
