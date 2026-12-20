@@ -532,9 +532,9 @@ Example: `kovan -L kovan flow studio submit docs1 author review "Check the insta
 ### `review`
 
 ```text
-kovan review [--staged]
-kovan review --pr NUMBER [--repo OWNER/REPO]
-kovan review --prs [--repo OWNER/REPO]
+kovan review [--staged] [--json]
+kovan review --pr NUMBER [--repo OWNER/REPO] [--json]
+kovan review --prs [--repo OWNER/REPO] [--json]
 kovan review --help
 ```
 
@@ -545,11 +545,12 @@ kovan review                     Unstaged changes to tracked files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
+Add --json to any review command for one JSON document without the viewer.
 Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carriage return.
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-Read-only viewer. The GitHub forms call the `gh` CLI. Piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
+Read-only viewer. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
 
 Example: `kovan review --staged | less`
 
