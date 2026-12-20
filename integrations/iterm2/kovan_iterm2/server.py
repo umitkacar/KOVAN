@@ -17,6 +17,7 @@ import secrets
 import subprocess
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -31,7 +32,6 @@ _MAX_BODY = 4096
 _FORM_TYPE = "application/x-www-form-urlencoded"
 _PANE_ID = re.compile(r"%[0-9]+")
 _CONTENT_LENGTH = re.compile(r"[0-9]+")
-_VIEW_NAMES = frozenset({"sidebar", "board", "home", "inbox", "flow", "desk", "review"})
 
 _CSP = (
     "default-src 'none'; "
@@ -151,6 +151,65 @@ def _navigation(parameters: dict[str, list[str]]) -> dict[str, str]:
     return {key: values[0] for key, values in parameters.items() if key in NAVIGATION_KEYS}
 
 
+@dataclass(frozen=True)
+class _Context:
+    """What a renderer may use besides the snapshot: the two local action URLs and the parsed query."""
+
+    focus_url: str
+    native_url: str | None
+    parameters: dict[str, list[str]]
+    navigation: dict[str, str]
+
+
+def _sidebar(snapshot: Any, c: _Context) -> str:
+    return views.render_sidebar(snapshot, focus_url=c.focus_url,
+                                attention_only=c.parameters.get("attention", [""])[0] == "1",
+                                query=c.parameters.get("q", [""])[0], navigation=c.navigation,
+                                native_url=c.native_url)
+
+
+def _board(snapshot: Any, c: _Context) -> str:
+    return views.render_board(snapshot, focus_url=c.focus_url, navigation=c.navigation, native_url=c.native_url)
+
+
+def _home(snapshot: Any, c: _Context) -> str:
+    if isinstance(snapshot, dict) and "home" in snapshot:
+        return views.render_home(snapshot["home"], focus_url=c.focus_url, navigation=c.navigation,
+                                 preview=snapshot.get("preview"), native_url=c.native_url)
+    return views.render_home(snapshot, focus_url=c.focus_url, navigation=c.navigation, native_url=c.native_url)
+
+
+def _flow(snapshot: Any, c: _Context) -> str:
+    if isinstance(snapshot, dict) and "report" in snapshot:
+        return views.render_project(snapshot, c.navigation.get("at", ""), native_url=c.native_url)
+    return views.render_flow(snapshot, native_url=c.native_url)
+
+
+@dataclass(frozen=True)
+class View:
+    """One Toolbelt view: its URL name, its Toolbelt title and its renderer. An optional view exists only when the
+    server was given its source (the Review view needs --review-dir)."""
+
+    name: str
+    title: str
+    render: Callable[[Any, _Context], str]
+    optional: bool = False
+
+
+# The one registry, in Toolbelt order. A new view is one row here (plus its source when it is optional).
+REGISTRY: tuple[View, ...] = (
+    View("sidebar", "Sidebar", _sidebar),
+    View("board", "Board", _board),
+    View("home", "Home", _home),
+    View("inbox", "Inbox", lambda snapshot, c: views.render_inbox(snapshot)),
+    View("flow", "Flow", _flow),
+    View("desk", "Desk", lambda snapshot, c: views.render_desk(snapshot)),
+    View("review", "Review", lambda snapshot, c: views.render_review(snapshot, c.navigation), optional=True),
+)
+_BY_NAME = {view.name: view for view in REGISTRY}
+_VIEW_NAMES = frozenset(_BY_NAME)
+
+
 def _render(
     name: str,
     snapshot: Any,
@@ -158,43 +217,12 @@ def _render(
     query_string: str,
     native_url: str | None = None,
 ) -> str:
-    """Dispatch a snapshot to its corresponding pure HTML renderer."""
+    """Dispatch a snapshot to its registered pure HTML renderer."""
+    view = _BY_NAME.get(name)
+    if view is None:
+        raise ValueError("Unknown view")
     parameters = parse_qs(query_string, keep_blank_values=True)
-    navigation = _navigation(parameters)
-    if name == "sidebar":
-        return views.render_sidebar(
-            snapshot,
-            focus_url=focus_url,
-            attention_only=parameters.get("attention", [""])[0] == "1",
-            query=parameters.get("q", [""])[0],
-            navigation=navigation,
-            native_url=native_url,
-        )
-
-    if name == "board":
-        return views.render_board(snapshot, focus_url=focus_url, navigation=navigation, native_url=native_url)
-
-    if name == "home":
-        if isinstance(snapshot, dict) and "home" in snapshot:
-            return views.render_home(snapshot["home"], focus_url=focus_url, navigation=navigation,
-                                     preview=snapshot.get("preview"), native_url=native_url)
-        return views.render_home(snapshot, focus_url=focus_url, navigation=navigation, native_url=native_url)
-
-    if name == "inbox":
-        return views.render_inbox(snapshot)
-
-    if name == "desk":
-        return views.render_desk(snapshot)
-
-    if name == "review":
-        return views.render_review(snapshot, navigation)
-
-    if name == "flow":
-        if isinstance(snapshot, dict) and "report" in snapshot:
-            return views.render_project(snapshot, navigation.get("at", ""), native_url=native_url)
-        return views.render_flow(snapshot, native_url=native_url)
-
-    raise ValueError("Unknown view")
+    return view.render(snapshot, _Context(focus_url, native_url, parameters, _navigation(parameters)))
 
 
 class _HTTPServer(ThreadingHTTPServer):
@@ -598,6 +626,11 @@ class ViewServer:
         except Exception:  # noqa: BLE001 - a pane that closed or left the session must not break Home
             preview = None
         return {"home": groups, "preview": preview}
+
+    def available_views(self) -> tuple[View, ...]:
+        """The registry minus the optional views whose source this server was not given."""
+        optional_sources = {"review": self._review_source}
+        return tuple(view for view in REGISTRY if not view.optional or optional_sources.get(view.name) is not None)
 
     def url(self, name: str) -> str:
         """Return the complete capability URL for a running server's view."""
