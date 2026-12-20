@@ -19,7 +19,7 @@ def page(view, **query):
         if query.get("thread"):
             data["thread"] = fixture(query["thread"])
     else:
-        data = fixture("home" if view == "home" else "list")
+        data = fixture({"home": "home", "review": "review"}.get(view, "list"))
     return _render(view, data, "/token/focus", urlencode(query))
 
 
@@ -277,28 +277,45 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
 
     def test_review_viewer_j_k_l146(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        # j/k: one line; the link anchors the selected line (guide.md, file 1 of the real capture).
+        body = page("review", file="1", at="3")
+        self.assertRegex(body, r'accesskey="k" href="\?file=1&amp;at=2#line-2"')
+        self.assertRegex(body, r'accesskey="j" href="\?file=1&amp;at=4#line-4"')
+        self.assertIn('<span id="line-3" class="diff context" aria-current="true">', body)
 
     def test_review_viewer_pgup_pgdn_l147(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        body = page("review", file="1", at="0")
+        self.assertRegex(body, r'<a href="\?file=1&amp;at=7#line-7">Next page</a>')      # clamped to the last line
+        self.assertRegex(body, r'<a href="\?file=1&amp;at=0#line-0">Previous page</a>')
 
     def test_review_viewer_h_l_l148(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        self.skipTest("Horizontal pan is the web view's own scroll of the <pre>; a script-free view cannot bind h/l.")
 
     def test_review_viewer_n_p_l149(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        body = page("review", file="1")
+        self.assertRegex(body, r'accesskey="n" href="\?file=2"')
+        self.assertRegex(body, r'accesskey="p" href="\?file=0"')
+        self.assertIn('<h2 data-file="1">guide.md (modified)</h2>', body)
+        self.assertIn("+Step 2 &lt;done&gt; &amp; checked", body)          # escaped, with its marker
+        last = page("review", file="2")                                   # on the last file n stays there
+        self.assertRegex(last, r'accesskey="n" href="\?file=2"')
+        self.assertRegex(page("review", file="0"), r'accesskey="p" href="\?file=0"')
 
     def test_review_viewer_g_home_l150(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        self.assertRegex(page("review", file="1", at="5"), r'accesskey="g" href="\?file=1&amp;at=0#line-0"')
 
     def test_review_viewer_g_end_l151(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        # G·End: the Last line link (an HTML access key is case-insensitive, so G cannot differ from g).
+        self.assertRegex(page("review", file="1", at="0"), r'<a href="\?file=1&amp;at=7#line-7">Last line</a>')
 
     def test_review_viewer_item_l152(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        body = page("review")
+        self.assertRegex(body, r'<details><summary accesskey="\?">Keys</summary>')
+        self.assertNotIn("<script", body)
 
     def test_review_viewer_q_esc_l153(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        self.skipTest("Closing the Toolbelt is the native close action (separate PR); this view adds it once both "
+                      "are on main.")
 
     def test_demo_examples_enter_l161(self):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")

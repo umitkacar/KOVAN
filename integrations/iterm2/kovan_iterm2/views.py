@@ -891,3 +891,92 @@ def render_project(snapshot: dict[str, Any], at: str = "") -> str:
 def _event(event: dict[str, Any]) -> str:
     return (f'<article>Sequence {_number(event, "seq", "event")} · {_html(event["kind"])} '
             f'· {_html(event["actor"])} → {_html(event["to"])}<pre>{_html(event["body"])}</pre></article>')
+
+_REVIEW_PAGE = 20
+_REVIEW_STATUS = ("modified", "added", "deleted", "renamed")
+_REVIEW_KINDS = {"context": " ", "add": "+", "del": "-"}
+
+
+def _review_files(document: Any) -> list[dict[str, Any]]:
+    value = _object(_decode(document, "review"), "review")
+    if value.get("version") != 1:
+        raise ValueError("review.version: expected 1")
+    source = _object(value.get("source"), "review.source")
+    if source.get("kind") not in ("unstaged", "staged", "pr"):
+        raise ValueError("review.source.kind: expected unstaged, staged or pr")
+    files = _field(value, "files", list, "review")
+    checked = []
+    for index, raw in enumerate(files):
+        where = f"review.files[{index}]"
+        row = _object(raw, where)
+        path = _text(row, "path", where)
+        old = row.get("old_path")
+        if old is not None and not isinstance(old, str):
+            raise ValueError(f"{where}.old_path: expected a string or null")
+        status = row.get("status")
+        if status not in _REVIEW_STATUS:
+            raise ValueError(f"{where}.status: unknown")
+        binary = _field(row, "binary", bool, where)
+        lines = []
+        for h, rawhunk in enumerate(_field(row, "hunks", list, where)):
+            hunk = _object(rawhunk, f"{where}.hunks[{h}]")
+            lines.append(("hunk", _text(hunk, "header", f"{where}.hunks[{h}]")))
+            for n, rawline in enumerate(_field(hunk, "lines", list, f"{where}.hunks[{h}]")):
+                line = _object(rawline, f"{where}.hunks[{h}].lines[{n}]")
+                kind = line.get("kind")
+                if kind not in _REVIEW_KINDS:
+                    raise ValueError(f"{where}.hunks[{h}].lines[{n}].kind: unknown")
+                lines.append((kind, _text(line, "text", f"{where}.hunks[{h}].lines[{n}]")))
+        checked.append({"path": path, "old_path": old, "status": status, "binary": binary, "lines": lines})
+    return checked
+
+
+def render_review(document: Any, navigation: dict[str, str] | None = None) -> str:
+    """`kovan review --json` as a read-only Toolbelt viewer: one file at a time, j/k one line, page links,
+    n/p next or previous file, g first line, ? the key list. The viewer never changes the repository."""
+    files = _review_files(document)
+    params = navigation or {}
+    if not files:
+        return _document("REVIEW", _link("Refresh", "r", {}) + _empty("No changes."))
+    raw = params.get("file", "")
+    current = min(int(raw), len(files) - 1) if re.fullmatch(r"[0-9]{1,6}", raw) else 0
+    chosen = files[current]
+    lines = chosen["lines"]
+    at = _position(params, len(lines)) if lines else 0
+
+    def move(target: int) -> dict[str, str]:
+        return {"file": str(current), "at": str(min(max(0, target), max(0, len(lines) - 1)))}
+
+    links = [_link("Refresh", "r", move(at), f"#line-{at}")]
+    links.append(_link("Previous file", "p", {"file": str(max(0, current - 1))}))
+    links.append(_link("Next file", "n", {"file": str(min(len(files) - 1, current + 1))}))
+    if lines:
+        for label, key, target in (("First line", "g", 0), ("Previous page", "", at - _REVIEW_PAGE),
+                                   ("Previous line", "k", at - 1), ("Next line", "j", at + 1),
+                                   ("Next page", "", at + _REVIEW_PAGE), ("Last line", "", len(lines) - 1)):
+            target_at = move(target)["at"]
+            links.append(_link(label, key, move(target), f"#line-{target_at}"))
+    links.append('<details><summary accesskey="?">Keys</summary>'
+                 "Access keys: j/k one line, n/p next or previous file, g first line, r refresh. "
+                 "Previous page, Next page and Last line are links.</details>")
+    mark = ' aria-current="true"'
+    listing = "".join(
+        f"<li{mark if i == current else ''}>"
+        + _link(f'{f["status"]} {f["old_path"] + " → " if f["old_path"] else ""}{f["path"]}', "", {"file": str(i)})
+        + "</li>"
+        for i, f in enumerate(files)
+    )
+    if chosen["binary"]:
+        body = _empty("Binary file.")
+    elif not lines:
+        body = _empty("No hunks (a pure rename).")
+    else:
+        rows = []
+        for i, (kind, text) in enumerate(lines):
+            marker = "" if kind == "hunk" else _REVIEW_KINDS[kind]
+            selected = ' aria-current="true"' if i == at else ""
+            rows.append(f'<span id="line-{i}" class="diff {kind}"{selected}>{_html(marker + _clean(text))}</span>')
+        body = '<pre class="review">' + "\n".join(rows) + "</pre>"
+    heading = f'<h2 data-file="{current}">{_html(chosen["path"])} ({_html(chosen["status"])})</h2>'
+    return _document("REVIEW", '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
+                     + f'<ol class="files">{listing}</ol>' + heading + body)

@@ -25,6 +25,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 from kovan_iterm2 import views
@@ -1159,3 +1160,80 @@ class ViewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _kovan_has_review_json() -> bool:
+    from tests.test_core_link import installed_kovan
+    kovan = installed_kovan()
+    if kovan is None:
+        return False
+    out = subprocess.run([str(kovan), "review", "--help"], capture_output=True, text=True, timeout=10, check=False)
+    return "--json" in out.stdout + out.stderr
+
+
+@unittest.skipUnless(_kovan_has_review_json(), "NOT RUN: no installed kovan with `review --json` (KOVAN J4) on PATH")
+class ReviewLive(unittest.TestCase):
+    """`kovan review` as the Review view: the installed kovan in a private Git repository, through the real
+    ReviewSource and the loopback ViewServer. The view never changes the repository."""
+
+    def setUp(self):
+        from tests.test_core_link import installed_kovan, private_dir
+        self.kovan = installed_kovan()
+        self.dir = private_dir("krv-")
+        self.repo = self.dir / "repo"
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.dir), "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "GIT_CONFIG_NOSYSTEM": "1"}
+        self.git("init", "-q", str(self.repo), cwd=self.dir)
+        for key, value in (("user.name", "operator"), ("user.email", "operator@example.invalid")):
+            self.git("config", key, value)
+        (self.repo / "guide.md").write_text("Guide\nStep one\n")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, capture_output=True, timeout=30,
+                       check=True)
+
+    def body(self, query=""):
+        from urllib.request import urlopen
+
+        from kovan_iterm2.server import ReviewSource, ViewServer
+        server = ViewServer(lambda name: [], lambda pane: True,
+                            review_source=ReviewSource(str(self.kovan), str(self.repo)), port=0)
+        self.addCleanup(server.stop)
+        server.start()
+        with urlopen(server.url("review") + query, timeout=20) as response:
+            return response.status, response.read().decode("utf-8")
+
+    def test_verb_review_l507(self):
+        (self.repo / "guide.md").write_text("Guide\nStep 1 <done> & checked\n")
+        status, body = self.body()
+        self.assertEqual(status, 200)
+        self.assertIn('<h2 data-file="0">guide.md (modified)</h2>', body)
+        self.assertIn("-Step one", body)
+        self.assertIn("+Step 1 &lt;done&gt; &amp; checked", body)
+        self.assertEqual((self.repo / "guide.md").read_text(), "Guide\nStep 1 <done> & checked\n")   # untouched
+
+    def test_review_of_a_clean_tree_says_no_changes(self):
+        status, body = self.body()
+        self.assertEqual(status, 200)
+        self.assertIn("No changes.", body)
+
+    def test_review_needs_an_absolute_existing_directory(self):
+        from kovan_iterm2.server import ReviewSource
+        for bad in ("repo", str(self.dir / "missing")):
+            with self.subTest(directory=bad), self.assertRaises(ValueError):
+                ReviewSource(str(self.kovan), bad)
+
+    def test_a_server_without_review_answers_404(self):
+        from urllib.error import HTTPError
+        from urllib.request import urlopen
+
+        from kovan_iterm2.server import ViewServer
+        server = ViewServer(lambda name: [], lambda pane: True, port=0)
+        self.addCleanup(server.stop)
+        server.start()
+        with self.assertRaises(HTTPError) as caught:
+            urlopen(server.url("review"), timeout=10)
+        self.assertEqual(caught.exception.code, 404)
+        caught.exception.close()
