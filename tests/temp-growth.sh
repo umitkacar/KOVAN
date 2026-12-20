@@ -17,3 +17,41 @@ for entry in "$base"/kvd* "$base"/kv-doctor*; do
 done
 [[ $roots -eq 1 ]] || fail "expected one reused doctor root in $base, found $roots"
 echo "PASS  doctor.sh reuses one test root (no per-run copy left behind)"
+
+# A source checkout has no cross-platform release bundle. Exercise the
+# distribution test's real checksum failure after it has allocated its root.
+probe() {
+    local script=$1 diagnostic
+    shift
+    if [[ $script == distribution ]]; then
+        mkdir -p "$base/invalid"
+        if diagnostic=$(TMPDIR="$base" bash "$(dirname "$0")/distribution.sh" "$base/invalid" 2>&1); then
+            fail 'distribution accepted missing assets'
+        fi
+        [[ $diagnostic == *SHA256SUMS* ]] || fail "$diagnostic"
+    else
+        TMPDIR="$base" bash "$(dirname "$0")/$script.sh" "$@" >/dev/null
+    fi
+}
+
+check_reuse() {
+    local name=$1 expected="$base/$1-$(id -u)" first second entry count=0
+    shift
+    probe "$@"
+    [[ -d $expected && ! -L $expected && -O $expected ]] || fail "missing private root $expected"
+    first=$(du -sk "$expected" | awk '{print $1}')
+    probe "$@"
+    second=$(du -sk "$expected" | awk '{print $1}')
+    for entry in "$base"/"$name"*; do
+        if [[ -d $entry ]]; then count=$((count + 1)); fi
+    done
+    [[ $count -eq 1 ]] || fail "$name left $count roots"
+    # Small state and log changes are fine. A second binary is not.
+    (( second <= first + 1024 )) || fail "$name grew from $first to $second KiB"
+    printf 'PASS  %s reused one root (%s -> %s KiB)\n' "$name" "$first" "$second"
+}
+
+check_reuse kv-inst install
+check_reuse kv-rail desk operator
+check_reuse kv-host machines
+check_reuse kovan-assets distribution
