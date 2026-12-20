@@ -191,6 +191,30 @@ class Install(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("nothing to uninstall", again.stdout)
 
+    def test_uninstall_in_a_shared_prefix_moves_only_what_install_wrote(self):
+        shared = self.home / ".local"
+        (shared / "bin").mkdir(parents=True)
+        (shared / "share/other-app").mkdir(parents=True)
+        (shared / "bin/other-tool").write_text("x")
+        for d in (shared, shared / "bin", shared / "share", shared / "share/other-app"):
+            d.chmod(0o700)
+        self.assertEqual(self.install("--prefix", str(shared), "--no-deps").returncode, 0)
+        self.assertFalse((shared / ".kovan-iterm2-prefix").exists(), "install did not create this prefix")
+        run = self.install("--uninstall", "--prefix", str(shared))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue((shared / "bin/other-tool").is_file(), "a foreign file stays in place")
+        self.assertTrue((shared / "share/other-app").is_dir())
+        for part in ("venv", "bin/kovan-iterm2", "kovan.path"):
+            self.assertFalse((shared / part).exists(), part)
+        moved = [p for p in self.trash().iterdir() if p.name.startswith("kovan-iterm2.")]
+        self.assertEqual(len(moved), 1)
+        self.assertTrue((moved[0] / "venv").is_dir() and (moved[0] / "bin/kovan-iterm2").is_file())
+
+    def test_a_prefix_install_created_carries_the_marker(self):
+        prefix = self.home / "prefix"
+        self.assertEqual(self.install("--prefix", str(prefix), "--no-deps").returncode, 0)
+        self.assertTrue((prefix / ".kovan-iterm2-prefix").is_file())
+
     def test_uninstall_leaves_foreign_files_and_refuses_a_foreign_prefix(self):
         launcher = self.home / doctor.AUTOLAUNCH
         launcher.parent.mkdir(parents=True)

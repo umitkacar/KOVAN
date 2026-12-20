@@ -20,7 +20,9 @@
 # letters, digits, space and / . _ -; a PREFIX, wrapper or launcher that is a symbolic link is refused, and an existing
 # AutoLaunch file whose first line is not this script's mark is left alone.
 # --uninstall moves this script's AutoLaunch entry and PREFIX to the Trash (~/.Trash on macOS, the XDG Trash on Linux);
-#   nothing is deleted, a foreign AutoLaunch file is left alone, and a PREFIX without bin/kovan-iterm2 is refused.
+#   nothing is deleted, a foreign AutoLaunch file is left alone, and a PREFIX without bin/kovan-iterm2 is refused. The
+#   whole PREFIX moves only when install created it (PREFIX/.kovan-iterm2-prefix); in a shared PREFIX only venv/,
+#   bin/kovan-iterm2 and kovan.path move.
 set -eu
 # Everything this script creates is closed to group and others, whatever the caller's umask (with umask 002 a venv
 # would come out group-writable and the next run would refuse its own environment).
@@ -42,7 +44,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift;;
     --uninstall) UNINSTALL=1; shift;;
     --kovan) [ $# -ge 2 ] || { echo "install.sh: --kovan needs a value" >&2; exit 64; }; KOVAN=$2; shift 2;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0;;
     *) echo "install.sh: unknown option $1" >&2; exit 64;;
   esac
 done
@@ -69,16 +71,33 @@ if [ "$UNINSTALL" = 1 ]; then
     if [ "$(head -n 1 "$LAUNCHER" 2>/dev/null)" = "$MARK" ]; then moves=launcher
     else echo "install.sh: $LAUNCHER was not written by this script; left unchanged" >&2; fi
   fi
-  [ -e "$PREFIX" ] && moves="$moves prefix"
+  # The whole PREFIX only when install created it (marker); in a shared prefix (e.g. ~/.local) only what install wrote.
+  PARTS=""
+  if [ -e "$PREFIX" ]; then
+    if [ -f "$PREFIX/.kovan-iterm2-prefix" ]; then moves="$moves prefix"
+    else
+      moves="$moves parts"
+      for part in venv bin/kovan-iterm2 kovan.path; do
+        if [ -L "$PREFIX/$part" ]; then echo "install.sh: $PREFIX/$part is a symbolic link; refused" >&2; exit 73; fi
+        [ -e "$PREFIX/$part" ] && PARTS="$PARTS $part"
+      done
+    fi
+  fi
   if [ -z "$moves" ]; then echo "install.sh: nothing to uninstall"; exit 0; fi
   if [ "$DRY" = 1 ]; then
     case "$moves" in *launcher*) echo "would move to the Trash: $LAUNCHER";; esac
     case "$moves" in *prefix*) echo "would move to the Trash: $PREFIX";; esac
+    for part in $PARTS; do echo "would move to the Trash: $PREFIX/$part"; done
     exit 0
   fi
   mkdir -p "$TRASH"
   case "$moves" in *launcher*) mv "$LAUNCHER" "$TRASH/kovan_iterm2.py.$STAMP"; echo "moved to the Trash: $LAUNCHER";; esac
   case "$moves" in *prefix*) mv "$PREFIX" "$TRASH/kovan-iterm2.$STAMP"; echo "moved to the Trash: $PREFIX";; esac
+  if [ -n "$PARTS" ]; then
+    mkdir -p "$TRASH/kovan-iterm2.$STAMP/bin"
+    for part in $PARTS; do mv "$PREFIX/$part" "$TRASH/kovan-iterm2.$STAMP/$part"; echo "moved to the Trash: $PREFIX/$part"; done
+    rmdir "$PREFIX/bin" 2>/dev/null || true       # only if it is now empty; anything else in PREFIX stays
+  fi
   echo "Restart iTerm2 to stop a Toolbelt that is still running."
   exit 0
 fi
@@ -133,7 +152,10 @@ run() { if [ "$DRY" = 1 ]; then echo "would run: $*"; else "$@"; fi; }
 
 if [ ! -e "$PREFIX" ]; then
   run mkdir -p "$PREFIX"
-  [ "$DRY" = 1 ] || chmod 700 "$PREFIX"            # only a directory this script created
+  if [ "$DRY" != 1 ]; then
+    chmod 700 "$PREFIX"                            # only a directory this script created
+    : > "$PREFIX/.kovan-iterm2-prefix"             # ownership marker: --uninstall may move the whole PREFIX
+  fi
 fi
 # Linux venv creates a lib64 link even with --copies unless a directory exists.
 if [ "$(uname -s)" = Linux ]; then run mkdir -p "$VENV/lib64"; fi
