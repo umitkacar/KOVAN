@@ -254,13 +254,15 @@ wait_text 'OUTSIDE COLONIES'
 # Resize the outer terminal as a font zoom would. The separator follows the
 # private desk width, without connecting a client to either source.
 for pair in 75:25 105:35 140:44; do
+    # Bash 3.2 cannot parse a nested prefix removal in the substring offset.
+    column=${pair#*:}
     tmux -S "$display" resize-window -t '=display:' -x "${pair%:*}"
     for try in {1..100}; do
         line=$(screen | sed -n '3p')
-        [[ ${#line} -gt ${pair#*:} && ${line:${pair#*:}:1} == '│' ]] && break
+        [[ ${#line} -gt column && ${line:column:1} == '│' ]] && break
         sleep .05
     done
-    [[ ${line:${pair#*:}:1} == '│' ]] || fail
+    [[ ${line:column:1} == '│' ]] || fail
 done
 input 3
 input Enter
