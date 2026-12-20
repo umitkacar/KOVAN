@@ -225,6 +225,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--desk-machines", metavar="FILE",
                    help="machines file for the Desk view (default: this server alone, as `kovan desk`)")
     p.add_argument("--review-dir", metavar="DIR", help="Show `kovan review` of this repository as the Review view")
+    p.add_argument("--fleet", metavar="HOST=FILE", action="append", default=[],
+                   help="saved `inbox --json` file for the Fleet view (repeat for each host; `kovan fleet --html`)")
     return p
 
 
@@ -373,7 +375,7 @@ def build(a: argparse.Namespace):
     target = cl.check_target(cl.Target(a.server, a.socket, a.session))
     kovan = cl.kovan_executable(a.kovan)
     core = cl.checked_core(kovan)
-    from .server import KovanSource, ReviewSource, ViewServer
+    from .server import FleetSource, KovanSource, ReviewSource, ViewServer
 
     base = [str(kovan), *target.route()]
     scoped = base + (["-t", target.session] if target.session else [])
@@ -398,8 +400,9 @@ def build(a: argparse.Namespace):
         return asyncio.run_coroutine_threadsafe(native_action(state["connection"], action), loop).result(5)
 
     review = ReviewSource(str(kovan), os.path.abspath(a.review_dir)) if a.review_dir else None
+    fleet = FleetSource(str(kovan), list(a.fleet)) if a.fleet else None
     server = ViewServer(source, focus, flow_source=flow if a.flow_project else None,
-                        preview_source=home_source.preview, review_source=review, native=native)
+                        preview_source=home_source.preview, review_source=review, native=native, fleet_source=fleet)
 
     async def run(connection):
         state["connection"], state["loop"] = connection, asyncio.get_running_loop()

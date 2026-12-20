@@ -143,6 +143,38 @@ class ReviewSource:
         return json.loads(result.stdout)
 
 
+_FLEET_HOST = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,47}")
+_FLEET_CSP = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+
+
+class FleetSource:
+    """`kovan fleet HOST=FILE... --html`: KOVAN's own offline page over saved `inbox --json` files. Read only.
+    KOVAN exits 1 after printing when a snapshot is incomplete; that page is still shown (it says so itself)."""
+
+    def __init__(self, kovan: str, pairs: list[str]) -> None:
+        if not 1 <= len(pairs) <= 64:
+            raise ValueError("fleet takes 1 to 64 HOST=FILE pairs")
+        for pair in pairs:
+            host, sep, path = pair.partition("=")
+            if not sep or not _FLEET_HOST.fullmatch(host) or not os.path.isabs(path):
+                raise ValueError("fleet pairs are HOST=ABSOLUTE_FILE")
+        self._argv = (kovan, "fleet", *pairs, "--html")
+
+    def __call__(self) -> str:
+        result = subprocess.run(self._argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
+        if result.returncode not in (0, 1) or not result.stdout:
+            raise OSError("kovan fleet failed")
+        return result.stdout.decode("utf-8")
+
+
+def render_fleet_page(page: Any) -> str:
+    """Serve KOVAN's fleet page as it is, only when it carries KOVAN's strict policy and no script at all."""
+    if not isinstance(page, str) or not page.startswith("<!doctype html>") or _FLEET_CSP not in page[:2048] \
+            or re.search(r"<\s*script|\son[a-z]+\s*=|javascript:", page, re.IGNORECASE):
+        raise ValueError("fleet page is not KOVAN's script-free page")
+    return page
+
+
 NAVIGATION_KEYS = frozenset({"q", "attention", "workspace", "at", "lane", "rail", "preview", "file"})
 
 
@@ -205,6 +237,7 @@ REGISTRY: tuple[View, ...] = (
     View("flow", "Flow", _flow),
     View("desk", "Desk", lambda snapshot, c: views.render_desk(snapshot)),
     View("review", "Review", lambda snapshot, c: views.render_review(snapshot, c.navigation), optional=True),
+    View("fleet", "Fleet", lambda snapshot, c: render_fleet_page(snapshot), optional=True),
 )
 _BY_NAME = {view.name: view for view in REGISTRY}
 _VIEW_NAMES = frozenset(_BY_NAME)
@@ -468,11 +501,11 @@ class _RequestHandler(BaseHTTPRequestHandler):
             if name == "flow" and owner._flow_source is not None:
                 thread = parse_qs(query).get("thread", [""])[0]
                 snapshot = owner._flow_source(thread)
-            elif name == "review":
-                if owner._review_source is None:
+            elif name in owner._optional_sources:
+                if owner._optional_sources[name] is None:
                     self._reply(404)
                     return
-                snapshot = owner._review_source()
+                snapshot = owner._optional_sources[name]()
             else:
                 snapshot = owner._source(name)
                 if name == "home" and owner._preview_source is not None:
@@ -552,6 +585,7 @@ class ViewServer:
         flow_source: Callable[[str], Any] | None = None,
         preview_source: Callable[[str, str], Any] | None = None,
         review_source: Callable[[], Any] | None = None,
+        fleet_source: Callable[[], Any] | None = None,
         native: Callable[[str], bool] | None = None,
         host: str = _HOST,
         port: int = 0,
@@ -563,6 +597,7 @@ class ViewServer:
         self._flow_source = flow_source
         self._preview_source = preview_source
         self._review_source = review_source
+        self._optional_sources = {"review": review_source, "fleet": fleet_source}
         self._focus = focus
         self._native = native
         self._host = host
@@ -629,8 +664,8 @@ class ViewServer:
 
     def available_views(self) -> tuple[View, ...]:
         """The registry minus the optional views whose source this server was not given."""
-        optional_sources = {"review": self._review_source}
-        return tuple(view for view in REGISTRY if not view.optional or optional_sources.get(view.name) is not None)
+        return tuple(view for view in REGISTRY
+                     if not view.optional or self._optional_sources.get(view.name) is not None)
 
     def url(self, name: str) -> str:
         """Return the complete capability URL for a running server's view."""
