@@ -62,6 +62,7 @@ class Tracker:
     def __init__(self) -> None:
         self._applied: dict[str, tuple[str, RGB | None]] = {}
         self.unmapped: tuple[str, ...] = ()
+        self.lifetime: tuple[int, int] | None = None
 
     def reset(self) -> None:
         """Forget everything, e.g. after the KOVAN server or iTerm2 restarted."""
@@ -69,7 +70,17 @@ class Tracker:
         self.unmapped = ()
 
     def plan(self, panes: Iterable[Pane], sessions: Mapping[int, str],
-             unread: frozenset[str] = frozenset()) -> tuple[Action, ...]:
+             unread: frozenset[str] = frozenset(), lifetime: tuple[int, int] | None = None) -> tuple[Action, ...]:
+        """With `lifetime` (core_link.server_lifetime), a change of server marks every tab badged in the old lifetime as
+        stale and plans nothing from the old state: the same %N on the new server is another pane (KOVAN's Pin).
+        The caller must build `sessions` from the live tmux connection of that same lifetime."""
+        if lifetime is not None and self.lifetime is not None and lifetime != self.lifetime:
+            old = list(self._applied)
+            self.reset()
+            self.lifetime = lifetime
+            return tuple(Action(s, STALE_BADGE, STALE_COLOR) for s in old)
+        if lifetime is not None:
+            self.lifetime = lifetime
         wanted: dict[str, tuple[str, RGB | None]] = {}
         unmapped = []
         for pane in panes:
@@ -88,6 +99,8 @@ class Tracker:
     def commit(self, written: Iterable[Action]) -> None:
         """Record the actions iTerm2 accepted (apply() returned without raising, session not gone)."""
         for action in written:
+            if action.badge == STALE_BADGE:
+                continue        # a stale tab belongs to no pane of this lifetime: it is never planned again
             if (action.badge, action.color) == _CLEARED:
                 self._applied.pop(action.session, None)
             else:
@@ -95,6 +108,8 @@ class Tracker:
 
 
 _CLEARED: tuple[str, RGB | None] = ("", None)
+STALE_BADGE = "Stale: server restarted"
+STALE_COLOR: RGB = (100, 116, 139)
 
 
 async def apply(app, actions: Iterable[Action]) -> list[str]:  # pragma: no cover - needs a running iTerm2
