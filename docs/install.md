@@ -7,6 +7,7 @@ Use a regular terminal outside tmux. You can try the demo without a model accoun
 | What you have | How to install | What you need |
 | --- | --- | --- |
 | A source checkout on Ubuntu or macOS | `bash Install.command` | Rust and native build tools |
+| macOS checkout with [iTerm2 preview](iterm2.md#install-with-one-command) | `KOVAN_ITERM2=1 bash Install.command` | Also installs an iTerm2 AutoLaunch entry and Python dependencies |
 | A matching native archive | Extract it and run `bash Install.command` | Runtime libraries for the build host |
 | A local Ubuntu package | Install the `.deb` with APT | Administrator access on the target machine |
 

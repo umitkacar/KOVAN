@@ -1,0 +1,319 @@
+"""Native HTML controls on real KOVAN captures. Unsupported keys remain explicit skips."""
+
+import json
+import re
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode
+
+from kovan_iterm2.server import _render
+
+
+def fixture(name):
+    return json.loads((Path(__file__).parent / "fixtures/navigation" / (name + ".json")).read_text())
+
+
+def page(view, **query):
+    if view == "flow":
+        data = {"report": fixture("status")}
+        if query.get("thread"):
+            data["thread"] = fixture(query["thread"])
+    else:
+        data = fixture("home" if view == "home" else "list")
+    return _render(view, data, "/token/focus", urlencode(query))
+
+
+class NativeKeys(unittest.TestCase):
+    def panes(self, view, **query):
+        return re.findall(r'name="pane" value="(%[0-9]+)"', page(view, **query))
+
+    def check_move(self, view):
+        body = page(view, at=1)
+        self.assertRegex(body, r'accesskey="k" href="\?[^"]*at=0#row-0"')
+        self.assertRegex(body, r'accesskey="j" href="\?[^"]*at=2#row-2"')
+        self.assertIn('id="row-1"', body)
+        self.assertNotIn("<script", body)
+        self.assertIn("Content-Security-Policy", body)
+
+    def check_page(self, view):
+        last = {"home": 8, "sidebar": 8, "flow": 3}[view]
+        self.assertIn(f'at={last}#row-{last}">Next page', page(view))
+        self.assertIn('at=0#row-0">Previous page', page(view, at=last))
+
+    def check_ends(self, view):
+        last = {"home": 12, "sidebar": 11, "flow": 3}[view]
+        self.assertIn('at=0#row-0">First', page(view, at=1))
+        self.assertIn(f'at={last}#row-{last}">Last', page(view, at=1))
+
+    def test_home_j_k_mouse_wheel_l26(self):
+        self.check_move("home")
+
+    def test_home_pgup_pgdn_l27(self):
+        self.check_page("home")
+
+    def test_home_home_end_l28(self):
+        self.check_ends("home")
+
+    def test_home_enter_o_click_a_pane_l29(self):
+        self.skipTest("Focus POST is available. Switching between shared monitor and interactive attach needs native routing.")
+
+    def test_home_p_l30(self):
+        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+
+    def test_home_item_l31(self):
+        for query,expected in [("studio",12), ("Writing",12), ("guide",1), ("archive",1),
+                                       ("%2",1), ("shell",10), ("claude",1), ("idle",1), ("missing",0)]:
+            self.assertEqual(len(self.panes("home", q=query)), expected, query)
+        self.assertIn('accesskey="/"', page("home"))
+        self.assertIn('accesskey="o"', page("home", q="guide"))
+        self.assertEqual(self.panes("sidebar", q="blocked"), ["%1"])
+        self.assertEqual(self.panes("sidebar", q="%3"), ["%3"])
+
+    def test_home_n_l32(self):
+        self.assertEqual(self.panes("home", attention="1"), ["%1", "%2"])
+        self.assertIn('accesskey="n" href="?attention=1"', page("home"))
+        self.assertIn('accesskey="n" href="?"', page("home", attention=1))
+
+    def test_home_0_l33(self):
+        self.assertIn('accesskey="0"', page("home", workspace="1"))
+        self.assertIn('accesskey="0" href="?"', page("home", workspace="1"))
+        self.assertEqual(len(self.panes("home", workspace="0")), 13)
+
+    def test_home_1_9_l34(self):
+        self.assertEqual(len(self.panes("home", workspace="1")), 12)
+        self.assertEqual(self.panes("home", workspace="2"), ["%4"])
+        self.assertIn('accesskey="2"', page("home"))
+        self.assertFalse(self.panes("home", workspace="9"))
+
+    def test_home_esc_l35(self):
+        self.skipTest("Clear or Back link available. HTML accesskey cannot bind Escape.")
+
+    def test_home_r_l36(self):
+        self.skipTest("Manual refresh link works. Timed reload would discard unfinished input and selection.")
+
+    def test_home_w_l37(self):
+        self.skipTest("Starting or resuming a shell is outside the focus-only POST contract.")
+
+    def test_home_d_l38(self):
+        self.skipTest("Starting a demo is not a view action. A shared demo socket cannot be used.")
+
+    def test_home_s_l39(self):
+        self.skipTest("An SSH destination needs a native launcher. No shell or SSH action on this server.")
+
+    def test_home_item_l40(self):
+        self.skipTest("Terminal font controls belong to the host application, not an HTML view.")
+
+    def test_home_item_l41(self):
+        self.skipTest("Native help disclosure available. No script-free any-key dismissal.")
+
+    def test_home_q_l42(self):
+        self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
+
+    def test_home_enter_o_click_open_l54(self):
+        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+
+    def test_home_p_esc_l55(self):
+        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+
+    def test_home_pgup_pgdn_l56(self):
+        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+
+    def test_home_printable_characters_l62(self):
+        self.assertIn('type="search"', page("home"))
+        self.assertIn('value="İzmir &amp; &lt;x&gt;"', page("home", q="İzmir & <x>"))
+
+    def test_home_backspace_l63(self):
+        body = page("home", q="notes")
+        self.assertIn('type="search"', body)
+        self.assertNotIn("readonly", body)
+        self.assertIn('value="notes"', body)
+
+    def test_home_enter_l64(self):
+        body = page("home", q="notes")
+        self.assertIn('method="get"', body)
+        self.assertIn('name="q"', body)
+        self.assertEqual(self.panes("home", q="notes"), ["%3"])
+
+    def test_home_esc_l65(self):
+        self.skipTest("Clear or Back link available. HTML accesskey cannot bind Escape.")
+
+    def test_sidebar_j_k_mouse_wheel_l73(self):
+        self.check_move("sidebar")
+
+    def test_sidebar_pgup_pgdn_l74(self):
+        self.check_page("sidebar")
+
+    def test_sidebar_home_end_l75(self):
+        self.check_ends("sidebar")
+
+    def test_sidebar_click_a_window_name_at_the_top_l77(self):
+        body = page("sidebar")
+        self.assertIn('form="pane-1"', body)
+        self.assertIn('id="pane-1"', body)
+        self.assertIn('method="post" action="/token/focus"', body)
+        self.assertIn('>1 inbox</button>', body)
+
+    def test_sidebar_tab_l78(self):
+        self.skipTest("Tab traverses browser controls. HTML cannot restore the previous terminal.")
+
+    def test_sidebar_item_l79(self):
+        self.skipTest("Search and focus links work. Native Escape cannot clear a query or focus a match.")
+
+    def test_sidebar_n_l80(self):
+        self.skipTest("Sidebar unread flags are absent from list JSON. State-only attention is a subset.")
+
+    def test_sidebar_a_l81(self):
+        self.skipTest("Sidebar unread flags are absent from list JSON. State-only attention is a subset.")
+
+    def test_sidebar_r_l82(self):
+        self.assertIn('accesskey="r"', page("sidebar", q="notes"))
+        self.assertIn('accesskey="?"', page("sidebar"))
+        self.assertNotIn('onclick=', page("sidebar", q='"><script>'))
+        self.assertIn('q=notes', page("sidebar", q="notes"))
+
+    def test_sidebar_item_l83(self):
+        self.skipTest("Terminal font controls belong to the host application, not an HTML view.")
+
+    def test_sidebar_item_l84(self):
+        self.skipTest("Native help disclosure available. No script-free any-key dismissal.")
+
+    def test_sidebar_esc_l85(self):
+        self.skipTest("HTML cannot dispatch a staged Escape through search, filter and Toolbelt close.")
+
+    def test_sidebar_q_l86(self):
+        self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
+
+    def test_desk_rail_f9_l96(self):
+        self.skipTest("No native HTML binding for global function keys or cross-view keyboard focus.")
+
+    def test_desk_rail_f10_l97(self):
+        self.skipTest("No native HTML binding for global function keys or cross-view keyboard focus.")
+
+    def test_desk_rail_j_k_mouse_wheel_l98(self):
+        self.assertIn('href="?rail=1"', page("home"))
+        self.assertIn('accesskey="j" href="?rail=1&amp;at=2#row-2"', page("home", rail=1, at=1))
+        self.assertIn('accesskey="k" href="?rail=1&amp;at=0#row-0"', page("home", rail=1, at=1))
+
+    def test_desk_rail_pgup_pgdn_l99(self):
+        self.assertIn("at=4#row-4", page("home", rail=1))
+        self.assertIn("at=2#row-2", page("home", rail=1, at=6))
+
+    def test_desk_rail_home_end_l100(self):
+        self.assertIn("at=0#row-0", page("home", rail=1))
+        self.assertIn("at=12#row-12", page("home", rail=1))
+
+    def test_desk_rail_enter_click_a_row_l101(self):
+        self.skipTest("No native desk mode flag to distinguish interactive focus from monitor search.")
+
+    def test_desk_rail_item_l102(self):
+        self.skipTest("Rail filters by group, label and state. HTML cannot bind Escape to clear the query.")
+
+    def test_desk_rail_backspace_l103(self):
+        body = page("home", rail=1, q="notes")
+        self.assertIn('type="search"', body)
+        self.assertIn('name="rail" value="1"', body)
+        self.assertEqual(self.panes("home", rail=1, q="notes"), ["%3"])
+
+    def test_desk_rail_esc_l104(self):
+        self.skipTest("Clear or Back link available. HTML accesskey cannot bind Escape.")
+
+    def test_desk_rail_r_l105(self):
+        self.skipTest("Manual refresh works. Timed reload would discard the current search and position.")
+
+    def test_desk_rail_q_l107(self):
+        self.assertIn('accesskey="q" href="?">Home', page("home", rail=1))
+        self.assertNotIn('accesskey="q"', page("home"))
+
+    def test_task_board_h_l_l115(self):
+        body = page("board", lane="doing")
+        self.assertIn('accesskey="h" href="?lane=todo', body)
+        self.assertIn('accesskey="l" href="?lane=review', body)
+
+    def test_task_board_j_k_l116(self):
+        self.check_move("board")
+
+    def test_task_board_1_2_3_4_l117(self):
+        self.skipTest("Lane changes require a task mutation. POST is reserved for focus.")
+
+    def test_task_board_0_l118(self):
+        self.skipTest("Lane changes require a task mutation. POST is reserved for focus.")
+
+    def test_task_board_enter_l119(self):
+        self.skipTest("Native Enter submits focus, but HTML cannot close the board.")
+
+    def test_task_board_r_l120(self):
+        self.assertIn('accesskey="r"', page("board"))
+
+    def test_task_board_q_esc_l121(self):
+        self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
+
+    def test_flow_desk_tab_l131(self):
+        body = page("flow")
+        self.assertLess(body.index('href="#workers"'), body.index('href="#tasks"'))
+        self.assertIn('id="workers"', body)
+        self.assertIn('id="tasks"', body)
+
+    def test_flow_desk_j_k_l132(self):
+        self.check_move("flow")
+
+    def test_flow_desk_pgup_pgdn_l133(self):
+        self.check_page("flow")
+
+    def test_flow_desk_home_end_l134(self):
+        self.check_ends("flow")
+
+    def test_flow_desk_enter_l135(self):
+        self.assertRegex(page("flow"), r'<a id="row-0" href="\?thread=guide">guide</a>')
+        self.assertIn("Which section?", page("flow", thread="guide"))
+        self.assertIn("Unread 4", page("flow", thread="guide"))
+
+    def test_flow_desk_esc_l136(self):
+        self.skipTest("Clear or Back link available. HTML accesskey cannot bind Escape.")
+
+    def test_flow_desk_r_l137(self):
+        self.assertIn('accesskey="r" href="?thread=guide"', page("flow", thread="guide"))
+
+    def test_flow_desk_q_l138(self):
+        self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
+
+    def test_review_viewer_j_k_l146(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_pgup_pgdn_l147(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_h_l_l148(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_n_p_l149(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_g_home_l150(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_g_end_l151(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_item_l152(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_review_viewer_q_esc_l153(self):
+        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+
+    def test_demo_examples_enter_l161(self):
+        self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
+
+    def test_demo_examples_tab_l162(self):
+        self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
+
+    def test_demo_examples_q_l163(self):
+        self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
+
+    def test_managed_session_ctrl_b_d_l171(self):
+        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+
+    def test_managed_session_ctrl_b_c_l172(self):
+        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+
+    def test_managed_session_ctrl_b_z_l173(self):
+        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")

@@ -1,0 +1,232 @@
+"""Toolbelt: KOVAN's screens as iTerm2 Toolbelt web views, and 'focus this pane' as a native iTerm2 focus.
+
+    kovan-iterm2 [-L SERVER | -S SOCKET] [-t SESSION] [--kovan PATH] toolbelt [--groups FILE] [--flow-project NAME] [--flow-member NAME]
+
+Starts the local view server (server.py, 127.0.0.1 only, a fresh token per run) fed by KOVAN's own JSON (KovanSource),
+registers one Toolbelt web view per screen (Sidebar, Board, Home, Inbox, Flow) and keeps running while iTerm2 shows them.
+A form post in a view focuses the pane through the iTerm2 tmux integration: only tabs of the tmux connection whose
+gateway session carries this core's identity (core_link.VARIABLE) AND whose process is exactly this client
+(core_link.runs_client) are searched, so neither the same %N on another server nor a session that merely set the
+marker is ever focused. Nothing is ever typed into a session.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import re
+import sys
+
+from . import core_link as cl
+
+VIEWS = (("sidebar", "Sidebar"), ("board", "Board"), ("home", "Home"), ("inbox", "Inbox"), ("flow", "Flow"))
+PANE = re.compile(r"%([0-9]{1,9})\Z")
+
+
+def pane_number(pane_id: str) -> int:
+    """'%12' -> 12; anything else is refused (the view server already checks the form field)."""
+    m = PANE.match(pane_id) if isinstance(pane_id, str) else None
+    if not m:
+        raise ValueError(f"not a pane id: {pane_id!r}")
+    return int(m.group(1))
+
+
+def tool_identifier(name: str) -> str:
+    return f"com.github.umitkacar.kovan.{name}"
+
+
+def is_gateway(marker: str | None, process: str | None, argv: list[str]) -> bool:
+    """A tmux gateway session is ours only when it carries this client's identity and its process is this client.
+    Any program can set a user variable, so the marker alone is never enough (same rule as core_link.open_window)."""
+    return marker == cl.identity(argv) and cl.runs_client(process, argv)
+
+
+async def owned_connections(connection, argv: list[str]) -> list[str]:
+    """Connection ids of the iTerm2 tmux connections whose gateway session is this exact client."""
+    import iterm2
+
+    owned = []
+    for c in await iterm2.async_get_tmux_connections(connection):
+        gateway = c.owning_session
+        if gateway is None:
+            continue
+        marker = await gateway.async_get_variable(cl.VARIABLE)
+        process = cl.process_args(await gateway.async_get_variable("pid"))
+        if is_gateway(marker, process, argv):
+            owned.append(c.connection_id)
+    return owned
+
+
+INBOX_EVERY = 2.0  # seconds between two `kovan inbox --json` reads
+
+
+def poll_once(read_inbox, policy) -> tuple:
+    """One poll: read KOVAN's inbox, let the attention policy pick what is new. A read or parse failure sends
+    nothing and leaves the policy's history as it was (attention.py: partial reports never change history)."""
+    from .attention import parse_inbox
+
+    try:
+        inbox = parse_inbox(read_inbox())
+    except (OSError, ValueError, TypeError, KeyError):
+        return ()
+    return policy.update(inbox).notifications  # an incomplete report gives no notifications (attention.py)
+
+
+def pick_gateway(connections, owned) -> str | None:
+    """From (connection id, gateway session id or None) pairs, the gateway of the first OWNED connection."""
+    for connection_id, session_id in connections:
+        if connection_id in owned and session_id is not None:
+            return session_id
+    return None
+
+
+async def gateway_session(connection, argv: list[str]) -> str | None:
+    """The session id of this exact client's tmux gateway (the front end's own session), or None."""
+    import iterm2
+
+    owned = set(await owned_connections(connection, argv))
+    pairs = [(c.connection_id, c.owning_session.session_id if c.owning_session is not None else None)
+             for c in await iterm2.async_get_tmux_connections(connection)]
+    return pick_gateway(pairs, owned)
+
+
+async def watch_inbox(connection, argv: list[str], read_inbox, policy, every: float = INBOX_EVERY) -> None:
+    """Poll the inbox and post new attention items as notifications into this client's gateway session."""
+    import iterm2
+
+    from . import notify
+
+    while True:
+        try:
+            items = await asyncio.to_thread(poll_once, read_inbox, policy)
+            if items:
+                own = await gateway_session(connection, argv)
+                if own is not None:
+                    await notify.post(await iterm2.async_get_app(connection), own, items)
+        except Exception as exc:  # noqa: BLE001 - one failed iTerm2 call must not end notifications
+            print(f"kovan-iterm2: notification round failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+        await asyncio.sleep(every)
+
+
+async def focus_pane(connection, argv: list[str], pane_id: str) -> bool:
+    """Activate the iTerm2 session that shows pane_id of the core attached with the client `argv`. False when not
+    shown."""
+    import iterm2
+
+    number = pane_number(pane_id)
+    app = await iterm2.async_get_app(connection)
+    owned = await owned_connections(connection, argv)
+    if not owned:
+        return False
+    for window in app.windows:
+        for tab in window.tabs:
+            if tab.tmux_connection_id not in owned:
+                continue
+            for session in tab.sessions:
+                if await session.async_get_variable("tmuxWindowPane") == number:
+                    await session.async_activate()
+                    await app.async_activate(raise_all_windows=False)
+                    return True
+    return False
+
+
+async def register(connection, server) -> list[str]:
+    import iterm2
+
+    names = []
+    for name, title in VIEWS:
+        await iterm2.tool.async_register_web_view_tool(connection, f"KOVAN {title}", tool_identifier(name), False,
+                                                       server.url(name))
+        names.append(name)
+    return names
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="kovan-iterm2 toolbelt", description="KOVAN's screens as iTerm2 Toolbelt views.")
+    route = p.add_mutually_exclusive_group()
+    route.add_argument("-L", dest="server", metavar="SERVER")
+    route.add_argument("-S", dest="socket", metavar="SOCKET")
+    p.add_argument("-t", dest="session", metavar="SESSION")
+    p.add_argument("--kovan", metavar="PATH")
+    p.add_argument("--groups", metavar="FILE", help="KOVAN home groups file for the Home view")
+    p.add_argument("--flow-project", metavar="NAME", help="Show live project status instead of handoff history")
+    p.add_argument("--flow-member", metavar="NAME", help="Include unread mail for this project member")
+    return p
+
+
+def build(a: argparse.Namespace):
+    """The view server and the coroutine that registers the views and posts notifications, from parsed options.
+    Raises LinkError or OSError for a refusal the person must see."""
+    target = cl.check_target(cl.Target(a.server, a.socket, a.session))
+    kovan = cl.kovan_executable(a.kovan)
+    core = cl.checked_core(kovan)
+    from .server import KovanSource, ViewServer
+
+    base = [str(kovan), *target.route()]
+    scoped = base + (["-t", target.session] if target.session else [])
+    # KOVAN accepts -t before list, inbox and history but not before home (docs/cli.md, global options).
+    session_source, home_source = KovanSource(scoped, a.groups), KovanSource(base, a.groups)
+    client = cl.attach_argv(core, target)
+    state: dict = {}
+
+    def focus(pane_id: str) -> bool:
+        loop = state["loop"]
+        return asyncio.run_coroutine_threadsafe(focus_pane(state["connection"], client, pane_id), loop).result(5)
+
+    def source(name: str):
+        return (home_source if name == "home" else session_source)(name)
+
+    def flow(thread: str):
+        return home_source.flow(a.flow_project, a.flow_member, thread)
+
+    server = ViewServer(source, focus, flow_source=flow if a.flow_project else None)
+
+    async def run(connection):
+        state["connection"], state["loop"] = connection, asyncio.get_running_loop()
+        server.start()
+        names = await register(connection, server)
+        print(f"kovan-iterm2: Toolbelt views registered: {', '.join(names)} (View > Show Toolbelt)", flush=True)
+        from .attention import NotificationPolicy
+        await watch_inbox(connection, client, lambda: session_source("inbox"), NotificationPolicy())  # runs until exit
+
+    return server, run
+
+
+async def autolaunch(connection) -> None:
+    """Started by the iTerm2 AutoLaunch entry (autolaunch.py) when iTerm2 starts: the Toolbelt views for KOVAN's
+    default server, with the kovan recorded at install time. A refusal is printed to iTerm2's Script Console and ends
+    only this module."""
+    try:
+        server, run = build(parser().parse_args([]))
+    except (cl.LinkError, OSError) as exc:
+        print(f"kovan-iterm2: Toolbelt not started: {exc}", file=sys.stderr, flush=True)
+        return
+    try:
+        await run(connection)
+    finally:
+        server.stop()
+
+
+def main(argv: list[str] | None = None) -> int:
+    cli = parser()
+    a = cli.parse_args(argv)
+    if a.flow_member and not a.flow_project:
+        cli.error("--flow-member requires --flow-project")
+    try:
+        import iterm2
+    except ImportError:
+        print("kovan-iterm2: the iterm2 package is missing; run integrations/iterm2/install.sh", file=sys.stderr)
+        return 2
+    try:
+        server, run = build(a)
+    except (cl.LinkError, OSError) as exc:
+        print(f"kovan-iterm2: {exc}", file=sys.stderr)
+        return 2
+    try:
+        iterm2.run_until_complete(run)
+    finally:
+        server.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

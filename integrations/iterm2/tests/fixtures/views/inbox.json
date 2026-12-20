@@ -1,0 +1,1 @@
+{"captured_ms":1797650622456,"scope":"session","sessions":[{"id":"$0","name":"studio"}],"items":[{"state":"pending","session":"studio","id":"h1797650622375000001","task":"Review the sidebar","kind":"handoff","age_ms":81,"needs_review":false,"stage":"verify","from":"%0","to":"%3"}],"errors":[],"complete":true,"working":0,"idle":0,"unknown":3}
