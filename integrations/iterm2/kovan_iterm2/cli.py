@@ -16,7 +16,8 @@ to every kovan call and to the tmux -CC attach. Verbs:
     sidebar                                  show the registered KOVAN Sidebar view in the Toolbelt (exit 2 as for home)
     keys detach|new-tab|zoom                 Ctrl-b d/c/z under tmux -CC, through this client's iTerm2 gateway
     check-up [--json] [--smoke]              KOVAN's check-up, then the iTerm2 checks; ready only when both are
-    list | classify | wait | report | flow   passed to kovan unchanged, with the global options; the exit code is kovan's
+    list | classify | wait | report | flow | preview
+                                             passed to kovan unchanged, with the global options; the exit code is kovan's
     roster [--local] [--json]                kovan roster, its JSON checked; rows are read only, never a target
     transfer FILE FROM TO --id ID --note T [--stage S]   kovan transfer; its one receipt checked and printed
     remote [--print] HOST [NAME]             a new iTerm2 window running KOVAN's `ssh -t -- HOST kovan start NAME`
@@ -43,7 +44,7 @@ import sys
 from . import __version__
 from . import core_link as cl
 
-PASS_THROUGH = ("list", "classify", "wait", "report", "flow", "save-workspace")
+PASS_THROUGH = ("list", "classify", "wait", "report", "flow", "save-workspace", "preview")
 OWN = ("open", "machines", "doctor", "toolbelt", "zoom", "check-up", "keys")
 DEMO_SERVER, DEMO_SESSION = "kovan-demo", "demo"
 DEFAULT_SERVER = "kovan"      # where `kovan start` keeps a session when no server option is given (src/mux.rs)
