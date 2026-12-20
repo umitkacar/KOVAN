@@ -21,8 +21,8 @@
 # AutoLaunch file whose first line is not this script's mark is left alone.
 # --uninstall moves this script's AutoLaunch entry and PREFIX to the Trash (~/.Trash on macOS, the XDG Trash on Linux);
 #   nothing is deleted, a foreign AutoLaunch file is left alone, and a PREFIX without bin/kovan-iterm2 is refused. The
-#   whole PREFIX moves only when install created it (PREFIX/.kovan-iterm2-prefix); in a shared PREFIX only venv/,
-#   bin/kovan-iterm2 and kovan.path move.
+#   whole PREFIX moves only when install created it (PREFIX/.kovan-iterm2-prefix) and it holds nothing else;
+#   otherwise only venv/, bin/kovan-iterm2, kovan.path and the marker move.
 set -eu
 # Everything this script creates is closed to group and others, whatever the caller's umask (with umask 002 a venv
 # would come out group-writable and the next run would refuse its own environment).
@@ -74,10 +74,24 @@ if [ "$UNINSTALL" = 1 ]; then
   # The whole PREFIX only when install created it (marker); in a shared prefix (e.g. ~/.local) only what install wrote.
   PARTS=""
   if [ -e "$PREFIX" ]; then
-    if [ -f "$PREFIX/.kovan-iterm2-prefix" ]; then moves="$moves prefix"
+    # Everything in PREFIX must be install's own for the whole move: a generic prefix install created (~/.local)
+    # can later receive other programs' files.
+    own=1
+    for entry in "$PREFIX"/* "$PREFIX"/.[!.]*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      case "${entry##*/}" in
+        venv|kovan.path|.kovan-iterm2-prefix|.kovan-*) ;;
+        bin) for b in "$entry"/* "$entry"/.[!.]*; do
+               [ -e "$b" ] || [ -L "$b" ] || continue
+               [ "${b##*/}" = kovan-iterm2 ] || own=0
+             done ;;
+        *) own=0 ;;
+      esac
+    done
+    if [ -f "$PREFIX/.kovan-iterm2-prefix" ] && [ "$own" = 1 ]; then moves="$moves prefix"
     else
       moves="$moves parts"
-      for part in venv bin/kovan-iterm2 kovan.path; do
+      for part in venv bin/kovan-iterm2 kovan.path .kovan-iterm2-prefix; do
         if [ -L "$PREFIX/$part" ]; then echo "install.sh: $PREFIX/$part is a symbolic link; refused" >&2; exit 73; fi
         [ -e "$PREFIX/$part" ] && PARTS="$PARTS $part"
       done

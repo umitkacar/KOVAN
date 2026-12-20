@@ -210,6 +210,19 @@ class Install(unittest.TestCase):
         self.assertEqual(len(moved), 1)
         self.assertTrue((moved[0] / "venv").is_dir() and (moved[0] / "bin/kovan-iterm2").is_file())
 
+    def test_a_prefix_install_created_but_others_wrote_into_keeps_their_files(self):
+        shared = self.home / ".local"                  # absent: install creates it and writes the marker
+        self.assertEqual(self.install("--prefix", str(shared), "--no-deps").returncode, 0)
+        self.assertTrue((shared / ".kovan-iterm2-prefix").is_file())
+        (shared / "bin/other-tool").write_text("x")    # another program installs here later
+        (shared / "share").mkdir()
+        run = self.install("--uninstall", "--prefix", str(shared))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue((shared / "bin/other-tool").is_file(), "the other program's file stays")
+        self.assertTrue((shared / "share").is_dir())
+        for part in ("venv", "bin/kovan-iterm2", "kovan.path", ".kovan-iterm2-prefix"):
+            self.assertFalse((shared / part).exists(), part)
+
     def test_a_prefix_install_created_carries_the_marker(self):
         prefix = self.home / "prefix"
         self.assertEqual(self.install("--prefix", str(prefix), "--no-deps").returncode, 0)
