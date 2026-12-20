@@ -8,6 +8,9 @@ to every kovan call and to the tmux -CC attach. Verbs:
     start [NAME] [--no-attach] [--dry-run]   kovan start --detach NAME, then attach iTerm2 (default NAME: main)
     demo [--no-attach] [--dry-run]           kovan demo --detach (server kovan-demo, session demo), then attach iTerm2
     open | machines | doctor | toolbelt | zoom   the front end's own commands (see VERB --help)
+    browse URL                               open URL in your default macOS browser (KOVAN's own browser companion is
+                                             Linux-only); the same URL rule as KOVAN: HTTPS or loopback HTTP, no
+                                             credentials, no spaces or control characters
     home [ARGS...]                           no ARGS: show the registered KOVAN Home view in the Toolbelt (exit 2 when
                                              no Toolbelt of this user is running); with ARGS: kovan home ARGS unchanged
     sidebar                                  show the registered KOVAN Sidebar view in the Toolbelt (exit 2 as for home)
@@ -309,6 +312,39 @@ def show_view(name: str, reveal=None) -> int:
     return 0
 
 
+def allowed_url(uri: str) -> bool:
+    """KOVAN's browse rule (src/browser.py allowed_url): HTTPS, or HTTP to a loopback host, without inline
+    credentials, backslashes, whitespace or control characters."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    if not uri or "\\" in uri or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in uri):
+        return False
+    try:
+        parsed = urlsplit(uri)
+        host = parsed.hostname
+        if not host or parsed.username is not None or parsed.port == 0:
+            return False
+        if parsed.scheme == "https":
+            return True
+        return parsed.scheme == "http" and (
+            host == "localhost" or ("%" not in host and ipaddress.ip_address(host).is_loopback)
+        )
+    except ValueError:
+        return False
+
+
+def browse(rest: list[str], opener=None) -> int:
+    """`kovan-iterm2 browse URL`: the person's default macOS browser after KOVAN's URL rule. Never a shell, never a
+    Toolbelt tool (third-party pages and their scripts stay out of iTerm2)."""
+    if len(rest) != 1 or not allowed_url(rest[0]):
+        print("kovan-iterm2: browse needs one HTTPS URL or loopback HTTP URL without credentials "
+              "(KOVAN: Usage: kovan browse [HTTPS URL or loopback HTTP URL])", file=sys.stderr)
+        return 2
+    run = opener or (lambda argv: subprocess.call(argv))
+    return run(["/usr/bin/open", rest[0]])          # the URL starts with its scheme, so open never reads an option
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -331,6 +367,10 @@ def main(argv: list[str] | None = None) -> int:
                                (["--kovan", g["kovan"]] if g["kovan"] and routed else []) + rest)
         if verb == "home":
             return home(g, rest)
+        if verb == "browse":
+            if g["server"] or g["socket"] or g["session"]:
+                raise UsageError("browse takes no server or session option")
+            return browse(rest)
         if verb == "sidebar":
             if rest:
                 raise UsageError("sidebar takes no arguments (KOVAN has no sidebar verb; it shows the Toolbelt view)")
