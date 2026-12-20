@@ -396,7 +396,7 @@ def _position(query: dict[str, str], count: int) -> int:
     return min(index, max(0, count - 1))
 
 
-def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -> str:
+def _navigation(query: dict[str, str], count: int, *, search=False, groups=(), attention_rows=()) -> str:
     # Preserve only recognized fields. Movement is a GET, never an implicit focus.
     links = [_link("Refresh", "r", query)]
     rail = query.get("rail") == "1" and bool(groups)
@@ -410,7 +410,7 @@ def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -
             toggle["attention"] = "1"
         links.extend([_link("All states" if "attention" not in toggle else "Needs You", "n", toggle),
                       _link("Clear", "", {}), ('<details><summary accesskey="?">Help</summary>'
-                      'Use browser access keys: / search, n attention, j/k move, r refresh. '
+                      'Use browser access keys: / search, n attention, a next attention, j/k move, r refresh. '
                       'Tab to a pane and press Enter to focus it.</details>')])
         if groups:
             links.append(_link("Home" if rail else "Desk rail", "q" if rail else "", {} if rail else {"rail": "1"}))
@@ -427,11 +427,20 @@ def _navigation(query: dict[str, str], count: int, *, search=False, groups=()) -
         ):
             at = min(count - 1, max(0, target))
             links.append(_link(label, key, dict(query, at=str(at)), f"#row-{at}"))
+        if attention_rows:                        # sidebar 'a': the next row that needs you, wrapping to the first
+            at = next((i for i in attention_rows if i > pos), attention_rows[0])
+            links.append(_link("Next attention", "a", dict(query, at=str(at)), f"#row-{at}"))
     return '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
 
 
+def needs_you(pane: Pane) -> bool:
+    """KOVAN's sidebar attention: the pane's own flag from list --json (alert or unread, KOVAN J2) when KOVAN sends
+    it; an older KOVAN without the field falls back to the states that always need you."""
+    return pane.attention if pane.attention is not None else pane.state in _ATTENTION
+
+
 def _matches(pane: Pane, query: dict[str, str], *context: str) -> bool:
-    if query.get("attention") == "1" and pane.state not in _ATTENTION:
+    if query.get("attention") == "1" and not needs_you(pane):
         return False
     needle = _clean(query.get("q", "")).casefold()
     fields = (pane.id, pane.name, pane.window, pane.task, pane.state, pane.agent or "shell", *context)
@@ -512,7 +521,8 @@ def render_sidebar(
 
     controls = ""
     if navigation is not None:
-        controls = _navigation(navigation, len(matches), search=True)
+        attention_rows = tuple(i for i, pane in enumerate(matches) if needs_you(pane))
+        controls = _navigation(navigation, len(matches), search=True, attention_rows=attention_rows)
         controls += "".join(f'<button type="submit" form="pane-{i}">{_html(window)}</button>'
                             for window, i in buttons.items())
     return _document("PANES", controls + "".join(rows))
