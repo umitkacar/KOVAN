@@ -3,7 +3,16 @@
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
-root=$(mktemp -d /tmp/kv-doctor.XXXXXX)
+# One fixed root per user, reused and overwritten on every run (KOVAN #216): a per-run mktemp root left a 59 MB
+# copy of the binary behind each time. Nothing is deleted; the run holds a lock so two runs never share it.
+# Short name: the smoke socket lives below this root and must stay under the 103-byte socket path limit.
+root="${TMPDIR:-/tmp}/kvd$(id -u)"
+if [[ -L $root ]] || { [[ -e $root ]] && [[ ! -d $root || ! -O $root ]]; }; then fail "unsafe test root $root"; fi
+mkdir -p -m 0700 "$root"
+# Re-check after mkdir, then lock INSIDE the private root (a lock file in the shared TMPDIR could be a planted link).
+if [[ -L $root || ! -d $root || ! -O $root ]]; then fail "unsafe test root $root"; fi
+exec 9>"$root/lock"
+flock 9
 export HOME="$root" TMPDIR="$root" XDG_STATE_HOME="$root/state"
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 "$bin" doctor --json > "$root/check"
@@ -21,6 +30,8 @@ reject() {
     if "$client" doctor --json > "$root/error"; then exit 1; fi
     jq -e --arg fragment "$1" '(.ready|not) and any(.checks[]; .id=="core" and .status=="fail" and (.message|contains($fragment)) and (.fix|length>0))' "$root/error" >/dev/null
 }
+# A reused root keeps the core from the previous run; move it aside (never deleted) so "missing" is real.
+if [[ -e "$root/lib/kovan/tmux" ]]; then mv -f "$root/lib/kovan/tmux" "$root/lib/kovan/tmux.previous"; fi
 reject missing
 core="$root/lib/kovan/tmux"
 cat /usr/bin/true > "$core"
