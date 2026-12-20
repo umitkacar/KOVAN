@@ -100,3 +100,12 @@ class Recovery(unittest.TestCase):
                     ("shell", str(self.dir), "a\tb"), ("shell", str(self.dir))):
             self.assertEqual(self.cli("launch", "--print", *bad).returncode, 2, bad)
         self.assertEqual(self.cli("-L", "kovan", "launch", "--print", "shell", str(self.dir), "t").returncode, 2)
+
+    def test_launch_print_after_task_as_in_help(self):
+        first = self.cli("launch", "--print", "shell", str(self.dir), "Review the sidebar")
+        last = self.cli("launch", "shell", str(self.dir), "Review the sidebar", "--print")
+        self.assertEqual((last.returncode, last.stderr), (0, ""), "the help says launch AGENT DIR TASK [--print]")
+        self.assertEqual(last.stdout, first.stdout)
+        for bad in (("--print", "shell", str(self.dir), "t", "--print"), ("shell", str(self.dir), "--print"),
+                    ("shell", str(self.dir), "t", "--print", "x"), ("shell", "--print", str(self.dir), "t")):
+            self.assertEqual(self.cli("launch", *bad).returncode, 2, bad)
