@@ -4,8 +4,13 @@ set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
-root=$(mktemp -d "${TMPDIR:-/tmp}/kv-host.XXXXXX")
+source "$(dirname "$0")/test-root.sh"
+test_root kv-host
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state" TMUX_TMPDIR="$root"
+# Transfer request IDs are intentionally repeated in each test run.
+if [[ -f $XDG_STATE_HOME/kovan/handoffs.json ]]; then
+    printf '[]\n' > "$XDG_STATE_HOME/kovan/handoffs.json"
+fi
 east="$root/e.sock"; west="$root/w.sock"; display="$root/screen.sock"
 file="$root/hosts.toml"
 north="$root/n.sock"
@@ -34,7 +39,7 @@ Host *
     IdentityAgent none
     ControlMaster no
 EOF
-    mkdir "$root/bin"
+    mkdir -p "$root/bin"
     cat >"$root/bin/ssh" <<'SH'
 #!/bin/bash
 set -eu
@@ -202,10 +207,14 @@ for try in {1..100}; do
     sleep .05
 done
 echo 'PASS  default machine inventory attaches no clients'
-bash scripts/install.sh "$bin" "$root/endpoint" >/dev/null
+for prefix in "$root/without-grant" "$root/endpoint"; do
+    refresh_pair "$bin" "$prefix"
+    bash scripts/install.sh "$bin" "$prefix" >/dev/null
+done
+[[ ! -e $root/without-grant/lib/kovan/machine-operator.toml ]] || fail "unexpected grant"
+reject "$root/without-grant/bin/kovan" -S "$east" operator-inventory
 bin="$root/endpoint/bin/kovan"
 grant="$root/endpoint/lib/kovan/machine-operator.toml"
-reject "$bin" -S "$east" operator-inventory
 printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"
 chmod 600 "$grant"
 tmux -S "$east" new-session -d -s hidden -n hidden /bin/cat -u

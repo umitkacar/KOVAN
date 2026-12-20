@@ -3,7 +3,19 @@
 # reused directory and requires exactly one doctor root there afterwards. Nothing is deleted by this check.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
-base="${TMPDIR:-/tmp}/kvg$(id -u)"
+source "$(dirname "$0")/test-root.sh"
+# Resolve both defaults without starting an installer or touching a system temp directory.
+for setting in unset empty; do
+    (
+        if [[ $setting == unset ]]; then unset TMPDIR; else export TMPDIR=; fi
+        [[ $(test_tmpdir) == "$PWD/target" ]] || fail "wrong default for $setting TMPDIR"
+    )
+done
+# Keep socket paths as short as a direct invocation. Only the original
+# doctor check and the intentionally invalid assets need the nested base.
+parent=$(test_tmpdir)
+base="$parent/kvg$(id -u)"
+[[ $base == /* ]] || fail "TMPDIR must be absolute"
 if [[ -L $base ]] || { [[ -e $base ]] && [[ ! -d $base || ! -O $base ]]; }; then fail "unsafe check root $base"; fi
 mkdir -p -m 0700 "$base"
 if [[ -L $base || ! -d $base || ! -O $base ]]; then fail "unsafe check root $base"; fi
@@ -17,3 +29,50 @@ for entry in "$base"/kvd* "$base"/kv-doctor*; do
 done
 [[ $roots -eq 1 ]] || fail "expected one reused doctor root in $base, found $roots"
 echo "PASS  doctor.sh reuses one test root (no per-run copy left behind)"
+
+# A source checkout has no cross-platform release bundle. Exercise the
+# distribution test's real checksum failure after it has allocated its root.
+probe() {
+    local script=$1 diagnostic
+    shift
+    if [[ $script == distribution ]]; then
+        mkdir -p "$base/invalid"
+        if diagnostic=$(TMPDIR="$parent" bash "$(dirname "$0")/distribution.sh" "$base/invalid" 2>&1); then
+            fail 'distribution accepted missing assets'
+        fi
+        [[ $diagnostic == *SHA256SUMS* ]] || fail "$diagnostic"
+    else
+        TMPDIR="$parent" bash "$(dirname "$0")/$script.sh" "$@" >/dev/null
+    fi
+}
+
+# Older random directories may already exist in the configured parent.
+# Compare only this user's matching siblings across the two calls.
+siblings() {
+    local entry
+    for entry in "$parent/$1".* "$parent/$1"-*; do
+        if [[ $entry != "$2" && -d $entry && -O $entry ]]; then
+            printf '%q\n' "$entry"
+        fi
+    done
+}
+
+check_reuse() {
+    local name=$1 expected="$parent/$1-$(id -u)" first second before
+    shift
+    before=$(siblings "$name" "$expected")
+    probe "$@"
+    [[ -d $expected && ! -L $expected && -O $expected ]] || fail "missing private root $expected"
+    first=$(du -sk "$expected" | awk '{print $1}')
+    probe "$@"
+    second=$(du -sk "$expected" | awk '{print $1}')
+    [[ $(siblings "$name" "$expected") == "$before" ]] || fail "$name changed sibling roots"
+    # Small state and log changes are fine. A second binary is not.
+    (( second <= first + 1024 )) || fail "$name grew from $first to $second KiB"
+    printf 'PASS  %s reused one root (%s -> %s KiB)\n' "$name" "$first" "$second"
+}
+
+check_reuse kv-inst install
+check_reuse kv-rail desk operator
+check_reuse kv-host machines
+check_reuse kovan-assets distribution

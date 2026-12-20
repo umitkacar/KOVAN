@@ -3,11 +3,11 @@ set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
-base=${TMPDIR:-/tmp}
-if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
-root=$(mktemp -d "$base/kv-inst.XXXXXX")
+source "$(dirname "$0")/test-root.sh"
+test_root kv-inst
 export HOME="$root" SHELL=/bin/sh TMUX_TMPDIR="$root"
 prefix="$root/with spaces"
+refresh_pair "$bin" "$prefix"
 bash scripts/install.sh "$bin" "$prefix"
 expected=$("$bin" --version)
 version=${expected#kovan }
@@ -39,6 +39,7 @@ if bash scripts/install.sh "$bin" "$root/conflict" >/dev/null 2>&1; then exit 1;
 # Existing documentation for an unrelated version must survive.
 mkdir -p "$root/older/share/doc/kovan/previous"
 echo keep > "$root/older/share/doc/kovan/previous/NOTICE"
+refresh_pair "$bin" "$root/older"
 bash scripts/install.sh "$bin" "$root/older" >/dev/null
 cmp NOTICE "$root/older/share/doc/kovan/$version/NOTICE"
 [[ $(cat "$root/older/share/doc/kovan/previous/NOTICE") == keep ]] || fail
