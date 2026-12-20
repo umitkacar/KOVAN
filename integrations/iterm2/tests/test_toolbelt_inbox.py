@@ -65,3 +65,32 @@ class InboxPoll(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuietWhenNoServer(unittest.TestCase):
+    """AutoLaunch starts with iTerm2, often before any KOVAN server exists: `kovan inbox --json` then exits non-zero
+    every round. That must send nothing and print one line, not one line every two seconds."""
+
+    def test_a_failing_kovan_is_reported_once_and_its_recovery_once(self):
+        import subprocess
+
+        from kovan_iterm2.attention import NotificationPolicy
+
+        lines = []
+        log = tb.StateLog(lines.append)
+        policy = NotificationPolicy()
+
+        def missing():
+            raise subprocess.CalledProcessError(1, ["kovan", "inbox", "--json"])
+
+        for _ in range(5):
+            self.assertEqual(tb.poll_once(missing, policy, log), ())
+        self.assertEqual(len(lines), 1)
+        self.assertIn("CalledProcessError", lines[0])
+        empty = json.loads((FIXTURES / "empty.json").read_text())
+        for _ in range(3):
+            tb.poll_once(reader(empty), policy, log)
+        self.assertEqual(len(lines), 2)
+        self.assertIn("available again", lines[1])
+        tb.poll_once(reader(ValueError("not json")), policy, log)
+        self.assertEqual(len(lines), 3, "a new failure class is reported again")
