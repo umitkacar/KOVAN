@@ -17,6 +17,62 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'echo "Host scenario failed on line $LINENO" >&2' ERR
+
+# Use the real SSH client for the closed loopback endpoints. The successful
+# endpoint and remote failures are local programs, with no login or keys.
+(
+    export REAL_SSH=$(command -v ssh)
+    export KOVAN_SSH_CONFIG="$root/ssh.conf" TRACE="$root/routes.log"
+    port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+    cat >"$KOVAN_SSH_CONFIG" <<EOF
+Host *
+    HostName 127.0.0.1
+    Port $port
+    IdentityFile none
+    IdentityAgent none
+    ControlMaster no
+EOF
+    mkdir "$root/bin"
+    cat >"$root/bin/ssh" <<'SH'
+#!/bin/bash
+set -eu
+original=("$@")
+while [[ $1 != -- ]]; do
+    case $1 in ConnectTimeout=*) seconds=${1#*=} ;; esac
+    shift
+done
+echo "$2 $seconds" >>"$TRACE"
+case "$2" in
+    wired|wifi) exec "$REAL_SSH" "${original[@]}" ;;
+    tail) printf '{"version":1,"panes":[]}' ;;
+    rejected) exit 42 ;;
+    silent) exit 255 ;;
+    partial) printf x; exit 255 ;;
+    *) exit 99 ;;
+esac
+SH
+    chmod 700 "$root/bin/ssh"
+    export PATH="$root/bin:$PATH"
+    routes() {
+        : >"$TRACE"
+        printf '[[machine]]\nname="Mac"\nssh=%s\n' "$1" >"$root/routes.toml"
+    }
+    routes '["wired","wifi","tail"]'
+    "$bin" machines "$root/routes.toml" --json >"$root/result.json"
+    jq -e '.complete and .machines[0].online and .machines[0].route=="tail"' "$root/result.json" >/dev/null
+    [[ $(cat "$TRACE") == $'wired 2\nwifi 2\ntail 4' ]] || fail "route order or timeout"
+    "$bin" machines "$root/routes.toml" | grep -F 'Mac · online via tail'
+    for bad in rejected silent partial; do
+        routes "[\"$bad\",\"tail\"]"
+        if "$bin" machines "$root/routes.toml" --json >"$root/result.json" 2>&1; then fail "retried $bad"; fi
+        [[ $(cat "$TRACE") == "$bad 2" ]] || fail "duplicated remote program"
+    done
+    routes '["wired","wifi"]'
+    if "$bin" machines "$root/routes.toml" >"$root/result.txt" 2>&1; then fail "offline success"; fi
+    grep -E 'wired.*wifi' "$root/result.txt" >/dev/null
+    echo 'PASS  ordered SSH routes, timeout policy, failures and no replay'
+)
+
 cat >"$file" <<EOF
 [[machine]]
 name = "east"

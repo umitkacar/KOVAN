@@ -697,7 +697,9 @@ fn transfer(args: &[&str]) -> io::Result<()> {
             "unavailable" => "unavailable: the target cannot be confirmed; refresh its pin",
             _ => "recheck the target, task and request ID",
         };
-        return Err(io::Error::other(format!("destination refused the proposal; {hint}")));
+        return Err(io::Error::other(format!(
+            "destination refused the proposal; {hint}"
+        )));
     }
     let receipt: Receipt = serde_json::from_slice(&output)?;
     if receipt.request != *request
@@ -904,6 +906,32 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ssh_routes_accept_legacy_and_ordered_endpoints() {
+        for value in ["'wired'", "['wired', 'wifi', 'tail']"] {
+            let machine: Machine = toml::from_str(&format!("name='desk'\nssh={value}")).unwrap();
+            validate(&[machine]).unwrap();
+        }
+    }
+
+    #[test]
+    fn ssh_routes_reject_empty_and_duplicate_endpoints() {
+        for value in ["''", "[]", "['a', '']", "['a', 'a']"] {
+            let machine: Machine = toml::from_str(&format!("name='desk'\nssh={value}")).unwrap();
+            let error = validate(&[machine]).unwrap_err();
+            assert!(error.to_string().contains("SSH route"), "{value}: {error}");
+        }
+    }
+
+    #[test]
+    fn ssh_routes_reject_overlapping_machine_aliases() {
+        let config: Config = toml::from_str(
+            "[[machine]]\nname='one'\nssh=['wired','wifi']\n[[machine]]\nname='two'\nssh='wifi'",
+        )
+        .unwrap();
+        assert!(validate(&config.machine).is_err());
+    }
+
     fn proposal(version: u8) -> Proposal {
         Proposal {
             version,
