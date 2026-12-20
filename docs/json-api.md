@@ -285,3 +285,23 @@ Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 ## Files written by KOVAN
 
 Both files are private (directory 0700, files 0600) under `$XDG_STATE_HOME/kovan/` or `~/.local/state/kovan/`. Their layout matches the records above. Each write replaces the file atomically, but prefer `history` and `flow ... show`, which also validate the contents. Details are in [architecture.md](architecture.md#data-and-journals).
+
+## `review --json`
+
+`kovan review [--staged | --pr NUMBER [--repo OWNER/REPO]] --json` prints one
+document without opening the viewer. The patch comes from the same Git or
+GitHub command as the text view. An empty diff gives an empty `files` array.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1 |
+| `source` | object | `kind` is `unstaged`, `staged` or `pr`. `pr` is the PR number or null. `repo` is the explicit owner/repository or null. |
+| `files` | array | Each file has `path`, `old_path` (previous name for a rename, otherwise null), `status` (`modified`, `added`, `deleted` or `renamed`), `binary` (boolean) and `hunks`. |
+| `hunks` | array | Each hunk has its unified diff `header` and ordered `lines`. Binary files and pure renames have no hunks. |
+| `lines` | array | Each line has `kind` (`context`, `add` or `del`) and `text` without the leading marker. Git’s missing-final-newline annotation is omitted. |
+
+`kovan review --prs [--repo OWNER/REPO] --json` returns `{"version":1,"prs":[]}`
+when there are no open pull requests. Each of up to 50 rows carries
+`number`, `title`, `author`, `isDraft`, `state`, `headRefName`, `baseRefName`,
+`additions` and `deletions` from GitHub. Text uses the viewer’s display
+sanitizer, including ␉ for tabs and ␍ for carriage returns.
