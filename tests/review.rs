@@ -90,3 +90,86 @@ fn child_directory_review_keeps_repo_scope_and_recipe_whitespace() {
     );
     assert!(unstaged.contains("\n-abc␍\n+abc\n"), "{unstaged}");
 }
+
+#[test]
+fn review_json_separates_index_and_worktree_changes() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = env::temp_dir().join(format!("kovan-json-{}-{nonce:x}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let _teardown = common::Root(root.clone());
+    let git = |args: &[&str]| run(&root, &root, "git", args);
+    git(&["init", "--quiet", "--template="]);
+    git(&["config", "core.autocrlf", "false"]);
+    git(&["config", "diff.renames", "true"]);
+    fs::write(root.join("edit me"), "context\nold\n").unwrap();
+    fs::write(root.join("gone"), "removed\n").unwrap();
+    fs::write(root.join("before"), "kept\n".repeat(10) + "last\n").unwrap();
+    git(&["add", "--", "before", "gone", "edit me"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let review = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&root, &root, env!("CARGO_BIN_EXE_kovan"), args)).unwrap()
+    };
+    assert_eq!(
+        review(&["review", "--json"])["files"],
+        serde_json::json!([])
+    );
+    git(&["mv", "before", "after name"]);
+    fs::write(root.join("after name"), "kept\n".repeat(10) + "changed\n").unwrap();
+    fs::write(root.join("edit me"), "context\n\tindex\r\n").unwrap();
+    fs::write(root.join("new"), "added\n").unwrap();
+    fs::write(root.join("binary"), b"a\0b").unwrap();
+    git(&["rm", "-q", "gone"]);
+    git(&["add", "--", "edit me", "new", "after name", "binary"]);
+    fs::write(root.join("edit me"), "context\nworktree\n").unwrap();
+    let staged = review(&["review", "--staged", "--json"]);
+    assert_eq!(staged["version"], 1);
+    assert_eq!(
+        staged["source"],
+        serde_json::json!({"kind":"staged","repo":null,"pr":null})
+    );
+    let files = staged["files"].as_array().unwrap();
+    assert_eq!(files.len(), 5);
+    let file = |name: &str| files.iter().find(|f| f["path"] == name).unwrap();
+    for (name, status) in [
+        ("edit me", "modified"),
+        ("new", "added"),
+        ("gone", "deleted"),
+        ("after name", "renamed"),
+    ] {
+        let f = file(name);
+        assert_eq!(f["status"], status);
+        assert_eq!(f["binary"], false);
+        assert_eq!(f["hunks"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(file("after name")["old_path"], "before");
+    assert_eq!(
+        file("binary"),
+        &serde_json::json!({"path":"binary","old_path":null,"status":"added","binary":true,"hunks":[]})
+    );
+    let hunk = &file("edit me")["hunks"][0];
+    assert_eq!(hunk["header"], "@@ -1,2 +1,2 @@");
+    assert_eq!(
+        hunk["lines"],
+        serde_json::json!([
+            {"kind":"context","text":"context"},{"kind":"del","text":"old"},{"kind":"add","text":"␉index␍"}
+        ])
+    );
+    let local = review(&["review", "--json"]);
+    assert_eq!(local["source"]["kind"], "unstaged");
+    assert_eq!(local["files"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        local["files"][0]["hunks"][0]["lines"][2]["text"],
+        "worktree"
+    );
+}

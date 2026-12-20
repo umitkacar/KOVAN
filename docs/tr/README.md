@@ -2,6 +2,8 @@
 
 KOVAN, tmux üzerinde çalışan kodlama ajanlarını (Claude, Codex ve diğerleri) tek bir kenar çubuğundan izlemenizi ve yönetmenizi sağlar.
 
+`kovan list` çıktısında `attention`, yeni açılan kenar çubuğunun dikkat işaretini gösterir. Engellenmiş veya kapanmış panellerde ve işi biten ajanın etkin olmayan panelinde `true` döner. Tek tarama, açık kenar çubuğunun hatırladığı çalışma durumundan boşa geçişleri göstermez.
+
 ## Dil
 
 ```sh
@@ -21,6 +23,16 @@ kovan demo
 
 Türkçe sayfalar: [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md). Kurulum ayrıntıları İngilizce: [install](../install.md).
 
+## Panel önizlemesi
+
+`kovan -L kovan -t studio preview %3 --json --lines 20` seçilen panelin son
+20 satırını okur. Panel kimliğini aynı oturumda `list` ile bulun. Varsayılan
+sınır 40 satırdır. `--lines` değeri 1 ile 500 arasında olmalıdır. Önizleme
+tuş göndermez, odağı veya kopyalama kipini değiştirmez. Geçmişteki hassas
+metinler de görünebilir. Sınır nedeniyle eski satırlar çıkarıldıysa
+`truncated` değeri `true` olur. Kenar çubuğu, bulunamayan panel veya başka
+bir oturuma ait panel için komut JSON yazmadan 1 koduyla çıkar.
+
 ## Panelde durum kelimeleri
 
 | Kelime | Anlamı |
@@ -32,3 +44,5 @@ Türkçe sayfalar: [ilk oturum](getting-started.md), [klavye](keyboard.md), [mas
 | BİTTİ | Tur sonucu verdi |
 
 Makine listesinde **RO** yalnız izlenen bir makineyi gösterir; o makinenin satırları durum kelimesinden sonra **%** taşır.
+
+`kovan list` çıktısında `report`, panelin denetim karakterlerinden arındırılmış `@kovan-report` metnidir. Değer yoksa `null` döner. Raporun duruma etkisi 30 saniye sonra biter, metin temizlenene kadar görünür.

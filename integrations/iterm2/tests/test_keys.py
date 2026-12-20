@@ -13,13 +13,15 @@ def fixture(name):
     return json.loads((Path(__file__).parent / "fixtures/navigation" / (name + ".json")).read_text())
 
 
-def page(view, **query):
+def page(view, preview_data=None, **query):
     if view == "flow":
         data = {"report": fixture("status")}
         if query.get("thread"):
             data["thread"] = fixture(query["thread"])
     else:
         data = fixture("home" if view == "home" else "list")
+    if preview_data is not None:         # a real `kovan -t studio preview %0 --json` capture
+        data = {"home": data, "preview": preview_data}
     return _render(view, data, "/token/focus", urlencode(query))
 
 
@@ -58,7 +60,13 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Focus POST is available. Switching between shared monitor and interactive attach needs native routing.")
 
     def test_home_p_l30(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # p toggles a read-only preview of the selected pane (KOVAN `preview --json`, J3).
+        listing = page("home")
+        self.assertRegex(listing, r'accesskey="p" href="\?[^"]*preview=1[^"]*#row-0"')
+        shown = page("home", fixture("preview-studio-0"), preview="1")
+        self.assertIn('<section class="preview" data-pane="%0">', shown)
+        self.assertIn("Done: 3 files &lt;ok&gt; &amp; ready", shown)          # escaped, never markup
+        self.assertNotIn("<script", shown)
 
     def test_home_item_l31(self):
         for query,expected in [("studio",12), ("Writing",12), ("guide",1), ("archive",1),
@@ -110,13 +118,25 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
 
     def test_home_enter_o_click_open_l54(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # [ Open ] submits the previewed pane's own row form: the same native focus POST as Enter in the list.
+        shown = page("home", fixture("preview-studio-0"), preview="1")
+        self.assertIn('<button type="submit" form="pane-0">[ Open ]</button>', shown)
+        self.assertRegex(shown, r'<form id="pane-0" [^>]*><input type="hidden" name="pane" value="%0">')
+        self.assertRegex(shown, r'<button id="row-0" accesskey="o"')
 
     def test_home_p_esc_l55(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # p closes the preview (Esc cannot be bound by an HTML view; p is KOVAN's other key for it).
+        shown = page("home", fixture("preview-studio-0"), preview="1", q="studio")
+        close = re.search(r'<a accesskey="p" href="([^"]*)">Close preview</a>', shown)
+        self.assertIsNotNone(close)
+        self.assertNotIn("preview=1", close.group(1))
+        self.assertIn("q=studio", close.group(1))                           # the rest of the view state stays
 
     def test_home_pgup_pgdn_l56(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # Moving while previewing keeps the preview open on the next selection (j/k and the page links).
+        shown = page("home", fixture("preview-studio-0"), preview="1")
+        self.assertRegex(shown, r'accesskey="j" href="\?[^"]*preview=1[^"]*at=1#row-1"')
+        self.assertRegex(shown, r'<a href="\?[^"]*preview=1[^"]*at=[0-9]+#row-[0-9]+">Next page</a>')
 
     def test_home_printable_characters_l62(self):
         self.assertIn('type="search"', page("home"))
