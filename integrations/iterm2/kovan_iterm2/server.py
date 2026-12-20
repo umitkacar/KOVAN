@@ -515,6 +515,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 snapshot = owner._optional_sources[name]()
             else:
                 snapshot = owner._source(name)
+                if name == "home":
+                    snapshot = owner._remember_home(snapshot)
                 if name == "home" and owner._preview_source is not None:
                     snapshot = owner._with_preview(snapshot, query)
             document = _render(
@@ -610,6 +612,8 @@ class ViewServer:
         self._host = host
         self._port = port
         self._token = secrets.token_urlsafe(24)
+        self._home_memory: dict[tuple[Any, Any], tuple[list, int]] = {}
+        self._memory_lock = threading.Lock()      # not self._lock: stop() holds that while joining request threads
         self._httpd: _HTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -654,6 +658,30 @@ class ViewServer:
                     thread.join()
                 self._httpd = None
                 self._thread = None
+
+    def _remember_home(self, groups: Any) -> Any:
+        """KOVAN's desk STALE rule (desk.md: a session that did not answer shows its last good read): keep the last
+        readable panes of each (socket, session); a session that comes back unavailable gets them with stale_ms, the
+        time of that read. Without a previous read it stays unavailable."""
+        import time
+
+        if not isinstance(groups, list):
+            return groups
+        now = int(time.time() * 1000)
+        result = []
+        with self._memory_lock:
+            for row in groups:
+                if not isinstance(row, dict):
+                    result.append(row)
+                    continue
+                key = (row.get("socket"), row.get("session"))
+                if row.get("unavailable") is False and isinstance(row.get("panes"), list):
+                    self._home_memory[key] = (row["panes"], now)
+                elif row.get("unavailable") is True and key in self._home_memory:
+                    panes, seen = self._home_memory[key]
+                    row = {**row, "unavailable": False, "panes": panes, "stale_ms": seen}
+                result.append(row)
+        return result
 
     def _with_preview(self, groups: Any, query: str) -> Any:
         """Home with preview=1: fetch the selected pane's preview; a failed read shows as unavailable (None)."""

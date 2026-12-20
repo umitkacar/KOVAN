@@ -219,6 +219,9 @@ button:focus-visible {
     margin: 5px 0 0;
     padding-left: 20px;
 }
+.stale {
+    color: var(--amber, #ffcb6b);
+}
 .unavailable {
     color: var(--coral);
 }
@@ -274,6 +277,17 @@ def _native_controls(native_url: str | None, *, close_key: str = "q") -> str:
         f'<button type="submit"{shortcut}>Close the Toolbelt{" (" + close_key + ")" if close_key else ""}</button></form>'
         "</nav>"
     )
+
+
+def _stale(value: Any, where: str) -> str:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{where}.stale_ms: expected a non-negative integer")
+    try:
+        when = datetime.fromtimestamp(value / 1000, UTC).strftime("%H:%M:%SZ")
+    except (OverflowError, OSError, ValueError):
+        when = f"t={value}"
+    return (f'<p class="stale">STALE · this session did not answer in time · rows are its last good read '
+            f"({when})</p>")
 
 
 def _empty(message: str) -> str:
@@ -693,6 +707,8 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
             count += len(visible)
             if not content:
                 content = _empty("No panes.")
+            if "stale_ms" in row:                         # the view server's last good read (KOVAN desk STALE)
+                content = _stale(row["stale_ms"], where) + content
 
         grouped.setdefault(group, []).append(
             '<section class="session">'
