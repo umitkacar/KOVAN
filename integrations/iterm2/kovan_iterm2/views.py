@@ -33,6 +33,7 @@ from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
+from .plain import INVISIBLE
 from .state import Pane, parse_list
 
 __all__ = [
@@ -75,21 +76,7 @@ _CSP = (
 # characters are already included in the control ranges.
 _CONTROL_OR_SPACE = re.compile(r"[\x00-\x1f\x7f-\x9f\s]")
 
-# Keep combining marks and joiners, including U+200C and U+200D.
-_INVISIBLE = re.compile(
-    "["
-    "\u061c"
-    "\u180b-\u180f"
-    "\u200b"
-    "\u200e\u200f"
-    "\u202a-\u202e"
-    "\u2060-\u2069"
-    "\ufe00-\ufe0f"
-    "\ufeff"
-    "\U000e0000-\U000e007f"
-    "\U000e0100-\U000e01ef"
-    "]"
-)
+_INVISIBLE = INVISIBLE  # one set for views and native text (plain.py)
 
 _CSS = """
 :root {
@@ -624,9 +611,56 @@ def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | Non
     return _document("TASK BOARD", body + _native_controls(native_url))
 
 
+def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str, str] | None:
+    """(session, pane id) of the selected Home row, with exactly the filters and order render_home uses."""
+    params = navigation or {}
+    records = _array(_decode(groups, "home"), "home")
+    workspaces: dict[str, str] = {}
+    rows: list[tuple[str, str]] = []
+    for index, value in enumerate(records):
+        where = f"home[{index}]"
+        row = _object(value, where)
+        group = _text(row, "group", where)
+        session = _text(row, "session", where)
+        number = workspaces.setdefault(group, str(len(workspaces) + 1))
+        if params.get("workspace", "0") not in ("0", number) or _field(row, "unavailable", bool, where):
+            continue
+        snapshot = _panes(_field(row, "panes", list, where), f"{where}.panes")
+        rows.extend((session, pane.id) for pane in snapshot if _matches(pane, params, session, group))
+    if not rows:
+        return None
+    return rows[_position(params, len(rows))]
+
+
+def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) -> str:
+    """KOVAN `preview --json` (version 1) as a passive, escaped block. Ordinary keys never reach the pane."""
+    close = _link("Close preview", "p", {k: v for k, v in params.items() if k != "preview"}, f"#row-{at}")
+    if not isinstance(value, dict):
+        return f'<section class="preview" data-state="unavailable"><p>Preview unavailable.</p>{close}</section>'
+    where = "preview"
+    if value.get("version") != 1:
+        raise ValueError("preview.version: expected 1")
+    pane = _text(value, "pane", where)
+    lines = _field(value, "lines", list, where)
+    if not all(isinstance(line, str) for line in lines):
+        raise ValueError("preview.lines: expected strings")
+    truncated = _field(value, "truncated", bool, where)
+    if selected is not None and pane != selected:
+        raise ValueError("preview.pane: not the selected pane")
+    note = '<p class="truncated">Earlier lines are not shown.</p>' if truncated else ""
+    text = "\n".join(_html(_clean(line)) for line in lines)
+    return (
+        f'<section class="preview" data-pane="{_html(pane)}">'
+        f"<h2>Preview {_html(pane)}</h2>{note}<pre>{text}</pre>"
+        f'<button type="submit" form="pane-{at}">[ Open ]</button> · {close}'
+        "</section>"
+    )
+
+
 def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
-                native_url: str | None = None) -> str:
-    """Group flat home records by group, preserving encounter order."""
+                preview: Any = None, native_url: str | None = None) -> str:
+    """Group flat home records by group, preserving encounter order. With navigation preview=1 the selected pane's
+    KOVAN preview (passed in as `preview`; None = unavailable) is shown above the list."""
     action = _focus_action(focus_url)
     records = _array(_decode(groups, "home"), "home")
     grouped: dict[str, list[str]] = {}
@@ -676,11 +710,56 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
     ]
 
     controls = _navigation(params, count, search=True, groups=workspaces) if navigation is not None else ""
+    if navigation is not None and count:
+        at = _position(params, count)
+        if params.get("preview") == "1":
+            selected = home_selection(groups, params)
+            controls += _preview(preview, selected[1] if selected else None, at, params)
+        else:
+            controls += " " + _link("Preview", "p", dict(params, preview="1"), f"#row-{at}")
     title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
     # In the desk rail q already returns to Home (KOVAN's rail key), so the close control has no shortcut there.
     close_key = "" if (navigation or {}).get("rail") == "1" else "q"
     return _document(title, controls + ("".join(sections) if sections else _empty("No sessions."))
                      + _native_controls(native_url, close_key=close_key))
+
+
+def render_desk(snapshot: Any) -> str:
+    """KOVAN's desk rail from `machines FILE --json` (docs/desk.md "Which desk do I want?", "Machine desk").
+
+    Read only by construction: no form, no link that posts, nothing that reaches a pane. Rows are grouped as
+    `machine · session`; a monitor-only machine is marked RO and each of its rows ends with %, so a row you can only
+    watch never looks like one you could type into; an unreachable machine stays listed as OFFLINE. With a start
+    session (-t), that session's rows come first and are marked."""
+    from .machines import parse_inventory
+
+    desk = _object(snapshot, "desk")
+    inventory = parse_inventory(json.dumps(_object(desk.get("inventory"), "desk.inventory")))
+    inputs = _object(desk.get("inputs", {}), "desk.inputs")
+    kinds = _object(desk.get("kinds", {}), "desk.kinds")
+    start = desk.get("start")
+    sections = []
+    for status in inventory.machines:
+        writable = inputs.get(status.machine) is True
+        kind = "External" if kinds.get(status.machine) == "ssh" else "Host"
+        heading = f"{status.machine} · {kind}" + ("" if writable else " · RO")
+        if not status.online:
+            sections.append(f'<section class="group"><h2>{_html(heading)}</h2><p class="unavailable">OFFLINE</p></section>')
+            continue
+        rows = sorted(status.panes, key=lambda r: r.session != start) if start else list(status.panes)
+        sessions: dict[str, list[str]] = {}
+        for row in rows:
+            mark = "" if writable else " %"
+            sessions.setdefault(row.session, []).append(
+                f'<p class="pane"><span>{_html(row.name)}</span> '
+                f'<span class="state" style="color:{_state_color(row.state)}">'
+                f"{_html(row.state.upper() + mark)}</span></p>")
+        body = "".join(
+            f'<section class="session"><h3>{_html(status.machine + " · " + session)}'
+            f'{" ▶" if session == start else ""}</h3>{"".join(items)}</section>'
+            for session, items in sessions.items())
+        sections.append(f'<section class="group"><h2>{_html(heading)}</h2>{body or _empty("No panes.")}</section>')
+    return _document("DESK", "".join(sections) + '<p class="empty">Read only</p>')
 
 
 def _age(milliseconds: int) -> str:
@@ -942,3 +1021,92 @@ def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | 
 def _event(event: dict[str, Any]) -> str:
     return (f'<article>Sequence {_number(event, "seq", "event")} · {_html(event["kind"])} '
             f'· {_html(event["actor"])} → {_html(event["to"])}<pre>{_html(event["body"])}</pre></article>')
+
+_REVIEW_PAGE = 20
+_REVIEW_STATUS = ("modified", "added", "deleted", "renamed")
+_REVIEW_KINDS = {"context": " ", "add": "+", "del": "-"}
+
+
+def _review_files(document: Any) -> list[dict[str, Any]]:
+    value = _object(_decode(document, "review"), "review")
+    if type(value.get("version")) is not int or value["version"] != 1:     # True == 1 in Python: check the type
+        raise ValueError("review.version: expected 1")
+    source = _object(value.get("source"), "review.source")
+    if source.get("kind") not in ("unstaged", "staged", "pr"):
+        raise ValueError("review.source.kind: expected unstaged, staged or pr")
+    files = _field(value, "files", list, "review")
+    checked = []
+    for index, raw in enumerate(files):
+        where = f"review.files[{index}]"
+        row = _object(raw, where)
+        path = _text(row, "path", where)
+        old = row.get("old_path")
+        if old is not None and not isinstance(old, str):
+            raise ValueError(f"{where}.old_path: expected a string or null")
+        status = row.get("status")
+        if status not in _REVIEW_STATUS:
+            raise ValueError(f"{where}.status: unknown")
+        binary = _field(row, "binary", bool, where)
+        lines = []
+        for h, rawhunk in enumerate(_field(row, "hunks", list, where)):
+            hunk = _object(rawhunk, f"{where}.hunks[{h}]")
+            lines.append(("hunk", _text(hunk, "header", f"{where}.hunks[{h}]")))
+            for n, rawline in enumerate(_field(hunk, "lines", list, f"{where}.hunks[{h}]")):
+                line = _object(rawline, f"{where}.hunks[{h}].lines[{n}]")
+                kind = line.get("kind")
+                if kind not in _REVIEW_KINDS:
+                    raise ValueError(f"{where}.hunks[{h}].lines[{n}].kind: unknown")
+                lines.append((kind, _text(line, "text", f"{where}.hunks[{h}].lines[{n}]")))
+        checked.append({"path": path, "old_path": old, "status": status, "binary": binary, "lines": lines})
+    return checked
+
+
+def render_review(document: Any, navigation: dict[str, str] | None = None) -> str:
+    """`kovan review --json` as a read-only Toolbelt viewer: one file at a time, j/k one line, page links,
+    n/p next or previous file, g first line, ? the key list. The viewer never changes the repository."""
+    files = _review_files(document)
+    params = navigation or {}
+    if not files:
+        return _document("REVIEW", _link("Refresh", "r", {}) + _empty("No changes."))
+    raw = params.get("file", "")
+    current = min(int(raw), len(files) - 1) if re.fullmatch(r"[0-9]{1,6}", raw) else 0
+    chosen = files[current]
+    lines = chosen["lines"]
+    at = _position(params, len(lines)) if lines else 0
+
+    def move(target: int) -> dict[str, str]:
+        return {"file": str(current), "at": str(min(max(0, target), max(0, len(lines) - 1)))}
+
+    links = [_link("Refresh", "r", move(at), f"#line-{at}")]
+    links.append(_link("Previous file", "p", {"file": str(max(0, current - 1))}))
+    links.append(_link("Next file", "n", {"file": str(min(len(files) - 1, current + 1))}))
+    if lines:
+        for label, key, target in (("First line", "g", 0), ("Previous page", "", at - _REVIEW_PAGE),
+                                   ("Previous line", "k", at - 1), ("Next line", "j", at + 1),
+                                   ("Next page", "", at + _REVIEW_PAGE), ("Last line", "", len(lines) - 1)):
+            target_at = move(target)["at"]
+            links.append(_link(label, key, move(target), f"#line-{target_at}"))
+    links.append('<details><summary accesskey="?">Keys</summary>'
+                 "Access keys: j/k one line, n/p next or previous file, g first line, r refresh. "
+                 "Previous page, Next page and Last line are links.</details>")
+    mark = ' aria-current="true"'
+    listing = "".join(
+        f"<li{mark if i == current else ''}>"
+        + _link(f'{f["status"]} {f["old_path"] + " → " if f["old_path"] else ""}{f["path"]}', "", {"file": str(i)})
+        + "</li>"
+        for i, f in enumerate(files)
+    )
+    if chosen["binary"]:
+        body = _empty("Binary file.")
+    elif not lines:
+        body = _empty("No hunks (a pure rename).")
+    else:
+        rows = []
+        for i, (kind, text) in enumerate(lines):
+            marker = "" if kind == "hunk" else _REVIEW_KINDS[kind]
+            selected = ' aria-current="true"' if i == at else ""
+            rows.append(f'<span id="line-{i}" class="diff {kind}"{selected}>{_html(marker + _clean(text))}</span>')
+        body = '<pre class="review">' + "\n".join(rows) + "</pre>"
+    heading = f'<h2 data-file="{current}">{_html(chosen["path"])} ({_html(chosen["status"])})</h2>'
+    return _document("REVIEW", '<nav aria-label="Navigation">' + " · ".join(links) + "</nav>"
+                     + f'<ol class="files">{listing}</ol>' + heading + body)

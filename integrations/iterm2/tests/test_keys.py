@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
+from kovan_iterm2 import core_link as cl
 from kovan_iterm2.server import _render
 
 
@@ -13,13 +14,15 @@ def fixture(name):
     return json.loads((Path(__file__).parent / "fixtures/navigation" / (name + ".json")).read_text())
 
 
-def page(view, **query):
+def page(view, preview_data=None, **query):
     if view == "flow":
         data = {"report": fixture("status")}
         if query.get("thread"):
             data["thread"] = fixture(query["thread"])
     else:
-        data = fixture("home" if view == "home" else "list")
+        data = fixture({"home": "home", "review": "review"}.get(view, "list"))
+    if preview_data is not None:         # a real `kovan -t studio preview %0 --json` capture
+        data = {"home": data, "preview": preview_data}
     return _render(view, data, "/token/focus", urlencode(query))
 
 
@@ -58,7 +61,13 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Focus POST is available. Switching between shared monitor and interactive attach needs native routing.")
 
     def test_home_p_l30(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # p toggles a read-only preview of the selected pane (KOVAN `preview --json`, J3).
+        listing = page("home")
+        self.assertRegex(listing, r'accesskey="p" href="\?[^"]*preview=1[^"]*#row-0"')
+        shown = page("home", fixture("preview-studio-0"), preview="1")
+        self.assertIn('<section class="preview" data-pane="%0">', shown)
+        self.assertIn("Done: 3 files &lt;ok&gt; &amp; ready", shown)          # escaped, never markup
+        self.assertNotIn("<script", shown)
 
     def test_home_item_l31(self):
         for query,expected in [("studio",12), ("Writing",12), ("guide",1), ("archive",1),
@@ -110,13 +119,25 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
 
     def test_home_enter_o_click_open_l54(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # [ Open ] submits the previewed pane's own row form: the same native focus POST as Enter in the list.
+        shown = page("home", fixture("preview-studio-0"), preview="1")
+        self.assertIn('<button type="submit" form="pane-0">[ Open ]</button>', shown)
+        self.assertRegex(shown, r'<form id="pane-0" [^>]*><input type="hidden" name="pane" value="%0">')
+        self.assertRegex(shown, r'<button id="row-0" accesskey="o"')
 
     def test_home_p_esc_l55(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # p closes the preview (Esc cannot be bound by an HTML view; p is KOVAN's other key for it).
+        shown = page("home", fixture("preview-studio-0"), preview="1", q="studio")
+        close = re.search(r'<a accesskey="p" href="([^"]*)">Close preview</a>', shown)
+        self.assertIsNotNone(close)
+        self.assertNotIn("preview=1", close.group(1))
+        self.assertIn("q=studio", close.group(1))                           # the rest of the view state stays
 
     def test_home_pgup_pgdn_l56(self):
-        self.skipTest("No pane preview in the JSON contract. Screen capture is outside the view.")
+        # Moving while previewing keeps the preview open on the next selection (j/k and the page links).
+        shown = page("home", fixture("preview-studio-0"), preview="1")
+        self.assertRegex(shown, r'accesskey="j" href="\?[^"]*preview=1[^"]*at=1#row-1"')
+        self.assertRegex(shown, r'<a href="\?[^"]*preview=1[^"]*at=[0-9]+#row-[0-9]+">Next page</a>')
 
     def test_home_printable_characters_l62(self):
         self.assertIn('type="search"', page("home"))
@@ -277,28 +298,61 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Native Toolbelt lifecycle has no HTML close operation.")
 
     def test_review_viewer_j_k_l146(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        # j/k: one line; the link anchors the selected line (guide.md, file 1 of the real capture).
+        body = page("review", file="1", at="3")
+        self.assertRegex(body, r'accesskey="k" href="\?file=1&amp;at=2#line-2"')
+        self.assertRegex(body, r'accesskey="j" href="\?file=1&amp;at=4#line-4"')
+        self.assertIn('<span id="line-3" class="diff context" aria-current="true">', body)
 
     def test_review_viewer_pgup_pgdn_l147(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        body = page("review", file="1", at="0")
+        self.assertRegex(body, r'<a href="\?file=1&amp;at=7#line-7">Next page</a>')      # clamped to the last line
+        self.assertRegex(body, r'<a href="\?file=1&amp;at=0#line-0">Previous page</a>')
 
     def test_review_viewer_h_l_l148(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        self.skipTest("Horizontal pan is the web view's own scroll of the <pre>; a script-free view cannot bind h/l.")
 
     def test_review_viewer_n_p_l149(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        body = page("review", file="1")
+        self.assertRegex(body, r'accesskey="n" href="\?file=2"')
+        self.assertRegex(body, r'accesskey="p" href="\?file=0"')
+        self.assertIn('<h2 data-file="1">guide.md (modified)</h2>', body)
+        self.assertIn("+Step 2 &lt;done&gt; &amp; checked", body)          # escaped, with its marker
+        last = page("review", file="2")                                   # on the last file n stays there
+        self.assertRegex(last, r'accesskey="n" href="\?file=2"')
+        self.assertRegex(page("review", file="0"), r'accesskey="p" href="\?file=0"')
 
     def test_review_viewer_g_home_l150(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        self.assertRegex(page("review", file="1", at="5"), r'accesskey="g" href="\?file=1&amp;at=0#line-0"')
 
     def test_review_viewer_g_end_l151(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        # G·End: the Last line link (an HTML access key is case-insensitive, so G cannot differ from g).
+        self.assertRegex(page("review", file="1", at="0"), r'<a href="\?file=1&amp;at=7#line-7">Last line</a>')
 
     def test_review_viewer_item_l152(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        body = page("review")
+        self.assertRegex(body, r'<details><summary accesskey="\?">Keys</summary>')
+        self.assertNotIn("<script", body)
+
+    def test_review_heading_escapes_the_path(self):
+        # kadi #226 LATER: a file name can hold markup; the heading and the file list show it as text.
+        from kovan_iterm2 import views
+        document = fixture("review")
+        document["files"][0]["path"] = "<b>x</b>&y.md"
+        body = views.render_review(document, {"file": "0"})
+        self.assertIn('<h2 data-file="0">&lt;b&gt;x&lt;/b&gt;&amp;y.md (deleted)</h2>', body)
+        self.assertNotIn("<b>x</b>", body)
+
+    def test_review_refuses_an_unknown_contract_version(self):
+        from kovan_iterm2 import views
+        for version in (2, None, "1", True):
+            document = dict(fixture("review"), version=version)
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "review.version"):
+                views.render_review(document, {})
 
     def test_review_viewer_q_esc_l153(self):
-        self.skipTest("Review is a terminal viewer. There is no JSON diff or review Toolbelt route.")
+        self.skipTest("Closing the Toolbelt is the native close action (separate PR); this view adds it once both "
+                      "are on main.")
 
     def test_demo_examples_enter_l161(self):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
@@ -309,11 +363,87 @@ class NativeKeys(unittest.TestCase):
     def test_demo_examples_q_l163(self):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
 
+    # Managed-session prefix chords: under tmux -CC they reach the program, so `kovan-iterm2 keys` sends them through
+    # this client's iTerm2 gateway (ManagedSessionKeys below; live evidence in reports/SPIKE-keys-tonyukuk-20261220).
     def test_managed_session_ctrl_b_d_l171(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("detach"), "detach-client")
 
     def test_managed_session_ctrl_b_c_l172(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("new-tab"), "new-window")
 
     def test_managed_session_ctrl_b_z_l173(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("zoom"), "resize-pane -Z")
+
+
+class ManagedSessionKeys(unittest.TestCase):
+    """PARITY rows 148-150: under tmux -CC Ctrl-b reaches the program, so `kovan-iterm2 keys` sends the fixed tmux
+    command through this client's own iTerm2 gateway. Live evidence (private server, real iTerm2): reports/
+    SPIKE-keys-tonyukuk-20261220 (new-window -> native tab; resize-pane -Z toggles window_zoomed_flag; detach-client ->
+    0 clients, panes and pids unchanged). Here: the fixed command set, the refusals, and that nothing else is sendable."""
+
+    def test_the_three_prefix_keys_map_to_fixed_tmux_commands(self):
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.COMMANDS, {"detach": "detach-client", "new-tab": "new-window",
+                                              "zoom": "resize-pane -Z"})
+        for bad in ("send-keys", "kill-server", "detach; kill-server", "", "Detach"):
+            with self.assertRaises(cl.LinkError):
+                tmux_keys.command(bad)
+
+    def test_dry_run_prints_the_command_and_sends_nothing(self):
+        import subprocess, sys
+        here = Path(__file__).resolve().parents[1]
+        for action, expected in (("detach", "detach-client"), ("new-tab", "new-window"), ("zoom", "resize-pane -Z")):
+            out = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", action, "--dry-run"],
+                                 cwd=here, capture_output=True, text=True, timeout=30)
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, expected))
+        bad = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", "kill-server"], cwd=here,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(bad.returncode, 2)
+
+
+class GatewayIdentity(unittest.TestCase):
+    """#227 read: send() reaches exactly the one connection this client owns (owned_connections: marker + running
+    process, tested in test_toolbelt). The seam is ITerm2Api; these stand-ins only record what they are sent."""
+
+    class Conn:
+        def __init__(self, cid):
+            self.connection_id, self.sent = cid, []
+
+        async def async_send_command(self, text):
+            self.sent.append(text)
+
+    class Api:
+        def __init__(self, owned, conns):
+            self._owned, self._conns = owned, conns
+
+        async def owned(self, connection, argv):
+            return list(self._owned)
+
+        async def connections(self, connection):
+            return list(self._conns)
+
+    def run_send(self, owned, conns, action="detach"):
+        import asyncio
+        from kovan_iterm2 import tmux_keys
+        return asyncio.run(tmux_keys.send(None, ["tmux"], action, api=self.Api(owned, conns)))
+
+    def test_only_the_owned_connection_gets_the_command(self):
+        foreign, mine = self.Conn("tmux"), self.Conn("tmux (2)")
+        self.assertEqual(self.run_send(["tmux (2)"], [foreign, mine]), "tmux (2)")
+        self.assertEqual((foreign.sent, mine.sent), ([], ["detach-client"]), "another -CC client gets nothing")
+
+    def test_zero_or_two_owned_connections_are_refused_and_nothing_is_sent(self):
+        a, b = self.Conn("a"), self.Conn("b")
+        for owned in ([], ["a", "b"]):
+            with self.subTest(owned=owned), self.assertRaises(cl.LinkError):
+                self.run_send(owned, [a, b])
+        self.assertEqual((a.sent, b.sent), ([], []))
+
+    def test_an_owned_id_that_is_gone_is_refused(self):
+        other = self.Conn("other")
+        with self.assertRaisesRegex(cl.LinkError, "closed"):
+            self.run_send(["gone"], [other])
+        self.assertEqual(other.sent, [])

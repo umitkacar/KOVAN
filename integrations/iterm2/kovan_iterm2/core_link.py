@@ -204,6 +204,24 @@ def socket_path(core: Path | str, target: Target) -> str | None:
     return lines[0] if run.returncode == 0 and lines else None
 
 
+def server_lifetime(core: Path | str, target: Target) -> tuple[int, int] | None:
+    """(server PID, server start time) of the tmux server on this route, the identity KOVAN's Pin uses: pane ids (%N)
+    are only comparable within one lifetime, because a restarted server hands the same ids out again. None when no
+    server answers."""
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    try:
+        run = subprocess.run([str(core), "-f", "/dev/null", *target.route(), "list-sessions", "-F",
+                              "#{pid} #{start_time}"], capture_output=True, text=True, timeout=5, env=env,
+                             stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    first = run.stdout.split("\n", 1)[0].split()
+    if run.returncode != 0 or len(first) != 2 or not all(f.isascii() and f.isdigit() for f in first):
+        return None
+    pid, started = int(first[0]), int(first[1])
+    return (pid, started) if pid and started else None
+
+
 def managed(kovan: Path, path: str | None, environ=None) -> bool:
     """True when KOVAN would refuse a typing client on this socket. An unknown path counts as managed when the feed is on
     for any socket at all (fail closed)."""

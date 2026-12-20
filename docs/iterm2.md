@@ -15,6 +15,10 @@ terminal shortcut, Flow action or focus behavior. See [open questions](#open-que
 - A `tmux -CC` attach is a normal, writable client: every native split it opens accepts typing. So the front end uses `tmux -CC` **only** where KOVAN allows typing: your personal server, as with `kovan desk --interactive`, and personal machines with `input = true` (see [Machines](machines.md)). A socket managed by an activity feed is monitor only, unless its owner grants keyboard access in the operator file; KOVAN never attaches a typing client to it.
 - Everything else stays read-only and is **never attached with `tmux -CC`**: a monitor, a shared server, a managed socket, or a machine without `input = true`. Those are shown only through KOVAN's own monitor (`kovan desk`) or from JSON. A read-only tmux client is not used for this, because such a client can switch its own read-only flag off and type.
 
+## Live state
+
+With the AutoLaunch entry installed, iTerm2 starts the state loop with the Toolbelt: every 2 seconds it reads `kovan list --json` for KOVAN's default server and sets each attached pane's badge (pane name and state) and tab color. Only sessions of a `tmux -CC` window attached by this KOVAN core to that server are touched; other iTerm2 windows, including other tmux windows, are left alone. Until a KOVAN server exists, it writes one line to the Script Console and waits. The **KOVAN state** status bar component is registered too: add it once in Settings > Profiles > Session > Configure Status Bar to see the state in each session.
+
 ## Install with one command
 
 On macOS, run the following from a source checkout with the build prerequisites installed.
@@ -33,6 +37,7 @@ An existing unrelated AutoLaunch script at the same path is preserved.
 
 - Native release archives do not carry `integrations/`; with one, run `integrations/iterm2/install.sh --kovan "$HOME/.local/bin/kovan"` from a checkout.
 - The Python API stays your choice: `kovan-iterm2 doctor` tells you when it is off; the installer never turns it on.
+- `integrations/iterm2/install.sh --uninstall [--prefix DIR]` moves the AutoLaunch entry and the front end's files to the Trash (nothing is deleted; an AutoLaunch file the installer did not write is left alone). The whole prefix moves only if the installer created it; in a shared prefix such as `~/.local` only `venv/`, `bin/kovan-iterm2` and `kovan.path` move. Restart iTerm2 afterwards.
 
 ## Requirements
 
@@ -61,13 +66,18 @@ This test does not exercise every Toolbelt view.
 | Task (`@kovan-task`) and lane (`@kovan-lane`) | Badge second line; lane on the Board view |
 | Home, sidebar, desk rail, task board, flow desk, inbox | Toolbelt web views; their keys work once the view has keyboard focus (see Open questions). The terminal sidebar and rail panes are not started, so nothing is shown twice |
 | `kovan next` | Focuses the next blocked, otherwise done, pane. Also offered as a key binding |
-| `kovan desk --interactive` | A native split you can type in, on a personal server only (as in KOVAN) |
+| `kovan desk` (also `-L`, `-S`, `-t`) | `kovan-iterm2 desk`: the Toolbelt **KOVAN Desk** view, one read-only rail across the sessions of one server from `machines FILE --json` (tmux's default server unless `-L` or `-S`, as in KOVAN; `-t` lists that session first). The view has no form and no input path: nothing it receives reaches a pane |
+| `kovan desk --groups FILE`, `kovan -S SOCKET desk --groups FILE --monitor` | The Home view's desk rail, from KOVAN's own `home --groups FILE --json`; read only. `--monitor` needs `-S` and `--groups`, as in KOVAN |
+| `kovan desk --machines FILE` | The Desk view across the file's machines, grouped `machine · session`: a monitor-only machine is marked **RO** and its rows end with `%`; an unreachable one stays listed as **OFFLINE** |
+| `kovan desk --interactive` | A native split you can type in (`tmux -CC`), on a personal server only; on a socket managed by an activity feed it is refused with KOVAN's own message |
 | Terminal zoom (Ctrl+ / Ctrl- / Fit in GNOME Terminal) | `kovan-iterm2 zoom larger\|smaller\|reset\|fit`: the font is set once for that session and the window frame is kept, so the grid changes and the desk refits its divider as in GNOME Terminal. iTerm2's own Cmd+ / Cmd- keep the grid and resize the window instead. Open the desk in its own window for zoom and Fit: as a tab of a `tmux -CC` window its grid follows that window, not the font |
 | `kovan desk --machines FILE` | A machine rail. Typing only for personal machines with `input = true`; managed sockets are monitor only unless their owner grants keyboard access; all others read-only |
 | `kovan remote HOST` | `kovan-iterm2 remote [--print] HOST [NAME]`: a new window running KOVAN's own `ssh -t -- HOST kovan start NAME` (default `main`), with KOVAN's host and name rules; `--print` only prints it |
 | `kovan machines FILE` | `kovan-iterm2 machines FILE` opens one window per machine (see Rules). `--json` and `--list` print KOVAN's live inventory instead, checked against its schema and the file; no window opens and a partial result exits 1, as in KOVAN. `ssh` may list aliases in priority order: the first one that answers a payload-free probe carries the window, and only a recognised dial error moves on (as KOVAN does). `colony` only labels the window |
 | `kovan roster`, `kovan transfer` | `kovan-iterm2 roster [--local] [--json]` and `kovan-iterm2 transfer ...` run the KOVAN verb unchanged and check its JSON: roster rows stay read only and are never a target; a transfer prints its one receipt for the same request ID, and a refusal prints nothing on stdout |
 | `kovan doctor`, `kovan check-up` | `kovan-iterm2 doctor` checks the front end; `kovan-iterm2 check-up [--json] [--smoke]` runs KOVAN's own check-up first, then those checks, and is ready only when both are |
+| `kovan launch AGENT DIR TASK` | `kovan-iterm2 launch AGENT DIR TASK [--print]`: KOVAN's own preview in a new iTerm2 window, outside tmux; you press Enter there (the front end types nothing). Then `kovan-iterm2 open -t SESSION` shows the new session as native tabs |
+| `save-workspace`, `recover-workspace` | `kovan-iterm2 -L SERVER -t SESSION save-workspace NAME` passes through; `kovan-iterm2 -L SERVER recover-workspace NAME SESSION` rebuilds with KOVAN, then attaches iTerm2 to exactly that session (`--no-attach` prints the attach command). Without `-L` or `-S` both follow the core's default server, as KOVAN does |
 | `kovan review`, `kovan browse` | The review screen in a session, or a Toolbelt web view; `browse` gains a macOS view |
 | Text size keys | iTerm2 font size: Cmd +, Cmd -, Cmd 0 |
 | Other verbs (`list`, `classify`, `wait`, `task`, `lane`, `handoff`, `accept`, `cancel`, `restore`, `history`, `flow` including `--via`, `--version`) | Unchanged CLI; the front end shows their results where noted above |
@@ -81,8 +91,9 @@ Under `tmux -CC` the tmux prefix key is not active: `Ctrl-b` reaches the program
 - **Detach** (the same as `tmux detach-client`) leaves every pane and its programs running. Use it to step away.
 - **Closing a tab or window is not a detach.** iTerm2 asks whether to hide or kill it; **kill ends the tmux window and the programs running in it.** Detach instead if the work must keep running.
 - `Ctrl-b c` corresponds to the menu's **New Tab**; `Ctrl-b z` to maximizing the split.
+- `kovan-iterm2 [-L SERVER | -S SOCKET] [-t SESSION] keys detach|new-tab|zoom` does `Ctrl-b d`, `Ctrl-b c` and `Ctrl-b z` through the iTerm2 tmux gateway of exactly that client (fixed tmux commands only; nothing is typed into a pane). Bind it to keys in iTerm2 (Settings > Keys > Key Bindings) if you want the chords back. iTerm2's **View > Maximize Active Pane** sets the same tmux zoom.
 
-Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`. After a KOVAN server restart, pane IDs are new, so old tabs are marked stale and never reused for a different pane.
+After a KOVAN server restart the same pane IDs come back for other panes. The front end tells server lifetimes apart by the server's PID and start time (the identity KOVAN's pins use): every tab badged in the old lifetime is marked **Stale: server restarted** and is never used for a pane of the new server. Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`.
 
 ## Open questions in the preview
 
@@ -90,7 +101,6 @@ These depend on iTerm2 capabilities that are still being checked; the rows above
 
 - Giving keyboard focus to a Toolbelt view from a key binding (desk rail **F9**/**F10**, demo **Tab**, the views' keys).
 - The notification mechanism, and focusing the pane from a notification click.
-- The exact menu actions that replace `Ctrl-b d`, `Ctrl-b c` and `Ctrl-b z`.
 - Home's preview (**p**) needs a JSON source in KOVAN; until then it stays on the terminal Home screen.
 
 ## Related
