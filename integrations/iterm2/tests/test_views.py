@@ -1285,3 +1285,63 @@ class LiveVerbs(unittest.TestCase):
         texts = [" ".join(r["text"]) for r in document.records]
         self.assertTrue(any(record in text for text in texts), texts)
         self.assertFalse(any("Check flags" in text for text in texts))
+
+    def report_in(self, pane, state):
+        # `kovan report` runs inside the pane (docs/cli.md); this types only into this test's private pane.
+        self.run_core("-S", self.socket, "send-keys", "-t", pane, f"kovan report codex {state}", "Enter")
+
+    def wait_state(self, pane, state):
+        import time
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if {p.id: p.state for p in parse_list(self.kovan_ok("list"))}.get(pane) == state:
+                return
+            time.sleep(0.1)
+        self.fail(f"{pane} never reported {state}")
+
+    def active(self):
+        return next(p.id for p in parse_list(self.kovan_ok("list")) if p.active)
+
+    def test_verb_next_l183(self):
+        # The sidebar's "Next" control targets exactly the pane `kovan next` focuses.
+        self.report_in(self.panes[1], "done")
+        self.report_in(self.panes[2], "blocked")
+        self.wait_state(self.panes[1], "done")
+        self.wait_state(self.panes[2], "blocked")
+        self.run_core("-S", self.socket, "select-pane", "-t", self.panes[0])
+        before = self.kovan_ok("list")
+        expected = views.next_attention(before)
+        self.assertEqual(expected, self.panes[2])                      # blocked wins over done
+        html = views.render_sidebar(before, focus_url=_FOCUS, navigation={})
+        row = re.search(r'<button id="next" type="submit" form="(pane-[0-9]+)">', html).group(1)
+        self.assertRegex(html, rf'<form id="{row}" [^>]*><input type="hidden" name="pane" value="{expected}">')
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), expected)
+        # From the blocked pane itself: no other blocked pane, so the done one, wrapping past the end of the list.
+        again = views.next_attention(self.kovan_ok("list"))
+        self.assertEqual(again, self.panes[1])
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), again)
+
+    def test_verb_next_with_nothing_to_do_l183(self):
+        listing = self.kovan_ok("list")
+        self.assertIsNone(views.next_attention(listing))
+        self.assertIn("No other pane needs attention.", self.kovan_ok("next"))
+        self.assertNotIn('id="next"', views.render_sidebar(listing, focus_url=_FOCUS, navigation={}))
+
+    def test_verb_next_counts_from_the_active_pane_l183(self):
+        # Blocked panes before AND after the active one: `kovan next` takes the one after it, not the first.
+        first, middle, last = self.panes
+        self.report_in(first, "blocked")
+        self.report_in(last, "blocked")
+        self.wait_state(first, "blocked")
+        self.wait_state(last, "blocked")
+        self.run_core("-S", self.socket, "select-pane", "-t", middle)
+        expected = views.next_attention(self.kovan_ok("list"))
+        self.assertEqual(expected, last)
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), expected)
+        expected = views.next_attention(self.kovan_ok("list"))     # from the last pane it wraps to the first
+        self.assertEqual(expected, first)
+        self.kovan_ok("next")
+        self.assertEqual(self.active(), expected)
