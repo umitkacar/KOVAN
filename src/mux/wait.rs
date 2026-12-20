@@ -276,6 +276,7 @@ mod tests {
     fn seen(state: &str, detail: &str, read_status: ReadStatus) -> Pane {
         Pane {
             activity: Default::default(),
+            attention: false,
             id: "%1".into(),
             name: String::new(),
             window: String::new(),

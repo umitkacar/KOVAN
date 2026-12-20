@@ -419,6 +419,7 @@ mod tests {
     fn pane(id: &str, state: &str) -> Pane {
         Pane {
             activity: Default::default(),
+            attention: false,
             id: id.into(),
             name: "Café-design\x1b]2;bad\u{7}".into(),
             window: "0 work\narea".into(),

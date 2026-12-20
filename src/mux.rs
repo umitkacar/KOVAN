@@ -172,6 +172,7 @@ enum Kind {
 struct Pane {
     #[serde(flatten)]
     activity: home::activity::Reading,
+    attention: bool,
     id: String,
     #[serde(serialize_with = "display")]
     name: String,
@@ -788,6 +789,11 @@ impl Mux {
         let activity = feed.reading_for(entry, &state, &detail, read_status);
         let state = activity.effective().to_owned();
         Pane {
+            attention: sidebar::snapshot_attention(
+                home::activity::label(&state, activity.work_mode),
+                entry.active,
+                agent.is_some(),
+            ),
             activity,
             id: entry.id.to_owned(),
             task: entry.task.to_owned(),
@@ -1724,6 +1730,7 @@ mod tests {
         assert_eq!(json.matches("\"kind\":").count(), 1, "{json}");
         let pane = serde_json::to_string(&Pane {
             activity: Default::default(),
+            attention: false,
             id: "%1".into(),
             name: String::new(),
             window: String::new(),
@@ -1746,6 +1753,7 @@ mod tests {
         let dirty = "a\x1b]2;x\u{7}\u{9b}b\u{202e}c";
         let pane = Pane {
             activity: home::activity::Reading::default(),
+            attention: false,
             id: "%1".into(),
             name: dirty.into(),
             window: dirty.into(),
