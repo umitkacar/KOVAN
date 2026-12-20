@@ -242,7 +242,8 @@ REGISTRY: tuple[View, ...] = (
     View("inbox", "Inbox", lambda snapshot, c: views.render_inbox(snapshot)),
     View("flow", "Flow", _flow),
     View("desk", "Desk", lambda snapshot, c: views.render_desk(snapshot)),
-    View("review", "Review", lambda snapshot, c: views.render_review(snapshot, c.navigation), optional=True),
+    View("review", "Review", lambda snapshot, c: views.render_review(snapshot, c.navigation, c.native_url),
+         optional=True),
     View("fleet", "Fleet", lambda snapshot, c: render_fleet_page(snapshot), optional=True),
 )
 _BY_NAME = {view.name: view for view in REGISTRY}
