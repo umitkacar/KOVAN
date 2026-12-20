@@ -65,7 +65,7 @@ display_tmux send-keys -t '=view:' -l 'private-control-two'
 display_tmux new-window -d -t view: -n duplicate /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$source_socket" -t lab desk
 sleep .6
 assert_safe
-[[ $(display_tmux list-windows -t view -F '#{window_name}'|wc -l) == 1 ]] || fail
+[[ $(display_tmux list-windows -t view -F '#{window_name}'|wc -l) -eq 1 ]] || fail
 for win in Alpha Beta; do
   [[ -z $(source_tmux capture-pane -p -t "lab:$win") ]] || fail
 done
