@@ -227,9 +227,11 @@ mod tests {
         let key = |line: &str| line.split_whitespace().next().map(str::to_owned);
         for (e, t) in en.iter().zip(&tr) {
             assert_eq!(e.is_empty(), t.is_empty(), "{e:?} / {t:?}");
-            if ["1–9", "c", "C", "/", "Enter", "F9", "F10", "q", "f", "−", "="]
-                .iter()
-                .any(|k| key(e).as_deref() == Some(k))
+            if [
+                "1–9", "c", "C", "/", "Enter", "F9", "F10", "q", "f", "−", "=",
+            ]
+            .iter()
+            .any(|k| key(e).as_deref() == Some(k))
             {
                 assert_eq!(key(e), key(t), "{e:?} / {t:?}");
             }

@@ -513,7 +513,9 @@ impl Mux {
                 }
                 thread::sleep(Duration::from_millis(20));
             }
-            return Err(io::Error::other("no sidebar appeared in this window; retry kovan open"));
+            return Err(io::Error::other(
+                "no sidebar appeared in this window; retry kovan open",
+            ));
         }
         if !valid_id(&side, '%') {
             return Err(io::Error::other("expected sidebar pane ID"));
@@ -540,7 +542,6 @@ fn no_sidebar(win: &str) -> String {
 fn tmux_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\"'\"'"))
 }
-
 
 // Session membership is resolved on each scan. All free-text values are
 // stripped of record separators by tmux before crossing the process boundary.
@@ -793,7 +794,11 @@ impl Mux {
         } else if kind == Kind::Terminal {
             ("unknown".into(), "terminal process".into(), ReadStatus::Ok)
         } else {
-            ("unknown".into(), "unrecognized process".into(), ReadStatus::Ok)
+            (
+                "unknown".into(),
+                "unrecognized process".into(),
+                ReadStatus::Ok,
+            )
         };
         let activity = feed.reading_for(entry, &state, &detail, read_status);
         let state = activity.effective().to_owned();
@@ -987,7 +992,10 @@ impl Mux {
             }
         }
         // Read in both cases: this reading is also where old checkpoints are pruned.
-        let hint = earlier.as_ref().map(workspace::Instance::hint).unwrap_or_default();
+        let hint = earlier
+            .as_ref()
+            .map(workspace::Instance::hint)
+            .unwrap_or_default();
         if detach {
             for line in &hint {
                 eprintln!("{line}");
@@ -1437,12 +1445,21 @@ mod tests {
     #[test]
     fn tmux_words_keep_spaces_apostrophes_and_backslashes() {
         // #72 review N2: an install path with an apostrophe worked on main and must still work.
-        assert_eq!(super::tmux_quote("/opt/my tools/kovan"), "'/opt/my tools/kovan'");
-        assert_eq!(super::tmux_quote("/home/O'Brien/kovan"), "'/home/O'\"'\"'Brien/kovan'");
+        assert_eq!(
+            super::tmux_quote("/opt/my tools/kovan"),
+            "'/opt/my tools/kovan'"
+        );
+        assert_eq!(
+            super::tmux_quote("/home/O'Brien/kovan"),
+            "'/home/O'\"'\"'Brien/kovan'"
+        );
         assert_eq!(super::tmux_quote("a\\b"), "'a\\b'");
         // The predicate names this window, so another pane's "sidebar" argument is not a match.
         let cond = super::no_sidebar("$1:@2");
-        assert!(cond.contains("* sidebar $1:@2,") && cond.contains("* sidebar ?$1:@2?,"), "{cond}");
+        assert!(
+            cond.contains("* sidebar $1:@2,") && cond.contains("* sidebar ?$1:@2?,"),
+            "{cond}"
+        );
     }
     #[test]
     fn help_lists_the_same_commands_in_both_languages() {
@@ -1467,7 +1484,10 @@ mod tests {
             assert!(!e[cut..].contains("--") && !e[cut..].contains('['), "{e}");
             described += 1;
         }
-        assert!(described > 30, "only {described} command lines are in Turkish");
+        assert!(
+            described > 30,
+            "only {described} command lines are in Turkish"
+        );
         assert!(tr[0].contains("tmux için yerel ajan kenar çubuğu"));
     }
     #[test]
@@ -1477,7 +1497,10 @@ mod tests {
         assert!(super::machine_welcome(Lang::En).starts_with("  KOVAN   /   Machines"));
         assert!(super::machine_welcome(Lang::Tr).starts_with("  KOVAN   /   Makineler"));
         assert!(super::machine_welcome(Lang::Tr).contains("Soldan bir terminal seç."));
-        assert_ne!(super::machine_welcome(Lang::En), super::machine_welcome(Lang::Tr));
+        assert_ne!(
+            super::machine_welcome(Lang::En),
+            super::machine_welcome(Lang::Tr)
+        );
     }
     #[test]
     fn version_line_adds_an_optional_build_id_inside_the_parentheses() {
@@ -1789,7 +1812,9 @@ mod tests {
         };
         let json = serde_json::to_string(&pane).unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        for key in ["name", "window", "agent", "detail", "task", "lane", "report"] {
+        for key in [
+            "name", "window", "agent", "detail", "task", "lane", "report",
+        ] {
             let text = value[key].as_str().unwrap();
             assert_eq!(text, inbox::clean(dirty), "{key}");
             assert!(

@@ -371,7 +371,10 @@ impl Instance {
     /// Whether a session of this server now checkpoints under `name`. A failed query counts
     /// as claimed: a file is removed only when it is known to belong to no session.
     fn claimed(&self, name: &str) -> bool {
-        match self.server.query(&["list-sessions", "-F", "#{session_name}"]) {
+        match self
+            .server
+            .query(&["list-sessions", "-F", "#{session_name}"])
+        {
             Ok(sessions) => sessions.lines().any(|s| self.name(s) == name),
             Err(_) => true,
         }
@@ -444,7 +447,9 @@ impl AutoCheckpoint {
         let (_, data) = snapshot(&self.instance.server)?;
         let file = path(&self.instance.server, &name)?;
         let instance = &self.instance;
-        store(&mut self.saved, &file, name, data, |old| instance.claimed(old))
+        store(&mut self.saved, &file, name, data, |old| {
+            instance.claimed(old)
+        })
     }
 }
 
@@ -461,7 +466,11 @@ fn store(
     claimed: impl FnOnce(&str) -> bool,
 ) -> io::Result<bool> {
     let present = fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file());
-    if present && saved.as_ref().is_some_and(|(n, d)| n == &name && d == &data) {
+    if present
+        && saved
+            .as_ref()
+            .is_some_and(|(n, d)| n == &name && d == &data)
+    {
         return Ok(false);
     }
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
@@ -717,7 +726,10 @@ mod tests {
         taken: &str,
     ) -> bool {
         let file = dir.join(format!("workspace-v1-{name}.json"));
-        store(saved, &file, name.to_owned(), data.to_vec(), |old| old == taken).unwrap()
+        store(saved, &file, name.to_owned(), data.to_vec(), |old| {
+            old == taken
+        })
+        .unwrap()
     }
     #[test]
     fn a_rename_keeps_the_checkpoint_of_a_session_that_took_the_old_name() {

@@ -257,7 +257,9 @@ impl Probe {
                 ),
                 "offline",
             )),
-            Probe::Ready(rows) if rows.is_empty() => Some((Msg::NoPanes.text(lang).into(), "empty")),
+            Probe::Ready(rows) if rows.is_empty() => {
+                Some((Msg::NoPanes.text(lang).into(), "empty"))
+            }
             Probe::Ready(_) => None,
         }
     }
@@ -702,7 +704,10 @@ mod tests {
             Probe::Failed(io::ErrorKind::Other.into(), None).placeholder_in(tr),
             Some(("Bağlantı yok".into(), "offline"))
         );
-        assert_eq!(Probe::Connecting.placeholder_in(tr).unwrap().0, "Bağlanıyor…");
+        assert_eq!(
+            Probe::Connecting.placeholder_in(tr).unwrap().0,
+            "Bağlanıyor…"
+        );
         assert_eq!(reason_in(io::ErrorKind::TimedOut, tr), "zaman aşımı");
         assert_eq!(reason(io::ErrorKind::Unsupported), "version mismatch");
         assert_eq!(reason(io::ErrorKind::NotFound), "program missing");
