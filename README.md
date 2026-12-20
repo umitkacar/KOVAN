@@ -101,6 +101,21 @@ Open `docs/index.html` from the checkout for the offline presentation, or [expor
 
 KOVAN reads the visible terminal and short-lived status reports. A state is a signal to inspect. A reviewer still checks the work. [How detection works](docs/terminal-guide.md#reading-the-badges)
 
+## Inspect agent state offline (v2 preview)
+
+A Codex turn can finish while a delegated task is still running. To see how
+KOVAN distinguishes the two, try the [replay example](docs/agent-state-v2.md#basic-engine-and-replay).
+The turn reports `done`, the task displays `delegated`, and `task.verified` stays `false`.
+
+Run `kovan observe --catalog` to see which states the preview supports.
+To inspect a saved observation, pipe Claude Code or Codex JSON into
+`kovan observe --v2 claude` or `kovan observe --v2 codex`.
+The existing commands without `--v2` keep their v1 output.
+
+Replay checks the order of events you supply for one attempt. It cannot
+establish whether an agent is available now or authorize a new assignment.
+If the state is `unknown`, check the terminal before assigning work.
+
 ## Start a task in its own workspace
 
 ```sh
