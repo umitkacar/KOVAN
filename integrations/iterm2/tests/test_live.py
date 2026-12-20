@@ -37,6 +37,22 @@ class RouteClient(unittest.TestCase):
                 self.assertIsNone(live.route_client(other, self.BASE))
 
 
+class Ownership(unittest.TestCase):
+    BASE = RouteClient.BASE
+
+    def test_process_and_marker_must_both_match(self):
+        from kovan_iterm2 import core_link as cl
+
+        joined = " ".join(self.BASE)
+        argv = [*self.BASE, "-t", "=livecheck"]
+        self.assertTrue(live.owns(joined + " -t =livecheck", cl.identity(argv), self.BASE))
+        self.assertTrue(live.owns(joined, cl.identity(self.BASE), self.BASE))
+        self.assertFalse(live.owns(joined + " -t =livecheck", None, self.BASE), "no marker: not ours")
+        self.assertFalse(live.owns(joined + " -t =livecheck", cl.identity(self.BASE), self.BASE),
+                         "a marker of another session's client: not ours")
+        self.assertFalse(live.owns("/bin/zsh", cl.identity(argv), self.BASE), "a copied marker alone: not ours")
+
+
 class SnapshotForStatusBar(unittest.TestCase):
     def test_each_session_sees_its_own_pane_and_nothing_else(self):
         from kovan_iterm2.state import parse_list
