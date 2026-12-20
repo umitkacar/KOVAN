@@ -84,6 +84,16 @@ class Reads(unittest.TestCase):
         self.assertIsNone(live.read_once(lambda: "{not json", log))
         self.assertEqual(len(lines), 3, "a new failure class is reported again")
 
+    def test_the_live_loop_names_its_own_source(self):
+        lines = []
+        log = StateLog(lines.append, source="KOVAN list", waiting="badges and the status bar")
+        live.read_once(lambda: (_ for _ in ()).throw(subprocess.CalledProcessError(1, ["kovan"])), log)
+        live.read_once(list_doc, log)
+        self.assertIn("KOVAN list unavailable", lines[0])
+        self.assertIn("badges and the status bar wait", lines[0])
+        self.assertIn("KOVAN list available again", lines[1])
+        self.assertNotIn("inbox", " ".join(lines), "the badge loop never reports as the inbox")
+
     def test_badges_plan_from_a_read_snapshot(self):
         panes = live.read_once(list_doc)
         sessions = {badges.pane_number(panes[0].id): "s-first"}

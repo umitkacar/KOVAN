@@ -145,7 +145,7 @@ async def autolaunch(connection) -> None:  # pragma: no cover - needs iTerm2
         return subprocess.run(argv, capture_output=True, check=True, timeout=10, env=env,
                               stdin=subprocess.DEVNULL).stdout
 
-    tracker, log = badges.Tracker(), StateLog()
+    tracker, log = badges.Tracker(), StateLog(source="KOVAN list", waiting="badges and the status bar")
     while True:
         try:
             panes = await asyncio.to_thread(read_once, read_list, log)
