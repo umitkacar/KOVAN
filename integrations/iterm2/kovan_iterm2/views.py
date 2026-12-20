@@ -1013,9 +1013,24 @@ def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | 
         mail = snapshot["mail"]
         quiet = "yes" if _field(mail, "quiet", bool, "mail") else "no"
         sections.append(f'<h2>Unread {_number(mail, "unread", "mail")} · Quiet now: {quiet}</h2>')
+        if "quiet_window" in mail:                      # KOVAN J5; absent from an older KOVAN
+            sections.append(f"<p>Quiet hours: {_quiet_window(mail['quiet_window'])}</p>")
         for item in _field(mail, "items", list, "mail"):
             sections.append(f'<p>{_html(item["id"])}</p>' + _event(item["event"]))
     return _document("FLOW", "".join(sections) + _native_controls(native_url))
+
+
+def _quiet_window(value: Any) -> str:
+    """`quiet_window`: configured UTC hours [FROM, TO], start inclusive, end exclusive; FROM > TO spans midnight;
+    null when unset or cleared (docs/json-api.md, Mail)."""
+    if value is None:
+        return "none"
+    if (not isinstance(value, list) or len(value) != 2
+            or any(type(hour) is not int or not 0 <= hour <= 23 for hour in value)):
+        raise ValueError("mail.quiet_window: expected [FROM, TO] UTC hours or null")
+    start, end = value
+    overnight = " (overnight)" if start > end else ""
+    return f"{start:02d}:00–{end:02d}:00 UTC{overnight}"
 
 
 def _event(event: dict[str, Any]) -> str:

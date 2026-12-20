@@ -1,8 +1,11 @@
 """Read-only Flow views of status, tick, show and mail CLI results."""
 
+import subprocess
 import unittest
 
-from kovan_iterm2.server import _render
+from kovan_iterm2 import core_link as _cl
+from kovan_iterm2.server import KovanSource, _render
+from tests.test_core_link import installed_kovan, private_dir
 from tests.test_keys import fixture
 
 
@@ -46,7 +49,19 @@ class FlowView(unittest.TestCase):
         self.check_view("guide", "editor read through 2")
 
     def test_action_quiet_name_from_to_l490(self):
-        self.skipTest("Mail reports current quiet state only. Configured start and end are absent from read-only JSON.")
+        # KOVAN J5: mail carries the configured window; the Flow view shows it next to "Quiet now".
+        base = {"report": fixture("status")}
+        for window, text in (([22, 7], "Quiet hours: 22:00–07:00 UTC (overnight)"), ([9, 17], "09:00–17:00 UTC"),
+                             (None, "Quiet hours: none")):
+            mail = {"unread": 0, "quiet": False, "quiet_window": window, "items": []}
+            with self.subTest(window=window):
+                self.assertIn(text, _render("flow", dict(base, mail=mail), "/token/focus", ""))
+        for bad in ([22], [24, 1], [True, 7], "22-7", [1.0, 2]):
+            mail = {"unread": 0, "quiet": False, "quiet_window": bad, "items": []}
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "quiet_window"):
+                _render("flow", dict(base, mail=mail), "/token/focus", "")
+        older = {"unread": 0, "quiet": True, "items": []}                 # an older KOVAN prints no window
+        self.assertNotIn("Quiet hours", _render("flow", dict(base, mail=older), "/token/focus", ""))
 
     def test_action_seen_l491(self):
         self.check_view("guide", "seen", "accepted", "started", "verified")
@@ -100,3 +115,52 @@ class FlowView(unittest.TestCase):
 
     def test_report_failure_l51(self):
         self.check_view("guide", "failed", "Missing page", "Section two")
+
+_KOVAN = installed_kovan()
+
+
+@unittest.skipUnless(_KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+class FlowQuietLive(unittest.TestCase):
+    """`kovan flow PROJECT quiet NAME FROM TO` on a private server, read back through the real KovanSource.flow."""
+
+    def setUp(self):
+        self.dir = private_dir("kfq-")
+        self.socket = str(self.dir / "s")
+        self.env = {"PATH": f"{_KOVAN.parent}:/usr/bin:/bin", "HOME": str(self.dir), "TMUX_TMPDIR": str(self.dir),
+                    "XDG_RUNTIME_DIR": str(self.dir), "XDG_STATE_HOME": str(self.dir / "state"),
+                    "TERM": "xterm-256color", "LANG": "C.UTF-8"}
+        core = str(_cl.checked_core(_KOVAN))
+        self.addCleanup(subprocess.run, [core, "-S", self.socket, "kill-server"], env=self.env, capture_output=True,
+                        check=False)
+        subprocess.run([str(_KOVAN), "-S", self.socket, "start", "--detach", "studio"], env=self.env,
+                       capture_output=True, timeout=30, check=True)
+        self.flow("enroll", "alpha", "build", "%0")
+
+    def flow(self, *args):
+        out = subprocess.run([str(_KOVAN), "-S", self.socket, "flow", "guide", *args], env=self.env,
+                             capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout
+
+    def page(self):
+        import os
+        saved = {k: os.environ.get(k) for k in ("HOME", "TMUX_TMPDIR", "XDG_STATE_HOME")}
+        os.environ.update({k: self.env[k] for k in saved})
+        try:
+            snapshot = KovanSource([str(_KOVAN), "-S", self.socket], None).flow("guide", "alpha", "")
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        return snapshot, _render("flow", snapshot, "/token/focus", "")
+
+    def test_the_configured_window_reaches_the_flow_view(self):
+        snapshot, html = self.page()
+        if "quiet_window" not in snapshot["mail"]:
+            self.skipTest("NOT RUN: this kovan predates mail quiet_window (KOVAN J5)")
+        self.assertIn("Quiet hours: none", html)
+        self.flow("quiet", "alpha", "22", "7")
+        snapshot, html = self.page()
+        self.assertEqual(snapshot["mail"]["quiet_window"], [22, 7])
+        self.assertIn("Quiet hours: 22:00–07:00 UTC (overnight)", html)
+        self.flow("quiet", "alpha", "0", "0")                             # 0 0 clears
+        self.assertIn("Quiet hours: none", self.page()[1])
