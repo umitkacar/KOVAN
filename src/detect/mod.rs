@@ -1508,6 +1508,185 @@ mod tests {
             "idle"
         );
     }
+    /// Every payload `osc_progress` can emit.
+    fn emitted_payloads() -> Vec<String> {
+        let mut payloads = vec!["4;3".to_owned()];
+        for state in [1, 2, 4] {
+            payloads.extend((0..=100).map(|n| format!("4;{state};{n}")));
+        }
+        payloads
+    }
+
+    #[test]
+    fn progress_never_establishes_idle() {
+        // Review of #57, D1. Two manifests carry an idle progress rule (Claude `^4;0`,
+        // Grok `^4;0;0$`). A cleared bar and a pane without a bar are the same to tmux,
+        // so `osc_progress` must never emit a payload those rules accept.
+        let payloads = emitted_payloads();
+        assert_eq!(payloads.len(), 304);
+        // The emitter produces exactly this set, for every state tmux can name and
+        // every percent, valid or not.
+        let mut emitted = std::collections::BTreeSet::new();
+        for state in [
+            "hidden",
+            "normal",
+            "error",
+            "indeterminate",
+            "paused",
+            "",
+            "idle",
+            "0",
+            "4;0",
+        ] {
+            for percent in (-1..=101).map(|n: i32| n.to_string()).chain([
+                "".into(),
+                "0;0".into(),
+                " 0".into(),
+                "+0".into(),
+                "x".into(),
+            ]) {
+                let payload = osc_progress(&format!("{state}:{percent}"));
+                assert!(
+                    !payload.starts_with("4;0"),
+                    "{state}:{percent} -> {payload}"
+                );
+                if state == "hidden" {
+                    assert_eq!(payload, "", "{percent}");
+                }
+                if !payload.is_empty() {
+                    emitted.insert(payload);
+                }
+            }
+            // Without a separator only the indeterminate bar, which has no percent, reads.
+            let bare = if state == "indeterminate" { "4;3" } else { "" };
+            assert_eq!(osc_progress(state), bare, "{state}");
+        }
+        let expected: std::collections::BTreeSet<String> = payloads.iter().cloned().collect();
+        // `+0` parses as 0 and is one of the expected payloads.
+        assert_eq!(emitted, expected);
+
+        // On screens and titles that are not idle by themselves, no agent becomes idle
+        // through any payload, and none matches an idle progress rule.
+        let agents = super::manifest::bundled_ids();
+        assert_eq!(agents.len(), 22);
+        let mut progress_readings = 0;
+        for &agent in &agents {
+            for (screen, title) in [
+                ("", ""),
+                ("", "host"),
+                ("Unrecognized UI v99", "host"),
+                ("building the project", ""),
+            ] {
+                let without = classify(agent, screen, title);
+                assert_ne!(without.0, "idle", "{agent} {screen:?} {title:?}");
+                for payload in &payloads {
+                    let with = classify_with_progress(agent, screen, title, payload);
+                    assert_ne!(with.0, "idle", "{agent} {payload} {screen:?} {title:?}");
+                    assert_ne!(with.1, "osc_progress_idle", "{agent} {payload} {with:?}");
+                    if with != without {
+                        // Only the indeterminate bar changes a reading, only for the
+                        // three agents that define it, and only to working or blocked.
+                        progress_readings += 1;
+                        assert_eq!(payload, "4;3", "{agent} {with:?}");
+                        let expected = match agent {
+                            "kiro" => ("working", "osc_progress_working"),
+                            "qwen" => ("working", "osc_tool_progress_working"),
+                            "letta" => ("blocked", "osc_progress_blocked"),
+                            other => panic!("{other} reads progress: {with:?}"),
+                        };
+                        assert_eq!(with, (expected.0.into(), expected.1.into()), "{agent}");
+                    }
+                }
+            }
+        }
+        assert_eq!(progress_readings, 3 * 4);
+
+        // Paused and error bars whose percent is 3 are not the indeterminate bar, and a
+        // percent of 0 is not the cleared bar.
+        for agent in ["kiro", "qwen", "letta", "claude", "grok"] {
+            let quiet = classify(agent, "", "host");
+            for payload in [
+                "4;4;3", "4;2;3", "4;1;3", "4;4;0", "4;2;0", "4;1;0", "4;4;30",
+            ] {
+                assert_eq!(
+                    classify_with_progress(agent, "", "host", payload),
+                    quiet,
+                    "{agent} {payload}"
+                );
+            }
+        }
+
+        // The check above can fail: the payloads the emitter withholds do read idle.
+        // An emitter that passed a cleared bar through would be a false idle.
+        assert_eq!(
+            classify_with_progress("claude", "", "", "4;0"),
+            ("idle".into(), "osc_progress_idle".into())
+        );
+        assert_eq!(
+            classify_with_progress("claude", "", "", "4;0;0"),
+            ("idle".into(), "osc_progress_idle".into())
+        );
+        assert_eq!(
+            classify_with_progress("grok", "", "", "4;0;0"),
+            ("idle".into(), "osc_progress_idle".into())
+        );
+    }
+
+    #[test]
+    fn a_progress_bar_does_not_hide_a_dialog() {
+        // Review of #57, D2. Qwen and Kiro read an indeterminate bar as working; a
+        // visible dialog must still read blocked, with any bar and any title.
+        let dialogs = [
+            ("qwen", "⠏ Waiting for user confirmation..."),
+            (
+                "qwen",
+                "Allow execution of: 'cargo test'?\n❯ 1. Yes, allow once\n  2. No (esc)",
+            ),
+            (
+                "qwen",
+                "Which file?\n❯ 1. src/main.rs\n  2. src/lib.rs\n↑/↓: Navigate  Enter: Select",
+            ),
+            (
+                "qwen",
+                "Do you trust this folder?\n❯ Trust folder (project)\n  Don't trust (esc)",
+            ),
+            (
+                "kiro",
+                "Pick one\n↑↓ to navigate · enter to submit · esc to cancel",
+            ),
+        ];
+        let payloads = emitted_payloads();
+        for (agent, screen) in dialogs {
+            let alone = classify(agent, screen, "host");
+            assert_eq!(alone.0, "blocked", "{agent} {screen:?} {alone:?}");
+            // The bar alone, on an empty screen, does read working for this agent.
+            assert_eq!(
+                classify_with_progress(agent, "", "host", "4;3").0,
+                "working"
+            );
+            for payload in &payloads {
+                assert_eq!(
+                    classify_with_progress(agent, screen, "host", payload),
+                    alone,
+                    "{agent} {payload} {screen:?}"
+                );
+            }
+            // A busy title on top of the bar changes nothing either.
+            for title in ["◐ qwen", "⠋ working", ""] {
+                assert_eq!(
+                    classify_with_progress(agent, screen, title, "4;3").0,
+                    "blocked",
+                    "{agent} {title:?} {screen:?}"
+                );
+            }
+        }
+        // Letta's bar is itself a blocker and outranks a working screen and title.
+        assert_eq!(
+            classify_with_progress("letta", "", "⠋ writing", "4;3"),
+            ("blocked".into(), "osc_progress_blocked".into())
+        );
+    }
+
     #[test]
     fn progress_bar_reaches_the_manifest_rules_and_never_implies_idle() {
         // #57: the progress region was always empty, so these rules could not fire.

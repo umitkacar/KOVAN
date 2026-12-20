@@ -178,6 +178,11 @@ fn load(id: &str, content: &str) -> Result<Engine, String> {
     Ok(Engine { rules })
 }
 
+#[cfg(test)]
+pub(super) fn bundled_ids() -> Vec<&'static str> {
+    BUNDLED_MANIFESTS.iter().map(|(id, _)| *id).collect()
+}
+
 // For a line that ends in a Codex timer: whether that timer carries the
 // interrupt hint. None when the line has no such timer. The hint counts only
 // inside a timer that ends the line or is followed by a " · " status suffix:

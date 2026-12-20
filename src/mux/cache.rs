@@ -196,7 +196,10 @@ mod tests {
             read("indeterminate:0", Some("")),
             ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
         );
-        assert_eq!(read("indeterminate:0", None).0, "working");
+        assert_eq!(
+            read("indeterminate:0", None),
+            ("working".into(), "osc_progress_working".into(), crate::mux::ReadStatus::Ok)
+        );
         // The cache holds the normalized payload. A raw value that maps to the same
         // payload is not a change: no recapture, and a failed capture cannot be reached.
         assert_eq!(
