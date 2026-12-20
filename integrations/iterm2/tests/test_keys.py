@@ -313,6 +313,22 @@ class NativeKeys(unittest.TestCase):
         self.assertRegex(body, r'<details><summary accesskey="\?">Keys</summary>')
         self.assertNotIn("<script", body)
 
+    def test_review_heading_escapes_the_path(self):
+        # kadi #226 LATER: a file name can hold markup; the heading and the file list show it as text.
+        from kovan_iterm2 import views
+        document = fixture("review")
+        document["files"][0]["path"] = "<b>x</b>&y.md"
+        body = views.render_review(document, {"file": "0"})
+        self.assertIn('<h2 data-file="0">&lt;b&gt;x&lt;/b&gt;&amp;y.md (deleted)</h2>', body)
+        self.assertNotIn("<b>x</b>", body)
+
+    def test_review_refuses_an_unknown_contract_version(self):
+        from kovan_iterm2 import views
+        for version in (2, None, "1", True):
+            document = dict(fixture("review"), version=version)
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "review.version"):
+                views.render_review(document, {})
+
     def test_review_viewer_q_esc_l153(self):
         self.skipTest("Closing the Toolbelt is the native close action (separate PR); this view adds it once both "
                       "are on main.")

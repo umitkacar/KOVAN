@@ -927,7 +927,7 @@ _REVIEW_KINDS = {"context": " ", "add": "+", "del": "-"}
 
 def _review_files(document: Any) -> list[dict[str, Any]]:
     value = _object(_decode(document, "review"), "review")
-    if value.get("version") != 1:
+    if type(value.get("version")) is not int or value["version"] != 1:     # True == 1 in Python: check the type
         raise ValueError("review.version: expected 1")
     source = _object(value.get("source"), "review.source")
     if source.get("kind") not in ("unstaged", "staged", "pr"):
