@@ -3,7 +3,16 @@
 # reused directory and requires exactly one doctor root there afterwards. Nothing is deleted by this check.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
-base="${TMPDIR:-/tmp}/kvg$(id -u)"
+source "$(dirname "$0")/test-root.sh"
+# Resolve both defaults without starting an installer or touching a system temp directory.
+for setting in unset empty; do
+    (
+        if [[ $setting == unset ]]; then unset TMPDIR; else export TMPDIR=; fi
+        [[ $(test_tmpdir) == "$PWD/target" ]] || fail "wrong default for $setting TMPDIR"
+    )
+done
+base="$(test_tmpdir)/kvg$(id -u)"
+[[ $base == /* ]] || fail "TMPDIR must be absolute"
 if [[ -L $base ]] || { [[ -e $base ]] && [[ ! -d $base || ! -O $base ]]; }; then fail "unsafe check root $base"; fi
 mkdir -p -m 0700 "$base"
 if [[ -L $base || ! -d $base || ! -O $base ]]; then fail "unsafe check root $base"; fi

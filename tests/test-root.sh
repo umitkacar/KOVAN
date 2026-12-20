@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Sourced by binary-bearing tests. Keep the lock open through the EXIT trap.
+test_tmpdir() {
+    printf '%s\n' "${TMPDIR:-$PWD/target}"
+}
+
 test_root() {
     local uid unsafe mode
     uid=$(id -u)
-    root="${TMPDIR:-/tmp}/$1-$uid"
+    root="$(test_tmpdir)/$1-$uid"
     [[ $root == /* && ! -L $root ]] || fail "unsafe test root $root"
     mkdir -p -m 0700 "$root"
     [[ -d $root && -O $root && ! -L $root ]] || fail "unsafe test root $root"
