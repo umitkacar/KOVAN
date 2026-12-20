@@ -22,6 +22,25 @@ struct Server {
     sessions: Vec<&'static str>,
 }
 
+/// Copy a system program to `exe`, a path of the test's choosing. macOS kills a copied
+/// platform binary at exec (SIGKILL: its Apple signature belongs to the system path), so
+/// there the copy is re-signed ad hoc and runs as an ordinary program.
+fn stand_in(program: &str, exe: &Path) {
+    fs::copy(program, exe).unwrap();
+    if cfg!(target_os = "macos") {
+        let signed = Command::new("codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(exe)
+            .stderr(Stdio::null())
+            .status();
+        assert!(
+            matches!(signed, Ok(status) if status.success()),
+            "codesign could not re-sign {}",
+            exe.display()
+        );
+    }
+}
+
 fn checked(output: Output) -> String {
     assert!(
         output.status.success(),
@@ -180,7 +199,7 @@ fn native_version_requires_the_claude_install_path() {
         let folder = server.root.join(dir);
         fs::create_dir_all(&folder).unwrap();
         let exe = folder.join("2.1.220");
-        fs::copy("/bin/cat", &exe).unwrap();
+        stand_in("/bin/cat", &exe);
         server.tmux(&[
             "new-window",
             "-d",
