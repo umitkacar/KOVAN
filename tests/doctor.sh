@@ -12,7 +12,7 @@ mkdir -p -m 0700 "$root"
 # Re-check after mkdir, then lock INSIDE the private root (a lock file in the shared TMPDIR could be a planted link).
 if [[ -L $root || ! -d $root || ! -O $root ]]; then fail "unsafe test root $root"; fi
 exec 9>"$root/lock"
-flock 9
+if command -v flock >/dev/null 2>&1; then flock 9; else echo "note: flock not found (macOS); runs of this script are not serialised" >&2; fi
 export HOME="$root" TMPDIR="$root" XDG_STATE_HOME="$root/state"
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 "$bin" doctor --json > "$root/check"

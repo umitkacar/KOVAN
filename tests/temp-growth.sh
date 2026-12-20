@@ -20,7 +20,7 @@ if [[ -L $base ]] || { [[ -e $base ]] && [[ ! -d $base || ! -O $base ]]; }; then
 mkdir -p -m 0700 "$base"
 if [[ -L $base || ! -d $base || ! -O $base ]]; then fail "unsafe check root $base"; fi
 exec 8>"$base/lock"
-flock 8
+if command -v flock >/dev/null 2>&1; then flock 8; else echo "note: flock not found (macOS); runs of this script are not serialised" >&2; fi
 TMPDIR="$base" bash "$(dirname "$0")/doctor.sh" >/dev/null
 TMPDIR="$base" bash "$(dirname "$0")/doctor.sh" >/dev/null
 roots=0
