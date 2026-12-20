@@ -64,10 +64,13 @@ This test does not exercise every Toolbelt view.
 | `kovan desk --interactive` | A native split you can type in, on a personal server only (as in KOVAN) |
 | Terminal zoom (Ctrl+ / Ctrl- / Fit in GNOME Terminal) | `kovan-iterm2 zoom larger\|smaller\|reset\|fit`: the font is set once for that session and the window frame is kept, so the grid changes and the desk refits its divider as in GNOME Terminal. iTerm2's own Cmd+ / Cmd- keep the grid and resize the window instead. Open the desk in its own window for zoom and Fit: as a tab of a `tmux -CC` window its grid follows that window, not the font |
 | `kovan desk --machines FILE` | A machine rail. Typing only for personal machines with `input = true`; managed sockets are monitor only unless their owner grants keyboard access; all others read-only |
-| `kovan remote HOST` | A new tab running `ssh -t -- HOST kovan start main` (or the session name you give) |
+| `kovan remote HOST` | `kovan-iterm2 remote [--print] HOST [NAME]`: a new window running KOVAN's own `ssh -t -- HOST kovan start NAME` (default `main`), with KOVAN's host and name rules; `--print` only prints it |
+| `kovan machines FILE` | `kovan-iterm2 machines FILE` opens one window per machine (see Rules). `--json` and `--list` print KOVAN's live inventory instead, checked against its schema and the file; no window opens and a partial result exits 1, as in KOVAN. `ssh` may list aliases in priority order: the first one that answers a payload-free probe carries the window, and only a recognised dial error moves on (as KOVAN does). `colony` only labels the window |
+| `kovan roster`, `kovan transfer` | `kovan-iterm2 roster [--local] [--json]` and `kovan-iterm2 transfer ...` run the KOVAN verb unchanged and check its JSON: roster rows stay read only and are never a target; a transfer prints its one receipt for the same request ID, and a refusal prints nothing on stdout |
+| `kovan doctor`, `kovan check-up` | `kovan-iterm2 doctor` checks the front end; `kovan-iterm2 check-up [--json] [--smoke]` runs KOVAN's own check-up first, then those checks, and is ready only when both are |
 | `kovan review`, `kovan browse` | The review screen in a session, or a Toolbelt web view; `browse` gains a macOS view |
 | Text size keys | iTerm2 font size: Cmd +, Cmd -, Cmd 0 |
-| Other verbs (`list`, `classify`, `wait`, `task`, `lane`, `handoff`, `accept`, `cancel`, `restore`, `history`, `transfer`, `roster`, `flow`, `--version`) | Unchanged CLI; the front end shows their results where noted above |
+| Other verbs (`list`, `classify`, `wait`, `task`, `lane`, `handoff`, `accept`, `cancel`, `restore`, `history`, `flow` including `--via`, `--version`) | Unchanged CLI; the front end shows their results where noted above |
 
 Global options `-L SERVER`, `-S SOCKET` and `-t SESSION` pass through unchanged.
 

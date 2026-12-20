@@ -51,6 +51,7 @@ class Pane:
     state_source: str
     state_reason: str
     activity_observed_at: int | None = None
+    attention: bool | None = None   # list --json "attention" (KOVAN J2); None from an older KOVAN
 
     @property
     def badge(self) -> str:
@@ -116,6 +117,7 @@ def _pane(row: object, index: int) -> Pane:
         state_source=field("state_source", str), state_reason=field("state_reason", str),
         activity_observed_at=field("activity_observed_at", int, nullable=True)
         if "activity_observed_at" in row else None,
+        attention=field("attention", bool, nullable=True) if "attention" in row else None,
     )
 
 

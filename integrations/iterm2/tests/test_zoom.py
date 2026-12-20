@@ -63,8 +63,41 @@ class Geometry(unittest.TestCase):
         for remote in (80, 113, 158, 200):
             total = zoom.desk_cols_for(remote)
             with self.subTest(remote=remote):
-                self.assertGreaterEqual(total - zoom.rail_width(total) - 1, remote)
-                self.assertLess(total - 1 - zoom.rail_width(total - 1) - 1, remote)   # and it is the smallest
+                self.assertGreaterEqual(total - zoom.adaptive_width(total, remote) - 1, remote)
+                smaller = total - 1
+                self.assertLess(smaller - zoom.adaptive_width(smaller, remote) - 1, remote)   # and it is the smallest
+
+    def test_adaptive_rail_matches_kovan(self):
+        # src/mux/machines/desk.rs adaptive_width: usual.min(cols.saturating_sub(needed).saturating_sub(1).max(25))
+        for cols, remote, want in ((184, 158, 25), (200, 158, 41), (240, 158, 44), (149, None, 44), (60, 80, 25)):
+            with self.subTest(cols=cols, remote=remote):
+                self.assertEqual(zoom.adaptive_width(cols, remote), want)
+
+    def test_desk_width_is_the_remote_plus_the_narrowest_rail(self):
+        # With the remote size known KOVAN narrows the rail to 25: 158 remote columns need 158 + 25 + 1 = 184,
+        # not the 203 the fixed rail gave (that made the Fit font 8-13 % smaller than GNOME's).
+        self.assertEqual(zoom.desk_cols_for(158), 184)
+        self.assertEqual(zoom.desk_cols_for(80), 106)
+
+    def test_reset_returns_to_the_profile_size(self):
+        self.assertEqual(zoom.reset_size("Menlo-Regular 18", 16), 18)
+        self.assertEqual(zoom.reset_size("JetBrainsMono-Regular 13.5", 16), 13.5)
+        self.assertEqual(zoom.reset_size(None, 16), 16)
+        self.assertEqual(zoom.reset_size("18", 16), 16, "an unreadable profile font falls back")
+
+    def test_settle_waits_for_the_change_not_a_fixed_time(self):
+        import asyncio
+
+        seen = []
+
+        async def read():
+            seen.append(len(seen))
+            return seen[-1]
+
+        got = asyncio.run(zoom.settle(read, lambda v: v >= 3, timeout=2.0, every=0.001))
+        self.assertEqual(got, 3, "returns as soon as the change is seen")
+        slow = asyncio.run(zoom.settle(read, lambda v: False, timeout=0.05, every=0.01))
+        self.assertGreater(slow, 3, "gives up after the timeout with the last value")
 
     def test_fit_font_is_the_largest_that_holds_the_grid(self):
         model = zoom.fit_model([zoom.Reading(16, 1920, 1049, 158, 53), zoom.Reading(22, 1920, 1049, 114, 38)])
