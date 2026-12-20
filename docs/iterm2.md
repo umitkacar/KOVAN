@@ -88,7 +88,7 @@ Under `tmux -CC` the tmux prefix key is not active: `Ctrl-b` reaches the program
 - **Closing a tab or window is not a detach.** iTerm2 asks whether to hide or kill it; **kill ends the tmux window and the programs running in it.** Detach instead if the work must keep running.
 - `Ctrl-b c` corresponds to the menu's **New Tab**; `Ctrl-b z` to maximizing the split.
 
-Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`. After a KOVAN server restart, pane IDs are new, so old tabs are marked stale and never reused for a different pane.
+After a KOVAN server restart the same pane IDs come back for other panes. The front end tells server lifetimes apart by the server's PID and start time (the identity KOVAN's pins use): every tab badged in the old lifetime is marked **Stale: server restarted** and is never used for a pane of the new server. Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`.
 
 ## Open questions in the preview
 
