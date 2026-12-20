@@ -286,6 +286,113 @@ fn a_server_removes_the_root_it_created_when_dropped() {
     assert!(!root.exists(), "{root:?}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn foreground_timeout_and_shell_chains_preserve_agent_hints() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("wrapped", "base");
+    let executable = server.root.join("codex");
+    stand_in("/bin/cat", &executable);
+    let script = server.root.join("test-runner");
+    fs::write(
+        &script,
+        "#!/bin/sh\ntimeout --foreground 20 \"$1\" -u\nexit $?\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = executable.to_str().unwrap();
+    for (name, command) in [
+        ("timer", vec!["timeout", "20", path, "-u"]),
+        ("script", vec![script.to_str().unwrap(), path]),
+        (
+            "limit",
+            vec![
+                "timeout",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                path,
+                "-u",
+            ],
+        ),
+        (
+            "deep",
+            vec![
+                "timeout",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                "timeout",
+                "--foreground",
+                "20",
+                path,
+                "-u",
+            ],
+        ),
+        (
+            "nested",
+            vec![
+                "bash",
+                "-c",
+                "sh -c 'timeout --foreground 20 \"$1\" -u; :' sh \"$1\"; :",
+                "bash",
+                path,
+            ],
+        ),
+        (
+            "separate",
+            vec!["bash", "-c", "timeout 20 \"$1\" -u; :", "bash", path],
+        ),
+    ] {
+        let mut args = vec!["new-window", "-d", "-t", "wrapped:", "-n", name];
+        args.extend(command);
+        server.tmux(&args);
+    }
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let text = checked(
+            server
+                .command(KOVAN)
+                .args(["-t", "wrapped", "list"])
+                .output()
+                .unwrap(),
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let row = |name: &str| {
+            rows.iter()
+                .find(|r| r["window"].as_str().unwrap().ends_with(name))
+                .unwrap()
+        };
+        assert!(row(" separate")["agent"].is_null());
+        assert!(row(" deep")["agent"].is_null());
+        if [" timer", " script", " nested", " limit"]
+            .iter()
+            .all(|name| row(name)["agent"] == "codex")
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{text}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn native_version_requires_the_claude_install_path() {
     let Some(mut server) = Server::start() else {

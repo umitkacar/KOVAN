@@ -66,7 +66,9 @@ The agent of a pane is taken from, in order:
 
 1. a fresh pane report (`kovan report`),
 2. the `@kovan-agent` pane option, otherwise the pane's current command, normalized to a canonical agent name (22 agents, with aliases such as `claude-code` or `codex-x86_64-unknown-linux-gnu`), <!-- src/detect/mod.rs:9-45 -->
-3. on Linux, when the foreground command is `node`, `nodejs` or `bash`, a bounded walk of `/proc/PID/stat` and `/proc/PID/task/*/children` that recognizes a single `codex` or `claude` child in the same foreground process group. A foreground `bash` wrapper may hold the agent directly or one Node launcher, and up to three nested `bash` shells on the same terminal may sit between the pane and that foreground job. It reads no argv, environment, file descriptors or terminal. <!-- src/detect/launcher.rs:1-15, 17-140 -->
+3. on Linux, a bounded foreground process check for Claude and Codex. It accepts up to four parent-to-child steps through `timeout`, Bash, sh, dash, zsh and a final Node launcher. Up to three intermediate shells can connect the pane to its foreground job. The detector reads process names, executable paths, start times, child IDs and terminal metadata from procfs. It never inspects arguments, environment variables, file descriptors or terminal contents to determine identity.
+
+Every step below the job leader must have exactly one candidate in the same foreground group on the same terminal. The detector rechecks the path before reporting a match. Ambiguous, stopped and background jobs stay unclassified. In a noninteractive shell script, GNU `timeout` can create a different process group. To keep an interactive agent on the foreground terminal, use `timeout --foreground 30m codex`. In this mode the timeout applies to the immediate command and may leave child processes running. The launcher only supplies an identity hint. A silent, redirected command needs explicit activity evidence to show progress.
 
 The state then follows the first rule that applies: <!-- src/mux.rs:434-504 -->
 
