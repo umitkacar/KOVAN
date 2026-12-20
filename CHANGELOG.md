@@ -1,5 +1,12 @@
 # KOVAN changelog
 
+## Unreleased
+
+- Preview [Agent State v2](docs/agent-state-v2.md) with `kovan observe`. Inspect
+  Claude Code and Codex observations as JSON, list supported states with
+  `--catalog`, or replay up to 256 events for one attempt with `--replay`.
+  These checks work offline. The default JSON output remains v1.
+
 ## 0.9.0-alpha.3 · distribution candidate
 
 - Check the bundled runtime and optional tools with `kovan doctor` or `kovan check-up`. Add `--smoke` for an isolated terminal check or `--json` for a path-free report.
