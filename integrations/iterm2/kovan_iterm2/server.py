@@ -30,7 +30,7 @@ _MAX_BODY = 4096
 _FORM_TYPE = "application/x-www-form-urlencoded"
 _PANE_ID = re.compile(r"%[0-9]+")
 _CONTENT_LENGTH = re.compile(r"[0-9]+")
-_VIEW_NAMES = frozenset({"sidebar", "board", "home", "inbox", "flow"})
+_VIEW_NAMES = frozenset({"sidebar", "board", "home", "inbox", "flow", "desk"})
 
 _CSP = (
     "default-src 'none'; "
@@ -51,12 +51,15 @@ class KovanSource:
         self,
         kovan_argv_prefix: list[str],
         groups_file: str | None,
+        desk: dict[str, Any] | None = None,
     ) -> None:
         if not kovan_argv_prefix:
             raise ValueError("kovan_argv_prefix must not be empty")
 
         self._prefix = tuple(kovan_argv_prefix)
         self._groups_file = groups_file
+        # {"file": machines file, "inputs": {name: bool}, "kinds": {name: "ssh"|"local"}, "start": session or None}
+        self._desk = desk
 
     def __call__(self, name: str) -> Any:
         if name in ("sidebar", "board"):
@@ -69,6 +72,13 @@ class KovanSource:
             if self._groups_file is None:
                 raise ValueError("home requires a groups file")
             arguments = ["home", "--groups", self._groups_file, "--json"]
+        elif name == "desk":
+            if self._desk is None:
+                raise ValueError("desk requires a machines file")
+            # `machines` exits 1 when a machine is offline, after printing the full result: still a snapshot.
+            inventory = self._json(["machines", self._desk["file"], "--json"], ok=(0, 1))
+            return {"inventory": inventory, "inputs": dict(self._desk["inputs"]), "kinds": dict(self._desk["kinds"]),
+                    "start": self._desk.get("start")}
         else:
             raise ValueError("Unknown view")
 
@@ -97,14 +107,15 @@ class KovanSource:
             snapshot["mail"] = self._json([*prefix, "mail", member])
         return snapshot
 
-    def _json(self, arguments: list[str]) -> Any:
+    def _json(self, arguments: list[str], ok: tuple[int, ...] = (0,)) -> Any:
         result = subprocess.run(
             [*self._prefix, *arguments],
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=5,
-            check=True,
+            timeout=10 if arguments[:1] == ["machines"] else 5,
         )
+        if result.returncode not in ok:
+            raise subprocess.CalledProcessError(result.returncode, arguments[:1])
         return json.loads(result.stdout)
 
 
@@ -142,6 +153,9 @@ def _render(
 
     if name == "inbox":
         return views.render_inbox(snapshot)
+
+    if name == "desk":
+        return views.render_desk(snapshot)
 
     if name == "flow":
         if isinstance(snapshot, dict) and "report" in snapshot:
