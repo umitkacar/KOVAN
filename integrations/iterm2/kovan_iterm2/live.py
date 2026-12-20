@@ -96,9 +96,13 @@ def owns(process: str | None, marker: object, base: list[str]) -> bool:
 
 
 def plan_round(tracker, snapshot: Snapshot, panes: tuple[Pane, ...], sessions: dict[int, str],
-               lifetime: tuple[int, int] | None):
+               lifetime: tuple[int, int] | None | bool):
     """One round's plan: the status bar snapshot and the badge changes, with the server's lifetime so a restarted
-    server (same %N, another pane; KOVAN's Pin) marks the old tabs stale instead of carrying their badges over."""
+    server (same %N, another pane; KOVAN's Pin) marks the old tabs stale instead of carrying their badges over.
+    lifetime False (same_server: the server changed during the read) plans nothing and keeps the old snapshot: the
+    list may mix two servers, and passing False on would mark every tab stale."""
+    if lifetime is False:
+        return ()
     snapshot.update(panes, sessions)
     return tracker.plan(panes, sessions, lifetime=lifetime)
 
@@ -165,7 +169,7 @@ async def autolaunch(connection) -> None:  # pragma: no cover - needs iTerm2
             before = await asyncio.to_thread(cl.server_lifetime, core, target)
             panes = await asyncio.to_thread(read_once, read_list, log)
             lifetime = same_server(before, await asyncio.to_thread(cl.server_lifetime, core, target))
-            if panes is not None and lifetime is not False:
+            if panes is not None:
                 sessions = await owned_sessions(connection, base)
                 actions = plan_round(tracker, snapshot, panes, sessions, lifetime)
                 if actions:
