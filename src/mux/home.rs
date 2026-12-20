@@ -1311,6 +1311,7 @@ mod tests {
     fn space(socket: &str, sid: &str, name: &str) -> Space {
         let pane = Pane {
             activity: Default::default(),
+            attention: false,
             id: "%1".into(),
             window: "0 project".into(),
             name: "claude %1".into(),
@@ -1321,6 +1322,7 @@ mod tests {
             kind: crate::mux::Kind::Agent,
             task: "Review changes".into(),
             lane: String::new(),
+            report: None,
             read_status: crate::mux::ReadStatus::Ok,
         };
         Space {

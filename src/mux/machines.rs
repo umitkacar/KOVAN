@@ -674,6 +674,7 @@ impl Machine {
 #[derive(Serialize)]
 struct Status {
     machine: String,
+    mode: &'static str,
     online: bool,
     route: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -694,6 +695,7 @@ fn list(file: &str, json: bool) -> io::Result<()> {
                 let result = h.join().map_err(|_| io::Error::other("worker stopped"))?;
                 Ok(Status {
                     machine: m.name.clone(),
+                    mode: if m.input { "interactive" } else { "monitor" },
                     online: result.is_ok(),
                     route: result
                         .as_ref()

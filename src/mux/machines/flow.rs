@@ -407,11 +407,13 @@ impl Store {
                 }
             }
         }
-        let quiet = self
+        let quiet_window = self
             .quiet
             .get(&format!("{project}/{name}"))
-            .is_some_and(|hours| muted(*hours, ((at / 3600000) % 24) as u8));
-        json!({"unread":items.len(),"quiet":quiet,"items":items})
+            .copied()
+            .filter(|hours| *hours != [0, 0]);
+        let quiet = quiet_window.is_some_and(|hours| muted(hours, ((at / 3600000) % 24) as u8));
+        json!({"unread":items.len(),"quiet":quiet,"quiet_window":quiet_window,"items":items})
     }
     fn report(&self, project: &str, scan: &Scan) -> Value {
         let at = now();

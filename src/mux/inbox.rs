@@ -419,6 +419,7 @@ mod tests {
     fn pane(id: &str, state: &str) -> Pane {
         Pane {
             activity: Default::default(),
+            attention: false,
             id: id.into(),
             name: "Café-design\x1b]2;bad\u{7}".into(),
             window: "0 work\narea".into(),
@@ -429,6 +430,7 @@ mod tests {
             active: true,
             task: "Layout\u{202e}fix".into(),
             lane: String::new(),
+            report: None,
             read_status: ReadStatus::Ok,
         }
     }
