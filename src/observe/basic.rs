@@ -69,7 +69,8 @@ fn primary<'a>(signal: &'a str, task: Option<&Task>) -> &'a str {
         "approval" | "waiting" | "blocked" | "paused" | "interrupted" | "stopped" | "failed"
         | "unknown" => signal,
         _ if task.phase == "failed" => "failed",
-        _ if task.verified => "done",
+        "idle" | "done" if task.verified => "done",
+        _ if task.verified => signal,
         _ if task.phase == "queued" => "queued",
         _ if task.testing => "testing",
         _ if task.reviewing => "reviewing",
