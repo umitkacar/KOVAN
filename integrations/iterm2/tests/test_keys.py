@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
+from kovan_iterm2 import core_link as cl
 from kovan_iterm2.server import _render
 
 
@@ -329,11 +330,87 @@ class NativeKeys(unittest.TestCase):
     def test_demo_examples_q_l163(self):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
 
+    # Managed-session prefix chords: under tmux -CC they reach the program, so `kovan-iterm2 keys` sends them through
+    # this client's iTerm2 gateway (ManagedSessionKeys below; live evidence in reports/SPIKE-keys-tonyukuk-20261220).
     def test_managed_session_ctrl_b_d_l171(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("detach"), "detach-client")
 
     def test_managed_session_ctrl_b_c_l172(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("new-tab"), "new-window")
 
     def test_managed_session_ctrl_b_z_l173(self):
-        self.skipTest("Managed-session prefix chords require native gateway bindings, not HTML.")
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.command("zoom"), "resize-pane -Z")
+
+
+class ManagedSessionKeys(unittest.TestCase):
+    """PARITY rows 148-150: under tmux -CC Ctrl-b reaches the program, so `kovan-iterm2 keys` sends the fixed tmux
+    command through this client's own iTerm2 gateway. Live evidence (private server, real iTerm2): reports/
+    SPIKE-keys-tonyukuk-20261220 (new-window -> native tab; resize-pane -Z toggles window_zoomed_flag; detach-client ->
+    0 clients, panes and pids unchanged). Here: the fixed command set, the refusals, and that nothing else is sendable."""
+
+    def test_the_three_prefix_keys_map_to_fixed_tmux_commands(self):
+        from kovan_iterm2 import tmux_keys
+        self.assertEqual(tmux_keys.COMMANDS, {"detach": "detach-client", "new-tab": "new-window",
+                                              "zoom": "resize-pane -Z"})
+        for bad in ("send-keys", "kill-server", "detach; kill-server", "", "Detach"):
+            with self.assertRaises(cl.LinkError):
+                tmux_keys.command(bad)
+
+    def test_dry_run_prints_the_command_and_sends_nothing(self):
+        import subprocess, sys
+        here = Path(__file__).resolve().parents[1]
+        for action, expected in (("detach", "detach-client"), ("new-tab", "new-window"), ("zoom", "resize-pane -Z")):
+            out = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", action, "--dry-run"],
+                                 cwd=here, capture_output=True, text=True, timeout=30)
+            self.assertEqual((out.returncode, out.stdout.strip()), (0, expected))
+        bad = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.cli", "keys", "kill-server"], cwd=here,
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(bad.returncode, 2)
+
+
+class GatewayIdentity(unittest.TestCase):
+    """#227 read: send() reaches exactly the one connection this client owns (owned_connections: marker + running
+    process, tested in test_toolbelt). The seam is ITerm2Api; these stand-ins only record what they are sent."""
+
+    class Conn:
+        def __init__(self, cid):
+            self.connection_id, self.sent = cid, []
+
+        async def async_send_command(self, text):
+            self.sent.append(text)
+
+    class Api:
+        def __init__(self, owned, conns):
+            self._owned, self._conns = owned, conns
+
+        async def owned(self, connection, argv):
+            return list(self._owned)
+
+        async def connections(self, connection):
+            return list(self._conns)
+
+    def run_send(self, owned, conns, action="detach"):
+        import asyncio
+        from kovan_iterm2 import tmux_keys
+        return asyncio.run(tmux_keys.send(None, ["tmux"], action, api=self.Api(owned, conns)))
+
+    def test_only_the_owned_connection_gets_the_command(self):
+        foreign, mine = self.Conn("tmux"), self.Conn("tmux (2)")
+        self.assertEqual(self.run_send(["tmux (2)"], [foreign, mine]), "tmux (2)")
+        self.assertEqual((foreign.sent, mine.sent), ([], ["detach-client"]), "another -CC client gets nothing")
+
+    def test_zero_or_two_owned_connections_are_refused_and_nothing_is_sent(self):
+        a, b = self.Conn("a"), self.Conn("b")
+        for owned in ([], ["a", "b"]):
+            with self.subTest(owned=owned), self.assertRaises(cl.LinkError):
+                self.run_send(owned, [a, b])
+        self.assertEqual((a.sent, b.sent), ([], []))
+
+    def test_an_owned_id_that_is_gone_is_refused(self):
+        other = self.Conn("other")
+        with self.assertRaisesRegex(cl.LinkError, "closed"):
+            self.run_send(["gone"], [other])
+        self.assertEqual(other.sent, [])

@@ -91,6 +91,7 @@ Under `tmux -CC` the tmux prefix key is not active: `Ctrl-b` reaches the program
 - **Detach** (the same as `tmux detach-client`) leaves every pane and its programs running. Use it to step away.
 - **Closing a tab or window is not a detach.** iTerm2 asks whether to hide or kill it; **kill ends the tmux window and the programs running in it.** Detach instead if the work must keep running.
 - `Ctrl-b c` corresponds to the menu's **New Tab**; `Ctrl-b z` to maximizing the split.
+- `kovan-iterm2 [-L SERVER | -S SOCKET] [-t SESSION] keys detach|new-tab|zoom` does `Ctrl-b d`, `Ctrl-b c` and `Ctrl-b z` through the iTerm2 tmux gateway of exactly that client (fixed tmux commands only; nothing is typed into a pane). Bind it to keys in iTerm2 (Settings > Keys > Key Bindings) if you want the chords back. iTerm2's **View > Maximize Active Pane** sets the same tmux zoom.
 
 After a KOVAN server restart the same pane IDs come back for other panes. The front end tells server lifetimes apart by the server's PID and start time (the identity KOVAN's pins use): every tab badged in the old lifetime is marked **Stale: server restarted** and is never used for a pane of the new server. Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`.
 
@@ -100,7 +101,6 @@ These depend on iTerm2 capabilities that are still being checked; the rows above
 
 - Giving keyboard focus to a Toolbelt view from a key binding (desk rail **F9**/**F10**, demo **Tab**, the views' keys).
 - The notification mechanism, and focusing the pane from a notification click.
-- The exact menu actions that replace `Ctrl-b d`, `Ctrl-b c` and `Ctrl-b z`.
 - Home's preview (**p**) needs a JSON source in KOVAN; until then it stays on the terminal Home screen.
 
 ## Related
