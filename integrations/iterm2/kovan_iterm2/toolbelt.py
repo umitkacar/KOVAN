@@ -205,7 +205,8 @@ def build(a: argparse.Namespace):
     def flow(thread: str):
         return home_source.flow(a.flow_project, a.flow_member, thread)
 
-    server = ViewServer(source, focus, flow_source=flow if a.flow_project else None)
+    server = ViewServer(source, focus, flow_source=flow if a.flow_project else None,
+                        preview_source=home_source.preview)
 
     async def run(connection):
         state["connection"], state["loop"] = connection, asyncio.get_running_loop()

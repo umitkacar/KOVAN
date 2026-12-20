@@ -605,8 +605,56 @@ def render_board(panes: Any, *, focus_url: str, navigation: dict[str, str] | Non
     return _document("TASK BOARD", body)
 
 
-def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None) -> str:
-    """Group flat home records by group, preserving encounter order."""
+def home_selection(groups: Any, navigation: dict[str, str] | None) -> tuple[str, str] | None:
+    """(session, pane id) of the selected Home row, with exactly the filters and order render_home uses."""
+    params = navigation or {}
+    records = _array(_decode(groups, "home"), "home")
+    workspaces: dict[str, str] = {}
+    rows: list[tuple[str, str]] = []
+    for index, value in enumerate(records):
+        where = f"home[{index}]"
+        row = _object(value, where)
+        group = _text(row, "group", where)
+        session = _text(row, "session", where)
+        number = workspaces.setdefault(group, str(len(workspaces) + 1))
+        if params.get("workspace", "0") not in ("0", number) or _field(row, "unavailable", bool, where):
+            continue
+        snapshot = _panes(_field(row, "panes", list, where), f"{where}.panes")
+        rows.extend((session, pane.id) for pane in snapshot if _matches(pane, params, session, group))
+    if not rows:
+        return None
+    return rows[_position(params, len(rows))]
+
+
+def _preview(value: Any, selected: str | None, at: int, params: dict[str, str]) -> str:
+    """KOVAN `preview --json` (version 1) as a passive, escaped block. Ordinary keys never reach the pane."""
+    close = _link("Close preview", "p", {k: v for k, v in params.items() if k != "preview"}, f"#row-{at}")
+    if not isinstance(value, dict):
+        return f'<section class="preview" data-state="unavailable"><p>Preview unavailable.</p>{close}</section>'
+    where = "preview"
+    if value.get("version") != 1:
+        raise ValueError("preview.version: expected 1")
+    pane = _text(value, "pane", where)
+    lines = _field(value, "lines", list, where)
+    if not all(isinstance(line, str) for line in lines):
+        raise ValueError("preview.lines: expected strings")
+    truncated = _field(value, "truncated", bool, where)
+    if selected is not None and pane != selected:
+        raise ValueError("preview.pane: not the selected pane")
+    note = '<p class="truncated">Earlier lines are not shown.</p>' if truncated else ""
+    text = "\n".join(_html(_clean(line)) for line in lines)
+    return (
+        f'<section class="preview" data-pane="{_html(pane)}">'
+        f"<h2>Preview {_html(pane)}</h2>{note}<pre>{text}</pre>"
+        f'<button type="submit" form="pane-{at}">[ Open ]</button> · {close}'
+        "</section>"
+    )
+
+
+def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | None = None,
+                preview: Any = None) -> str:
+    """Group flat home records by group, preserving encounter order. With navigation preview=1 the selected pane's
+    KOVAN preview (passed in as `preview`; None = unavailable) is shown above the list."""
     action = _focus_action(focus_url)
     records = _array(_decode(groups, "home"), "home")
     grouped: dict[str, list[str]] = {}
@@ -656,6 +704,13 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
     ]
 
     controls = _navigation(params, count, search=True, groups=workspaces) if navigation is not None else ""
+    if navigation is not None and count:
+        at = _position(params, count)
+        if params.get("preview") == "1":
+            selected = home_selection(groups, params)
+            controls += _preview(preview, selected[1] if selected else None, at, params)
+        else:
+            controls += " " + _link("Preview", "p", dict(params, preview="1"), f"#row-{at}")
     title = "DESK RAIL" if params.get("rail") == "1" else "HOME"
     return _document(title, controls + ("".join(sections) if sections else _empty("No sessions.")))
 
