@@ -2,6 +2,9 @@
 # Real binaries only. Checks run in a private directory without live agents.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
+# Every exit names its step (KOVAN T10): under set -e a failing command (kovan doctor, jq -e, cmp) used to end the
+# script with rc 1 and no output at all.
+trap 'rc=$?; printf "FAIL %s:%s rc=%s: %s\n" "${0##*/}" "$LINENO" "$rc" "$BASH_COMMAND" >&2' ERR
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 # One fixed root per user, reused and overwritten on every run (KOVAN #216): a per-run mktemp root left a 59 MB
 # copy of the binary behind each time. Nothing is deleted; the run holds a lock so two runs never share it.
@@ -19,7 +22,7 @@ unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 "$bin" check-up --json > "$root/alias"
 cmp "$root/check" "$root/alias"
 jq -e '.ready and .schema==1 and any(.checks[]; .id=="core" and .status=="pass")' "$root/check" >/dev/null
-if grep -Fq "$HOME" "$root/check"; then exit 1; fi
+if grep -Fq "$HOME" "$root/check"; then fail "doctor --json leaks the private HOME path"; fi
 "$bin" doctor --smoke --json | jq -e '.ready and any(.checks[]; .id=="smoke" and .status=="pass")' >/dev/null
 [[ -z $(find "$root" -type s -print -quit) ]] || fail
 mkdir -p "$root/bin" "$root/lib/kovan"
