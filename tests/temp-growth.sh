@@ -11,7 +11,10 @@ for setting in unset empty; do
         [[ $(test_tmpdir) == "$PWD/target" ]] || fail "wrong default for $setting TMPDIR"
     )
 done
-base="$(test_tmpdir)/kvg$(id -u)"
+# Keep socket paths as short as a direct invocation. Only the original
+# doctor check and the intentionally invalid assets need the nested base.
+parent=$(test_tmpdir)
+base="$parent/kvg$(id -u)"
 [[ $base == /* ]] || fail "TMPDIR must be absolute"
 if [[ -L $base ]] || { [[ -e $base ]] && [[ ! -d $base || ! -O $base ]]; }; then fail "unsafe check root $base"; fi
 mkdir -p -m 0700 "$base"
@@ -34,27 +37,36 @@ probe() {
     shift
     if [[ $script == distribution ]]; then
         mkdir -p "$base/invalid"
-        if diagnostic=$(TMPDIR="$base" bash "$(dirname "$0")/distribution.sh" "$base/invalid" 2>&1); then
+        if diagnostic=$(TMPDIR="$parent" bash "$(dirname "$0")/distribution.sh" "$base/invalid" 2>&1); then
             fail 'distribution accepted missing assets'
         fi
         [[ $diagnostic == *SHA256SUMS* ]] || fail "$diagnostic"
     else
-        TMPDIR="$base" bash "$(dirname "$0")/$script.sh" "$@" >/dev/null
+        TMPDIR="$parent" bash "$(dirname "$0")/$script.sh" "$@" >/dev/null
     fi
 }
 
+# Older random directories may already exist in the configured parent.
+# Compare only this user's matching siblings across the two calls.
+siblings() {
+    local entry
+    for entry in "$parent/$1".* "$parent/$1"-*; do
+        if [[ $entry != "$2" && -d $entry && -O $entry ]]; then
+            printf '%q\n' "$entry"
+        fi
+    done
+}
+
 check_reuse() {
-    local name=$1 expected="$base/$1-$(id -u)" first second entry count=0
+    local name=$1 expected="$parent/$1-$(id -u)" first second before
     shift
+    before=$(siblings "$name" "$expected")
     probe "$@"
     [[ -d $expected && ! -L $expected && -O $expected ]] || fail "missing private root $expected"
     first=$(du -sk "$expected" | awk '{print $1}')
     probe "$@"
     second=$(du -sk "$expected" | awk '{print $1}')
-    for entry in "$base"/"$name"*; do
-        if [[ -d $entry ]]; then count=$((count + 1)); fi
-    done
-    [[ $count -eq 1 ]] || fail "$name left $count roots"
+    [[ $(siblings "$name" "$expected") == "$before" ]] || fail "$name changed sibling roots"
     # Small state and log changes are fine. A second binary is not.
     (( second <= first + 1024 )) || fail "$name grew from $first to $second KiB"
     printf 'PASS  %s reused one root (%s -> %s KiB)\n' "$name" "$first" "$second"
