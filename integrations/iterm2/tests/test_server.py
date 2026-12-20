@@ -750,7 +750,7 @@ class NavigationKeyTests(unittest.TestCase):
 
         from kovan_iterm2.server import NAVIGATION_KEYS, _navigation
 
-        self.assertEqual(NAVIGATION_KEYS, {"q", "attention", "workspace", "at", "lane", "rail"})
+        self.assertEqual(NAVIGATION_KEYS, {"q", "attention", "workspace", "at", "lane", "rail", "preview"})
         query = "q=a&attention=1&workspace=0&at=T1&lane=review&rail=open&evil=1&focus=%251&q=second"
         self.assertEqual(
             _navigation(parse_qs(query, keep_blank_values=True)),
