@@ -87,6 +87,14 @@ def route_client(process: str | None, base: list[str]) -> list[str] | None:
     return [*base, "-t", "=" + name]
 
 
+def owns(process: str | None, marker: object, base: list[str]) -> bool:
+    """A tmux gateway is ours when its process is this core's client on this route (route_client) AND its marker is
+    the identity of exactly that client argv: a session that merely runs the same command, or only carries a copied
+    marker, is not."""
+    argv = route_client(process, base)
+    return argv is not None and marker == cl.identity(argv)
+
+
 async def owned_sessions(connection, base: list[str]) -> dict[int, str]:  # pragma: no cover - needs iTerm2
     """{pane number: session id} for every session of a tmux connection whose gateway is this core's client on this
     route (any session): the process is exactly that client and the gateway's marker is that client's identity."""
@@ -97,8 +105,8 @@ async def owned_sessions(connection, base: list[str]) -> dict[int, str]:  # prag
         gateway = c.owning_session
         if gateway is None:
             continue
-        argv = route_client(cl.process_args(await gateway.async_get_variable("pid")), base)
-        if argv is not None and await gateway.async_get_variable(cl.VARIABLE) == cl.identity(argv):
+        process = cl.process_args(await gateway.async_get_variable("pid"))
+        if owns(process, await gateway.async_get_variable(cl.VARIABLE), base):
             owned.add(c.connection_id)
     if not owned:
         return {}
@@ -137,7 +145,7 @@ async def autolaunch(connection) -> None:  # pragma: no cover - needs iTerm2
         return subprocess.run(argv, capture_output=True, check=True, timeout=10, env=env,
                               stdin=subprocess.DEVNULL).stdout
 
-    tracker, log = badges.Tracker(), StateLog()
+    tracker, log = badges.Tracker(), StateLog(source="KOVAN list", waiting="badges and the status bar")
     while True:
         try:
             panes = await asyncio.to_thread(read_once, read_list, log)

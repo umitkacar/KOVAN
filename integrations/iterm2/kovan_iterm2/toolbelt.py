@@ -84,18 +84,19 @@ class StateLog:
     """Prints a line only when the inbox state changes (unavailable for a reason, or back), never once per round:
     with no KOVAN server yet (AutoLaunch starts with iTerm2) the round fails every INBOX_EVERY seconds."""
 
-    def __init__(self, write=None):
+    def __init__(self, write=None, *, source: str = "KOVAN inbox", waiting: str = "notifications"):
         self.write = write or (lambda line: print(line, file=sys.stderr, flush=True))
+        self.source, self.waiting = source, waiting
         self.last: str | None = None
 
     def failed(self, reason: str) -> None:
         if reason != self.last:
-            self.write(f"kovan-iterm2: KOVAN inbox unavailable ({reason}); notifications wait for it")
+            self.write(f"kovan-iterm2: {self.source} unavailable ({reason}); {self.waiting} wait for it")
             self.last = reason
 
     def ok(self) -> None:
         if self.last is not None:
-            self.write("kovan-iterm2: KOVAN inbox available again; notifications resumed")
+            self.write(f"kovan-iterm2: {self.source} available again; {self.waiting} resumed")
             self.last = None
 
 
