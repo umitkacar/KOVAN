@@ -486,6 +486,19 @@ def _focus_form(pane: Pane, action: str, *, card: bool = False,
     )
 
 
+def next_attention(panes: Any) -> str | None:
+    """The pane `kovan next` focuses (docs/cli.md, `next`): the next pane after the active one that is blocked,
+    else the next one that is done, in list order and wrapping around; None when no other pane needs attention."""
+    snapshot = list(_panes(panes))
+    start = next((index for index, pane in enumerate(snapshot) if pane.active), -1)
+    ring = snapshot[start + 1:] + snapshot[:start + 1]
+    for wanted in ("blocked", "done"):
+        found = next((pane.id for pane in ring if pane.state == wanted and not pane.active), None)
+        if found is not None:
+            return found
+    return None
+
+
 def render_sidebar(
     panes: Any,
     *,
@@ -525,6 +538,11 @@ def render_sidebar(
         controls = _navigation(navigation, len(matches), search=True, attention_rows=attention_rows)
         controls += "".join(f'<button type="submit" form="pane-{i}">{_html(window)}</button>'
                             for window, i in buttons.items())
+        target = next_attention(panes)
+        row = next((index for index, pane in enumerate(matches) if pane.id == target), None)
+        if row is not None:             # `kovan next`: submits that pane's own row form (native focus POST)
+            controls += (f'<button id="next" type="submit" form="pane-{row}">'
+                         f'Next needing attention: {_html(target)}</button>')
     return _document("PANES", controls + "".join(rows))
 
 
