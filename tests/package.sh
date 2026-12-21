@@ -44,7 +44,7 @@ grep -q 'unsupported-architecture' "$testroot/log"
 [[ ! -e $testroot/wrong ]] || fail
 echo 'PASS archive, notices, installed client, repeat installation and corrupt payload refusal'
 if [[ ${2:-} == deb ]]; then
-    file="kovan_${version/-/\~}-1_$(dpkg --print-architecture).deb"
+    file="kovan_${version}-1_$(dpkg --print-architecture).deb"
     (cd "$out/dist" && verify "$file.sha256")
     dpkg-deb --extract "$out/dist/$file" "$testroot/deb"
     dpkg-deb -f "$out/dist/$file" Depends | grep -q libc6

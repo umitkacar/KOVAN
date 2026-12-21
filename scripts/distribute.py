@@ -128,7 +128,7 @@ def main():
     for target in TARGETS:
         digests[target], targets[target] = payload(args.archives, target)
     names = [f"kovan-{VERSION}-{t}.tar.gz" for t in TARGETS]
-    names += [f"kovan-{VERSION}-Darwin-arm64.dmg", f"kovan_{VERSION.replace('-', '~', 1)}-1_amd64.deb"]
+    names += [f"kovan-{VERSION}-Darwin-arm64.dmg", f"kovan_{VERSION}-1_amd64.deb"]
     pins = {name: read_asset(args.archives, name) for name in names}
     require(regular(args.archives / names[2])[-512:-508] == b"koly", "Expected a UDIF disk image")
     require(regular(args.archives / names[3]).startswith(b"!<arch>\n"), "Expected a Debian archive")
