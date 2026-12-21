@@ -77,7 +77,7 @@ On Linux, `sha256sum -c` also works. The archive installer verifies the platform
 For the amd64 alpha build on Ubuntu 24.04, run these commands in the package directory. Use the actual filenames for other builds.
 
 ```sh
-file=kovan_0.9.0~alpha.4-1_amd64.deb
+file=kovan_0.9.0-alpha.4-1_amd64.deb
 sha256sum -c "$file.sha256" &&
   sudo apt install "./$file"
 /usr/bin/kovan --version

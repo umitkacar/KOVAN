@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, FileTypeExt},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -18,6 +19,10 @@ const SESSION: &str = "progress";
 /// on success, on a skip and on a failed assertion alike.
 struct TempDir(PathBuf);
 
+/// Parallel tests in one process can read the same clock value (macOS gives
+/// microseconds), so a per-process counter keeps their directory names apart.
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
 impl TempDir {
     fn new() -> Self {
         let mut base = env::temp_dir();
@@ -28,7 +33,8 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = base.join(format!("kp-{}-{stamp:x}", std::process::id()));
+        let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("kp-{}-{stamp:x}-{n}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         Self(dir)
     }

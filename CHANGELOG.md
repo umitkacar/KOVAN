@@ -6,6 +6,7 @@
   Claude Code and Codex observations as JSON, list supported states with
   `--catalog`, or replay up to 256 events for one attempt with `--replay`.
   These checks work offline. The default JSON output remains v1.
+- The Debian package file is now `kovan_0.9.0-alpha.4-1_amd64.deb`. The package version inside stays `0.9.0~alpha.4-1`. GitHub release assets cannot carry a `~`, so the checksum file now names the file that is actually downloaded.
 
 ## 0.9.0-alpha.3 · distribution candidate
 

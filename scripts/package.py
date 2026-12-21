@@ -110,7 +110,7 @@ Depends: {deps.split('=', 1)[1]}
 Description: Local terminal workspace for coding agents
  Monitor tasks and run interactive sessions with a private tmux core.
 """)
-    result = work / f"kovan_{deb_version}_{arch}.deb"
+    result = work / f"kovan_{version}-1_{arch}.deb"  # no "~": GitHub release assets rewrite it to "."
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", "debian/kovan", "kovan.deb"],
                    cwd=work, check=True)
     (work / "kovan.deb").rename(result)
