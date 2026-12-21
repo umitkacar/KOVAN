@@ -26,8 +26,9 @@ fn state_dir(tag: &str) -> StateDir {
         .unwrap()
         .as_nanos();
     let root = env::temp_dir().join(format!(
-        "kovan-handoff-{tag}-{}-{nanos}",
-        std::process::id()
+        "kovan-handoff-{tag}-{}-{nanos}-{}",
+        std::process::id(),
+        common::next_id()
     ));
     fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     let dir = root.join("kovan");

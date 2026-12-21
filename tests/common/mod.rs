@@ -2,6 +2,7 @@
 #![allow(dead_code)] // each test crate uses only part of this module
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs, io, thread, time::Duration};
 
 /// Remove a root the test itself created. Retried briefly, because pane processes that got SIGHUP may still be writing
@@ -47,4 +48,12 @@ pub fn skip(why: &str) {
         "{STRICT} is set and this test cannot run: {why}"
     );
     eprintln!("SKIP {why}");
+}
+
+static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// A number no other call in this test process returns. Parallel tests can read the same clock value (macOS gives
+/// microseconds), so a temp-dir name built from the pid and the clock alone can collide; append this to it.
+pub fn next_id() -> u64 {
+    NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
 }

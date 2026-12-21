@@ -32,7 +32,11 @@ impl Studio {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = base.join(format!("kh-{}-{stamp:x}", std::process::id()));
+        let dir = base.join(format!(
+            "kh-{}-{stamp:x}-{}",
+            std::process::id(),
+            common::next_id()
+        ));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let studio = Self { dir };
         let version = studio.command("tmux", "work").arg("-V").output();
