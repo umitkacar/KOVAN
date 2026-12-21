@@ -5,12 +5,16 @@
 # The identity must be in the login keychain (security find-identity -v -p codesigning). NOTARY_PROFILE is a name saved
 # once with: xcrun notarytool store-credentials NOTARY_PROFILE. No credential is read, printed or stored by this script.
 # Output: a fresh build directory whose dist/ holds the signed archive, the signed, notarized and stapled DMG and their
-# .sha256 files. Copy those four files to the assembly host; nothing is uploaded from here.
+# .sha256 files. Copy those four files to the assembly host. The DMG goes to Apple's notary service; no release asset
+# is published from here.
 set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'Run this on the Mac that holds the Developer ID identity.' >&2; exit 2; }
 identity=${1:?pass the Developer ID Application identity}
 profile=${2:?pass the notarytool keychain profile name}
-[[ -z $(git status --porcelain) ]] || { echo 'Use a clean checkout of the release commit.' >&2; exit 2; }
+# Standalone assignments: under set -e a failing Git call stops the script here (inside [[ ]] or echo it would not).
+changes=$(git status --porcelain)
+commit=$(git rev-parse HEAD)
+[[ -z $changes ]] || { echo 'Use a clean checkout of the release commit.' >&2; exit 2; }
 security find-identity -v -p codesigning | grep -F -- "\"$identity\"" >/dev/null \
     || { echo "Signing identity not found in the keychain: $identity" >&2; exit 2; }
 xcrun notarytool history --keychain-profile "$profile" >/dev/null \
@@ -21,8 +25,9 @@ export TMPDIR=/private/tmp CARGO_TARGET_DIR
 CARGO_TARGET_DIR=$(mktemp -d "$TMPDIR/kovan-sign.XXXXXX")
 out=$CARGO_TARGET_DIR
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
-name="kovan-$version-Darwin-$(uname -m)"
-echo "Release commit $(git rev-parse HEAD), version $version, build directory $out"
+arch=$(uname -m)
+name="kovan-$version-Darwin-$arch"
+echo "Release commit $commit, version $version, build directory $out"
 
 make rust
 for exe in "$out/release/kovan" "$out/core/tmux"; do
