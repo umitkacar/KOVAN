@@ -61,6 +61,6 @@ KOVAN_ARCHIVE_DIR="$PWD" KOVAN_PREFIX="$HOME/.local/kovan-preview" sh ./install.
 ## Release checklist
 
 1. Confirm the candidate revision, binary versions and target architectures. Test clean hosts, including an Apple Silicon Mac without developer dependencies.
-2. For public Mac distribution, sign the binaries with an authorized Developer ID identity before assembly. Rebuild and verify the archive and DMG. Complete notarization and stapling, refresh the digest of the final image, then assemble again. A checksum alone does not establish publisher identity.
+2. For public Mac distribution, sign the binaries with an authorized Developer ID identity before assembly (`bash scripts/sign-macos.sh "Developer ID Application: NAME (TEAMID)" NOTARY_PROFILE` on the release owner's Mac does this whole step in one run). Rebuild and verify the archive and DMG. Complete notarization and stapling, refresh the digest of the final image, then assemble again. A checksum alone does not establish publisher identity.
 3. Have the release owner sign the final SHA256SUMS separately. Verify the signature against a previously trusted release key, then verify every file. Never place signing credentials in the source tree.
 4. Publish only approved assets for the exact version. Check the package name and ownership on npm before setting a public tag. Verify the tap formula against the downloaded archives. Test the public commands again from fresh environments before marking them available.
