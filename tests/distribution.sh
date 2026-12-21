@@ -34,6 +34,13 @@ bootstrap() {
         printf 'Verified by %s\n' "$log" > "$item"
     done
 }
+# The slot keeps the last run's installation. Assets from a newer build would meet a conflict there, so refresh the
+# pair and the notices that already exist from this archive first (refresh_pair never creates a file).
+if [[ -d $KOVAN_PREFIX ]]; then
+    mkdir -p "$root/refresh"
+    tar -xzf "$assets/$bundle.tar.gz" -C "$root/refresh"
+    refresh_pair "$root/refresh/$bundle/release/kovan" "$KOVAN_PREFIX" "$root/refresh/$bundle"
+fi
 bootstrap "$root/first.log"
 bootstrap "$root/repeat.log"
 "$KOVAN_PREFIX/bin/kovan" check-up --smoke --json | jq -e '.ready' >/dev/null
