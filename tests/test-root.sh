@@ -49,12 +49,23 @@ refresh_pair() {
     version=${version%% *}
     doc="$prefix/share/doc/kovan/$version"
     for file in LICENSE NOTICE THIRD_PARTY.md vendor/tmux/COPYING licenses/*; do
-        if [[ -f $doc/$file && ! -L $doc/$file ]] && ! cmp -s "$file" "$doc/$file"; then
-            cat "$file" > "$doc/$file"
+        if [[ -f $doc/$file && ! -L $doc/$file ]]; then
+            refresh_notice "$file" "$doc/$file"
         fi
     done
     file="$(dirname "$source")/../core/libevent-COPYING"
-    if [[ -f $doc/licenses/libevent-COPYING && ! -L $doc/licenses/libevent-COPYING && -f $file ]] && ! cmp -s "$file" "$doc/licenses/libevent-COPYING"; then
-        cat "$file" > "$doc/licenses/libevent-COPYING"
+    if [[ -f $doc/licenses/libevent-COPYING && ! -L $doc/licenses/libevent-COPYING && -f $file ]]; then
+        refresh_notice "$file" "$doc/licenses/libevent-COPYING"
     fi
+}
+
+# Rewrite only when cmp says the files differ (rc 1). A failed comparison (rc 2) stops the test.
+refresh_notice() {
+    local rc=0
+    cmp -s "$1" "$2" || rc=$?
+    case $rc in
+        0) ;;
+        1) cat "$1" > "$2" ;;
+        *) fail "cannot compare $1 with $2 (cmp rc $rc)" ;;
+    esac
 }
