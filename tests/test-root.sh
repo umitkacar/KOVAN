@@ -33,7 +33,8 @@ test_root() {
 # installation (binaries and shipped notices), never populate an absent file
 # before the installer runs.
 refresh_pair() {
-    local source=$1 prefix=$2 core
+    # Optional third argument: the directory holding the notices to compare (default: the checkout).
+    local source=$1 prefix=$2 base=${3:-.} core
     core="$(dirname "$source")/../core/tmux"
     if [[ -f $prefix/bin/kovan ]] && ! cmp -s "$source" "$prefix/bin/kovan"; then
         cat "$source" > "$prefix/bin/kovan"
@@ -43,14 +44,15 @@ refresh_pair() {
     fi
     # The installer refuses a notice that differs from the checkout (a fair check for users). A slot left by an
     # earlier build must not make every later change to a shipped notice fail, so refresh those that exist too.
-    local version doc file
+    local version doc file path
     version=$("$source" --version)
     version=${version#kovan }
     version=${version%% *}
     doc="$prefix/share/doc/kovan/$version"
-    for file in LICENSE NOTICE THIRD_PARTY.md vendor/tmux/COPYING licenses/*; do
+    for path in "$base"/LICENSE "$base"/NOTICE "$base"/THIRD_PARTY.md "$base"/vendor/tmux/COPYING "$base"/licenses/*; do
+        file=${path#"$base"/}
         if [[ -f $doc/$file && ! -L $doc/$file ]]; then
-            refresh_notice "$file" "$doc/$file"
+            refresh_notice "$path" "$doc/$file"
         fi
     done
     file="$(dirname "$source")/../core/libevent-COPYING"

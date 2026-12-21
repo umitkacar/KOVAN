@@ -34,6 +34,18 @@ bootstrap() {
         printf 'Verified by %s\n' "$log" > "$item"
     done
 }
+# The slot keeps the last run's installation. Assets from a newer build would meet a conflict there, so refresh the
+# pair and the notices that already exist from this archive first (refresh_pair never creates a file).
+# A fresh extraction per run, so no file of an earlier archive can be compared; its bulky copies become receipts after.
+if [[ -d $KOVAN_PREFIX ]]; then
+    fresh=$(mktemp -d "$root/refresh.XXXXXXXX")
+    tar -xzf "$assets/$bundle.tar.gz" -C "$fresh"
+    refresh_pair "$fresh/$bundle/release/kovan" "$KOVAN_PREFIX" "$fresh/$bundle"
+    for item in "$fresh/$bundle/release/kovan" "$fresh/$bundle/core/tmux"; do
+        [[ -f $item && ! -L $item ]] || fail "unexpected fixture"
+        printf 'Used to refresh the slot by %s\n' "${0##*/}" > "$item"
+    done
+fi
 bootstrap "$root/first.log"
 bootstrap "$root/repeat.log"
 "$KOVAN_PREFIX/bin/kovan" check-up --smoke --json | jq -e '.ready' >/dev/null
