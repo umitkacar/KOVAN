@@ -1,6 +1,6 @@
 # KOVAN changelog
 
-## Unreleased
+## 0.9.0-alpha.4 · distribution candidate
 
 - Preview [Agent State v2](docs/agent-state-v2.md) with `kovan observe`. Inspect
   Claude Code and Codex observations as JSON, list supported states with

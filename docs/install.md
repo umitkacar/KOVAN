@@ -64,7 +64,7 @@ To keep another version intact, specify a fresh absolute prefix, for example `ba
 Match the OS, processor and runtime libraries. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
 
 ```sh
-name="kovan-0.9.0-alpha.3-$(uname -s)-$(uname -m)"
+name="kovan-0.9.0-alpha.4-$(uname -s)-$(uname -m)"
 shasum -a 256 -c "$name.tar.gz.sha256" &&
   tar -xzf "$name.tar.gz" &&
   bash "$name/Install.command"
@@ -77,7 +77,7 @@ On Linux, `sha256sum -c` also works. The archive installer verifies the platform
 For the amd64 alpha build on Ubuntu 24.04, run these commands in the package directory. Use the actual filenames for other builds.
 
 ```sh
-file=kovan_0.9.0~alpha.3-1_amd64.deb
+file=kovan_0.9.0~alpha.4-1_amd64.deb
 sha256sum -c "$file.sha256" &&
   sudo apt install "./$file"
 /usr/bin/kovan --version
