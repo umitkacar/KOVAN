@@ -42,7 +42,11 @@ fn child_directory_review_keeps_repo_scope_and_recipe_whitespace() {
         .as_nanos();
     let base = env::temp_dir();
     assert!(base.is_absolute());
-    let root = base.join(format!("kovan-review-{}-{nonce:x}", std::process::id()));
+    let root = base.join(format!(
+        "kovan-review-{}-{nonce:x}-{}",
+        std::process::id(),
+        common::next_id()
+    ));
     fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     let _teardown = common::Root(root.clone()); // #78: removed and checked when the test ends
     let repo = root.join("repo");
@@ -97,7 +101,11 @@ fn review_json_separates_index_and_worktree_changes() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let root = env::temp_dir().join(format!("kovan-json-{}-{nonce:x}", std::process::id()));
+    let root = env::temp_dir().join(format!(
+        "kovan-json-{}-{nonce:x}-{}",
+        std::process::id(),
+        common::next_id()
+    ));
     fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     let _teardown = common::Root(root.clone());
     let git = |args: &[&str]| run(&root, &root, "git", args);
