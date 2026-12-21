@@ -54,7 +54,7 @@ refresh_pair() {
         fi
     done
     file="$(dirname "$source")/../core/libevent-COPYING"
-    if [[ -f $doc/licenses/libevent-COPYING && -f $file ]] && ! cmp -s "$file" "$doc/licenses/libevent-COPYING"; then
+    if [[ -f $doc/licenses/libevent-COPYING && ! -L $doc/licenses/libevent-COPYING && -f $file ]] && ! cmp -s "$file" "$doc/licenses/libevent-COPYING"; then
         cat "$file" > "$doc/licenses/libevent-COPYING"
     fi
 }
