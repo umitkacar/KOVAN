@@ -4,7 +4,7 @@
 
 This guide takes you from a fresh checkout to a working agent desk in about ten minutes. You build KOVAN, try the offline demo, open your first agent pane and pass your first task to another pane.
 
-KOVAN 0.9.0-alpha.3 runs on Linux, where it has been exercised locally. On Apple Silicon, the alpha.3 disk image passed an isolated installation, terminal smoke check and demo. The optional browser requires Linux. You need no agent account, model API key or hosted service for anything on this page.
+KOVAN 0.9.0-alpha.4 runs on Linux, where it has been exercised locally. On Apple Silicon, the alpha.3 disk image passed an isolated installation, terminal smoke check and demo. The optional browser requires Linux. You need no agent account, model API key or hosted service for anything on this page.
 
 | Step | Time | You end with |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ cd KOVAN
 cargo fetch --locked      # the only step that uses the network
 make                      # builds target/core/tmux, then target/release/kovan
 export PATH="$PWD/target/release:$PATH"
-kovan --version           # kovan 0.9.0-alpha.3
+kovan --version           # kovan 0.9.0-alpha.4
 ./target/core/tmux -V     # the bundled tmux core
 ```
 
