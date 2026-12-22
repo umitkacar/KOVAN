@@ -99,6 +99,13 @@ hook UserPromptSubmit
 [[ $(words "$(timeline)") == "unknown:not_recorded working+" ]] || fail "$(timeline)"
 [[ $(tmux -S "$socket" show-options -pqv -t '=work:' @kovan-timeline | cut -d/ -f5) -lt 9999999999999 ]] || fail "a sleep ahead stays"
 
+# And a first change from before the agent began. The next event shows at once.
+honest=$(tmux -S "$socket" show-options -pqv -t '=work:' @kovan-timeline)
+tmux -S "$socket" set-option -p -t '=work:' @kovan-timeline "$(sed -E 's|/[a-z][0-9]+[a-z]?([^/]*)$|/w5\1|' <<<"$honest")"
+[[ $(words "$(timeline)") == "unknown:not_recorded+" ]] || fail "$(timeline)"
+hook Stop '"background_tasks":[]'
+[[ $(words "$(timeline)") == "unknown:not_recorded done+" ]] || fail "$(timeline)"
+
 # A second agent in the same pane has nothing of the first one.
 old=$(jq .process.pid <<<"$(timeline)")
 : > "$dir/in/stop"

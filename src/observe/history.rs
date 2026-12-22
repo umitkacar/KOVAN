@@ -149,10 +149,14 @@ impl Log {
         log
     }
 
-    /// Somebody else wrote it: an event of this agent has no time, and has seen no sleep, that still
-    /// lies ahead. Next to such a log a real event would look old, and a real sleep would be hidden.
-    pub(crate) fn is_ahead(&self, boot_ms: u64, slept_ms: u64) -> bool {
-        self.last_ms > boot_ms || self.slept_ms > slept_ms.saturating_add(SLEEP_MS)
+    /// Whether events of this process can have left it. The one rule for the reader and the writer:
+    /// what the reader refuses, the next event must replace, or it would hide all later ones.
+    /// No event is from before the process began, or from a time or a sleep that still lies ahead.
+    pub(crate) fn is_of(&self, process: Process, boot_ms: u64, slept_ms: u64) -> bool {
+        self.process == process
+            && self.steps.first().is_none_or(|c| c.at_ms >= began(process))
+            && self.last_ms <= boot_ms
+            && self.slept_ms <= slept_ms.saturating_add(SLEEP_MS)
     }
 
     fn push(&mut self, step: Step, mut ended: Option<char>, at_ms: u64) {
@@ -283,19 +287,16 @@ pub(crate) struct Now {
     pub slept_ms: u64,
 }
 
-/// The whole life of the agent process that began at `started_ms`, without a hole.
-pub(crate) fn segments(
-    log: Option<&Log>,
-    process: Process,
-    started_ms: u64,
-    now: Now,
-) -> Vec<Segment> {
-    // A log of another process, or from a time that still lies ahead, is not about this agent.
-    let log = log.filter(|log| {
-        log.process == process
-            && !log.is_ahead(now.boot_ms, now.slept_ms)
-            && log.steps.first().is_some_and(|c| c.at_ms >= started_ms)
-    });
+/// When it was started, in milliseconds since the computer was.
+fn began(process: Process) -> u64 {
+    process.1.saturating_mul(10)
+}
+
+/// The whole life of the agent process, without a hole.
+pub(crate) fn segments(log: Option<&Log>, process: Process, now: Now) -> Vec<Segment> {
+    let started_ms = began(process);
+    let log =
+        log.filter(|log| !log.steps.is_empty() && log.is_of(process, now.boot_ms, now.slept_ms));
     let wall = |at: u64| now.wall_ms.saturating_sub(now.boot_ms.saturating_sub(at));
     let missing = |first, last, cause| Segment {
         first_ms: wall(first),
@@ -401,7 +402,7 @@ mod tests {
     }
     /// `PRIMARY[:CAUSE] FROM-TO[+]` on the clock of the events.
     fn shown(log: Option<&Log>, now: Now) -> Vec<String> {
-        let all = segments(log, AGENT, STARTED, now);
+        let all = segments(log, AGENT, now);
         assert!(
             all.windows(2).all(|w| w[0].last_ms == w[1].first_ms),
             "a hole"
@@ -486,7 +487,7 @@ mod tests {
                     (3_000, 0, name, more),
                 ],
             );
-            let all = segments(Some(&log), AGENT, STARTED, at(4_000, 0));
+            let all = segments(Some(&log), AGENT, at(4_000, 0));
             let last = all.last().unwrap();
             assert_eq!((last.primary, last.confidence), (primary, confidence));
             assert_eq!((last.source, last.open), ("hook", true), "{name}");
@@ -504,7 +505,6 @@ mod tests {
             segments(
                 Some(&play("claude", events)),
                 AGENT,
-                STARTED,
                 at(9_000, events[events.len() - 1].1),
             )
             .iter()
@@ -598,7 +598,7 @@ mod tests {
     fn another_agent_in_the_pane_is_another_story() {
         let log = play("claude", &[(1_000, 0, "UserPromptSubmit", json!({}))]);
         for process in [(600, 71), (601, 70)] {
-            let all = segments(Some(&log), process, STARTED, at(5_000, 0));
+            let all = segments(Some(&log), process, at(5_000, 0));
             assert_eq!(all.len(), 1);
             assert_eq!(
                 (all[0].primary, all[0].cause),
@@ -682,10 +682,19 @@ mod tests {
         let text = |slept: u64| format!("1/600.70/0/2000/{slept}/w1005+d2000");
         for (slept, now, read) in [(0, 0, true), (5_900, 5_000, true), (6_100, 5_000, false)] {
             let log = Log::parse(&text(slept)).unwrap();
-            assert_eq!(log.is_ahead(3_000, now), !read);
+            assert_eq!(log.is_of(AGENT, 3_000, now), read);
             assert_eq!(
                 shown(Some(&log), at(3_000, now)).len(),
                 if read { 3 } else { 1 }
+            );
+        }
+        // The reader and the writer agree on a first change from before the process began, too.
+        for (first, read) in [(699, false), (700, true)] {
+            let log = Log::parse(&format!("1/600.70/0/2000/0/w{first}+d2000")).unwrap();
+            assert_eq!(log.is_of(AGENT, 3_000, 0), read);
+            assert_eq!(
+                shown(Some(&log), at(3_000, 0)) == ["unknown:not_recorded 700-3000+"],
+                !read
             );
         }
         // Otherwise an hour of sleep would read as `done`.
@@ -694,9 +703,6 @@ mod tests {
             shown(Some(&honest), at(3_603_000, 3_600_000))[2..],
             ["done 2000-2000", "unknown:machine_slept 2000-3603000+"]
         );
-        // A log from before the process began is none of it.
-        let all = segments(Some(&log), AGENT, 1_006, at(3_000, 0));
-        assert_eq!(all[0].cause, Some("not_recorded"));
     }
 
     #[test]
@@ -715,7 +721,7 @@ mod tests {
             assert_eq!(Log::parse(text).is_some(), good, "{text}");
         }
         let log = Log::parse("1/600.70/0/9210/0/a9000+w9210t").unwrap();
-        let all = segments(Some(&log), AGENT, STARTED, at(10_000, 0));
+        let all = segments(Some(&log), AGENT, at(10_000, 0));
         assert_eq!(
             (all[1].primary, all[1].ended_by),
             ("approval", Some("tool_ended"))

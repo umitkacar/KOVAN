@@ -53,7 +53,7 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("cannot tell the process of this pane"))?;
     let log = Log::parse(log);
     // Linux counts the start of a process in hundredths of a second.
-    let segments = segments(log.as_ref(), process, process.1 * 10, now);
+    let segments = segments(log.as_ref(), process, now);
     let mut text = serde_json::to_vec(&Timeline {
         version: VERSION,
         captured_ms: now.wall_ms,
