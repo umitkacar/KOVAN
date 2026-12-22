@@ -52,6 +52,18 @@ kovan -L kovan flow studio verify docs1 reviewer 1 --subject "$(git rev-parse HE
 
 The word stands in the thread, as an event after the result. So it survives an older KOVAN that writes the same journal during an update. An older KOVAN does not ask for the word when it records a review: such a review reads `no version given`, although the result names one.
 
+### See who waits for whom
+
+`status` has a list `waiting`. `desk` prints it below the tasks when it is not on a terminal or runs with `--via`. The oldest comes first:
+
+```text
+  WAITS FOR                 SINCE    TASK          TITLE
+  a reviewer                14 min   docs1         Check the install guide
+  origin author             3 min    docs2         Review FAQ
+```
+
+An offer waits for its worker from the assignment on, also after it was seen. A question waits for the origin, a result for a reviewer. Running work waits for nobody until its worker has given no sign of life for five minutes. The list says who has to act. It does not say that something is wrong.
+
 | Situation | Action |
 | --- | --- |
 | Lost response | Query `show ID`. Replay the same submission with its original ID and arguments. Conflicting content is refused. A repeated start is refused. An identical result returns the recorded outcome. |
