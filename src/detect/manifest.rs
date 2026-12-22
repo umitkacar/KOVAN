@@ -1004,7 +1004,7 @@ fn above_prompt_box(content: &str) -> &str {
 fn claude_clear_hint(raw: &str) -> bool {
     static HINT: OnceLock<Regex> = OnceLock::new();
     HINT.get_or_init(|| {
-        Regex::new(r"^ {4,}new task\? /clear to save [0-9]+(?:\.[0-9]+)?k tokens$").unwrap()
+        Regex::new(r"^ {4,}new task\? /clear to save [0-9]+(?:\.[0-9]+)?(?i:[km]) tokens$").unwrap()
     })
     .is_match(raw)
 }
@@ -1044,6 +1044,8 @@ pub(super) fn running_shells(screen: &str) -> bool {
     // must belong to a recap, and survey answers must have their question.
     let mut needs_recap = false;
     let mut needs_question = false;
+    let mut crossed_clear_hint = false;
+    let mut unpaired_bullet = false;
     for (distance, raw) in rows.enumerate() {
         let line = raw.trim_start();
         // A response bullet is a boundary except on the feedback prompt.
@@ -1053,6 +1055,7 @@ pub(super) fn running_shells(screen: &str) -> bool {
             "How is Claude doing this session?" | "How is Claude doing this session? (optional)"
         ) && !needs_recap
         {
+            unpaired_bullet |= !needs_question && line.starts_with("● ");
             needs_question = false;
         } else if needs_question {
             return false;
@@ -1062,7 +1065,9 @@ pub(super) fn running_shells(screen: &str) -> bool {
         // column-zero summary, so an indented quote cannot supply evidence.
         } else if let Some(count) = summary.captures(if distance == 0 { line } else { raw }) {
             return !needs_recap && footer.split('·').any(|part| part.trim() == &count[1]);
-        } else if !needs_recap && (line.starts_with("◎ /goal ") || claude_clear_hint(raw)) {
+        } else if !needs_recap && claude_clear_hint(raw) {
+            crossed_clear_hint = true;
+        } else if !needs_recap && line.starts_with("◎ /goal ") {
             continue;
         } else if line.starts_with("1: Bad")
             && line.contains("2: Fine")
@@ -1075,6 +1080,11 @@ pub(super) fn running_shells(screen: &str) -> bool {
         {
             needs_recap = true;
         } else {
+            return false;
+        }
+        // The hint can appear on either side of a survey. Without choices
+        // the bullet may instead start a new answer quoting the question.
+        if crossed_clear_hint && unpaired_bullet {
             return false;
         }
     }

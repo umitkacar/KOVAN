@@ -2225,6 +2225,49 @@ mod shell_summary_cases {
     }
 
     #[test]
+    fn clear_hint_token_units() {
+        for amount in ["1.2m", "1M", "12K", "648.9k"] {
+            assert_background(&CLEAR_HINT.replace("648.9k", amount));
+        }
+        for amount in ["1G", "12", "3.5mm"] {
+            let frame = screen(&CLEAR_HINT.replace("648.9k", amount));
+            assert_eq!(
+                classify("claude", &frame, "✳ project").0,
+                "idle",
+                "{amount}"
+            );
+        }
+    }
+
+    #[test]
+    fn clear_hint_does_not_cross_a_bulleted_question_without_choices() {
+        let frame = concat!(
+            "● Earlier answer.\n",
+            "✻ Brewed for 3s · done 6:37 am · 2 shells still running\n",
+            "● How is Claude doing this session?\n",
+            "    new task? /clear to save 648.9k tokens\n",
+            "────────────────────────────\n❯ \n────────────────────────────\n",
+            "  user@host:/dir\n",
+            "  ⏵⏵ bypass permissions on · 2 shells · ← 5 agents · ↓ to manage"
+        );
+        let question = QUESTION.lines().next().unwrap();
+        for text in [
+            frame.to_owned(),
+            screen(&format!("{question}\n{GOAL}\n{CLEAR_HINT}")),
+            screen(&format!("{CLEAR_HINT}\n{question}")),
+        ] {
+            assert_eq!(
+                classify("claude", &text, "✳ w"),
+                ("idle".into(), "live_prompt_box".into()),
+                "{text}"
+            );
+        }
+        assert_background(&format!("{QUESTION}\n{CLEAR_HINT}"));
+        assert_background(&format!("{CLEAR_HINT}\n{QUESTION}"));
+        assert_background(question); // unchanged without a clear hint
+    }
+
+    #[test]
     fn clear_hint_with_goal() {
         assert_background(&format!("{GOAL}\n{CLEAR_HINT}"));
         assert_background(&format!("{CLEAR_HINT}\n{GOAL}"));
