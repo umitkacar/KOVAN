@@ -389,7 +389,7 @@ struct Home {
 impl Home {
     fn filtered(&self) -> Vec<(usize, usize)> {
         let mut rows = Vec::new();
-        let q = self.query.to_lowercase();
+        let q = crate::i18n::search_text(&self.query);
         for (i, s) in self.data.iter().enumerate() {
             if self.group.as_ref().is_some_and(|(sock, id, label)| {
                 sock != &s.socket || id != &s.sid || label != &s.name
@@ -411,7 +411,7 @@ impl Home {
                         p.agent.as_deref().unwrap_or(""),
                     ]
                     .iter()
-                    .any(|x| x.to_lowercase().contains(&q))
+                    .any(|x| crate::i18n::search_text(x).contains(&q))
                 {
                     continue;
                 }
@@ -1569,6 +1569,19 @@ mod tests {
 
     fn drawn(view: &mut Home) -> String {
         String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn home_search_matches_turkish_dotted_i() {
+        let mut view = Home::default();
+        view.replace(vec![space("default", "$1", "İnceleme")]);
+        view.query = "ince".into();
+        assert_eq!(view.filtered().len(), 1);
+        view.data[0].name = "inceleme".into();
+        view.query = "İNCE".into();
+        assert_eq!(view.filtered().len(), 1);
+        view.query = "izmir".into();
+        assert!(view.filtered().is_empty());
     }
 
     #[test]
