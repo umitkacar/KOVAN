@@ -9,6 +9,7 @@ from collections.abc import Iterable
 
 from .attention import Item
 from .plain import spaced
+from .state import display_state
 
 MAX_TITLE = 60
 MAX_BODY = 200
@@ -21,7 +22,7 @@ def _plain(text: str, limit: int) -> str:
 
 def message(item: Item) -> tuple[str, str]:
     if item.kind == "pane":
-        title = f"KOVAN {item.state.upper()}"  # blocked, down or done (attention.py admits only these)
+        title = f"KOVAN {display_state(item.state).upper()}"
         where = f"{item.session} / {item.window or item.name or item.id}"
     else:
         title = f"KOVAN handoff {item.state}"
