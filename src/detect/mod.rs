@@ -338,6 +338,9 @@ fn refine(
     {
         return ("unknown".into(), "title_screen_conflict".into());
     }
+    if id == "claude" && state == "idle" && manifest::running_shells(screen) {
+        return ("working".into(), "background_footer_working".into());
+    }
     if state == "idle"
         && rule == "live_prompt_box"
         && id == "claude"
@@ -2113,5 +2116,40 @@ fn live_codex_tip_below_current_turn() {
         )
         .0,
         "idle"
+    );
+}
+
+#[test]
+fn live_claude_running_shell_count() {
+    let frame = "✻ Finished · 3 shells still running\n─────────\n❯\n─────────\n  session\n  ⏵⏵ accept edits on · 3 shells · ← 2 agents · ↓ to manage";
+    assert_eq!(
+        classify("claude", frame, "✳ ready"),
+        ("working".into(), "background_footer_working".into())
+    );
+    assert_eq!(
+        classify(
+            "claude",
+            &frame.replace("3 shells still", "2 shells still"),
+            "✳ ready"
+        )
+        .0,
+        "idle"
+    );
+    assert_eq!(
+        classify("claude", &frame.replace("3 shells", "0 shells"), "✳ ready").0,
+        "idle"
+    );
+    assert_eq!(
+        classify("claude", &frame.replace("3 shells", "1 shell"), "✳ ready").0,
+        "working"
+    );
+    assert_eq!(
+        classify(
+            "claude",
+            &format!("{frame}\nEnter to confirm · Esc to cancel"),
+            ""
+        )
+        .0,
+        "blocked"
     );
 }

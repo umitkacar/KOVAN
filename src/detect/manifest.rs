@@ -999,6 +999,39 @@ fn above_prompt_box(content: &str) -> &str {
     &content[..end.min(content.len())]
 }
 
+// A shell count alone can describe an idle shell. Require the current turn
+// summary to corroborate the live footer with the same positive count.
+pub(super) fn running_shells(screen: &str) -> bool {
+    static SUMMARY: OnceLock<Regex> = OnceLock::new();
+    let summary = SUMMARY.get_or_init(|| {
+        Regex::new(r"^[✻✳✽✢✶*·] .+ · ([1-9][0-9]* shells?) still running$").unwrap()
+    });
+    let mut rows = screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let Some(footer) = rows.next() else {
+        return false;
+    };
+    if !rows.by_ref().take(2).any(is_horizontal_rule) {
+        return false;
+    }
+    if !rows.next().is_some_and(|line| line.starts_with('❯')) {
+        return false;
+    }
+    if !rows
+        .next()
+        .is_some_and(|s| is_horizontal_rule(s) || s.ends_with('─'))
+    {
+        return false;
+    }
+    let Some(count) = rows.next().and_then(|line| summary.captures(line)) else {
+        return false;
+    };
+    footer.split('·').any(|part| part.trim() == &count[1])
+}
+
 fn after_last_horizontal_rule(content: &str) -> &str {
     let mut last_rule_end = 0usize;
     let mut offset = 0usize;
