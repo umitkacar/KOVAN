@@ -45,16 +45,9 @@ pub(super) fn screen(styled: &str) -> Capture {
             let body = rows[end - 1].split_once('❯').unwrap().1.trim_start();
             const RETRY: &str = "Send a message to try again";
             if body.starts_with(RETRY) {
-                // Claude wraps its own error text. Cross only continuations
-                // with two spaces followed immediately by a letter.
-                let above = rows[..end - 2].iter().rev().find(|line| {
-                    !line
-                        .strip_prefix("  ")
-                        .is_some_and(|rest| rest.starts_with(char::is_alphabetic))
-                });
                 retry = body == RETRY
                     && retry_border
-                    && above.is_some_and(|line| retry_hint(line, raw));
+                    && retry_hint(&rows[..end - 2], rows[end].trim().chars().count(), raw);
             } else if faint_hint(raw, sgr) {
                 rows[end - 1] = "❯".into();
             }
@@ -66,9 +59,7 @@ pub(super) fn screen(styled: &str) -> Capture {
     }
 }
 
-fn retry_hint(above: &str, raw: &str) -> bool {
-    static ERROR: OnceLock<Regex> = OnceLock::new();
-    let error = ERROR.get_or_init(|| Regex::new(r"^∷ API Error: [45][0-9]{2}(?:\s|$)").unwrap());
+fn retry_hint(above: &[std::borrow::Cow<'_, str>], width: usize, raw: &str) -> bool {
     // The cursor may invert just the initial S. The rest must be faint.
     static HINT: OnceLock<Regex> = OnceLock::new();
     let hint = HINT.get_or_init(|| {
@@ -77,7 +68,33 @@ fn retry_hint(above: &str, raw: &str) -> bool {
         )
         .unwrap()
     });
-    error.is_match(above.trim_start()) && hint.is_match(raw)
+    if !hint.is_match(raw) {
+        return false;
+    }
+
+    // Claude pins this notice two cells from the right, just above the box.
+    // It may appear once. Other text, including partial notices, stops the scan.
+    const FOCUS: &str = "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking";
+    let mut lines = above.iter().rev().peekable();
+    if lines.peek().is_some_and(|line| {
+        line.starts_with("    ")
+            && line.trim_start_matches(' ') == FOCUS
+            && line.chars().count() + 2 == width
+    }) {
+        lines.next();
+    }
+    // Blank padding follows the error, never separates its continuation rows.
+    let mut error = lines.skip_while(|line| line.trim().is_empty());
+    let header = error.find(|line| {
+        !line
+            .strip_prefix("  ")
+            .is_some_and(|rest| rest.starts_with(char::is_alphabetic))
+    });
+    static ERROR: OnceLock<Regex> = OnceLock::new();
+    let pattern = ERROR.get_or_init(|| {
+        Regex::new(r"^∷ API Error: (?:[45][0-9]{2}|Repeated 529 Overloaded errors\.|Request rejected \(429\))(?:\s|$)").unwrap()
+    });
+    header.is_some_and(|line| pattern.is_match(line.trim_start()))
 }
 
 fn faint_hint(row: &str, sgr: &Regex) -> bool {

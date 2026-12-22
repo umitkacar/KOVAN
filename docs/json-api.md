@@ -176,7 +176,7 @@ A server named with `-L` or `-S` that is absent or fails is an error (exit 1), n
 
 `{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched, `composer_has_text` when the agent's composer holds unsent text). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
 
-For Claude, `state: "unknown"` with `detail: "last_turn_failed"` means the input box shows the faint retry hint immediately below an API error. An inverted cursor on the first letter is allowed. Without the styling, identical text still counts as a draft.
+For Claude, `state: "unknown"` with `detail: "last_turn_failed"` means the input box shows the faint retry hint after an API error. Blank rows and Claude's right-aligned tmux focus notice may separate the error from the box. A new answer or prompt breaks the match. An inverted cursor on the first letter is allowed. Without the styling, identical text still counts as a draft.
 
 ### Foreground and background work
 
