@@ -2,6 +2,7 @@
 mod cache;
 mod fleet;
 mod home;
+mod hook;
 mod inbox;
 mod journal;
 mod launch;
@@ -43,6 +44,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan launch AGENT DIR TASK          Preview and press Enter to start Claude, Codex or a shell
   kovan report AGENT STATE             Publish a pane-local status for 30 seconds
   kovan report clear                   Clear the current pane's report
+  kovan hook claude|codex              Record what the agent's own hook says (stdin, called by the agent)
+  kovan hook --print claude|codex      Print the settings a person would add for it
   kovan start [--detach] [NAME]        Launch an isolated session (default: main)
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Focus the next blocked or done pane
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
@@ -93,6 +96,8 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan launch AGENT DIR TASK          Önizle; Claude, Codex veya kabuğu Enter ile başlat
   kovan report AGENT STATE             Panele özel bir durumu 30 saniye yayınla
   kovan report clear                   Bu panelin bildirimini temizle
+  kovan hook claude|codex              Ajanın kendi kancasının söylediğini kaydet (stdin, ajan çağırır)
+  kovan hook --print claude|codex      Bunun için eklenecek ayarları yazdır
   kovan start [--detach] [NAME]        Yalıtılmış bir oturum aç (varsayılan: main)
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Sıradaki bekleyen veya bitmiş panele odaklan
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
@@ -1315,6 +1320,7 @@ pub fn run() -> io::Result<()> {
         ["sample", n] => mux.sample(n.parse().map_err(|_| io::Error::other("invalid sample"))?)?,
         ["report", "clear"] => mux.report("", "clear")?,
         ["report", agent, state] => mux.report(agent, state)?,
+        ["hook", rest @ ..] => hook::run(&mux, rest)?,
         ["board"] => mux.board(false)?,
         ["board", "--print"] => mux.board(true)?,
         ["task", "--clear", id] => mux.clear_task(id)?,

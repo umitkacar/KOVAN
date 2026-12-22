@@ -1,0 +1,190 @@
+//! `kovan hook claude|codex`: called by the agent's own hooks, inside its pane.
+//!
+//! An agent waits for its hooks. So this command prints nothing, exits 0 whatever it reads, and ends
+//! after a fixed time. A fault here may cost a state; it never costs the agent a turn.
+use super::{lifecycle::now, Mux};
+use crate::{
+    detect::launcher,
+    observe::hook::{apply, event, provider, Process, Record},
+};
+use serde_json::{json, Value};
+use std::{
+    io::{self, Read},
+    thread,
+    time::Duration,
+};
+
+/// A hook document can hold the whole output of a tool. A larger one is ignored.
+const LIMIT: u64 = 4 * 1024 * 1024;
+const TIME: Duration = Duration::from_millis(200);
+const OPTION: &str = "@kovan-hook";
+
+// `SubagentStop` is left out on purpose: it also comes without a sub-agent.
+const CLAUDE: [&str; 13] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PermissionDenied",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "Stop",
+    "StopFailure",
+    "Interrupt",
+    "PreCompact",
+    "PostCompact",
+    "SessionEnd",
+];
+const CODEX: [&str; 10] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PostToolUse",
+    "Stop",
+    "Interrupt",
+    "PreCompact",
+    "PostCompact",
+    "SessionEnd",
+];
+
+pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
+    match args {
+        ["--print", name] if provider(name).is_some() => print(name),
+        [name] => {
+            let Some(kind) = provider(name) else {
+                return Err(usage());
+            };
+            let at_ms = now();
+            thread::spawn(|| {
+                thread::sleep(TIME);
+                std::process::exit(0);
+            });
+            let _ = record(mux, kind, at_ms);
+            Ok(())
+        }
+        _ => Err(usage()),
+    }
+}
+
+fn usage() -> io::Error {
+    io::Error::other("use kovan hook claude|codex, or kovan hook --print claude|codex")
+}
+
+/// The lines a person would add. Nothing is written anywhere.
+fn print(name: &str) -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let exe = exe
+        .to_str()
+        .filter(|path| !path.contains(['\'', '\n']))
+        .ok_or_else(|| io::Error::other("the path of kovan cannot be quoted"))?;
+    let entry = json!([{"hooks": [{"type": "command", "command": format!("'{exe}' hook {name}"), "timeout": 2}]}]);
+    let events: &[&str] = if name == "claude" { &CLAUDE } else { &CODEX };
+    let hooks: serde_json::Map<String, Value> = events
+        .iter()
+        .map(|event| ((*event).to_owned(), entry.clone()))
+        .collect();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"hooks": hooks}))?
+    );
+    Ok(())
+}
+
+fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
+    let mut bytes = Vec::new();
+    io::stdin().take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT {
+        return None;
+    }
+    let event = event(kind, &serde_json::from_slice(&bytes).ok()?)?;
+    let pane = mux.caller().ok()?;
+    let format = format!("#{{pane_pid}} #{{{OPTION}}}");
+    let answer = mux
+        .query(&["display-message", "-p", "-t", pane, &format])
+        .ok()?;
+    let (pane_pid, stored) = answer.trim_end_matches('\n').split_once(' ')?;
+    let process = agent(pane_pid.parse().ok()?)?;
+    let mut stored = stored.to_owned();
+    // Each round that fails is one in which another hook got its own event in. TIME ends the rest.
+    loop {
+        let old = Record::parse(&stored);
+        let next = apply(old, event, at_ms, kind, process).text();
+        if next == stored {
+            return Some(());
+        }
+        stored = swap(mux, pane, &stored, &next)?;
+        if stored == next {
+            return Some(());
+        }
+    }
+}
+
+/// Two hooks can run at once. The server compares and sets in one step, and says what is there now.
+fn swap(mux: &Mux, pane: &str, old: &str, new: &str) -> Option<String> {
+    let safe = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b"/.+-".contains(&b))
+    };
+    if !safe(new) {
+        return None;
+    }
+    // Foreign text in the option cannot go into a format. It is replaced as it stands.
+    let same = if safe(old) {
+        format!("#{{==:#{{{OPTION}}},{old}}}")
+    } else {
+        "1".into()
+    };
+    let set = format!("set-option -p -t {pane} {OPTION} '{new}'");
+    let show = format!("#{{{OPTION}}}");
+    mux.query(&[
+        "if-shell",
+        "-F",
+        "-t",
+        pane,
+        &same,
+        &set,
+        ";",
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        &show,
+    ])
+    .ok()
+    .map(|text| text.trim_end_matches('\n').to_owned())
+}
+
+/// The agent process that `snapshot` names for this pane, if it is one of our ancestors. A hook
+/// that somebody runs from elsewhere speaks for no agent.
+fn agent(pane_pid: u32) -> Option<Process> {
+    let subject = launcher::subject(pane_pid)?;
+    let mut pid = std::process::id();
+    for _ in 0..16 {
+        pid = parent(pid)?;
+        if pid == subject.0 {
+            return Some(subject);
+        }
+        if pid <= 1 || pid == pane_pid {
+            return None;
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn parent(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name in parentheses may hold spaces and parentheses itself.
+    stat.rsplit_once(')')?
+        .1
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn parent(_: u32) -> Option<u32> {
+    None
+}

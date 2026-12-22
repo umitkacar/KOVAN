@@ -277,6 +277,17 @@ Run inside the pane being reported, without `-L`/`-S` (otherwise: `run this comm
 
 Example: `kovan report codex blocked`
 
+### `hook`
+
+```text
+kovan hook claude|codex
+kovan hook --print claude|codex
+```
+
+The first form is called by a hook of the agent, inside its pane. It reads one hook document (JSON, at most 4 MiB) from stdin and updates one record on the pane, `@kovan-hook`. The record holds numbers and fixed words: no prompt, answer, tool name, path or provider ID. An agent waits for its hooks, so the command prints nothing, ends after 200 ms at the latest and exits 0 for each document, also for one it does not know. It records nothing when the agent process of the pane is not one of its own ancestors. Linux only for now. <!-- src/mux/hook.rs -->
+
+`--print` shows the settings a person would add. It writes nothing. No state uses the record yet. [Live events](live-events.md) has the mapping and what was measured.
+
 ## Task board
 
 ### `board`
