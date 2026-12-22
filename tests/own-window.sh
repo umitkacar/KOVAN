@@ -17,6 +17,10 @@ cleanup() {
     for name in one two shared operator replaced; do
         tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
     done
+    for name in "${ways[@]:-}"; do
+        tmux -S "$s" kill-session -t "=way-$name" 2>/dev/null || true
+        tmux -S "$socket_dir/middle-$name" kill-server 2>/dev/null || true
+    done
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
 }
@@ -418,22 +422,33 @@ if command -v python3 >/dev/null; then
     echo 'PASS  17 the answer of a slow terminal says under which paste mode its input was made'
 
     # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
-    # program of the terminal nor a program that took the place in the pane may get a byte.
-    for how in key signal gone mode; do
-        : > "$socket_dir/way-$how"
-        : > "$socket_dir/replaced"
-        tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
-            "stty raw -echo; printf '\\033[?2004hASK'; if [ $how = mode ]; then head -c 1000 > way-mode; printf '\\033[?2004l'; fi; exec cat >> way-$how"
-        seen shared ASK
-        first=$(pin %0)
-        python3 -I "$(dirname "$0")/way_out.py" "$bin" "$s" "$first" "$how" "$socket_dir/behind-$how" "$socket_dir/way-$how"
-        [[ -e $socket_dir/behind-$how && ! -s $socket_dir/behind-$how ]] ||
-            fail "$how: the next program got $(wc -c < "$socket_dir/behind-$how") bytes of the paste"
-        [[ ! -s $socket_dir/replaced ]] || fail "$how: the program that took the place got a part of the paste"
-        [[ -s $socket_dir/way-$how ]] || fail "$how: the paste never began"
+    # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
+    here=$(cd "$(dirname "$0")" && pwd)
+    ways=(key still lines signal gone mode display deaf between between-lines)
+    way() {
+        local pane
+        : > "$socket_dir/way-$1"
+        pane=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s "way-$1" -x 72 -y 20 -c "$socket_dir" \
+            "stty raw -echo; exec python3 -I '$here/way_out.py' program $1 way-$1")
+        for _ in {1..100}; do
+            if tmux -S "$s" capture-pane -p -t "$pane" | grep -q ASK; then break; fi
+            sleep .05
+        done
+        sleep .3
+        python3 -I "$here/way_out.py" "$bin" "$s" "$(pin "$pane")" "$1" "$socket_dir/way-$1"
+    }
+    running=()
+    for how in "${ways[@]}"; do
+        way "$how" > "$socket_dir/way-$how.log" 2>&1 &
+        running+=($!)
     done
-    tail -c 6 "$socket_dir/way-key" | cmp -s - <(printf '\033[201~') || fail "the paste was left open"
-    echo 'PASS  19 the rest of a paste goes to nobody when the view ends: a key, a signal, a replaced program, another mode'
+    failed=
+    for n in "${!ways[@]}"; do
+        wait "${running[$n]}" || failed+=" ${ways[$n]}"
+        cat "$socket_dir/way-${ways[$n]}.log"
+    done
+    [[ -z $failed ]] || fail "the way out:$failed"
+    echo "PASS  19 the rest of a paste goes to nobody when the view ends: ${ways[*]}"
 else
     echo 'SKIP  17 python3 is missing'
 fi
@@ -450,6 +465,7 @@ tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30 30 7e 61 1b 5b 30 6e 62 1b 5b 3
 tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30 30 7e 63
 sleep .3
 tmux -S "$v" send-keys -t '=one:' C-]
+tmux -S "$v" send-keys -t '=one:' -H 64 1b 5b 32 30 31 7e
 gone one
 holds half '\033[200~a\033[0nb\033[201~\033[200~c\033[201~!' "a paste was changed or left open"
 echo 'PASS  18 a paste arrives as it is, and is closed when the view is left in its middle'
