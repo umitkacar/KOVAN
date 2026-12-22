@@ -1,6 +1,7 @@
 //! A private tmux layout keeps the rail stationary. The real source client
 //! owns its own PTY. No agent is reparented and no keys are replayed.
 use super::{pretty, read, valid_id, Groups, Mux};
+use crate::mux::DirLock;
 use crate::rail::{self, Item};
 use std::{
     env,
@@ -142,19 +143,19 @@ fn operator_allowed(source: &str, mux: &Mux) -> io::Result<bool> {
     Ok(grant.keyboard && grant.socket == source)
 }
 
-fn desk_lock(mux: &Mux, target: &str) -> io::Result<std::fs::File> {
+fn desk_lock(mux: &Mux, target: &str) -> io::Result<DirLock> {
     let server = mux.query(&["-N", "display-message", "-p", "-t", target, "#{pid}"])?;
     lock_server(&server)
 }
 
 /// The same lock for a view that has no client or target (desk --monitor): the server pid is
 /// read from list-sessions, which works without a client.
-fn server_lock(mux: &Mux) -> io::Result<std::fs::File> {
+fn server_lock(mux: &Mux) -> io::Result<DirLock> {
     let rows = mux.query(&["-N", "list-sessions", "-F", "#{pid}"])?;
     lock_server(rows.lines().next().unwrap_or_default())
 }
 
-fn lock_server(server: &str) -> io::Result<std::fs::File> {
+fn lock_server(server: &str) -> io::Result<DirLock> {
     let pid = server
         .trim()
         .parse::<u32>()
@@ -168,7 +169,7 @@ fn lock_server(server: &str) -> io::Result<std::fs::File> {
 }
 
 /// One desk or monitor per tmux server: a flock on <root>/kovan/desk-<pid>.
-fn lock_desk_dir(root: &std::path::Path, pid: u32) -> io::Result<std::fs::File> {
+fn lock_desk_dir(root: &std::path::Path, pid: u32) -> io::Result<DirLock> {
     let dir = root.join("kovan").join(format!("desk-{pid}"));
     std::fs::create_dir_all(&dir)?;
     if !std::fs::symlink_metadata(&dir)?.is_dir() {
@@ -177,7 +178,7 @@ fn lock_desk_dir(root: &std::path::Path, pid: u32) -> io::Result<std::fs::File> 
     let lock = std::fs::File::open(dir)?;
     lock.try_lock()
         .map_err(|_| io::Error::other("A KOVAN desk is already open for this server"))?;
-    Ok(lock)
+    Ok(DirLock(lock))
 }
 
 pub(in crate::mux) fn open(mux: Mux, groups: Option<&str>, mode: Mode) -> io::Result<()> {
@@ -792,6 +793,8 @@ mod tests {
         );
         // Another server has its own lock; releasing the first frees it again.
         let _other = lock_desk_dir(&root, 4243).unwrap();
+        // A child between fork and exec still has a descriptor for the same open file.
+        let _inherited = first.try_clone().unwrap();
         drop(first);
         let _again = lock_desk_dir(&root, 4242).unwrap();
         assert!(lock_server("not-a-pid").is_err());

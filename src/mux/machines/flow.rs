@@ -389,7 +389,7 @@ impl Job {
     }
 }
 
-fn store_at(dir: &Path) -> io::Result<(File, Store)> {
+fn store_at(dir: &Path) -> io::Result<(crate::mux::DirLock, Store)> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let meta = fs::symlink_metadata(dir)?;
     check(

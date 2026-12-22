@@ -268,6 +268,25 @@ fn valid_id(value: &str, prefix: char) -> bool {
     value.starts_with(prefix) && value.len() > 1 && value[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Release a directory lock even if a child between fork and exec still
+/// holds a duplicate of the open file. Wrap only a successful acquisition.
+#[derive(Debug)]
+struct DirLock(std::fs::File);
+
+impl Drop for DirLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+impl std::ops::Deref for DirLock {
+    type Target = std::fs::File;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 #[derive(Clone)]
 struct Mux {
     socket: Vec<String>,
@@ -426,7 +445,7 @@ impl Mux {
         ])
     }
 
-    fn launch_lock() -> io::Result<std::fs::File> {
+    fn launch_lock() -> io::Result<DirLock> {
         // Share one kernel lock across copies of the binary. It is released
         // automatically on exit. Never lock a (possibly replaced) executable.
         let root = env::var_os("XDG_RUNTIME_DIR")
@@ -449,7 +468,7 @@ impl Mux {
                 Err(e) => return Err(io::Error::other(format!("sidebar launch lock: {e}"))),
             }
         }
-        Ok(guard)
+        Ok(DirLock(guard))
     }
     fn open(&self) -> io::Result<()> {
         if self.anchor.is_none()
