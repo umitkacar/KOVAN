@@ -10,7 +10,7 @@ use super::{
     parse_rows,
     past::Past,
     session_name,
-    typed::{pasted, Kind, Typed, FIRST, PASTE_END},
+    typed::{Kind, Typed, FIRST, PASTE_END},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -1162,15 +1162,19 @@ impl OwnWindow<'_> {
                         return Ok(());
                     }
                     let pane = (!frame.other_screen).then_some(frame.lengths);
-                    if batch.kind == Kind::Marked || pasted(&batch.bytes) {
-                        // Whole or not at all: the rest of a paste would begin in the middle of a line.
+                    let looking = past.below().is_some();
+                    if batch.kind == Kind::Marked {
                         past.leave();
-                    } else if past.takes(&mut batch.bytes, pane, rows, screen.mouse()) {
-                        // For the view alone. The picture of it is the next one.
-                        frame = self.look_at(&mut past, rows)?;
-                        looked = Instant::now();
-                        wait = FLOWING;
-                        continue;
+                    } else {
+                        let (first, view) = past.takes(&batch.bytes, pane, rows, screen.mouse());
+                        typed.split(&mut batch, first);
+                        if view {
+                            // For the view alone. The picture of it is the next one.
+                            frame = self.look_at(&mut past, rows)?;
+                            looked = Instant::now();
+                            wait = FLOWING;
+                            continue;
+                        }
                     }
                     self.check()?;
                     if batch.outdated(frame.bracketed()) {
@@ -1200,7 +1204,8 @@ impl OwnWindow<'_> {
                     }
                     tries = 0;
                     *pasting = batch.open;
-                    if looked.elapsed() < LONGEST {
+                    // The last picture of somebody who has just come back is one of the past.
+                    if looked.elapsed() < LONGEST && !looking {
                         continue;
                     }
                 }

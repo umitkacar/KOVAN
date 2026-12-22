@@ -393,6 +393,19 @@ impl Typed {
         }
     }
 
+    /// Keeps the first bytes of a batch without marks. The others come next, as if they had been read later.
+    pub(super) fn split(&mut self, batch: &mut Batch, first: usize) {
+        if first < batch.bytes.len() {
+            let bytes = batch.bytes.split_off(first);
+            batch.kind = kind(&batch.bytes, false);
+            self.ready.push_front(Batch {
+                kind: kind(&bytes, false),
+                bytes,
+                ..*batch
+            });
+        }
+    }
+
     /// Gives out what is read, as far as it can be judged.
     fn sort(&mut self) {
         let mut bytes = std::mem::take(&mut self.held);
@@ -669,6 +682,28 @@ mod tests {
         terminal.sends(WORDS[1]);
         assert_eq!(got(&mut typed).0, WORDS[1]);
         assert!(!typed.obeys);
+    }
+
+    #[test]
+    fn a_batch_in_two_parts_is_judged_as_if_it_had_come_in_two_reads() {
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"ab\rcd");
+        terminal.sends(b"e");
+        let mut batch = typed.next(WAIT).unwrap();
+        assert_eq!(batch.kind, Lines);
+        typed.split(&mut batch, 5);
+        assert_eq!((&batch.bytes[..], batch.kind), (&b"ab\rcd"[..], Lines));
+        typed.split(&mut batch, 2);
+        assert_eq!((&batch.bytes[..], batch.kind), (&b"ab"[..], Keys));
+        let mut rest = typed.next(WAIT).unwrap();
+        assert_eq!((&rest.bytes[..], rest.kind), (&b"\rcd"[..], Lines));
+        typed.split(&mut rest, 1);
+        assert_eq!((&rest.bytes[..], rest.kind), (&b"\r"[..], Keys));
+        // tmux has refused it: it comes first again.
+        typed.again(rest);
+        for (bytes, kind) in [(&b"\r"[..], Keys), (b"cd", Keys), (b"e", Keys)] {
+            assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
+        }
     }
 
     #[test]

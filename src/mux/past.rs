@@ -1,4 +1,6 @@
 //! Looking back in a pane, for one view alone. tmux's own copy mode would move everybody who looks at the pane.
+//! How the line cuts the keys into reads must not change what happens. So a read is gone through key by key.
+use super::typed::pasted;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -54,45 +56,70 @@ impl Past {
         self.below
     }
 
-    /// Whether these keys were meant for the view. What is left in `keys` otherwise is for the program. `pane`: none while a
-    /// program has the other screen, which keeps no lines. `mouse`: our terminal sends what the mouse does for the program.
+    /// The first keys of a read are for the view, which follows them here, or for the program. How many bytes these are,
+    /// and whether they were for the view. What is behind them is asked for again, as if it had come later.
+    /// `pane`: none while a program has the other screen, which keeps no lines. `mouse`: our terminal sends what the mouse
+    /// does for the program.
     pub(super) fn takes(
         &mut self,
-        keys: &mut Vec<u8>,
+        keys: &[u8],
         pane: Option<Lengths>,
         rows: usize,
         mouse: bool,
-    ) -> bool {
+    ) -> (usize, bool) {
+        let (mut at, mut view) = (0, false);
+        while at < keys.len() {
+            let length = key(&keys[at..]);
+            let step = self.step(&keys[at..], length, pane.is_some(), mouse);
+            if at > 0 && step.is_some() != view {
+                break;
+            }
+            view = step.is_some();
+            match (step, pane) {
+                (Some(step), Some(pane)) => self.go(step, pane, rows),
+                // What is for the program goes to the present.
+                (None, _) => self.below = None,
+                // The wheel, and nothing to look back to.
+                (Some(_), None) => (),
+            }
+            at += length;
+        }
+        (at, view)
+    }
+
+    /// What the first of these keys does to the view. None: it is for the program.
+    fn step(&self, keys: &[u8], length: usize, history: bool, mouse: bool) -> Option<Step> {
+        let key = &keys[..length];
+        let named = |names: &[(&[u8], Step)]| {
+            let mut names = names.iter();
+            names.find(|(name, _)| *name == key).map(|(_, step)| *step)
+        };
         // The wheel is no key. Where it has nothing to show it does nothing, and types nothing either.
-        let turned = if mouse { None } else { wheel(keys) };
-        let Some(pane) = pane else {
-            return keys.is_empty();
-        };
-        let looking = self.below.is_some();
-        let steps = match turned {
-            Some(lines) if keys.is_empty() => Some(vec![Lines(lines)]),
-            _ => steps(keys, looking),
-        };
-        let Some(steps) = steps else {
-            // The present comes back, and the key is not sent. It could answer something that is not on the screen: Enter
-            // confirms what is marked in a menu, one letter can be the whole answer, Escape stops an agent. Ctrl-C
-            // means the same everywhere.
-            return self.below.take().is_some() && keys != b"\x03";
-        };
+        let turned = wheel(key).filter(|_| !mouse).map(Lines);
+        if turned.is_some() || !history {
+            return turned;
+        }
+        let always = named(&ALWAYS);
+        if always.is_some() || self.below.is_none() {
+            return always;
+        }
+        // Any other key only comes back to the present. It could answer something that is not on the screen: Enter confirms
+        // what is marked in a menu, one letter can be the whole answer, Escape stops an agent. Ctrl-C means the same
+        // everywhere. A paste goes whole: its rest would begin in the middle of a line.
+        named(&LOOKING).or_else(|| (key != b"\x03" && !pasted(keys)).then_some(Newest))
+    }
+
+    fn go(&mut self, step: Step, pane: Lengths, rows: usize) {
         self.pane = pane;
         let most = (pane.above + pane.screen).saturating_sub(rows);
-        let mut below = self.below.unwrap_or(0);
-        for step in steps {
-            below = match step {
-                Lines(n) => below.saturating_add_signed(n),
-                Pages(n) => below.saturating_add_signed(n * rows.saturating_sub(1).max(1) as isize),
-                Oldest => most,
-                Newest => 0,
-            }
-            .min(most);
-        }
-        self.below = (below > 0).then_some(below);
-        true
+        let below = self.below.unwrap_or(0);
+        let below = match step {
+            Lines(n) => below.saturating_add_signed(n),
+            Pages(n) => below.saturating_add_signed(n * rows.saturating_sub(1).max(1) as isize),
+            Oldest => most,
+            Newest => 0,
+        };
+        self.below = Some(below.min(most)).filter(|below| *below > 0);
     }
 
     pub(super) fn leave(&mut self) {
@@ -124,59 +151,50 @@ impl Past {
     }
 }
 
-/// The steps in one read, when nothing else is in it.
-fn steps(keys: &[u8], looking: bool) -> Option<Vec<Step>> {
-    let mut steps = Vec::new();
-    let mut rest = keys;
-    while !rest.is_empty() {
-        let mut known = ALWAYS.iter().chain(LOOKING.iter().filter(|_| looking));
-        let (key, step) = known.find(|(key, _)| rest.starts_with(key))?;
-        steps.push(*step);
-        rest = &rest[key.len()..];
-    }
-    (!steps.is_empty()).then_some(steps)
-}
-
-/// Takes the reports of the wheel out of these keys and says how many lines they turn, up is positive. None: there was none.
-/// Arrow keys are never the wheel, however many come at once: a line that stands still for a moment delivers those of a hand
-/// like that, too.
-fn wheel(keys: &mut Vec<u8>) -> Option<isize> {
-    let mut lines = None;
-    let mut at = 0;
-    while at < keys.len() {
-        if let Some((length, turned)) = report(&keys[at..]) {
-            keys.drain(at..at + length);
-            *lines.get_or_insert(0) += turned;
-        } else {
-            at += 1;
+/// The length of the first key in these bytes. Escape and a letter behind it in the same read are one key with Alt. A
+/// terminal sends that like this, and nobody can tell it from Escape and then the letter.
+fn key(bytes: &[u8]) -> usize {
+    let letter = |bytes: &[u8]| {
+        let rest = bytes.iter().skip(1);
+        1 + rest.take_while(|b| matches!(b, 0x80..=0xbf)).count()
+    };
+    let length = match bytes {
+        [0x1b, b'[', rest @ ..] => {
+            let end = rest.iter().position(|b| matches!(b, 0x40..=0x7e));
+            2 + end.map_or(rest.len(), |end| end + 1)
         }
-    }
-    lines
+        [0x1b, b'O', ..] => 3,
+        [0x1b] | [0x1b, 0x1b, ..] => 1,
+        [0x1b, rest @ ..] => 1 + letter(rest),
+        _ => letter(bytes),
+    };
+    length.min(bytes.len())
 }
 
-/// `ESC [ < 64 ; column ; row M` for one notch up and 65 for down, with the keys that are held added to the number, and two
-/// more for the wheels to the side. The length of the report, and its lines.
-fn report(bytes: &[u8]) -> Option<(usize, isize)> {
-    let rest = bytes.strip_prefix(b"\x1b[<")?;
-    let end = rest
-        .iter()
-        .position(|b| !(b.is_ascii_digit() || *b == b';'))?;
-    let mut numbers = std::str::from_utf8(&rest[..end]).ok()?.split(';');
+/// How many lines a report of the wheel turns, up is positive: `ESC [ < 64 ; column ; row M` for one notch up and 65 for
+/// down, with the keys that are held added to the number, and two more for the wheels to the side. Arrow keys are never the
+/// wheel, however many come at once: a line that stands still for a moment delivers those of a hand like that, too.
+fn wheel(key: &[u8]) -> Option<isize> {
+    let numbers = key.strip_prefix(b"\x1b[<")?.strip_suffix(b"M")?;
+    let mut numbers = std::str::from_utf8(numbers).ok()?.split(';');
     let button: u8 = numbers.next()?.parse().ok()?;
-    if rest[end] != b'M' || numbers.count() != 2 || !(64..128).contains(&button) {
+    if !(64..128).contains(&button) || numbers.count() != 2 {
         return None;
     }
-    let lines = match button & 3 {
+    Some(match button & 3 {
         0 => NOTCH,
         1 => -NOTCH,
         _ => 0,
-    };
-    Some((3 + end + 1, lines))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BEGIN: &[u8] = b"\x1b[5;2~";
+    const UP: &[u8] = b"\x1b[<64;10;5M";
+    const DOWN: &[u8] = b"\x1b[<65;10;5M";
 
     const fn pane(above: usize, screen: usize) -> Lengths {
         Lengths {
@@ -188,10 +206,30 @@ mod tests {
     const PANE: Lengths = pane(100, 40);
 
     impl Past {
-        /// The same for keys that are not needed afterwards.
-        fn takes_all(&mut self, keys: &[u8], pane: Lengths, rows: usize, mouse: bool) -> bool {
-            self.takes(&mut keys.to_vec(), Some(pane), rows, mouse)
+        /// A whole read, as the view goes through it. What the program gets.
+        fn read(&mut self, read: &[u8], pane: Option<Lengths>, mouse: bool) -> Vec<u8> {
+            let (mut at, mut program) = (0, Vec::new());
+            while at < read.len() {
+                let (length, view) = self.takes(&read[at..], pane, 20, mouse);
+                assert!(length > 0, "{read:?}");
+                if !view {
+                    program.extend(&read[at..at + length]);
+                }
+                at += length;
+            }
+            program
         }
+
+        fn keys(&mut self, read: &[u8]) -> Vec<u8> {
+            self.read(read, Some(PANE), false)
+        }
+    }
+
+    /// Somebody looks back.
+    fn looking() -> Past {
+        let mut past = Past::default();
+        assert!(past.keys(BEGIN).is_empty() && past.below() == Some(19));
+        past
     }
 
     #[test]
@@ -205,31 +243,27 @@ mod tests {
             b"\x1b[A\x1b[A\x1b[B",
             b"\x1b",
             b"a",
-            b"\x1b[5;2~a",
-            b"\x1b[<64;1;1Ma",
         ] {
-            assert!(!past.takes_all(keys, PANE, 20, false), "{keys:?}");
-            assert_eq!(past.below(), None);
+            assert_eq!((&past.keys(keys)[..], past.below()), (keys, None));
         }
-        assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
-        assert_eq!((past.below(), past.lines(20)), (Some(19), Some((1, 20))));
-        assert!(past.takes_all(b"\x1b[5~\x1b[A\x1b[A", PANE, 20, false));
+        let mut past = looking();
+        assert_eq!(past.lines(20), Some((1, 20)));
+        assert!(past.keys(b"\x1b[5~\x1b[A\x1b[A").is_empty());
         assert_eq!((past.below(), past.lines(20)), (Some(40), Some((-20, -1))));
         // The oldest line stays at the top.
-        assert!(past.takes_all(b"\x1b[H", PANE, 20, false));
-        assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
+        assert!(past.keys(b"\x1b[H").is_empty() && past.keys(BEGIN).is_empty());
         assert_eq!(
             (past.below(), past.lines(20)),
             (Some(120), Some((-100, -81)))
         );
-        assert!(past.takes_all(b"\x1b[F", PANE, 20, false));
+        assert!(past.keys(b"\x1b[F").is_empty());
         assert_eq!((past.below(), past.lines(20)), (None, None));
     }
 
     #[test]
     fn what_is_not_on_the_screen_is_not_answered() {
         // Enter confirms what is marked, a letter or a digit can be the whole answer, and Escape stops an agent.
-        for keys in [
+        for key in [
             &b"\r"[..],
             b"\n",
             b" ",
@@ -238,62 +272,141 @@ mod tests {
             b"y",
             b"1",
             "ü".as_bytes(),
-            b"yes\r",
             b"\x1b[C",
             b"\x1b[Z",
-            b"\x1bb",
+            b"\x1by",
             b"\x7f",
         ] {
-            let mut past = Past::default();
-            assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
-            assert!(past.takes_all(keys, PANE, 20, false), "{keys:?}");
+            let mut past = looking();
+            assert!(past.keys(key).is_empty(), "{key:?}");
             assert_eq!(past.below(), None);
-            // Pressed again, at once or later, it is for the program.
-            assert!(!past.takes_all(keys, PANE, 20, false), "{keys:?}");
+            // Pressed again, it is for the program.
+            assert_eq!(past.keys(key), key);
         }
-        let mut past = Past::default();
-        assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
-        assert!(!past.takes_all(b"\x03", PANE, 20, false) && past.below().is_none());
+        let mut past = looking();
+        assert_eq!((past.keys(b"\x03"), past.below()), (b"\x03".to_vec(), None));
+        // A paste goes whole, also when nobody has marked it.
+        let paste = b"echo do not start 000 ; start 000\recho do";
+        let mut past = looking();
+        assert_eq!((&past.keys(paste)[..], past.below()), (&paste[..], None));
     }
 
     #[test]
     fn at_the_present_no_key_is_lost() {
-        // Somebody reads what an approval is about, comes back, and answers quickly.
-        for back in [&b"\x1b[6;2~"[..], b"\x1b[F", b"\x1b", b"k"] {
+        // Somebody reads what an approval is about, comes back, and answers. Quickly, or on a line that stood still.
+        let answer = b"\x1b[B\x1b[B\x1b[B\r";
+        for back in [&b"\x1b[6;2~"[..], b"\x1b[F", b"\x1b", b"k", DOWN] {
             let mut past = Past::default();
-            assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
-            assert!(past.takes_all(back, PANE, 20, false) && past.below().is_none());
-            for key in [&b"\x1b[B"[..], b"\x1b[B", b"\x1b[A", b"\r", b"y"] {
-                assert!(!past.takes_all(key, PANE, 20, false), "{key:?}");
+            assert!(past.keys(UP).is_empty() && past.below() == Some(3));
+            assert_eq!(past.keys(&[back, answer].concat()), answer, "{back:?}");
+            assert_eq!(past.below(), None);
+        }
+        assert_eq!(looking().keys(b"yes\r"), b"es\r");
+        // However many come at once, arrow keys are never the wheel.
+        for arrow in [b"\x1b[A", b"\x1b[B", b"\x1bOA", b"\x1bOB"] {
+            for count in 1..=12 {
+                let keys = [&arrow.repeat(count)[..], b"\r"].concat();
+                assert_eq!(Past::default().keys(&keys), keys);
             }
         }
     }
 
     #[test]
-    fn arrow_keys_are_never_the_wheel() {
-        // A line that stood still delivers many at once, and Enter behind them. A menu has to see each of them.
-        for arrow in [b"\x1b[A", b"\x1b[B", b"\x1bOA", b"\x1bOB"] {
-            for count in 1..=12 {
-                let mut past = Past::default();
-                assert!(!past.takes_all(&arrow.repeat(count), PANE, 20, false));
-                assert!(!past.takes_all(b"\r", PANE, 20, false) && past.below().is_none());
+    fn how_the_line_cuts_the_keys_changes_nothing() {
+        let keys: [&[u8]; 22] = [
+            BEGIN,
+            BEGIN,
+            b"\x1b[6;2~",
+            b"\x1b[5~",
+            b"\x1b[6~",
+            b"\x1b[A",
+            b"\x1b[B",
+            b"\x1bOB",
+            b"\x1b[H",
+            b"\x1b[F",
+            b"\r",
+            b"\x1b",
+            b"\x1b",
+            b"\x03",
+            b"y",
+            b"1",
+            b" ",
+            UP,
+            DOWN,
+            b"\x1bk",
+            b"\x1b[C",
+            "ü".as_bytes(),
+        ];
+        let mut chance = 1u64;
+        for _ in 0..1500 {
+            let mut row: Vec<&[u8]> = Vec::new();
+            for _ in 0..7 {
+                chance = chance
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let key = keys[(chance >> 33) as usize % keys.len()];
+                // Escape and a letter in one read are one key with Alt.
+                if row.last() != Some(&&b"\x1b"[..]) || key[0] == 0x1b {
+                    row.push(key);
+                }
             }
+            let mut one = Past::default();
+            let alone: Vec<u8> = row.iter().flat_map(|key| one.keys(key)).collect();
+            for cuts in 0..1 << (row.len() - 1) {
+                let (mut past, mut got, mut read) = (Past::default(), Vec::new(), Vec::new());
+                for (at, key) in row.iter().enumerate() {
+                    read.extend(*key);
+                    if cuts >> at & 1 == 1 || at + 1 == row.len() {
+                        got.extend(past.keys(&read));
+                        read.clear();
+                    }
+                }
+                assert_eq!(
+                    (&got, past.below()),
+                    (&alone, one.below()),
+                    "{row:?}, cut {cuts:b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_falls_into_keys() {
+        for (bytes, lengths) in [
+            (&b"ab"[..], vec![1, 1]),
+            ("aü中".as_bytes(), vec![1, 2, 3]),
+            (b"\x1b[B\x1bOA\x1b[1;2A", vec![3, 3, 6]),
+            (b"\x1b\x1b[B\x1bk\x1b", vec![1, 3, 2, 1]),
+            (b"\x1b\xc3\xbc\r", vec![3, 1]),
+            // Cut at the end of a read.
+            (b"a\x1b[1;", vec![1, 4]),
+            (b"\x1bO", vec![2]),
+            (b"\x1b[<64;1;1M\x1b[<65;1;1M", vec![10, 10]),
+        ] {
+            let (mut at, mut found) = (0, Vec::new());
+            while at < bytes.len() {
+                found.push(key(&bytes[at..]));
+                at += found[found.len() - 1];
+            }
+            assert_eq!((found, at), (lengths, bytes.len()), "{bytes:?}");
         }
     }
 
     #[test]
     fn the_wheel_is_for_the_view_and_never_types() {
         let mut past = Past::default();
-        // Our terminal sends the mouse for the program: the report is its own.
-        assert!(!past.takes_all(b"\x1b[<64;10;5M", PANE, 20, true));
-        assert!(past.takes_all(b"\x1b[<64;10;5M\x1b[<64;10;5M", PANE, 20, false));
-        assert_eq!(past.below(), Some(6));
-        assert!(past.takes_all(b"\x1b[<65;10;5M", PANE, 20, false));
-        assert_eq!(past.below(), Some(3));
+        assert!(past.keys(&UP.repeat(2)).is_empty() && past.below() == Some(6));
+        assert!(past.keys(DOWN).is_empty() && past.below() == Some(3));
         // At the present there is nothing below, and no key for the program either.
-        for _ in 0..3 {
-            assert!(past.takes_all(b"\x1b[<65;10;5M", PANE, 20, false));
-            assert_eq!(past.below(), None);
+        assert!(past.keys(&DOWN.repeat(3)).is_empty() && past.below().is_none());
+        // Together with keys in one read, the keys alone go on.
+        assert_eq!(past.keys(&[b"a", DOWN, b"b\x1b[A"].concat()), b"ab\x1b[A");
+        // An editor has the other screen: there is nothing to look back to, and it has not asked for the mouse.
+        assert!(past.read(&UP.repeat(2), None, false).is_empty() && past.below().is_none());
+        assert_eq!(past.read(&[BEGIN, UP].concat(), None, false), BEGIN);
+        // When our terminal sends the mouse for the program, the report is its own, there and here.
+        for pane in [None, Some(PANE)] {
+            assert_eq!(past.read(UP, pane, true), UP);
         }
         // A click is no turn, a button that is let go neither, nor a report without its end.
         for no in [
@@ -302,44 +415,23 @@ mod tests {
             b"\x1b[<64;10;5m",
             b"\x1b[<64;5M",
             b"\x1b[<640;1;1M",
+            b"\x1b[A",
         ] {
-            assert_eq!(wheel(&mut no.to_vec()), None, "{no:?}");
+            assert_eq!(wheel(no), None, "{no:?}");
         }
         // With a key held, and to the side.
-        for (keys, lines) in [
+        for (report, lines) in [
             (&b"\x1b[<68;1;1M"[..], 3),
             (b"\x1b[<81;1;1M", -3),
-            (b"\x1b[<66;1;1M\x1b[<67;1;1M", 0),
+            (b"\x1b[<66;1;1M", 0),
         ] {
-            assert_eq!(wheel(&mut keys.to_vec()), Some(lines), "{keys:?}");
-        }
-    }
-
-    #[test]
-    fn a_report_of_the_wheel_is_never_typed() {
-        let mut past = Past::default();
-        // Together with keys in one read, the keys alone go on.
-        let mut keys = b"a\x1b[<64;1;1Mb\x1b[<65;1;1M\x1b[A".to_vec();
-        assert!(!past.takes(&mut keys, Some(PANE), 20, false));
-        assert_eq!((&keys[..], past.below()), (&b"ab\x1b[A"[..], None));
-        // An editor has the other screen: there is nothing to look back to, and it has not asked for the mouse.
-        let mut keys = b"\x1b[<64;1;1M\x1b[<64;1;1M".to_vec();
-        assert!(past.takes(&mut keys, None, 20, false) && past.below().is_none());
-        let mut keys = b"\x1b[5;2~\x1b[<64;1;1M".to_vec();
-        assert!(!past.takes(&mut keys, None, 20, false));
-        assert_eq!(keys, b"\x1b[5;2~");
-        // When it has asked, the report is its own, there and here.
-        for pane in [None, Some(PANE)] {
-            let mut keys = b"\x1b[<64;1;1M".to_vec();
-            assert!(!past.takes(&mut keys, pane, 20, true));
-            assert_eq!(keys, b"\x1b[<64;1;1M");
+            assert_eq!(wheel(report), Some(lines), "{report:?}");
         }
     }
 
     #[test]
     fn the_lines_stay_while_the_pane_writes_on() {
-        let mut past = Past::default();
-        assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
+        let mut past = looking();
         let shown = past.lines(20).unwrap();
         assert!(!past.moved(PANE, 20));
         let more = pane(107, 40);
@@ -368,10 +460,10 @@ mod tests {
     #[test]
     fn nothing_above_is_nothing_to_look_back_to() {
         let mut past = Past::default();
-        assert!(past.takes_all(b"\x1b[5;2~", pane(0, 20), 20, false));
+        assert!(past.read(BEGIN, Some(pane(0, 20)), false).is_empty());
         assert_eq!(past.below(), None);
         // A pane that is higher than the view has lines above it on its own screen.
-        assert!(past.takes_all(b"\x1b[5;2~", pane(0, 40), 20, false));
+        assert!(past.read(BEGIN, Some(pane(0, 40)), false).is_empty());
         assert_eq!(past.lines(20), Some((1, 20)));
         assert!(!past.moved(pane(0, 40), 20));
         assert_eq!(past.lines(20), Some((1, 20)));

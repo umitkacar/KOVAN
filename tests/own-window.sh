@@ -566,8 +566,9 @@ for key in Enter Space Right y 1; do
     seen one line-340
 done
 # Three arrows of a hand that a slow line delivers in one piece, and Enter behind: a menu has to see each of them. The
-# wheel in the same read is not typed. Then a paste without marks out of the past, in one read with more than a hand types.
-tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 3c 36 34 3b 35 3b 35 4d 1b 5b 42 1b 5b 42
+# wheel down in the same read is not typed. The same out of the past, with the key that comes back in the same read. Then a paste
+# without marks out of the past, in one read with more than a hand types.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 3c 36 35 3b 35 3b 35 4d 1b 5b 42 1b 5b 42
 tmux -S "$v" send-keys -t '=one:' -H 0d
 for _ in {1..100}; do
     if [[ $(cat "$socket_dir/seen-back") == *$'\r' ]]; then break; fi
@@ -575,8 +576,13 @@ for _ in {1..100}; do
 done
 tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
 seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 36 3b 32 7e 1b 5b 42 1b 5b 42
+tmux -S "$v" send-keys -t '=one:' Enter
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
 tmux -S "$v" send-keys -t '=one:' -l "do not begin in the middle of this line"
-got=$'wk\033[B\033[B\033[B\rdo not begin in the middle of this line'
+got=$'wk\033[B\033[B\033[B\r\033[B\033[B\rdo not begin in the middle of this line'
 for _ in {1..100}; do
     if [[ $(cat "$socket_dir/seen-back") == "$got" ]]; then break; fi
     sleep .05
