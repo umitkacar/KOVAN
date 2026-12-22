@@ -4,6 +4,12 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 pub(crate) fn screen(styled: &str) -> String {
+    // capture-pane -e also decorates links. Keep the label, never the URI.
+    static LINK: OnceLock<Regex> = OnceLock::new();
+    let links = LINK.get_or_init(|| {
+        Regex::new(r"\x1b\]8;[^\x1b\x07\r\n;]*;[^\x1b\x07\r\n]*(?:\x1b\\|\x07)").unwrap()
+    });
+    let styled = links.replace_all(styled, "");
     static SGR: OnceLock<Regex> = OnceLock::new();
     let sgr = SGR.get_or_init(|| Regex::new(r"\x1b\[[0-9;:]*m").unwrap());
     let mut rows: Vec<_> = styled
@@ -20,7 +26,9 @@ pub(crate) fn screen(styled: &str) -> String {
         let top = rows[end - 2].trim_end();
         // A title can occupy almost the entire upper rule.
         if top.ends_with('─') {
-            rows[end - 2] = "────".into();
+            if !top.trim_start().chars().all(|c| c == '─') {
+                rows[end - 2] = "────".into();
+            }
             let raw = styled.split('\n').nth(end - 1).unwrap();
             if faint_hint(raw, sgr) {
                 rows[end - 1] = "❯".into();

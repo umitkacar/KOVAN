@@ -2209,3 +2209,20 @@ fn packet_corner_detail_below_live_status() {
         );
     }
 }
+
+#[test]
+fn packet_claude_capture_keeps_link_labels_only() {
+    let plain="✻ Finished · 3 shells still running\n──────────\n❯\n──────────\n⏵⏵ accept edits on · 3 shells · ↓ to manage";
+    for end in ["\x1b\\", "\x07"] {
+        let linked = plain.replace(
+            "3 shells still running",
+            &format!("\x1b]8;id=x;https://example.org{end}3 shells still running\x1b]8;;{end}"),
+        );
+        let clean = claude_capture::screen(&linked);
+        assert_eq!(clean, plain);
+        assert_eq!(
+            classify("claude", &clean, "").1,
+            "background_footer_working"
+        );
+    }
+}
