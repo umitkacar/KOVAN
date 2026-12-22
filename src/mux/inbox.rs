@@ -71,6 +71,9 @@ fn sessions(mux: &Mux, all: bool) -> io::Result<Vec<Session>> {
 #[derive(Serialize)]
 struct Item {
     state: &'static str,
+    /// The open question is a permission. Display only.
+    #[serde(skip)]
+    permission: bool,
     session: String,
     id: String,
     task: String,
@@ -142,6 +145,7 @@ impl Report {
             }
         };
         self.items.push(Item {
+            permission: crate::i18n::is_permission(state, &row.detail),
             state,
             session: clean(session),
             id: clean(&row.id),
@@ -166,6 +170,7 @@ impl Report {
         let age_ms = self.captured_ms.saturating_sub(created);
         // Do not serialize Pending directly. Its note belongs in the journal.
         self.items.push(Item {
+            permission: false,
             state: if reason.is_some() {
                 "orphaned"
             } else if expired {
@@ -260,7 +265,8 @@ impl Report {
             writeln!(out, "{message}")?;
         }
         let label = |item: &Item| {
-            crate::i18n::pane_label(item.state, lang, usize::MAX).unwrap_or(item.state)
+            let shown = crate::i18n::shown(item.state, item.permission);
+            crate::i18n::pane_label(shown, lang, usize::MAX).unwrap_or(item.state)
         };
         // Keep the eight-cell minimum, but align all rows to the longest
         // displayed label. All current state words use single-cell letters.
@@ -500,8 +506,8 @@ mod tests {
         report.add_pane("studio", pane("%3", "idle"));
         report.finish();
         for (lang, label, column) in [
-            (crate::i18n::Lang::Tr, "ONAY BEKLİYOR", 16),
-            (crate::i18n::Lang::En, "APPROVAL", 11),
+            (crate::i18n::Lang::Tr, "SİZİ BEKLİYOR", 16),
+            (crate::i18n::Lang::En, "NEEDS YOU", 12),
         ] {
             let mut text = Vec::new();
             report.render_in(&mut text, lang).unwrap();
@@ -534,6 +540,17 @@ mod tests {
         let json = serde_json::to_value(report).unwrap();
         assert_eq!(json["items"][0]["state"], "blocked");
         assert_eq!(json["idle"], 1);
+        // A known permission has its own word on the screen, and no trace of it in the JSON.
+        let mut report = Report::default();
+        let mut asks = pane("%1", "blocked");
+        asks.detail = "bash_permission_prompt".into();
+        report.add_pane("east", asks);
+        report.finish();
+        let mut text = Vec::new();
+        report.render_in(&mut text, crate::i18n::Lang::En).unwrap();
+        assert!(String::from_utf8(text).unwrap().contains("APPROVAL"));
+        let same = serde_json::to_value(report).unwrap();
+        assert_eq!(same["items"][0], json["items"][0]);
     }
 
     #[test]

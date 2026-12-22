@@ -331,6 +331,7 @@ impl Host {
                 group: heading.clone(),
                 label,
                 state: state.into(),
+                permission: false,
                 key: format!("{machine}/-"),
                 active: false,
             });
@@ -349,6 +350,7 @@ impl Host {
                 group: format!("{heading} · {}", row.team.as_ref().unwrap_or(&row.session)),
                 label: row.name.clone(),
                 state: crate::mux::home::activity::label(&row.state, row.work_mode).to_owned(),
+                permission: row.permission,
                 active: row.active
                     && context.as_ref().is_some_and(|pin| {
                         pin.server == row.pin.server

@@ -32,6 +32,8 @@ pub struct Item {
     pub group: String,
     pub label: String,
     pub state: String,
+    /// The open question is a permission. Display only.
+    pub permission: bool,
     pub active: bool,
 }
 
@@ -654,7 +656,8 @@ impl Rail {
                             NIGHT
                         };
                         // A state outside the catalog keeps its raw word.
-                        let label = match i18n::state(&item.state, w >= 29) {
+                        let shown = i18n::shown(&item.state, item.permission);
+                        let label = match i18n::state(shown, w >= 29) {
                             Some(word) => t(word).to_owned(),
                             None => item.state.to_uppercase(),
                         };
@@ -662,7 +665,7 @@ impl Rail {
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
                         // Keep a translated state whole, including its trailing space.
-                        let status_cells = if matches!(item.state.as_str(), "blocked" | "idle") {
+                        let status_cells = if matches!(shown, "blocked" | "approval" | "idle") {
                             label.chars().count() + 3
                         } else {
                             0
@@ -1005,6 +1008,7 @@ mod tests {
             active,
             label: "queen".into(),
             state: "working".into(),
+            permission: false,
         }
     }
     fn key(r: &mut Rail, c: KeyCode) -> Action {
@@ -1445,7 +1449,7 @@ mod tests {
 
     #[test]
     fn state_words_are_whole_in_both_languages() {
-        // #175: the full approval label may use three extra cells in Turkish.
+        // #175: the two full words for an open question may use three extra cells in Turkish.
         for lang in [Lang::En, Lang::Tr] {
             let mut rail = Rail {
                 lang,
