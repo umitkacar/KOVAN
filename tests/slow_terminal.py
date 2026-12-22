@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """A terminal that is slow to obey, for own-window.sh. It runs the own view in a PTY of its own.
 
-usage: slow_terminal.py KOVAN SOCKET PIN begins|leaves lines-before|lines-after|cut-N|escape
+usage: slow_terminal.py KOVAN SOCKET PIN begins|leaves lines-before|line-N|lines-after|cut-N|escape
 
 The program in the pane shows ASK and changes its paste mode at the next key: it begins to want paste marks, or it leaves
 them. The view tells this terminal and puts a question behind it. Before or after its answer the terminal sends:
   lines-before  two lines without marks, made before it knew: the view has to end
+  line-N        the same with N letters and one line end: the view reads it in parts
   lines-after   the same behind its answer: they are new and arrive
   cut-N         a paste whose first mark is cut after N bytes, made before it knew: the view has to end
   escape        the Escape key, and then its answer: the key arrives
@@ -65,9 +66,9 @@ subprocess.run(["tmux", "-S", socket, "send-keys", "-t", "%" + pin.split(".")[4]
 if not read_until(b"\x1b[?2004h\x1b[5n" if change == "begins" else b"\x1b[?2004l\x1b[5n"):
     sys.exit(f"slow terminal, {what}: the view ended before it told us the new mode")
 time.sleep(0.1)
-if what == "lines-before":
-    os.write(fd, b"one\rtwo\r")
-    ends(b"send them again")
+if what == "lines-before" or what.startswith("line-"):
+    os.write(fd, b"one\rtwo\r" if what == "lines-before" else b"a" * int(what.split("-")[1]) + b"\r")
+    ends(b"send it again")
 elif what == "lines-after":
     os.write(fd, ANSWER)
     time.sleep(0.1)

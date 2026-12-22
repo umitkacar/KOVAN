@@ -410,6 +410,8 @@ if command -v python3 >/dev/null; then
         holds "slow-$1-$2" "$3!" "slow terminal, the program $1 marks, $2"
     }
     slow begins lines-before ''
+    slow begins line-256 ''
+    slow begins line-300 ''
     slow begins lines-after 'one\rtwo\r'
     for cut in 1 2 3 4 5; do slow leaves "cut-$cut" ''; done
     slow leaves escape '\033'

@@ -18,13 +18,16 @@ const ANSWER: &[u8] = b"\x1b[0n";
 const SILENT: Duration = Duration::from_secs(2);
 /// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
 const CUT: Duration = Duration::from_secs(1);
+/// More letters than a hand types between two reads. A long paste comes in parts, and the first part may hold
+/// no line end.
+const HAND: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Kind {
     Keys,
     /// A part of a paste between its marks.
     Marked,
-    /// A line end between other bytes: a paste without marks, or many keys at once.
+    /// A line end between other bytes, or many letters: a paste without marks, or many keys at once.
     Lines,
 }
 
@@ -74,6 +77,44 @@ fn cut(bytes: &[u8]) -> usize {
             .any(|mark| *n < mark.len() && bytes.ends_with(&mark[..*n]))
     };
     (1..PASTE_START.len()).rev().find(begins).unwrap_or(0)
+}
+
+/// How many letters are in these bytes. Keys with a name and reports of the mouse are no letters.
+fn letters(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        at += match &bytes[at..] {
+            // The old report of a click: three bytes behind it.
+            [0x1b, b'[', b'M', ..] => 6,
+            [0x1b, b'[', rest @ ..] => {
+                3 + rest
+                    .iter()
+                    .take_while(|b| !(0x40..0x7f).contains(*b))
+                    .count()
+            }
+            [0x1b, b'O', ..] => 3,
+            [0x1b, ..] => 2,
+            _ => {
+                count += 1;
+                1
+            }
+        };
+    }
+    count
+}
+
+fn kind(bytes: &[u8], marked: bool) -> Kind {
+    let line_end = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
+    // Alt and Enter are two bytes and one key.
+    let one_key = bytes.len() == 1 || matches!(bytes, [0x1b, _]);
+    if marked {
+        Kind::Marked
+    } else if (line_end && !one_key) || letters(bytes) > HAND {
+        Kind::Lines
+    } else {
+        Kind::Keys
+    }
 }
 
 impl Typed {
@@ -184,16 +225,9 @@ impl Typed {
         }
         self.tail
             .drain(..self.tail.len().saturating_sub(PASTE_START.len() - 1));
-        let line_end = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
         self.ready.push_back(Batch {
             bytes: bytes.to_vec(),
-            kind: if marked {
-                Kind::Marked
-            } else if line_end && bytes.len() > 1 {
-                Kind::Lines
-            } else {
-                Kind::Keys
-            },
+            kind: kind(bytes, marked),
             marks: self.marks,
         });
     }
@@ -246,6 +280,20 @@ mod tests {
             terminal.sends(bytes);
             assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
         }
+    }
+
+    #[test]
+    fn a_long_paste_is_known_by_its_first_part() {
+        // The reader gives out 256 bytes at most, so the line end can be in the next part, or alone.
+        assert_eq!(kind(&[b'a'; 256], false), Lines);
+        assert_eq!(kind(&[b'a'; HAND], false), Keys);
+        // Many reports of the mouse in one read, new and old, and a row of arrows are keys.
+        assert_eq!(kind(&b"\x1b[<35;120;40M".repeat(19), false), Keys);
+        assert_eq!(kind(&b"\x1b[M #!".repeat(42), false), Keys);
+        assert_eq!(kind(&b"\x1b[A\x1bOB".repeat(40), false), Keys);
+        // Alt and Enter are one key, also while an answer is on its way.
+        assert_eq!(kind(b"\x1b\r", false), Keys);
+        assert_eq!(kind(b"\x1b\rx", false), Lines);
     }
 
     #[test]

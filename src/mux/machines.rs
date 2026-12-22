@@ -903,9 +903,7 @@ impl OwnWindow<'_> {
     fn too_late(kind: Kind) -> io::Error {
         io::Error::other(match kind {
             Kind::Marked => "the program changed its paste mode under a paste; paste it again",
-            _ => {
-                "the program changed its paste mode while lines were on their way; send them again"
-            }
+            _ => "the program changed its paste mode while text was on its way; send it again",
         })
     }
 
