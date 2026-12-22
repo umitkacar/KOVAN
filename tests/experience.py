@@ -122,14 +122,14 @@ def main():
                 raise AssertionError(f"Sidebar identity changed: {marker!r}")
             tmux("send-keys", "-t", side, *keys)
 
-        wait_for("both rows", screen, lambda s: "Orchid" in s and "Saffron" in s and "BLOCKED" in s)
+        wait_for("both rows", screen, lambda s: "Orchid" in s and "Saffron" in s and "APPROVAL" in s)
         rows = inventory()
         assert sorted(row["id"] for row in rows) == sorted([first, second]), rows
         destination = next(row for row in rows if row["id"] == second)
         assert destination["name"] == "Saffron" and destination["state"] == "blocked", rows
         assert capture(second) == "second-sentinel"
         signal.touch(exist_ok=False)
-        wait_for("OSC 2 title change", screen, lambda s: "WORKING" in s and "BLOCKED" not in s)
+        wait_for("OSC 2 title change", screen, lambda s: "WORKING" in s and "APPROVAL" not in s)
         assert tmux("display-message", "-p", "-t", second, "#{pane_title}") == "⠋ running"
         assert capture(second) == "second-sentinel"
         assert next(row for row in inventory() if row["id"] == second)["state"] == "working"

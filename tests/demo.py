@@ -101,11 +101,12 @@ def main():
             tmux("send-keys", "-t", design, key)
 
         def visible_state(state):
+            label = {"idle": "STANDBY", "blocked": "APPROVAL"}.get(state, state.upper())
             wait_for(
                 f"sidebar showing design-system {state}",
                 lambda: tmux("capture-pane", "-p", "-t", side),
                 lambda screen: any(
-                    "design-system" in line and state.upper() in line
+                    "design-system" in line and label in line
                     for line in screen.splitlines()
                 ),
             )

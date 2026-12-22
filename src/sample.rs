@@ -37,7 +37,7 @@ const STORIES: [Story; 3] = [
             (
                 "The full words fit in 32 columns.",
                 "Keep full labels?",
-                "BLOCKED  instead of  B",
+                "Show the full status label",
             ),
             (
                 "I am testing the compact layout.",
@@ -143,6 +143,10 @@ fn span(line: &mut Line, text: &str, width: usize, fg: u8, bg: u8, bold: bool) {
 fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
     let story = &STORIES[index];
     let (state, section, color) = STEPS[step];
+    let lang = crate::i18n::Lang::from_env();
+    let label = crate::i18n::pane_label(state, lang, usize::MAX)
+        .map(str::to_owned)
+        .unwrap_or_else(|| state.to_uppercase());
     let (reply, headline, detail) = story.steps[step];
     let w = usize::from(cols.clamp(1, 512));
     let h = usize::from(rows.clamp(1, 256));
@@ -157,7 +161,7 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         full(0, &title, HONEY, SLATE, true);
         full(
             1,
-            &format!(" {}  {}", story.agent, state.to_uppercase()),
+            &format!(" {}  {}", story.agent, label),
             color,
             NIGHT,
             true,
@@ -198,15 +202,9 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         let top = if tall { 2 } else { 1 };
         let agent = &mut lines[top];
         left(agent);
-        span(agent, story.agent, inner - 10, PAPER, NIGHT, true);
-        span(
-            agent,
-            &format!("● {:<7}", state.to_uppercase()),
-            10,
-            color,
-            NIGHT,
-            true,
-        );
+        let badge = (label.chars().count() + 2).max(10);
+        span(agent, story.agent, inner - badge, PAPER, NIGHT, true);
+        span(agent, &format!("● {label}"), badge, color, NIGHT, true);
         right(agent);
         let rule = &mut lines[top + 1];
         left(rule);
@@ -433,7 +431,11 @@ mod tests {
             ] {
                 assert!(text.contains(label), "{label} missing in {text}");
             }
-            assert!(text.contains(&STEPS[index].0.to_uppercase()));
+            let approval = match crate::i18n::Lang::from_env() {
+                crate::i18n::Lang::En => "APPROVAL",
+                crate::i18n::Lang::Tr => "ONAY BEKLİYOR",
+            };
+            assert!(text.contains([approval, "WORKING", "DONE"][index]));
         }
     }
 

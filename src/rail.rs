@@ -661,14 +661,20 @@ impl Rail {
                         let accent = tint(&item.state);
                         put(if selected { "▌" } else { " " }, 1, HONEY, bg, true)?;
                         put(if item.active { "▶ " } else { "  " }, 2, HONEY, bg, true)?;
+                        // Keep a translated state whole, including its trailing space.
+                        let status_cells = if matches!(item.state.as_str(), "blocked" | "idle") {
+                            label.chars().count() + 3
+                        } else {
+                            0
+                        };
                         // An offline placeholder keeps the bullet and lends the badge
                         // cells to its label, which carries the last-seen time (#148).
                         let status = if item.state == "offline" && item.key.ends_with("/-") {
                             2
                         } else if w >= 29 {
-                            13
+                            13.max(status_cells)
                         } else if w >= 19 {
-                            9
+                            9.max(status_cells)
                         } else {
                             2
                         };
@@ -1213,7 +1219,7 @@ mod tests {
         let mut frame = vec![];
         r.draw(&mut frame, Layout::new(34, 12, false)).unwrap();
         let text = String::from_utf8_lossy(&frame);
-        assert!(text.contains("1 working  0 idle  1 need help"));
+        assert!(text.contains("1 working  0 standby  1 need help"));
         assert!(text.contains("JOB  Background tasks: 3"));
         r.read_only = true;
         key(&mut r, KeyCode::Char('/'));
@@ -1415,8 +1421,8 @@ mod tests {
         away.state = "offline".into();
         r.replace(Ok(vec![item("desk", "desk/0", true), scout, nurse, away]));
         for (cols, typed, watched, idle) in [
-            (40, " ●   WORKING ", " ●   WORKING %", " ●      IDLE %"),
-            (26, " ●WORKING", " ●WORKING%", " ●  IDLE %"),
+            (40, " ●   WORKING ", " ●   WORKING %", " ●   STANDBY %"),
+            (26, " ●WORKING", " ●WORKING%", " ●STANDBY %"),
             (16, " ●", " ●%", " ●%"),
         ] {
             let l = r.layout(cols, 16, false);
@@ -1439,7 +1445,7 @@ mod tests {
 
     #[test]
     fn state_words_are_whole_in_both_languages() {
-        // #175: the word has 10 cells from 29 columns up and 7 below.
+        // #175: the full approval label may use three extra cells in Turkish.
         for lang in [Lang::En, Lang::Tr] {
             let mut rail = Rail {
                 lang,
@@ -1466,8 +1472,12 @@ mod tests {
                 }
             }
             let expected = match lang {
-                Lang::En => ["WORKING ", "16 panes", " 1 working  1 idle  2 need help"],
-                Lang::Tr => ["ÇALIŞIYOR ", "16 panel", " 1 aktif  1 boşta  2 bekleyen"],
+                Lang::En => ["WORKING ", "16 panes", " 1 working  1 standby  2 need help"],
+                Lang::Tr => [
+                    "ÇALIŞIYOR ",
+                    "16 panel",
+                    " 1 aktif  1 beklemede  2 bekleyen",
+                ],
             };
             for text in expected {
                 assert!(wide.contains(text), "{text}");
