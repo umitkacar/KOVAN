@@ -241,7 +241,16 @@ impl Log {
         };
         let ordered = log.steps.windows(2).all(|w| w[0].at_ms <= w[1].at_ms)
             && log.steps.last().is_none_or(|c| c.at_ms <= log.last_ms);
-        (ordered && log.steps.len() <= LIMIT).then_some(log)
+        // Only a question ends in one of these ways. The question before the first change can be one
+        // that the limit has dropped.
+        let fits = log.steps.iter().enumerate().all(|(n, change)| {
+            change.ended.is_none()
+                || match n.checked_sub(1) {
+                    Some(before) => log.steps[before].step.asks(),
+                    None => log.forgotten,
+                }
+        });
+        (ordered && fits && log.steps.len() <= LIMIT).then_some(log)
     }
 }
 
@@ -670,7 +679,25 @@ mod tests {
     #[test]
     fn foreign_text_is_no_log() {
         assert!(Log::parse("1/6.7/0/9/0/w5+d9").is_some());
-        assert!(Log::parse("1/6.7/0/9/0/a5+w9t").is_some());
+        // An end belongs to a question. In front of the first change it may have been dropped.
+        for (text, good) in [
+            ("1/6.7/0/9/0/a5+w9t", true),
+            ("1/6.7/0/9/0/q5+x9x", true),
+            ("1/6.7/0/9/0/w5+d9t", false),
+            ("1/6.7/0/9/0/a5+w6t+d9o", false),
+            ("1/6.7/0/9/0/a5+s6+w9t", false),
+            ("1/6.7/0/9/0/w5t+d9", false),
+            ("1/6.7/1/9/0/w5t+d9", true),
+        ] {
+            assert_eq!(Log::parse(text).is_some(), good, "{text}");
+        }
+        let log = Log::parse("1/600.70/0/9210/0/a9000+w9210t").unwrap();
+        let all = segments(Some(&log), AGENT, STARTED, at(10_000, 0));
+        assert_eq!(
+            (all[1].primary, all[1].ended_by),
+            ("approval", Some("tool_ended"))
+        );
+        assert_eq!(all[1].last_ms - all[1].first_ms, 210);
         assert!(Log::parse("1/6.7/1/9/0/-").is_some());
         let long = format!("1/6.7/0/9/0/{}", vec!["w5"; LIMIT + 1].join("+"));
         for bad in [
