@@ -20,7 +20,7 @@ cleanup() {
     tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
     for name in "${ways[@]:-}"; do
         tmux -S "$s" kill-session -t "=way-$name" 2>/dev/null || true
-        tmux -S "$socket_dir/middle-$name" kill-server 2>/dev/null || true
+        tmux -S "$socket_dir/middle-$name" kill-session -t '=middle' 2>/dev/null || true
     done
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
@@ -42,6 +42,16 @@ received() {
         sleep .05
     done
     fail "wrong receipt for $1"
+}
+# A paste without marks was cut. The view asks for a word before it leaves.
+word() {
+    local word
+    for _ in {1..100}; do
+        word=$(tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | sed -n 's/.*Type \([a-z]\{4\}\) to leave.*/\1/p')
+        if [[ -n $word ]]; then tmux -S "$v" send-keys -t "=$1:" "$word"; return 0; fi
+        sleep .05
+    done
+    fail "view $1 did not ask for a word"
 }
 gone() {
     for _ in {1..100}; do
@@ -246,6 +256,7 @@ for sig in TERM HUP INT QUIT; do
     kill -s "$sig" "$reader"
     kill -CONT "$reader"
     stopped=
+    word one
     gone one
     [[ $(cat "$socket_dir/input-$sig") == clear ]] || fail "pending input after $sig"
     cmp "$socket_dir/before-$sig" "$socket_dir/after-$sig" || fail "raw mode after $sig"
@@ -266,6 +277,7 @@ tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -
 seen one ONELINE
 printf 'probe-%03d\n' {1..800} | tmux -S "$v" load-buffer -
 tmux -S "$v" paste-buffer -d -t '=one:'
+word one
 gone one
 [[ $(tmux -S "$s" display-message -p -t %0 '#{pane_dead}') == 1 ]] || fail "expected retained dead pane"
 [[ $(cat "$socket_dir/input") == clear ]] || fail "pending input returned to caller"
@@ -425,7 +437,7 @@ if command -v python3 >/dev/null; then
     # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
     # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
     here=$(cd "$(dirname "$0")" && pwd)
-    ways=(key still lines signal gone mode display deaf between between-lines)
+    ways=(key still lines signal gone mode display deaf between between-lines every)
     way() {
         local pane
         : > "$socket_dir/way-$1"

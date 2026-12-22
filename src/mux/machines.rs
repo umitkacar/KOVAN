@@ -1056,11 +1056,11 @@ impl OwnWindow<'_> {
         // reach the shell behind us, also when our display is gone.
         let _ = Screen::reset(&mut out);
         let lang = crate::i18n::Lang::from_env();
-        let done = typed.drain(&mut out, crate::i18n::Msg::StillSending.text(lang));
+        let sure = typed.drain(&mut out, lang);
         drop(reset);
-        if !done {
+        if !sure {
             eprintln!(
-                "kovan: your terminal fell silent in the middle of its input; the rest reaches the next program"
+                "kovan: nothing came for 30 seconds; what is left of a paste reaches the next program"
             );
         }
         ended

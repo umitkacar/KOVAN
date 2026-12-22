@@ -10,7 +10,8 @@ them. The view tells this terminal and puts a question behind it. Before or afte
   lines-after   the same behind its answer: they are new and arrive
   cut-N         a paste whose first mark is cut after N bytes, made before it knew: the view has to end
   escape        the Escape key, and then its answer: the key arrives
-On the way out the view asks where the cursor is, and this terminal says so at once.
+On the way out the view asks where the cursor is, and this terminal says so at once. After a long paste without marks the view
+asks for a word, and a person types it here.
 """
 import fcntl
 import os
@@ -28,6 +29,7 @@ env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
 ANSWER = b"\x1b[0n"
 PASTE = b"\x1b[200~one\r\x1b[201~"
 PLACE = re.compile(rb"\x1b\[(\d+);(\d+)H\x1b\[6n")
+WORD = re.compile(rb"Type ([a-z]{4}) to leave")
 child, fd = pty.fork()
 if child == 0:
     os.execvpe(kovan, [kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"], env)
@@ -52,6 +54,8 @@ def read_until(want, seconds=10.0):
         for place in PLACE.finditer(seen, told):
             told = place.end()
             os.write(fd, b"\x1b[%b;%bR" % place.groups())
+        if word := WORD.search(got):
+            os.write(fd, word.group(1))
     return True
 
 

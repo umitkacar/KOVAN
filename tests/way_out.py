@@ -12,7 +12,12 @@ line by line. RECEIVED is the file of the program in the pane. HOW:
   signal    TERM, twice                          lines     the same for a paste without marks
   gone      another program takes the pane       display   the display of the view goes away, not its input
   mode      the program leaves its paste marks   deaf      a terminal that never answers
-  between   a tmux between the terminal and the view answers for itself; between-lines: without marks
+  between   a tmux between the terminal and the view answers for itself
+  between-lines   the same without marks, and the line stands still, right behind the answer of that tmux
+  every     the text holds every answer that one question can have, and an end mark, and the line stands still there
+
+Nobody can see the end of a paste without marks. When one was cut, the view shows a word, and a person types it here when
+everything has been written. Before that the view may not leave.
 """
 import contextlib
 import fcntl
@@ -48,7 +53,11 @@ behind, replaced, middle = (os.path.join(folder, f"{name}-{how}") for name in ("
 env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
 marked = not how.endswith("lines")
 asked = re.compile(rb"\x1b\[5n|\x1b\[(\d+);(\d+)H\x1b\[6n")
-SIZE = struct.pack("HHHH", 20, 72, 0, 0)
+wants = re.compile(rb"Type ([a-z]{4}) to leave")
+needs_word = how in ("lines", "between-lines", "every")
+stands = {"still": 1.5, "lines": 1.5, "between-lines": 1.5, "every": 1.5}.get(how)
+ROWS, COLUMNS = 20, 72
+SIZE = struct.pack("HHHH", ROWS, COLUMNS, 0, 0)
 
 command = [kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"]
 screen = None
@@ -63,7 +72,7 @@ stty raw -echo; : > "$file.ready"; timeout --foreground 1.5 cat > "$file"; stty 
 """
 command = ["bash", "-c", script, "next", behind, *command]
 if how.startswith("between"):
-    command = ["tmux", "-S", middle, "-f", "/dev/null", "new-session", "-x", "72", "-y", "20", *command]
+    command = ["tmux", "-S", middle, "-f", "/dev/null", "new-session", "-s", "middle", "-x", "72", "-y", "20", *command]
 child, fd = pty.fork()
 if child == 0:
     os.execvpe(command[0], command, env)
@@ -122,7 +131,14 @@ if marked:
 by_key = how not in ("signal", "gone", "mode", "display")
 if by_key:
     body = body[:2048] + b"\x1d" + body[2048:]
-whole, reason, stood = len(body), None, False
+halt = 6000
+if how == "every":
+    places = b"".join(b"\x1b[%d;%dR" % (r, c) for r in range(1, ROWS + 1) for c in range(1, COLUMNS + 1))
+    body = body[:halt] + places + b"\x1b[201~" + body[halt:]
+    halt += len(places) + 6
+elif how == "between-lines":
+    halt = 2560
+whole, reason, stood, word = len(body), None, False, None
 waiting = body
 while not os.path.exists(behind + ".ready"):
     step()
@@ -142,9 +158,19 @@ while not os.path.exists(behind + ".ready"):
             os.close(screen)
             os.close(slave)
             screen = None
-    if how in ("still", "lines") and not stood and written >= 6000:
+    if stands and not stood and written >= halt:
         stood = True
-        wait(1.5, writes=False)
+        wait(stands, writes=False)
+    asks = wants.search(seen)
+    if asks and not waiting and word is None:
+        # Everything was written. The person waits a little, and the view has to be there still.
+        wait(0.7)
+        if os.path.exists(behind + ".ready"):
+            stop("the view left before the word was typed")
+        word = asks.group(1)
+        for letter in word:
+            waiting += bytes([letter])
+            wait(0.03)
 ended = time.monotonic()
 if reason is None:
     stop("the view ended before the paste began")
@@ -154,6 +180,8 @@ while not os.path.exists(behind + ".done"):
 got = content(behind)
 if got != b"AFTER":
     stop(f"the next program got {len(got)} bytes, {got.count(13)} line ends, and not the 5 that were typed for it")
+if (word is not None) != needs_word:
+    stop(f"the view asked for a word: {word is not None}")
 if os.path.exists(replaced) and content(replaced):
     stop("the program that took the place got a part of the paste")
 arrived = content(received)
