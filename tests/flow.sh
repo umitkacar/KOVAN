@@ -53,7 +53,10 @@ if wait "$one"; then wins=$((wins+1)); fi
 if wait "$two"; then wins=$((wins+1)); fi
 [[ $wins == 1 ]] || fail
 f heartbeat job1 alice 1 >/dev/null
+f status | jq -e '[.waiting[].id]==["job2"]' >/dev/null || fail "running work waits for nobody: $(f status)"
 f ask job1 alice 1 "Which scope?" >/dev/null
+f status | jq -e '(.waiting|map({id,role,name}))==[{id:"job2",role:"worker",name:null},{id:"job1",role:"origin",name:"owner"}] and (.waiting|all(.for_ms>=0))' >/dev/null || fail "$(f status)"
+f desk | grep -E '^  origin owner +[0-9]+ s +job1 +Review docs' >/dev/null || fail "$(f desk)"
 reject f answer job1 stranger 1 "All"
 f answer job1 owner 1 "Docs" >/dev/null
 f result job1 alice 1 ok "Reviewed" "docs.md" --subject tree-1 >/dev/null

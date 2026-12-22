@@ -152,6 +152,27 @@ impl Job {
             Recorded | Seen | Accepted | Running | NeedsInput | Uncertain | Cancelling
         )
     }
+    /// Who has to act next, the name if one is known, and since when. None: the work goes on, or the
+    /// task is closed.
+    fn waits_for(&self, at: u64) -> Option<(&'static str, &str, u64)> {
+        let since = |kind: &str| {
+            let of_kind = self.events.iter().rfind(|e| e.kind == kind);
+            of_kind.or(self.events.last()).map_or(at, |e| e.at_ms)
+        };
+        let worker = self.worker.as_str();
+        Some(match self.state {
+            Waiting => ("worker", "", since("submitted")),
+            // Marking an offer seen does not restart its time.
+            Recorded | Seen => ("worker", worker, since("recorded")),
+            Accepted => ("worker", worker, since("accepted")),
+            Running if self.overdue(at) => ("worker", worker, self.heartbeat_ms),
+            Uncertain => ("worker", worker, self.heartbeat_ms),
+            Cancelling => ("worker", worker, since("cancel")),
+            NeedsInput => ("origin", &self.origin, since("question")),
+            Result => ("reviewer", "", since("result")),
+            Running | Cancelled | Declined | Verified => return None,
+        })
+    }
     fn overdue(&self, at: u64) -> bool {
         matches!(self.state, Running | Accepted) && at.saturating_sub(self.heartbeat_ms) >= LEASE
     }
@@ -503,6 +524,24 @@ impl Store {
         let quiet = quiet_window.is_some_and(|hours| muted(hours, ((at / 3600000) % 24) as u8));
         json!({"unread":items.len(),"quiet":quiet,"quiet_window":quiet_window,"items":items})
     }
+    /// The tasks in which somebody has to act, the oldest first.
+    fn waiting(&self, project: &str, at: u64) -> Vec<Value> {
+        let mut found: Vec<_> = self
+            .jobs
+            .iter()
+            .filter(|j| j.project == project)
+            .filter_map(|j| Some((j, j.waits_for(at)?)))
+            .collect();
+        found.sort_by_key(|(_, (_, _, since))| *since);
+        found
+            .into_iter()
+            .map(|(j, (role, name, since))| {
+                let name = Some(name).filter(|n| !n.is_empty());
+                json!({"id":j.id,"title":j.title,"role":role,"name":name,"skill":j.skill,
+                    "since_ms":since,"for_ms":at.saturating_sub(since)})
+            })
+            .collect()
+    }
     fn report(&self, project: &str, scan: &Scan) -> Value {
         let at = now();
         let workers: Vec<_> = self
@@ -525,7 +564,8 @@ impl Store {
             "subject":j.subject().ok().flatten(),"review":j.review(),
             "server":j.pin.as_ref().map(|p|p.server)})
         ).collect();
-        json!({"project":project,"workers":workers,"jobs":jobs})
+        let waiting = self.waiting(project, at);
+        json!({"project":project,"workers":workers,"jobs":jobs,"waiting":waiting})
     }
 }
 
@@ -949,6 +989,15 @@ fn state_word(job: &Value) -> String {
         super::clean(job["state"].as_str().unwrap_or(""))
     }
 }
+/// A time span for a person: 42 s, 14 min, 3 h, 2 d.
+fn span(ms: u64) -> String {
+    match ms / 1000 {
+        s @ 0..60 => format!("{s} s"),
+        s @ 60..3600 => format!("{} min", s / 60),
+        s @ 3600..86400 => format!("{} h", s / 3600),
+        s => format!("{} d", s / 86400),
+    }
+}
 fn display(data: &Value) -> io::Result<()> {
     render(&mut io::stdout().lock(), data)
 }
@@ -998,6 +1047,28 @@ fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
             s(&j["worker"]),
             server,
             s(&j["title"])
+        )?;
+    }
+    // Missing from an older coordinator.
+    let waiting = data["waiting"].as_array().map_or(&[][..], Vec::as_slice);
+    if !waiting.is_empty() {
+        writeln!(
+            out,
+            "\n  WAITS FOR                 SINCE    TASK          TITLE"
+        )?;
+    }
+    for w in waiting {
+        let whom = match (s(&w["role"]).as_str(), s(&w["name"]).as_str()) {
+            ("worker", "") => format!("a worker for {}", s(&w["skill"])),
+            (role, "") => format!("a {role}"),
+            (role, name) => format!("{role} {name}"),
+        };
+        writeln!(
+            out,
+            "  {whom:<25} {:<8} {:<13} {}",
+            span(w["for_ms"].as_u64().unwrap_or_default()),
+            s(&w["id"]),
+            s(&w["title"])
         )?;
     }
     Ok(())
@@ -1192,6 +1263,104 @@ mod tests {
             "coordinator refused request"
         );
         assert_eq!(refusal_text(None), "coordinator refused request");
+    }
+    #[test]
+    fn the_status_says_who_waits_for_whom_oldest_first() {
+        const MIN: u64 = 60_000;
+        let result: &[&str] = &["ok", "done", "ref"];
+        let start = ("started", "reader", &[][..], 5);
+        // "reader" has accepted, and then these steps.
+        let with = |id: &str, steps: &[(&str, &str, &[&str], u64)]| {
+            let mut job = accepted();
+            job.id = id.into();
+            for (op, actor, args, at) in steps {
+                job.advance(op, actor, "1", args, *at).unwrap();
+            }
+            job
+        };
+        let mut offer = accepted();
+        (offer.id, offer.state) = ("offer".into(), Recorded);
+        offer.events.truncate(2);
+        offer.events[1].at_ms = 8;
+        offer.heartbeat_ms = 0;
+        offer.advance("seen", "reader", "1", &[], 3 * MIN).unwrap();
+        let queued = Job::new("studio", "queued", "author", "review", "Docs", 3 * MIN);
+        let mut elsewhere = with("elsewhere", &[]);
+        elsewhere.project = "other".into();
+        let jobs = vec![
+            with("works", &[start, ("heartbeat", "reader", &[], 2 * MIN)]),
+            with("asks", &[start, ("ask", "reader", &["Which?"], 2 * MIN)]),
+            with("done", &[start, ("result", "reader", result, MIN)]),
+            queued,
+            offer,
+            with("taken", &[]),
+            with("stops", &[start, ("cancel", "author", &[], 3 * MIN + 1)]),
+            with(
+                "closed",
+                &[
+                    start,
+                    ("result", "reader", result, 6),
+                    ("verify", "judge", &[], 7),
+                ],
+            ),
+            elsewhere,
+        ];
+        let mut db = Store {
+            jobs,
+            ..Store::default()
+        };
+        let rows = |db: &Store, at| -> Vec<String> {
+            let row = |w: &Value| {
+                let text = format!("{} {} {} {}", w["id"], w["role"], w["name"], w["since_ms"]);
+                text.replace('"', "")
+            };
+            db.waiting("studio", at).iter().map(row).collect()
+        };
+        let expected = [
+            "taken worker reader 4",
+            "offer worker reader 8",
+            "done reviewer null 60000",
+            "asks origin author 120000",
+            "queued worker null 180000",
+            "stops worker reader 180001",
+        ];
+        assert_eq!(rows(&db, 4 * MIN), expected);
+        let data = json!({"project":"studio","workers":[],"jobs":[],"waiting":db.waiting("studio", 5 * MIN)});
+        let text = |data: &Value| {
+            let mut text = Vec::new();
+            render(&mut text, data).unwrap();
+            String::from_utf8(text).unwrap()
+        };
+        let shown = text(&data);
+        for line in [
+            "  worker reader             4 min    taken         Docs",
+            "  a reviewer                4 min    done          Docs",
+            "  origin author             3 min    asks          Docs",
+            "  a worker for review       2 min    queued        Docs",
+        ] {
+            assert!(shown.contains(line), "{shown}");
+        }
+        // Work without a sign of life for the lease waits for its worker, since the last sign,
+        // before a tick has called it stalled and after it.
+        let late = 2 * MIN + LEASE;
+        let works = "works worker reader 120000".to_string();
+        assert!(!rows(&db, late - 1).contains(&works));
+        assert!(rows(&db, late).contains(&works));
+        for job in &mut db.jobs {
+            job.tick(late);
+        }
+        assert!(rows(&db, late).contains(&works));
+        // A clock that was set back gives no huge number.
+        assert!(db.waiting("studio", 0).iter().all(|w| w["for_ms"] == 0));
+        // An older coordinator sends no list, and an empty one needs no heading.
+        for data in [
+            json!({"project":"studio","workers":[],"jobs":[]}),
+            json!({"project":"studio","workers":[],"jobs":[],"waiting":[]}),
+        ] {
+            assert!(!text(&data).contains("WAITS FOR"));
+        }
+        let spans = [59_999, 60_000, 3_599_999, 3_600_000, 86_399_999, 86_400_000].map(span);
+        assert_eq!(spans, ["59 s", "1 min", "59 min", "1 h", "23 h", "1 d"]);
     }
     #[test]
     fn a_review_is_for_the_version_of_the_result() {
