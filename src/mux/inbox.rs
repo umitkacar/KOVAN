@@ -226,6 +226,10 @@ impl Report {
     }
 
     fn render(&self, out: &mut impl Write) -> io::Result<()> {
+        self.render_in(out, crate::i18n::Lang::from_env())
+    }
+
+    fn render_in(&self, out: &mut impl Write, lang: crate::i18n::Lang) -> io::Result<()> {
         let scope = match self.sessions.as_slice() {
             [session] if self.scope == "session" => session.name.clone(),
             [session] => format!("1 session ({})", session.name),
@@ -251,15 +255,25 @@ impl Report {
             let message = if stale {
                 "No overdue handoffs."
             } else {
-                "No blocked, down or completed panes and no pending handoffs."
+                "No panes need attention and no handoffs are pending."
             };
             writeln!(out, "{message}")?;
         }
+        let label = |item: &Item| {
+            crate::i18n::pane_label(item.state, lang, usize::MAX).unwrap_or(item.state)
+        };
+        // Keep the eight-cell minimum, but align all rows to the longest
+        // displayed label. All current state words use single-cell letters.
+        let width = self
+            .items
+            .iter()
+            .map(|item| label(item).chars().count())
+            .fold(8, usize::max);
         for item in &self.items {
             write!(
                 out,
-                "{:<8}  {}  {}  ",
-                item.state.to_ascii_uppercase(),
+                "{:<width$}  {}  {}  ",
+                label(item).to_ascii_uppercase(),
                 item.session,
                 item.id
             )?;
@@ -309,8 +323,11 @@ impl Report {
         }
         writeln!(
             out,
-            "{} working   ·   {} idle   ·   {} unknown   ·   * active pane",
-            self.working, self.idle, self.unknown
+            "{} working   ·   {} {}   ·   {} unknown   ·   * active pane",
+            self.working,
+            self.idle,
+            crate::i18n::Msg::Idle.text(lang),
+            self.unknown
         )
     }
 }
@@ -436,6 +453,51 @@ mod tests {
     }
 
     #[test]
+    fn mixed_inbox_aligns_session_columns() {
+        use unicode_width::UnicodeWidthStr;
+        let mut report = Report::default();
+        report.add_pane("studio", pane("%1", "blocked"));
+        report.add_pane("studio", pane("%2", "done"));
+        report.add_pane("studio", pane("%3", "idle"));
+        report.finish();
+        for (lang, label, column) in [
+            (crate::i18n::Lang::Tr, "ONAY BEKLİYOR", 16),
+            (crate::i18n::Lang::En, "APPROVAL", 11),
+        ] {
+            let mut text = Vec::new();
+            report.render_in(&mut text, lang).unwrap();
+            let text = String::from_utf8(text).unwrap();
+            assert!(text.contains(&format!("{label}  studio")));
+            let columns: Vec<_> = text
+                .lines()
+                .filter_map(|line| line.split_once("studio  %"))
+                .map(|(prefix, _)| prefix.width() + 1)
+                .collect();
+            assert_eq!(columns, [column, column]);
+        }
+    }
+
+    #[test]
+    fn inbox_displays_labels_but_serializes_state_codes() {
+        let mut report = Report::default();
+        report.add_pane("east", pane("%1", "blocked"));
+        report.add_pane("east", pane("%2", "idle"));
+        report.finish();
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        let lang = crate::i18n::Lang::from_env();
+        assert!(text.contains(crate::i18n::pane_label("blocked", lang, 13).unwrap()));
+        assert!(text.contains(&format!(
+            "1 {}",
+            crate::i18n::pane_label("idle", lang, 13).unwrap()
+        )));
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["items"][0]["state"], "blocked");
+        assert_eq!(json["idle"], 1);
+    }
+
+    #[test]
     fn empty_stale_view_does_not_rule_out_blocked_panes() {
         let mut report = Report::default();
         report.add_pane("east", pane("%1", "blocked"));
@@ -447,7 +509,7 @@ mod tests {
         let text = String::from_utf8(text).unwrap();
         assert!(text.lines().next().unwrap().contains("(stale only)"));
         assert!(text.lines().any(|line| line == "No overdue handoffs."));
-        assert!(!text.contains("No blocked"));
+        assert!(!text.contains("No panes need attention"));
     }
 
     #[test]
@@ -586,7 +648,7 @@ mod tests {
         assert!(line.starts_with("ASSIGNING  lab  h1  "), "{s}");
         assert!(line.ends_with(" · needs inspection  ·  test"), "{s}");
         assert_eq!(s.matches("needs inspection").count(), 1, "{s}");
-        assert!(s.contains("PENDING   lab  h2"), "{s}");
+        assert!(s.contains("PENDING    lab  h2"), "{s}");
         // Half-applied work survives the --stale filter.
         report.retain_stale();
         let ids: Vec<_> = report.items.iter().map(|i| i.id.as_str()).collect();
@@ -683,7 +745,7 @@ mod tests {
         let output = String::from_utf8(text).unwrap();
         assert!(output.contains("INCOMPLETE"));
         assert!(output.contains("east %4"));
-        assert!(!output.contains("No blocked"));
+        assert!(!output.contains("No panes need attention"));
     }
 
     #[test]

@@ -326,6 +326,8 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 | `--timeout-ms N` | Budget in milliseconds, digits only, default 30000. `0` times out immediately. |
 | `--json` | Print a JSON object instead of text. |
 
+Home and the text output of `inbox` and `wait` display `APPROVAL` for `blocked` and `STANDBY` for `idle` (Turkish: `ONAY BEKLİYOR` and `BEKLEMEDE`). This includes the last observation in a timeout. Use the original state names for searches, `--until` and JSON. For automation use `--json`. Exit codes are unchanged.
+
 The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 
 The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. A failed capture (`snapshot unavailable`) never matches, not even `--until unknown`: the wait keeps polling and, at the deadline, reports that detail. Never treat an `unknown` match as permission to dispatch work. <!-- src/mux/wait.rs:79-238 -->
@@ -371,7 +373,7 @@ Exit 0 when complete. When a session, a pane snapshot or the journal could not b
 $ kovan -L kovan -t studio inbox
 KOVAN  INBOX   ·   studio   ·   1 item
 PENDING   studio  h1797375551939000001  %0 → %2  ·  verify  ·  0h 0m  ·  Write the CLI reference
-0 working   ·   0 idle   ·   3 unknown   ·   * active pane
+0 working   ·   0 STANDBY   ·   3 unknown   ·   * active pane
 ```
 
 ### `fleet`
