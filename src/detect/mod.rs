@@ -538,6 +538,7 @@ fn refine(
                                 })
                             })
                     })
+                    && !codex_turn_above(screen, pos + 1)
                     && !tail[..pos]
                         .iter()
                         .any(|line| line.contains("interrupt") || line.contains("queued"))
@@ -556,6 +557,7 @@ fn refine(
                             !name.trim().is_empty() && !context.trim().is_empty()
                         })
                     && tail[0].contains("? for shortcuts")
+                    && !codex_turn_above(screen, pos + 1)
                     && !tail[..pos]
                         .iter()
                         .any(|s| s.contains("interrupt") || s.contains("queued"))
@@ -2112,15 +2114,12 @@ fn live_codex_tip_below_current_turn() {
     for title in ["⠋ project", ""] {
         assert_eq!(classify("codex", frame, title).0, "working");
     }
-    assert_eq!(
-        classify(
-            "codex",
-            &frame.replace("  └ Tip: Use the menu", "• Finished."),
-            ""
-        )
-        .0,
-        "idle"
-    );
+    // A later answer is not a live detail row. The earlier timer still
+    // prevents readiness until it leaves the recent window.
+    let answer = frame.replace("  └ Tip: Use the menu", "• Finished.");
+    assert_eq!(classify("codex", &answer, "").0, "unknown");
+    let (_, clear) = answer.split_once('\n').unwrap();
+    assert_eq!(classify("codex", clear, "").0, "idle");
 }
 
 #[test]
@@ -2224,5 +2223,25 @@ fn packet_claude_capture_keeps_link_labels_only() {
             classify("claude", &clean, "").1,
             "background_footer_working"
         );
+    }
+}
+
+#[test]
+fn packet_shortcuts_never_clear_a_pending_turn() {
+    for footer in [
+        "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
+        "›\n──────────\nlocal · studio\n? for shortcuts",
+    ] {
+        assert_eq!(classify("codex", footer, "host").0, "idle");
+        for status in [
+            "↳ run tests and\nthen report back",
+            "• Working (9s • esc to interrupt)\n• Ran the tests",
+            "• Queued follow-up inputs\n  ↳ next\n    shift+← edit last queued message",
+        ] {
+            assert_ne!(
+                classify("codex", &format!("{status}\n{footer}"), "host").0,
+                "idle"
+            );
+        }
     }
 }
