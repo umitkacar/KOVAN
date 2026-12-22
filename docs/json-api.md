@@ -6,7 +6,7 @@
 
 `kovan doctor --json` and `kovan check-up --json` report `schema` (1), `version`, `os`, `arch`, `ready` and `checks`. Entries include `id`, `status` (pass, info, optional, fail), `message` and `fix`. A failure returns exit code 1 and still produces a JSON document. The optional `--smoke` flag adds a check for an isolated tmux session. [Doctor reference](cli.md#doctor-and-check-up)
 
-This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.4, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
+This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.5, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
 
 ## Conventions
 
@@ -35,7 +35,7 @@ unknown fields never imply readiness. See [provider semantics](agent-state-v2.md
 | `flow --via` exchange | `version: 1` | Checked by the caller. <!-- src/mux/machines/flow.rs:781-819 --> |
 | Flow ledger | file name `flow-v1.json` | Internal storage, not an API. |
 
-0.9.0-alpha.4 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
+0.9.0-alpha.5 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
 
 ## `list`
 
@@ -74,6 +74,12 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 ## `snapshot`
 
 `kovan [-L|-S] snapshot [--names] [--clients] [--views] [--operator]` prints one object for the whole tmux server, or with `--operator` for the sessions of the installed grant. It reads only and takes no `-t SESSION`.
+
+The optional root field `host` is an opaque, KOVAN-specific hint for detecting machine mix-ups. On Linux KOVAN asks `/usr/bin/systemd-id128` for the application-specific value and returns 32 lowercase hexadecimal digits. Without a usable provider or machine ID, the field is absent and the snapshot still succeeds. Version 1 is unchanged. Neither the raw system ID nor lookup diagnostics are returned.
+
+Treat a missing `host` as **unknown** for that snapshot. A timeout or incomplete response can omit the field on one call and leave it present on the next. Absence alone does not mean the machine changed.
+
+An authorized `--operator` snapshot includes the same machine-wide hint when available, even if the grant covers only one session. The hint stays the same across tmux restarts. Clones that retain the same machine ID share it, and a machine can report a false value. Never use it to authenticate a connection or authorize input. Verify the SSH host key independently.
 
 With `--clients`, the root also contains `clients`, an array of `{client_pid, created_s, pin}`. Each row describes a tmux client whose PID, creation time (Unix seconds) and active pane pin matched before and after the read. The pin must also occur in `panes`. A detached server returns an empty array. Without the flag the field is absent.
 

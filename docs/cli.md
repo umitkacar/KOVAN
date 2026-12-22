@@ -2,7 +2,7 @@
 
 # CLI reference
 
-This page covers every verb that `kovan --help` lists for 0.9.0-alpha.4, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
+This page covers every verb that `kovan --help` lists for 0.9.0-alpha.5, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
 
 Notation: brackets mark optional parts and `A | B` means one of the two. Uppercase words are placeholders. `%ID` is a tmux pane ID such as `%5`.
 
@@ -237,6 +237,8 @@ $ kovan -L kovan -t studio list
 ```text
 kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]
 ```
+
+When available, the optional `host` field helps distinguish machines across connections and server restarts. Operator snapshots include the same hint, even for a grant limited to one session. A missing field means the host is unknown for this reading. It does not indicate a change of machine. Clones can share the KOVAN-specific hint and a remote endpoint can lie. Continue checking SSH host keys.
 
 Prints one versioned JSON object for the whole server, for a client that draws agent states beside live terminals. Each pane carries its full identity (server, session, window, pane, and the process of the agent), its state with the reason, the time of the read and the age of the evidence, all from one pass. It changes nothing. `--names` adds the session, window and pane labels, which can hold any text; a task title, report text, command or screen line is never in it. The output is always JSON, `--json` is accepted. It does not take `-t SESSION`. A failure exits 1 without JSON. [Fields](json-api.md#snapshot) <!-- src/mux/snapshot.rs -->
 
@@ -644,7 +646,7 @@ JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each it
 ## Version and help
 
 ```text
-kovan --version | -V      # prints "kovan 0.9.0-alpha.4", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+kovan --version | -V      # prints "kovan 0.9.0-alpha.5", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
                           # and " (COMMIT, build ID)" when KOVAN_BUILD_ID is also set, or " (build ID)" without
                           # a revision; ID = 1-64 of A-Z a-z 0-9 . _ + -, anything else is left out
 kovan --help | -h | help  # prints the overview to stdout, exit 0
