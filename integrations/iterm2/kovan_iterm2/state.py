@@ -8,6 +8,7 @@ Only the fixed badge strings below are intended for direct display.
 
 from dataclasses import dataclass
 import json
+import os
 import re
 from types import MappingProxyType
 from typing import Iterable, Literal, NamedTuple, NoReturn
@@ -21,16 +22,29 @@ class Style(NamedTuple):
     color: RGB
 
 
+def _turkish() -> bool:
+    choice = os.environ.get("KOVAN_LANGUAGE")
+    if choice in ("en", "tr"):
+        return choice == "tr"
+    locale = os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG", "")
+    return re.match(r"tr(?![a-zA-Z])", locale) is not None
+
+
 # Tab colors are sRGB (red, green, blue), each channel in 0..255.
 # Keep the text visible so state never depends on color alone.
 STYLES = MappingProxyType({
     "working": Style("Working", (37, 99, 235)),
-    "blocked": Style("Blocked", (217, 119, 6)),
-    "idle": Style("Idle", (13, 148, 136)),
+    "blocked": Style("ONAY BEKLİYOR" if _turkish() else "APPROVAL", (217, 119, 6)),
+    "idle": Style("BEKLEMEDE" if _turkish() else "STANDBY", (13, 148, 136)),
     "done": Style("Done", (22, 163, 74)),
     "down": Style("Down", (220, 38, 38)),
     "unknown": Style("Unknown", (100, 116, 139)),
 })
+
+
+def display_state(state: str) -> str:
+    """Translate only pane badges. Keep machine-readable states intact."""
+    return STYLES[state].badge if state in ("blocked", "idle") else state
 
 
 @dataclass(frozen=True, slots=True)

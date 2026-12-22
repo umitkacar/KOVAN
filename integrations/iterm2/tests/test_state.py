@@ -37,8 +37,8 @@ class StateTests(unittest.TestCase):
         observed = {p.state: (p.badge, p.color) for p in parse_list(BEFORE) + parse_list(AFTER)}
         self.assertEqual(observed, {
             "working": ("Working", (37, 99, 235)),
-            "blocked": ("Blocked", (217, 119, 6)),
-            "idle": ("Idle", (13, 148, 136)),
+            "blocked": ("APPROVAL", (217, 119, 6)),
+            "idle": ("STANDBY", (13, 148, 136)),
             "done": ("Done", (22, 163, 74)),
             "down": ("Down", (220, 38, 38)),
             "unknown": ("Unknown", (100, 116, 139)),

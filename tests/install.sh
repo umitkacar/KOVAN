@@ -19,6 +19,20 @@ for file in LICENSE NOTICE THIRD_PARTY.md vendor/tmux/COPYING licenses/*; do
 done
 installed="$prefix/bin/kovan"
 [[ $("$installed" --version) == "$expected" ]] || fail
+# Model an interrupted copy of both a notice and a not-yet-executable binary.
+head -c 1024 LICENSE > "$doc/LICENSE"
+head -c 4096 "$bin" > "$installed"
+chmod 600 "$installed"
+# A later conflict must prevent even the earlier partial file from changing.
+printf 'extra' >> "$doc/NOTICE"
+if bash scripts/install.sh "$bin" "$prefix" >/dev/null 2>&1; then fail "accepted longer notice"; fi
+[[ $(wc -c < "$doc/LICENSE") -eq 1024 ]] || fail "repair before preflight"
+cat NOTICE > "$doc/NOTICE"
+bash scripts/install.sh "$bin" "$prefix" >/dev/null
+cmp LICENSE "$doc/LICENSE"
+cmp "$bin" "$installed"
+[[ -x $installed ]] || fail "resumed executable has the wrong mode"
+echo 'PASS  strict prefix repair and complete preflight'
 socket="$root/i.sock"
 trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=studio"; fi' EXIT
 tmux -S "$socket" -f /dev/null new-session -d -s studio /bin/cat

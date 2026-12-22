@@ -22,7 +22,7 @@ def handoff(state, **kw):
 
 class Message(unittest.TestCase):
     def test_pane_states_are_named(self):
-        for state, word in (("blocked", "BLOCKED"), ("down", "DOWN"), ("done", "DONE")):
+        for state, word in (("blocked", "APPROVAL"), ("down", "DOWN"), ("done", "DONE")):
             title, body = notify.message(pane(state))
             self.assertEqual(title, f"KOVAN {word}")
             self.assertIn("studio / T2-review", body)
@@ -58,7 +58,7 @@ class Osc9(unittest.TestCase):
         items = (pane("blocked"), handoff("pending"), pane("done", id="%3"))
         out = notify.sequences(items)
         self.assertEqual(len(out), 3)
-        self.assertIn(b"KOVAN BLOCKED", out[0])
+        self.assertIn(b"KOVAN APPROVAL", out[0])
         self.assertIn(b"handoff pending", out[1])
         self.assertIn(b"KOVAN DONE", out[2])
 

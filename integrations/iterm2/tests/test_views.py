@@ -341,7 +341,7 @@ class ViewTests(unittest.TestCase):
         self.assert_focus_forms(document, ["%1", "%3", "%4"])
         self.assertEqual(
             [form["fields"]["badge"] for form in document.forms],
-            ["Blocked", "Done", "Down"],
+            ["APPROVAL", "Done", "Down"],
         )
 
     def test_sidebar_attention_follows_kovan_flag_when_present(self):
