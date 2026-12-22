@@ -23,6 +23,51 @@ pub(super) mod views;
 const VERSION: u8 = 1;
 const IDENTITY: &str = "#{pid} #{start_time} #{session_id} #{window_id} #{pane_id} #{pane_pid}";
 
+/// Ask systemd to derive a KOVAN-only value. Never read the machine ID
+/// ourselves, use an unscoped fallback, or expose the helper's diagnostics.
+#[cfg(target_os = "linux")]
+fn host_id() -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use wait_timeout::ChildExt;
+
+    let mut child = Command::new("/usr/bin/systemd-id128")
+        .args([
+            "--app-specific=04d65a48851b49bc8ed90017ef1858a4",
+            "machine-id",
+        ])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    match child.wait_timeout(Duration::from_millis(250)) {
+        Ok(Some(status)) if status.success() => {}
+        Ok(Some(_)) => return None,
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    }
+    let mut output = String::new();
+    child
+        .stdout
+        .take()?
+        .take(34)
+        .read_to_string(&mut output)
+        .ok()?;
+    let id = output.strip_suffix('\n')?;
+    (id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| id.to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn host_id() -> Option<String> {
+    None
+}
+
 /// The same six numbers, under the same names, as the pin of `machines --json`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,6 +178,8 @@ fn witness(text: &str, process: Option<Process>, reading: join::Reading) -> Opti
 #[derive(Debug, Serialize)]
 struct Snapshot {
     version: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
     captured_ms: u64,
     finished_ms: u64,
     /// Panes that ended or changed their identity during the pass, or have no process number.
@@ -310,6 +357,7 @@ fn read(
     views: bool,
     grant: Option<&Operator>,
 ) -> io::Result<Snapshot> {
+    let host = host_id();
     let captured_ms = lifecycle::now();
     // The first and the last look are for the grant alone. What was not granted at one of them is in no
     // member, whatever name the session had in between.
@@ -436,6 +484,7 @@ fn read(
     });
     Ok(Snapshot {
         version: VERSION,
+        host,
         captured_ms,
         finished_ms: lifecycle::now(),
         skipped,
@@ -659,6 +708,7 @@ mod tests {
     fn the_document_has_a_version_a_time_and_no_free_text() {
         let value = serde_json::to_value(Snapshot {
             version: VERSION,
+            host: None,
             captured_ms: 5,
             finished_ms: 6,
             skipped: 0,
@@ -669,6 +719,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(value["version"], 1);
+        assert!(value.get("host").is_none());
         let pane = value["panes"][0].as_object().unwrap();
         assert_eq!(
             pane["pin"],
