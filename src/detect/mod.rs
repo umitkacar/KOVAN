@@ -2541,6 +2541,64 @@ fn claude_retry_after_provider_errors_in_full_and_spare_rows() {
 }
 
 #[test]
+fn claude_retry_with_clipped_notice_or_punctuation_at_96_columns() {
+    let rule = "─".repeat(96);
+    let clipped = "  Focus tracking is disabled. Enable tracking in the terminal settings then reconnect to this…";
+    let paste = format!("{:>94}", "ctrl+y to paste deleted text");
+    let overloaded =
+        "∷ API Error: Repeated 529 Overloaded errors. Try again later.\n  (service.example).";
+    let error = "∷ API Error: 500 Temporary failure.";
+    let hint = "\x1b[7mS\x1b[0;2mend a message to try again\x1b[0m";
+    let check = |above: &str, body: &str, detail: &str| {
+        let screen = format!("{above}\n{rule}\n❯\u{a0}{body}\n{rule}");
+        assert_eq!(
+            classify("claude", &screen, ""),
+            ("unknown".into(), detail.into()),
+            "{screen:?}"
+        );
+    };
+    assert_eq!(clipped.chars().count(), 94);
+    for above in [
+        format!("{error}\n\n{clipped}"),
+        format!("{overloaded}\n"),
+        format!("{overloaded}\n\n{clipped}"),
+        format!("{error}\n\n{paste}"),
+        format!("{error}\n  123\n  more text"),
+        format!("{error}\n\n{}界", " ".repeat(92)),
+    ] {
+        check(&above, hint, "last_turn_failed");
+        check(&above, "Send a message to try again", "composer_has_text");
+        check(
+            &above,
+            "\x1b[7mS\x1b[0mend a message to try again",
+            "composer_has_text",
+        );
+        check(
+            &above,
+            "draft\n  Send a message to try again",
+            "composer_has_text",
+        );
+    }
+    for boundary in ["● Answer", "❯ Prompt", "────", "✻ Worked for 1s"] {
+        check(
+            &format!("{error}\n  {boundary}\n  continued"),
+            hint,
+            "composer_has_text",
+        );
+        check(
+            &format!("{error}\n\n{boundary:>94}"),
+            hint,
+            "composer_has_text",
+        );
+    }
+    check(
+        &format!("{error}\n\n{paste}\n{paste}"),
+        hint,
+        "composer_has_text",
+    );
+}
+
+#[test]
 fn claude_retry_hint_needs_the_error_box_and_style() {
     let hint = "\x1b[2mSend a message to try again\x1b[0m";
     let frame = |above: &str, body: &str| format!("{above}\n──────────\n❯ {body}\n──────────");
@@ -2565,7 +2623,6 @@ fn claude_retry_hint_needs_the_error_box_and_style() {
         "────",
         " next",
         "   next",
-        "  123",
     ] {
         let screen = frame(&format!("{wrapped}\n{boundary}\n  more text"), hint);
         assert_eq!(

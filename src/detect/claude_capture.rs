@@ -2,6 +2,7 @@
 //! explicitly faint suggestion in the live input box counts as empty.
 use regex::Regex;
 use std::sync::OnceLock;
+use unicode_width::UnicodeWidthStr;
 
 pub(super) struct Capture {
     pub text: String,
@@ -72,23 +73,28 @@ fn retry_hint(above: &[std::borrow::Cow<'_, str>], width: usize, raw: &str) -> b
         return false;
     }
 
-    // Claude pins this notice two cells from the right, just above the box.
-    // It may appear once. Other text, including partial notices, stops the scan.
-    const FOCUS: &str = "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking";
+    // A new turn, prompt or rule is never part of the preceding error,
+    // even when it happens to have the same indentation as a continuation.
+    let boundary = |line: &str| {
+        line.trim_start()
+            .starts_with(['●', '❯', '─', '✻', '✳', '✽', '✢', '✶', '∷'])
+    };
+    // One notice just above the box, ending two cells from the right.
+    // Claude can clip it or temporarily replace it after an edit.
     let mut lines = above.iter().rev().peekable();
     if lines.peek().is_some_and(|line| {
-        line.starts_with("    ")
-            && line.trim_start_matches(' ') == FOCUS
-            && line.chars().count() + 2 == width
+        line.starts_with("  ") && !boundary(line) && line.trim_end().width() + 2 == width
     }) {
         lines.next();
     }
     // Blank padding follows the error, never separates its continuation rows.
     let mut error = lines.skip_while(|line| line.trim().is_empty());
     let header = error.find(|line| {
-        !line
-            .strip_prefix("  ")
-            .is_some_and(|rest| rest.starts_with(char::is_alphabetic))
+        boundary(line)
+            || line
+                .strip_prefix("  ")
+                .and_then(|rest| rest.chars().next())
+                .is_none_or(char::is_whitespace)
     });
     static ERROR: OnceLock<Regex> = OnceLock::new();
     let pattern = ERROR.get_or_init(|| {
