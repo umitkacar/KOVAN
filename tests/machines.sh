@@ -178,6 +178,15 @@ grep -q "explicit input" "$root/rejected.log"
 propose() {
     "$bin" transfer "$file" "$a" "$b" --id job-01 --note "$1" --stage verify
 }
+# A locked destination must send a definite refusal before the sender gives up.
+mkdir -p -m 700 "$XDG_STATE_HOME/kovan"
+(
+    exec 8<"$XDG_STATE_HOME/kovan"
+    python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX)'
+    reject "$bin" transfer "$file" "$a" "$b" --id job-locked --note "Locked"
+    grep -q 'destination refused the proposal; busy:' "$root/rejected.log" ||
+        fail "lock refusal: $(cat "$root/rejected.log")"
+)
 # Replaying an expired proposal returns the original receipt without renewing it.
 expired_request() {
     "$bin" transfer "$file" "$a" "$b" --id job-expired --note "Expired"

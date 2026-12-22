@@ -569,12 +569,20 @@ impl Machine {
         pin: Option<&Pin>,
         input: Option<Vec<u8>>,
     ) -> io::Result<Vec<u8>> {
-        let Some(routes) = &self.ssh else {
-            return exchange(self.command(verb, pin, false)?, input);
+        let command = if let Some(routes) = &self.ssh {
+            let start = routes.state.lock().unwrap().start(Instant::now());
+            let index = self.input_route(routes, start)?;
+            self.command_at(verb, pin, false, index)?
+        } else {
+            self.command(verb, pin, false)?
         };
-        let start = routes.state.lock().unwrap().start(Instant::now());
-        let index = self.input_route(routes, start)?;
-        exchange(self.command_at(verb, pin, false, index)?, input)
+        if verb == "machine-receive" {
+            // Allow the destination's bounded journal wait before giving
+            // up on a definite receipt. No retries of the request body.
+            exchange_with_timeout(command, input, EXCHANGE_TIMEOUT + journal::LOCK_TIMEOUT)
+        } else {
+            exchange(command, input)
+        }
     }
 
     fn current_route(&self) -> Option<&str> {
@@ -1030,7 +1038,7 @@ fn receive(mux: &Mux, pin: &Pin) -> io::Result<()> {
         })
     }) {
         Ok(row) => row,
-        Err(e) if e.kind() == io::ErrorKind::InvalidInput => {
+        Err(e) if e.kind() == io::ErrorKind::InvalidInput || reason(&e) == Some("busy") => {
             match reason(&e) {
                 Some(code) => println!("refused {code}"),
                 None => println!("refused"),
@@ -1145,7 +1153,17 @@ fn connection_failure(stderr: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(7);
+
+fn exchange(command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>> {
+    exchange_with_timeout(command, input, EXCHANGE_TIMEOUT)
+}
+
+fn exchange_with_timeout(
+    mut command: Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> io::Result<Vec<u8>> {
     let ssh = command.get_program() == "ssh";
     let retryable = ssh && input.is_none();
     let started = std::time::Instant::now();
@@ -1180,7 +1198,7 @@ fn exchange(mut command: Command, input: Option<Vec<u8>>) -> io::Result<Vec<u8>>
         let mut pipe = child.stdin.take().unwrap();
         thread::spawn(move || pipe.write_all(&bytes))
     });
-    let status = match child.wait_timeout(Duration::from_secs(7)) {
+    let status = match child.wait_timeout(timeout) {
         Ok(Some(s)) => s,
         other => {
             let _ = child.kill();
