@@ -1069,10 +1069,12 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let holder = File::open(&dir).unwrap();
         holder.lock().unwrap();
+        // Another test's child may keep a duplicate open beyond the intended release.
+        let _inherited = holder.try_clone().unwrap();
         let started = Instant::now();
         let release = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(1500));
-            drop(holder);
+            holder.unlock().unwrap();
         });
         let outcome = lock_state(&dir).map(drop).map_err(|e| e.to_string());
         let waited = started.elapsed();
