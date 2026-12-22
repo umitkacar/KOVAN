@@ -226,6 +226,7 @@ impl Report {
     }
 
     fn render(&self, out: &mut impl Write) -> io::Result<()> {
+        let lang = crate::i18n::Lang::from_env();
         let scope = match self.sessions.as_slice() {
             [session] if self.scope == "session" => session.name.clone(),
             [session] => format!("1 session ({})", session.name),
@@ -251,7 +252,7 @@ impl Report {
             let message = if stale {
                 "No overdue handoffs."
             } else {
-                "No blocked, down or completed panes and no pending handoffs."
+                "No panes need attention and no handoffs are pending."
             };
             writeln!(out, "{message}")?;
         }
@@ -259,7 +260,9 @@ impl Report {
             write!(
                 out,
                 "{:<8}  {}  {}  ",
-                item.state.to_ascii_uppercase(),
+                crate::i18n::pane_label(item.state, lang, 13)
+                    .unwrap_or(item.state)
+                    .to_ascii_uppercase(),
                 item.session,
                 item.id
             )?;
@@ -309,8 +312,11 @@ impl Report {
         }
         writeln!(
             out,
-            "{} working   ·   {} idle   ·   {} unknown   ·   * active pane",
-            self.working, self.idle, self.unknown
+            "{} working   ·   {} {}   ·   {} unknown   ·   * active pane",
+            self.working,
+            self.idle,
+            crate::i18n::Msg::Idle.text(lang),
+            self.unknown
         )
     }
 }
@@ -436,6 +442,26 @@ mod tests {
     }
 
     #[test]
+    fn inbox_displays_labels_but_serializes_state_codes() {
+        let mut report = Report::default();
+        report.add_pane("east", pane("%1", "blocked"));
+        report.add_pane("east", pane("%2", "idle"));
+        report.finish();
+        let mut text = Vec::new();
+        report.render(&mut text).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        let lang = crate::i18n::Lang::from_env();
+        assert!(text.contains(crate::i18n::pane_label("blocked", lang, 13).unwrap()));
+        assert!(text.contains(&format!(
+            "1 {}",
+            crate::i18n::pane_label("idle", lang, 13).unwrap()
+        )));
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["items"][0]["state"], "blocked");
+        assert_eq!(json["idle"], 1);
+    }
+
+    #[test]
     fn empty_stale_view_does_not_rule_out_blocked_panes() {
         let mut report = Report::default();
         report.add_pane("east", pane("%1", "blocked"));
@@ -447,7 +473,7 @@ mod tests {
         let text = String::from_utf8(text).unwrap();
         assert!(text.lines().next().unwrap().contains("(stale only)"));
         assert!(text.lines().any(|line| line == "No overdue handoffs."));
-        assert!(!text.contains("No blocked"));
+        assert!(!text.contains("No panes need attention"));
     }
 
     #[test]
@@ -683,7 +709,7 @@ mod tests {
         let output = String::from_utf8(text).unwrap();
         assert!(output.contains("INCOMPLETE"));
         assert!(output.contains("east %4"));
-        assert!(!output.contains("No blocked"));
+        assert!(!output.contains("No panes need attention"));
     }
 
     #[test]
