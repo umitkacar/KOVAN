@@ -168,7 +168,7 @@ fn footer_word(word: &str) -> bool {
     !word.is_empty()
         && word
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '~'))
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '~'))
 }
 
 // With the shortcuts row hidden the model row is the only footer row, so the whole row
@@ -183,8 +183,11 @@ fn hidden_shortcuts_model_row(row: &str) -> bool {
     };
     let mut names = model.split(' ');
     let version = names.next().and_then(|name| name.strip_prefix("GPT-"));
-    version.is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && footer_word(v))
-        && names.next().is_none_or(footer_word)
+    version.is_some_and(|v| {
+        v.starts_with(|c: char| c.is_ascii_digit()) && v.is_ascii() && footer_word(v)
+    }) && names
+        .next()
+        .is_none_or(|name| name.is_ascii() && footer_word(name))
         && names.next().is_none()
         && footer_word(project)
         && matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh")
@@ -2285,6 +2288,16 @@ fn packet_goal_immediately_above_box_rule_is_live() {
     assert_eq!(classify("codex", frame, "host").0, "working");
     assert_eq!(
         classify("codex", &frame.replace("(2m)", "(2m)\n• Completed"), "host").0,
+        "idle"
+    );
+}
+
+#[test]
+fn packet_turkish_project_in_compact_footer() {
+    let frame = "› Ask Codex to do anything\nGPT-6 · çalışma · medium";
+    assert_eq!(classify("codex", frame, "host").0, "idle");
+    assert_ne!(
+        classify("codex", &frame.replace("çalışma", "iki sözcük"), "host").0,
         "idle"
     );
 }
