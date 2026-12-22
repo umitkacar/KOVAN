@@ -66,14 +66,15 @@ before=$(sizes)
 # the pane shell so the later split can be tested with pending input.
 start_one() {
     tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
-        '"$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty & echo $! > "$4"; wait "$!"' \
-        view "$bin" "$s" "$first" "$socket_dir/reader"
+        '"$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty & echo $! > "$4/reader-$$"; wait "$!"' \
+        view "$bin" "$s" "$first" "$socket_dir"
     seen one FIRST
 }
 pause_one() {
     parent=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
-    reader=$(cat "$socket_dir/reader")
-    [[ $(ps -o ppid= -p "$reader" | tr -d ' ') == "$parent" ]] || fail "wrong private view"
+    reader=$(cat "$socket_dir/reader-$parent")
+    actual=$(ps -o ppid= -p "$reader" | tr -d ' ')
+    [[ $actual == "$parent" ]] || fail "view $reader parent $actual, expected $parent"
     stopped=$reader
     kill -STOP "$reader"
 }
@@ -216,11 +217,20 @@ gone one
 seen shared FRESH
 echo 'PASS  6 normal detach leaves the shared terminal running'
 
-# The program exits on EOF but remain-on-exit keeps the dead pane.
+# The program exits after one line but remain-on-exit keeps the dead pane.
+# An inert reader behind the view detects keys returned to the caller.
 tmux -S "$s" set-option -w -t studio:0 remain-on-exit on
-tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$s" machine-join "$first" --interactive --own-window
-seen one FRESH
-tmux -S "$v" send-keys -t '=one:' C-d
+tmux -S "$s" respawn-pane -k -t %0 'echo ONELINE; IFS= read -r line'
+seen shared ONELINE
+first=$(pin %0)
+tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+    '"$1" -S "$2" machine-join "$3" --interactive --own-window
+     if IFS= read -r -n 1 -t 1 byte; then echo leftover; else echo clear; fi > "$4"' \
+    view "$bin" "$s" "$first" "$socket_dir/input"
+seen one ONELINE
+printf 'probe-%03d\n' {1..800} | tmux -S "$v" load-buffer -
+tmux -S "$v" paste-buffer -d -t '=one:'
 gone one
 [[ $(tmux -S "$s" display-message -p -t %0 '#{pane_dead}') == 1 ]] || fail "expected retained dead pane"
+[[ $(cat "$socket_dir/input") == clear ]] || fail "pending input returned to caller"
 echo 'PASS  9 a retained dead pane also ends the view'

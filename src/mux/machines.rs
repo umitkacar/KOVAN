@@ -868,6 +868,10 @@ impl OwnWindow<'_> {
         impl Drop for Reset {
             fn drop(&mut self) {
                 let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
+                // The pane can disappear in the middle of a paste. Discard
+                // pending input before returning the terminal to its caller.
+                let _ =
+                    rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush);
                 let _ = terminal::disable_raw_mode();
             }
         }

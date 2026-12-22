@@ -646,6 +646,8 @@ Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six n
 
 The independent view shows plain text, clipped to the terminal width and following the cursor row. It polls the source and forwards keyboard bytes directly to the pinned pane. It creates no source session or attached client, changes no selection or size, and offers no tmux prefix commands or scrollback. Another client can change windows without redirecting this keyboard.
 
+Avoid multiline pastes. This view does not negotiate bracketed paste, so a program can treat each pasted newline as Enter. The view discards unread input on normal teardown. Text arriving after it exits goes to the calling terminal.
+
 The window must have exactly one live pane with input enabled. Set `synchronize-panes` to `off` on both the window and the pane. A pane override cannot opt a synchronized window back in. Splitting the window or enabling synchronization ends the view and discards pending input. Entering copy mode, replacing the pinned process or closing the pane also ends the view. A managed server still refuses interactive access. Operator access uses the original socket and session name. Rejoin explicitly with a fresh pin after a change.
 
 ## Pane options
