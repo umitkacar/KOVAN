@@ -43,6 +43,16 @@ struct Attention {
     stage: String,
     age_ms: Option<u64>,
     needs_review: Option<bool>,
+    reason: Option<String>,
+}
+
+impl Attention {
+    fn is_handoff(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "pending" | "assigning" | "expired" | "orphaned"
+        )
+    }
 }
 fn snapshot(file: &str) -> io::Result<Snapshot> {
     const LIMIT: u64 = 4 * 1024 * 1024;
@@ -54,10 +64,13 @@ fn snapshot(file: &str) -> io::Result<Snapshot> {
     }
     let data: Snapshot = serde_json::from_reader(fs::File::open(file)?.take(LIMIT))?;
     if data.captured_ms == 0
-        || data
-            .items
-            .iter()
-            .any(|i| !matches!(i.state.as_str(), "blocked" | "down" | "done" | "pending"))
+        || data.items.iter().any(|i| {
+            !i.is_handoff()
+                && !matches!(
+                    i.state.as_str(),
+                    "blocked" | "down" | "done" | "unsent input"
+                )
+        })
     {
         return Err(io::Error::other("invalid inbox snapshot"));
     }
@@ -131,7 +144,7 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
             writeln!(out, "{host} · {summary}")?;
         }
         for i in s.items {
-            let label = if i.state == "pending" {
+            let label = if i.is_handoff() {
                 let age_ms = i
                     .age_ms
                     .map_or_else(|| "unknown".to_owned(), |ms| ms.to_string());
@@ -140,8 +153,13 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
                     Some(false) => "false",
                     None => "unknown",
                 };
+                let reason = match (i.state.as_str(), i.reason.as_deref()) {
+                    ("orphaned", Some("session gone")) => " · session gone",
+                    ("orphaned", Some("server gone")) => " · server gone",
+                    _ => "",
+                };
                 format!(
-                    "{} → {} · {} · age_ms={age_ms} · needs_review={needs_review}",
+                    "{} → {} · {} · age_ms={age_ms} · needs_review={needs_review}{reason}",
                     i.from, i.to, i.stage
                 )
             } else {
