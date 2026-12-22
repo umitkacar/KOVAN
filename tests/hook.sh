@@ -82,9 +82,9 @@ do_in_agent "mkfifo $dir/never; exec 9<>$dir/never; s=\$(date +%s%3N); \"\$kovan
 # Many hooks at once: each tool that ended is closed, whatever the order.
 send claude '{"hook_event_name":"UserPromptSubmit"}'
 do_in_agent "for i in 1 2 3 4 5 6; do echo '{\"hook_event_name\":\"PreToolUse\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude & done; wait"
-[[ $(field 9 | tr '+' '\n' | wc -l) == 6 ]] || fail "lost an update: $(record)"
+[[ $(field 9 | tr '+' '\n' | wc -l) -eq 6 ]] || fail "lost an update: $(record)"
 do_in_agent "for i in 1 2 3 4 5; do echo '{\"hook_event_name\":\"PostToolUse\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude & done; wait"
-[[ $(field 9 | tr '+' '\n' | wc -l) == 1 ]] || fail "lost an update: $(record)"
+[[ $(field 9 | tr '+' '\n' | wc -l) -eq 1 ]] || fail "lost an update: $(record)"
 
 # A call from outside the agent, or without a pane, records nothing.
 before=$(record)
