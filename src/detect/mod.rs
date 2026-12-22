@@ -436,7 +436,10 @@ fn refine(
                 && status.is_some_and(|s| {
                     s.starts_with("• ") && s.contains(" (") && s.contains("esc to interrupt)")
                 });
-            if active_hint || timer || reading == Some(true) {
+            if active_hint
+                || timer
+                || (reading == Some(true) && status.is_some_and(|s| s.starts_with("• ")))
+            {
                 return ("working".into(), "codex_active_footer".into());
             }
             // A queued message directly above the composer is never refined to
@@ -2167,4 +2170,15 @@ fn live_nested_title_in_claude_prompt_rule() {
         classify("claude", &frame.replace(" ─\n", "\n"), "").0,
         "idle"
     );
+}
+
+#[test]
+fn packet_quoted_timer_is_not_live() {
+    for prose in [
+        "It showed Working (12s • esc to interrupt)",
+        "  Working (12s • esc to interrupt)",
+    ] {
+        let screen = format!("{prose}\n──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts");
+        assert_eq!(classify("codex", &screen, "host").0, "unknown");
+    }
 }
