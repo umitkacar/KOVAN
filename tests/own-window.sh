@@ -416,6 +416,24 @@ if command -v python3 >/dev/null; then
     for cut in 1 2 3 4 5; do slow leaves "cut-$cut" ''; done
     slow leaves escape '\033'
     echo 'PASS  17 the answer of a slow terminal says under which paste mode its input was made'
+
+    # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
+    # program of the terminal nor a program that took the place in the pane may get a byte.
+    for how in key signal gone mode; do
+        : > "$socket_dir/way-$how"
+        : > "$socket_dir/replaced"
+        tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+            "stty raw -echo; printf '\\033[?2004hASK'; if [ $how = mode ]; then head -c 1000 > way-mode; printf '\\033[?2004l'; fi; exec cat >> way-$how"
+        seen shared ASK
+        first=$(pin %0)
+        python3 -I "$(dirname "$0")/way_out.py" "$bin" "$s" "$first" "$how" "$socket_dir/behind-$how" "$socket_dir/way-$how"
+        [[ -e $socket_dir/behind-$how && ! -s $socket_dir/behind-$how ]] ||
+            fail "$how: the next program got $(wc -c < "$socket_dir/behind-$how") bytes of the paste"
+        [[ ! -s $socket_dir/replaced ]] || fail "$how: the program that took the place got a part of the paste"
+        [[ -s $socket_dir/way-$how ]] || fail "$how: the paste never began"
+    done
+    tail -c 6 "$socket_dir/way-key" | cmp -s - <(printf '\033[201~') || fail "the paste was left open"
+    echo 'PASS  19 the rest of a paste goes to nobody when the view ends: a key, a signal, a replaced program, another mode'
 else
     echo 'SKIP  17 python3 is missing'
 fi

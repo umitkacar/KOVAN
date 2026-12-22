@@ -16,6 +16,9 @@ pub(super) const QUESTION: &str = "\x1b[5n";
 const ANSWER: &[u8] = b"\x1b[0n";
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
+/// On the way out: how long nothing has to come before the terminal counts as done, and how long it may go on.
+const STILL: Duration = Duration::from_millis(500);
+const ENDLESS: Duration = Duration::from_secs(20);
 /// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
 const CUT: Duration = Duration::from_secs(1);
 /// More letters than a hand types between two reads. A long paste comes in parts, and the first part may hold
@@ -172,6 +175,31 @@ impl Typed {
                 Err(why) => return Err(why),
             }
         }
+    }
+
+    /// Throws away what our terminal was sending when the view ended. The rest of a paste would reach the next
+    /// program in the terminal, and a shell would run its lines. The question went out just now: what comes
+    /// before its answer is from before. False: the terminal has not come to an end.
+    pub(super) fn drain(self) -> bool {
+        let mut due = self.given_up + self.wishes.len() + 1;
+        let end = Instant::now() + ENDLESS;
+        let mut tail = self.held;
+        while Instant::now() < end {
+            while let Some(at) = tail.windows(ANSWER.len()).position(|part| part == ANSWER) {
+                tail.drain(..at + ANSWER.len());
+                due -= 1;
+                if due == 0 {
+                    return true;
+                }
+            }
+            tail.drain(..tail.len().saturating_sub(ANSWER.len() - 1));
+            match self.from.recv_timeout(STILL) {
+                Ok(bytes) => tail.extend(bytes),
+                // It does not answer, or it is gone. Nothing is on its way.
+                Err(_) => return true,
+            }
+        }
+        false
     }
 
     /// Takes a batch of keys back that tmux refused, because the program had changed its paste mode.
@@ -423,6 +451,28 @@ mod tests {
             terminal.sends(bytes);
             assert_eq!(typed.next(WAIT).unwrap().open, open);
         }
+    }
+
+    #[test]
+    fn on_the_way_out_everything_up_to_the_answer_is_thrown_away() {
+        let (terminal, mut typed) = Terminal::open();
+        // One answer is still due from before, and one belongs to the question of the way out.
+        typed.asked(true);
+        for _ in 0..300 {
+            terminal.sends(b"echo line\r");
+        }
+        terminal.sends(b"\x1b[0nmore\r\x1b[0");
+        terminal.sends(b"n");
+        let started = Instant::now();
+        assert!(typed.drain());
+        assert!(started.elapsed() < STILL);
+        // A terminal that does not answer: done when nothing comes any more.
+        let (terminal, typed) = Terminal::open();
+        terminal.sends(b"text");
+        let started = Instant::now();
+        assert!(typed.drain());
+        assert!(started.elapsed() >= STILL);
+        drop(terminal);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::{
     journal, lifecycle,
     paint::{Frame, Screen},
     parse_rows, session_name,
-    typed::{Kind, Typed, PASTE_END},
+    typed::{Kind, Typed, PASTE_END, QUESTION},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -980,7 +980,7 @@ impl OwnWindow<'_> {
     fn run(&self, view: Option<&str>) -> io::Result<()> {
         use crossterm::{cursor, execute, terminal};
         use std::io::IsTerminal;
-        use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+        use std::sync::mpsc::sync_channel;
         self.check()?;
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(io::Error::other("--own-window requires a terminal"));
@@ -1007,7 +1007,7 @@ impl OwnWindow<'_> {
         let saved = termios::tcgetattr(io::stdin())?;
         let mut raw = saved.clone();
         raw.make_raw();
-        let _reset = Reset(saved);
+        let reset = Reset(saved);
         termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
         let mut out = io::stdout();
         execute!(
@@ -1017,7 +1017,7 @@ impl OwnWindow<'_> {
             cursor::Hide
         )?;
         self.check()?;
-        let mut frame = self.look()?;
+        let frame = self.look()?;
         if let Some(word) = view {
             self.pin.reserve_view(word, Some(self.subject))?;
         }
@@ -1034,14 +1034,35 @@ impl OwnWindow<'_> {
                 }
             }
         });
-        let mut screen = Screen::default();
         let mut typed = Typed::new(rx);
+        let ended = self.watch(&mut out, &mut typed, frame);
+        // Our terminal may be in the middle of a paste. What it still sends belongs to nobody, and must not
+        // reach the shell behind us.
+        let done = Screen::reset(&mut out)
+            .and_then(|()| out.write_all(QUESTION.as_bytes()))
+            .and_then(|()| out.flush())
+            .is_err()
+            || typed.drain();
+        drop(reset);
+        if !done {
+            eprintln!(
+                "kovan: your terminal is still sending; what comes now reaches the next program"
+            );
+        }
+        ended
+    }
+
+    /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
+    fn watch(&self, out: &mut io::Stdout, typed: &mut Typed, mut frame: Frame) -> io::Result<()> {
+        use crossterm::terminal;
+        use std::sync::mpsc::RecvTimeoutError;
+        let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
         let mut tries = 0;
         let mut pasting = false;
         loop {
-            if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
+            if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
                 typed.asked(marks);
             }
             match typed.next(wait) {
@@ -1073,7 +1094,7 @@ impl OwnWindow<'_> {
                         if tries > 5 {
                             return Err(Self::refused());
                         }
-                        if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
+                        if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
                             typed.asked(marks);
                         }
                         typed.again(batch);
