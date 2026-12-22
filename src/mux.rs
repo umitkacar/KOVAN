@@ -1225,11 +1225,15 @@ pub fn run() -> io::Result<()> {
             return Err(io::Error::other("this command does not take -t SESSION"));
         }
         // An argument conflict needs no server: report it before any lookup (#77).
-        if let Some(conflict) = targeted_option_conflict(&args.clone().collect::<Vec<_>>()) {
+        let rest = args.clone().collect::<Vec<_>>();
+        if let Some(conflict) = targeted_option_conflict(&rest) {
             return Err(io::Error::other(conflict));
         }
         lookup_name(&name)?;
-        if args.peek().is_some_and(|v| v == "wait" || v == "history") {
+        // Exact command help is local, even when the selected server is offline.
+        let help_only =
+            matches!(rest.as_slice(), [_, flag] if matches!(flag.as_str(), "--help" | "-h"));
+        if help_only || args.peek().is_some_and(|v| v == "wait" || v == "history") {
             mux.anchor = Some(format!("={name}:"));
         } else {
             let listing = mux.query(&[
