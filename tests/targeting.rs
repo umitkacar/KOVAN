@@ -156,6 +156,44 @@ impl Server {
     }
 }
 
+#[test]
+fn accept_recovers_an_already_written_handoff() {
+    let Some(mut server) = Server::start() else {
+        common::skip("handoff recovery needs tmux");
+        return;
+    };
+    server.session("origin", "source");
+    server.tmux(&["new-window", "-d", "-t", "origin:", "/bin/cat", "-u"]);
+    let cli = |args: &[&str]| {
+        server
+            .command(KOVAN)
+            .env("XDG_STATE_HOME", &server.root)
+            .args(["-t", "origin"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    checked(cli(&["task", "%0", "Review"]));
+    let proposal = checked(cli(&["handoff", "%0", "%1", "--note", "Inspect", "--json"]));
+    let item: serde_json::Value = serde_json::from_str(&proposal).unwrap();
+    let id = item["id"].as_str().unwrap();
+    // Reproduce the persisted intent and real pane title left by an
+    // interruption after the write but before the final journal save.
+    let journal = server.root.join("kovan/handoffs.json");
+    let mut rows: serde_json::Value = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    rows[0]["state"] = "assigning".into();
+    rows[0]["updated"] = 1.into();
+    fs::write(&journal, serde_json::to_vec(&rows).unwrap()).unwrap();
+    checked(cli(&["task", "%1", "Review"]));
+    checked(cli(&["accept", id]));
+    let saved: Vec<serde_json::Value> =
+        serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0]["id"], id);
+    assert_eq!(saved[0]["state"], "accepted");
+    assert!(!cli(&["accept", id]).status.success());
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let mut ok = true;

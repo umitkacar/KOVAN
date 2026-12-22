@@ -702,8 +702,8 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                         }
                     }
                     r.state = State::Cancelled;
+                    r.updated = now;
                 }
-                r.updated = now;
                 n
             }
         }
@@ -753,6 +753,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         let lock = unchanged(&dir, &snapshot)?;
         if !recovered {
             rows[index].state = State::Assigning;
+            rows[index].updated = now;
             save(&dir, &lock, &rows)?;
             drop(lock);
             let r = &rows[index];
@@ -763,6 +764,8 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 ))
             })?;
         } else {
+            // Recovery did not persist a new intent. Keep the on-disk
+            // timestamp for the full record comparison below.
             drop(lock);
         }
         // Other handoffs may have changed during the tmux write.
