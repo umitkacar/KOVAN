@@ -14,9 +14,10 @@ cleanup() {
     if [[ -n ${stopped:-} ]] && [[ $(ps -o ppid= -p "$stopped" | tr -d ' ') == "$parent" ]]; then
         kill -CONT "$stopped" 2>/dev/null || true
     fi
-    for name in one two shared operator replaced; do
+    for name in one two three shared operator replaced; do
         tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
     done
+    tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
     for name in "${ways[@]:-}"; do
         tmux -S "$s" kill-session -t "=way-$name" 2>/dev/null || true
         tmux -S "$socket_dir/middle-$name" kill-server 2>/dev/null || true
@@ -493,3 +494,29 @@ jq -es '.[0].panes[0].process != .[1].panes[0].process and
 queue_and_resume "job change"
 [[ ! -s $socket_dir/caller ]] || fail "input reached the returning shell"
 echo 'PASS  11 same pane and shell, changed foreground job refused'
+
+# KOVAN's own sidebar is no neighbour. It is made first and marked a moment later, and it comes and goes while somebody
+# types. A real neighbour still ends the view.
+home=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s beside -x 100 -y 24 -c "$socket_dir" 'echo BESIDE; exec cat > beside')
+tmux -S "$v" new-session -d -s three -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$home")" --interactive --own-window
+seen three BESIDE
+for n in 1 2 3 4 5 6; do
+    side=$(tmux -S "$s" split-window -h -d -P -F '#{pane_id}' -t "$home" -l 20 -c "$socket_dir" 'exec cat > aside')
+    tmux -S "$v" send-keys -t '=three:' "$n"
+    sleep .02
+    tmux -S "$s" set-option -p -t "$side" @kovan-sidebar 1
+    tmux -S "$v" send-keys -t '=three:' "$n"
+    seen three "$n$n"
+    tmux -S "$s" kill-pane -t "$side"
+done
+tmux -S "$v" send-keys -t '=three:' Enter
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/beside") == 112233445566 ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/beside") == 112233445566 ]] || fail "keys beside the sidebar: $(cat "$socket_dir/beside")"
+[[ ! -s $socket_dir/aside ]] || fail "a key reached the sidebar"
+tmux -S "$s" split-window -h -d -t "$home" 'exec cat'
+gone three
+echo 'PASS  21 a view goes on beside the own sidebar of KOVAN, and ends with a real neighbour'

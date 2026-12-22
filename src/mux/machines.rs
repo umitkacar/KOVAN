@@ -827,6 +827,8 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
+/// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
+const MARKED: Duration = Duration::from_millis(100);
 
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
@@ -866,10 +868,32 @@ impl OwnWindow<'_> {
     }
 
     fn check_window(&self) -> io::Result<()> {
+        let state = self.window_state()?;
+        let state = if state.contains("\nxx") {
+            thread::sleep(MARKED);
+            self.window_state()?
+        } else {
+            state
+        };
+        let Some((window, pane)) = state.split_once('\n') else {
+            return Err(io::Error::other("could not verify synchronize-panes"));
+        };
+        if !pane.starts_with("x ") {
+            return Err(io::Error::other(
+                "--own-window requires a single-pane window",
+            ));
+        }
+        if window != "off" || pane != "x 0" {
+            return Err(Self::synchronized());
+        }
+        Ok(())
+    }
+    /// The window's own value of `synchronize-panes`, then one x for each pane but KOVAN's sidebar, and the pane's value.
+    fn window_state(&self) -> io::Result<String> {
         // A pane override can mask the window option in a pane format.
         // Inspect the inherited window value and the effective pane value.
         let dest = self.pin.dest();
-        let state = self.mux.query(&[
+        self.mux.query(&[
             "-N",
             "show-options",
             "-Awv",
@@ -881,20 +905,8 @@ impl OwnWindow<'_> {
             "-p",
             "-t",
             &dest,
-            "#{window_panes} #{?synchronize-panes,1,0}",
-        ])?;
-        let Some((window, pane)) = state.split_once('\n') else {
-            return Err(io::Error::other("could not verify synchronize-panes"));
-        };
-        if !pane.starts_with("1 ") {
-            return Err(io::Error::other(
-                "--own-window requires a single-pane window",
-            ));
-        }
-        if window != "off" || pane != "1 0" {
-            return Err(Self::synchronized());
-        }
-        Ok(())
+            "#{P:#{?@kovan-sidebar,,x}} #{?synchronize-panes,1,0}",
+        ])
     }
 
     fn synchronized() -> io::Error {
@@ -921,12 +933,12 @@ impl OwnWindow<'_> {
         let dest = p.dest();
         let mut fields = concat!(
             "#{pid}.#{start_time}.#{session_id}.#{window_id}.#{pane_id}.#{pane_pid}",
-            ".#{pane_dead}.#{pane_in_mode}.#{?@kovan-sidebar,1,0}.#{window_panes}",
+            ".#{pane_dead}.#{pane_in_mode}.#{?@kovan-sidebar,1,0}.#{P:#{?@kovan-sidebar,,x}}",
             ".#{pane_input_off}.#{?synchronize-panes,1,0}"
         )
         .to_string();
         let mut expected = format!(
-            "{}.{}.${}.@{}.%{}.{}.0.0.0.1.0.0",
+            "{}.{}.${}.@{}.%{}.{}.0.0.0.x.0.0",
             p.server, p.started, p.session, p.window, p.pane, p.pid
         );
         if let Some(name) = &self.operator_session {
@@ -969,7 +981,13 @@ impl OwnWindow<'_> {
     }
 
     fn look(&self) -> io::Result<Frame> {
-        let reply = self.guarded(None)?.ok_or_else(Self::refused)?;
+        let reply = match self.guarded(None)? {
+            Some(reply) => reply,
+            None => {
+                thread::sleep(MARKED);
+                self.guarded(None)?.ok_or_else(Self::refused)?
+            }
+        };
         self.check_subject()?;
         match reply.split_once('\n') {
             Some(("off", frame)) => Frame::parse(frame),
