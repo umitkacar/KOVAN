@@ -10,6 +10,7 @@ export HOME="$dir" XDG_STATE_HOME="$dir/state" TERM=xterm-256color SHELL=/bin/sh
 s="$dir/source" v="$dir/terminal"
 cleanup() {
     if [[ -n ${held:-} ]]; then kill -CONT "$held" 2>/dev/null || true; fi
+    if [[ -n ${typing:-} ]]; then kill "$typing" 2>/dev/null || true; fi
     for name in shared private refused; do
         tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
     done
@@ -74,6 +75,23 @@ expect 'length==1 and .[0].word_hash==$a'
 kill -CONT "$held"
 held=
 expect 'length==2'
+# For each key the private view starts tmux and waits for it for a moment (state D). It has to stay in the list: a window
+# that finds its view missing locks the keyboard.
+while sleep .01; do tmux -S "$v" send-keys -t '=private:' x; done &
+typing=$!
+looks=()
+for n in 1 2 3 4; do
+    for _ in {1..60}; do
+        "$bin" -S "$s" snapshot --views | jq --arg b "$b" 'any(.views[]?; .word_hash==$b)'
+    done > "$dir/looks$n" &
+    looks+=($!)
+done
+wait "${looks[@]}"
+kill "$typing"
+wait "$typing" 2>/dev/null || true
+typing=
+[[ $(cat "$dir"/looks[1-4] | wc -l) == 240 ]] || fail "a snapshot failed while somebody typed"
+! grep -q false "$dir"/looks[1-4] || fail "the view was missing in $(cat "$dir"/looks[1-4] | grep -c false) of 240 snapshots while somebody typed"
 for name in private shared; do
     if [[ $name == private ]]; then
         pid=$private_pid
