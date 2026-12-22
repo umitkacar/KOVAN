@@ -77,7 +77,9 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 
 The optional root field `host` is an opaque, KOVAN-specific hint for detecting machine mix-ups. On Linux KOVAN asks `/usr/bin/systemd-id128` for the application-specific value and returns 32 lowercase hexadecimal digits. Without a usable provider or machine ID, the field is absent and the snapshot still succeeds. Version 1 is unchanged. Neither the raw system ID nor lookup diagnostics are returned.
 
-This hint stays the same across tmux restarts. Clones that retain the same machine ID share it, and a machine can report a false value. Never use it to authenticate a connection or authorize input. Verify the SSH host key independently.
+Treat a missing `host` as **unknown** for that snapshot. A timeout or incomplete response can omit the field on one call and leave it present on the next. Absence alone does not mean the machine changed.
+
+An authorized `--operator` snapshot includes the same machine-wide hint when available, even if the grant covers only one session. The hint stays the same across tmux restarts. Clones that retain the same machine ID share it, and a machine can report a false value. Never use it to authenticate a connection or authorize input. Verify the SSH host key independently.
 
 With `--clients`, the root also contains `clients`, an array of `{client_pid, created_s, pin}`. Each row describes a tmux client whose PID, creation time (Unix seconds) and active pane pin matched before and after the read. The pin must also occur in `panes`. A detached server returns an empty array. Without the flag the field is absent.
 

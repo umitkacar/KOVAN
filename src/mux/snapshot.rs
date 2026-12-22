@@ -27,7 +27,6 @@ const IDENTITY: &str = "#{pid} #{start_time} #{session_id} #{window_id} #{pane_i
 /// ourselves, use an unscoped fallback, or expose the helper's diagnostics.
 #[cfg(target_os = "linux")]
 fn host_id() -> Option<String> {
-    use std::io::Read;
     use std::process::{Command, Stdio};
     use wait_timeout::ChildExt;
 
@@ -51,13 +50,19 @@ fn host_id() -> Option<String> {
             return None;
         }
     }
+    read_host_id(child.stdout.take()?)
+}
+
+#[cfg(target_os = "linux")]
+fn read_host_id(pipe: impl io::Read + std::os::fd::AsFd) -> Option<String> {
+    use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+    use std::io::Read;
+    // The helper exited, but a descendant may still hold stdout open.
+    // Without EOF even a valid line may be followed by more output.
+    let flags = fcntl_getfl(&pipe).ok()?;
+    fcntl_setfl(&pipe, flags | OFlags::NONBLOCK).ok()?;
     let mut output = String::new();
-    child
-        .stdout
-        .take()?
-        .take(34)
-        .read_to_string(&mut output)
-        .ok()?;
+    pipe.take(34).read_to_string(&mut output).ok()?;
     let id = output.strip_suffix('\n')?;
     (id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         .then(|| id.to_owned())
@@ -528,6 +533,45 @@ pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_hint_requires_one_complete_line() {
+        let id = "0123456789abcdef0123456789abcdef";
+        for (data, expected) in [
+            (format!("{id}\n"), Some(id)),
+            (id.to_owned(), None),
+            (format!("{id}\nx"), None),
+            (format!("{id}\n{id}\n"), None),
+        ] {
+            let (reader, mut writer) = io::pipe().unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+            drop(writer);
+            assert_eq!(read_host_id(reader).as_deref(), expected);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_hint_does_not_wait_for_an_inherited_writer() {
+        use std::sync::mpsc;
+        let (reader, writer) = io::pipe().unwrap();
+        let status = std::process::Command::new("/bin/echo")
+            .arg("0123456789abcdef0123456789abcdef")
+            .stdout(writer.try_clone().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        // Retain a duplicate writer until after the read must have returned.
+        // A blocking implementation gets EOF only after the test times out.
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || tx.send(read_host_id(reader)).unwrap());
+        let result = rx.recv_timeout(Duration::from_secs(1));
+        drop(writer);
+        handle.join().unwrap();
+        assert_eq!(result.expect("waited for the remaining writer"), None);
+    }
 
     fn identities(raw: &str) -> io::Result<HashSet<(Pin, bool)>> {
         raw.lines()
