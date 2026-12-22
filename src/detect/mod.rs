@@ -2319,3 +2319,33 @@ fn packet_multiline_draft_is_named() {
         "idle"
     );
 }
+
+#[test]
+fn titled_claude_box_keeps_multiline_drafts_unavailable() {
+    for body in [
+        "❯ fix the parser\n  and add a test",
+        "❯\n  unfinished",
+        "❯ one\n  two\n  three",
+    ] {
+        let frame =
+            format!("✻ Finished\n Project summary ─\n{body}\n──────────\n  ? for shortcuts");
+        let styled = frame.replace("Project summary", "\x1b[36mProject summary\x1b[0m");
+        for screen in [&frame, &claude_capture::screen(&styled)] {
+            assert_eq!(
+                classify("claude", screen, "✳ ready"),
+                ("unknown".into(), "composer_has_text".into())
+            );
+        }
+    }
+    let empty = " Project summary ─\n❯\n──────────\n? for shortcuts";
+    assert_eq!(classify("claude", empty, "✳ ready").0, "idle");
+    assert_eq!(
+        classify(
+            "claude",
+            &format!("{empty}\nEnter to confirm · Esc to cancel"),
+            "✳ ready"
+        )
+        .0,
+        "blocked"
+    );
+}
