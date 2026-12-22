@@ -40,7 +40,7 @@ printed() { "$bin" -S "$two" snapshot | jq '.panes[0].printed_ms'; }
 silent=$(printed)
 sleep 1.2
 [[ $(printed) -eq $silent ]] || fail "silence moved the last output"
-tmux -S "$two" send-keys -t '=snap:' x Enter
+printf 'x\n' > "$(tmux -S "$two" display-message -p -t '=snap:' '#{pane_tty}')"
 sleep 0.2
 [[ $(printed) -gt $silent ]] || fail "output did not move the last output"
 tmux -S "$one" set-option -wt snap synchronize-panes on
