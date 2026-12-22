@@ -63,6 +63,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
 | `list` | Panes of one session | always JSON |
 | `snapshot` | Identity, state, reason and read time of every pane of a server | always JSON |
+| `timeline` | What one agent did since it began, from its own hooks | always JSON |
 | `preview` | Read the end of one pane | `--json` required |
 | `classify` | Classify a screen read from stdin | always JSON |
 | `report` | Publish a 30-second status for the calling pane | — |
@@ -240,6 +241,14 @@ kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients]
 Prints one versioned JSON object for the whole server, for a client that draws agent states beside live terminals. Each pane carries its full identity (server, session, window, pane, and the process of the agent), its state with the reason, the time of the read and the age of the evidence, all from one pass. It changes nothing. `--names` adds the session, window and pane labels, which can hold any text; a task title, report text, command or screen line is never in it. The output is always JSON, `--json` is accepted. It does not take `-t SESSION`. A failure exits 1 without JSON. [Fields](json-api.md#snapshot) <!-- src/mux/snapshot.rs -->
 
 Use `--clients` to look up the current pane of an attached terminal by its local tmux client PID. If the client has no matching row, withhold the state until the next successful match. This option does not enable names or authorize input.
+
+### `timeline`
+
+```text
+kovan [-L NAME | -S SOCKET] timeline PIN
+```
+
+Prints what one agent did since it began, as segments with a state, a start and an end. It needs the [hooks](live-events.md#switch-it-on) of the agent. Without them the whole time is one segment `unknown`. `PIN` is `SERVER.STARTED.SESSION.WINDOW.PANE.PID`, from the `pin` of [`snapshot`](#snapshot). [Fields](json-api.md#timeline) <!-- src/mux/timeline.rs -->
 
 ### `preview`
 
