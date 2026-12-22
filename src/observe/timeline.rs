@@ -212,7 +212,11 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
     let mut subject: Option<String> = None;
     let mut segments: Vec<Segment> = vec![];
     for value in samples {
-        if !value.is_object() {
+        if !value.is_object()
+            || value
+                .get("evidence")
+                .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
             return Err(invalid());
         }
         let s = Sample::deserialize(value).map_err(|_| invalid())?;

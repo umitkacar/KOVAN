@@ -213,3 +213,18 @@ fn hunt_positional_sample_cannot_claim_offline() {
         false,
     );
 }
+
+#[test]
+fn packet_positional_evidence_is_not_an_endpoint() {
+    run(
+        "kovan",
+        json!([{"at_ms":1,"row":null,"evidence":["endpoint",2,20]}]),
+        false,
+    );
+    let good = run(
+        "kovan",
+        json!([{"at_ms":1,"row":null,"evidence":{"kind":"endpoint","failed_probes":2,"until_ms":20}}]),
+        true,
+    );
+    assert_eq!(good["segments"][0]["primary"], "offline");
+}
