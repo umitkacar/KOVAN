@@ -59,7 +59,8 @@ prints one
 # The first output comes while a pass is on its way. That pass says nothing of it, and the time that the next one gives
 # is that of the output: it does not move when nothing more is printed.
 t new-window -d -t "=active:" -n late /bin/sh "$dir/printer.sh" "$dir/four"
-t set-hook -g after-list-clients "run-shell 'sleep 1.05; : > $dir/four; sleep 0.3'"
+t set-environment -g KOVAN_TEST_PRINT "$dir/four"
+t set-hook -g after-list-clients "run-shell 'sleep 1.05; : > \"\$KOVAN_TEST_PRINT\"; sleep 0.3'"
 during=$("$bin" -S "$socket" snapshot --clients | jq '.captured_ms as $at|.panes[]|select(.pin.pane==3)|.printed_ms==null and .captured_ms==$at')
 t set-hook -gu after-list-clients
 [[ $during == true && -e $dir/four.done ]] || fail "an output after the start of the pass: $during"
