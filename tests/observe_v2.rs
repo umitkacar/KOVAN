@@ -176,3 +176,39 @@ fn attention_wins_over_a_running_watch() {
     data["snapshot"] = json!([{}, {}]);
     observe(&["--replay", "claude"], data, false);
 }
+
+#[test]
+fn hunt_positional_replay_cannot_claim_verification() {
+    let mut input = verified_replay();
+    for event in input["events"].as_array_mut().unwrap() {
+        *event = json!([event["attempt"], event["seq"], event["event"]]);
+    }
+    observe(&["--replay", "codex"], input, false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn hunt_full_output_device_returns_an_error_without_panicking() {
+    for args in [["observe", "--catalog"], ["observe", "claude"]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kovan"))
+            .args(args)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .stdin(Stdio::piped())
+            .stdout(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if args[1] == "claude" {
+            child.stdin.take().unwrap().write_all(b"[]").unwrap();
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
+    }
+}

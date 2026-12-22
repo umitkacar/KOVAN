@@ -80,6 +80,9 @@ pub(super) fn replay(data: &Value) -> io::Result<Task> {
         .ok_or_else(invalid)?;
     let mut mark = NEW;
     for (i, value) in steps.iter().enumerate() {
+        if !value.is_object() {
+            return Err(invalid());
+        }
         let step = Step::deserialize(value).map_err(|_| invalid())?;
         if step.attempt != attempt || step.seq != i + 1 {
             return Err(invalid());

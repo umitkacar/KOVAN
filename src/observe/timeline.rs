@@ -212,6 +212,13 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
     let mut subject: Option<String> = None;
     let mut segments: Vec<Segment> = vec![];
     for value in samples {
+        if !value.is_object()
+            || value
+                .get("evidence")
+                .is_some_and(|v| !v.is_null() && !v.is_object())
+        {
+            return Err(invalid());
+        }
         let s = Sample::deserialize(value).map_err(|_| invalid())?;
         let row = if source == "t3" && s.row.get("thread").is_some() {
             &s.row["thread"]
@@ -237,8 +244,10 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
             canonical(source, raw, row)
         };
         let primary = apply(&s, base);
-        let cause = (source == "t3" && raw == "failed" && context_rejected(&s.row))
-            .then_some("context_limit");
+        let cause = (source == "t3"
+            && raw == "failed"
+            && (context_rejected(row) || context_rejected(&s.row)))
+        .then_some("context_limit");
         if let Some(last) = segments.last_mut() {
             if s.at_ms <= last.last_ms {
                 return Err(invalid());

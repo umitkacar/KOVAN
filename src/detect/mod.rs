@@ -3,6 +3,7 @@
 // Kovan changes: normalize names without inspecting processes, omit agents
 // without bundled screen rules, classify only the supplied tmux snapshot.
 
+pub(crate) mod claude_capture;
 pub mod launcher;
 mod manifest;
 mod startup;
@@ -109,10 +110,12 @@ const AMP_APPROVAL_OPTIONS: [&str; 4] = [
 
 // An option row of the dialog: the phrase starts the line once a selection marker is removed, so
 // prose that only mentions an option does not count.
+fn amp_option_text(line: &str) -> &str {
+    line.trim_start_matches(|c: char| matches!(c, '>' | '❯' | '›' | '•' | '*') || c.is_whitespace())
+}
+
 fn amp_option_row(line: &str) -> bool {
-    let row = line.trim_start_matches(|c: char| {
-        matches!(c, '>' | '❯' | '›' | '•' | '*') || c.is_whitespace()
-    });
+    let row = amp_option_text(line);
     AMP_APPROVAL_OPTIONS.iter().any(|o| row.starts_with(o))
 }
 
@@ -146,7 +149,7 @@ fn amp_approval_live(screen: &str) -> bool {
                         | "waiting for approval"
                         | "confirm tool call"
                         | "invoke tool"
-                ) || s.starts_with("approve")
+                ) || amp_option_text(&s).starts_with("approve")
                     || s.starts_with("allow editing file:")
                     || s.starts_with("allow creating file:")
             }))
@@ -165,7 +168,7 @@ fn footer_word(word: &str) -> bool {
     !word.is_empty()
         && word
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '~'))
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | '~'))
 }
 
 // With the shortcuts row hidden the model row is the only footer row, so the whole row
@@ -180,8 +183,11 @@ fn hidden_shortcuts_model_row(row: &str) -> bool {
     };
     let mut names = model.split(' ');
     let version = names.next().and_then(|name| name.strip_prefix("GPT-"));
-    version.is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()) && footer_word(v))
-        && names.next().is_none_or(footer_word)
+    version.is_some_and(|v| {
+        v.starts_with(|c: char| c.is_ascii_digit()) && v.is_ascii() && footer_word(v)
+    }) && names
+        .next()
+        .is_none_or(|name| name.is_ascii() && footer_word(name))
         && names.next().is_none()
         && footer_word(project)
         && matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh")
@@ -345,6 +351,9 @@ fn refine(
     {
         return ("unknown".into(), "composer_has_text".into());
     }
+    if id == "claude" && state == "idle" && manifest::running_shells(screen) {
+        return ("working".into(), "background_footer_working".into());
+    }
     if state == "idle" && rule == "composer_idle" && id == "qwen" {
         let prompt = screen
             .lines()
@@ -373,7 +382,14 @@ fn refine(
             .collect();
         // Inspect the live footer and at most its adjacent status above the composer.
         let prompt_pos = recent.iter().position(|line| line.starts_with('›'));
-        let limit = prompt_pos.map_or(3, |pos| pos + 2).min(recent.len());
+        let limit = prompt_pos
+            .map_or(3, |pos| {
+                let ruled = recent
+                    .get(pos + 1)
+                    .is_some_and(|s| s.starts_with("────") && s.chars().all(|c| c == '─'));
+                pos + 2 + usize::from(ruled)
+            })
+            .min(recent.len());
         if screen.contains("Pursuing goal") {
             static GOAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
             let goal = GOAL.get_or_init(|| {
@@ -403,8 +419,28 @@ fn refine(
             });
             // The row Codex draws its status on: the first line above the
             // composer that is not a queued message or a separator rule.
-            let status = recent[prompt + 1..].iter().copied().find(|s| {
-                !s.starts_with('↳') && !(s.starts_with("────") && s.chars().all(|c| c == '─'))
+            let mut above = recent[prompt + 1..]
+                .iter()
+                .copied()
+                .filter(|s| !(s.starts_with("────") && s.chars().all(|c| c == '─')))
+                .peekable();
+            let queued = above.peek().is_some_and(|s| s.starts_with('↳'));
+            let status = above.find(|s| !s.starts_with('↳'));
+            // A single Codex detail row can sit between the live timer and the input box.
+            if status.is_some_and(|s| s.starts_with("└ "))
+                && above.next().is_some_and(|s| {
+                    s.starts_with("• ") && manifest::final_timer_is_live(s) == Some(true)
+                })
+            {
+                return ("working".into(), "codex_active_footer".into());
+            }
+            // Ignore the right border only on a confirmed side-panel frame.
+            let status = status.map(|line| {
+                if side_placeholder(recent[prompt]) {
+                    line.trim_end_matches('│').trim_end()
+                } else {
+                    line
+                }
             });
             let reading = status.and_then(manifest::final_timer_is_live);
             // A finished summary may quote the hint before its own duration (#48).
@@ -412,7 +448,10 @@ fn refine(
                 && status.is_some_and(|s| {
                     s.starts_with("• ") && s.contains(" (") && s.contains("esc to interrupt)")
                 });
-            if active_hint || timer {
+            if active_hint
+                || timer
+                || (reading == Some(true) && status.is_some_and(|s| s.starts_with("• ")))
+            {
                 return ("working".into(), "codex_active_footer".into());
             }
             // A queued message directly above the composer is never refined to
@@ -420,12 +459,8 @@ fn refine(
             // that a turn runs: working only under a live timer or Codex's own
             // "Working (12s)" status, never under a bare duration, which also
             // ends finished summaries.
-            if recent.get(prompt + 1).is_some_and(|s| s.starts_with('↳')) {
-                let above = recent[prompt + 1..]
-                    .iter()
-                    .copied()
-                    .find(|s| !s.starts_with('↳'));
-                if above.is_some_and(|s| {
+            if queued {
+                if status.is_some_and(|s| {
                     manifest::final_timer_is_live(s) == Some(true)
                         || manifest::hintless_working_timer(s)
                 }) {
@@ -460,7 +495,7 @@ fn refine(
                 .rev()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .take(6)
+                .take(9)
                 .collect();
             if let Some(pos) = tail.iter().position(|l| l.starts_with('›')) {
                 let side = side_placeholder(tail[pos]);
@@ -515,6 +550,7 @@ fn refine(
                                 })
                             })
                     })
+                    && !codex_turn_above(screen, pos + 1)
                     && !tail[..pos]
                         .iter()
                         .any(|line| line.contains("interrupt") || line.contains("queued"))
@@ -533,6 +569,7 @@ fn refine(
                             !name.trim().is_empty() && !context.trim().is_empty()
                         })
                     && tail[0].contains("? for shortcuts")
+                    && !codex_turn_above(screen, pos + 1)
                     && !tail[..pos]
                         .iter()
                         .any(|s| s.contains("interrupt") || s.contains("queued"))
@@ -2053,4 +2090,232 @@ fn codex_rule_separated_activity_without_a_title() {
         "working"
     );
     assert_eq!(classify("codex", base, "").0, "idle");
+}
+
+#[test]
+fn hunt_codex_queue_above_box_stays_pending() {
+    let frame =
+        "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n? for shortcuts";
+    assert_eq!(classify("codex", frame, "").0, "idle");
+    let queued = format!("↳ next task\n{frame}");
+    assert_eq!(
+        classify("codex", &queued, ""),
+        ("unknown".into(), "codex_queued_input".into())
+    );
+    assert_eq!(
+        classify("codex", &format!("• Working (12s)\n{queued}"), "").0,
+        "working"
+    );
+}
+
+#[test]
+fn hunt_side_panel_border_does_not_hide_a_turn_timer() {
+    let footer = "› Ask Codex to do anything   │\nGPT-6.3-Astra medium · 36% left   │\n← for agents · ^/ for side   │";
+    let read = |status| classify("codex", &format!("{status}   │\n{footer}"), "").0;
+    assert_eq!(read("• Build finished (12s)"), "idle");
+    assert_eq!(read("• Working (12s)"), "unknown");
+    assert_eq!(
+        read("• Running tests (12s • ctrl+x to interrupt)"),
+        "working"
+    );
+}
+
+#[test]
+fn live_codex_tip_below_current_turn() {
+    let frame = "• Working (52s • esc to interrupt) · 1 background terminal running · ↓ to view\n  └ Tip: Use the menu\n──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n← for agents · ? for shortcuts";
+    for title in ["⠋ project", ""] {
+        assert_eq!(classify("codex", frame, title).0, "working");
+    }
+    // A later answer is not a live detail row. The earlier timer still
+    // prevents readiness until it leaves the recent window.
+    let answer = frame.replace("  └ Tip: Use the menu", "• Finished.");
+    assert_eq!(classify("codex", &answer, "").0, "unknown");
+    let (_, clear) = answer.split_once('\n').unwrap();
+    assert_eq!(classify("codex", clear, "").0, "idle");
+}
+
+#[test]
+fn live_claude_running_shell_count() {
+    let frame = "✻ Finished · 3 shells still running\n─────────\n❯\n─────────\n  session\n  ⏵⏵ accept edits on · 3 shells · ← 2 agents · ↓ to manage";
+    assert_eq!(
+        classify("claude", frame, "✳ ready"),
+        ("working".into(), "background_footer_working".into())
+    );
+    assert_eq!(
+        classify(
+            "claude",
+            &frame.replace("3 shells still", "2 shells still"),
+            "✳ ready"
+        )
+        .0,
+        "idle"
+    );
+    assert_eq!(
+        classify("claude", &frame.replace("3 shells", "0 shells"), "✳ ready").0,
+        "idle"
+    );
+    assert_eq!(
+        classify("claude", &frame.replace("3 shells", "1 shell"), "✳ ready").0,
+        "working"
+    );
+    assert_eq!(
+        classify(
+            "claude",
+            &format!("{frame}\nEnter to confirm · Esc to cancel"),
+            ""
+        )
+        .0,
+        "blocked"
+    );
+}
+
+#[test]
+fn live_nested_title_in_claude_prompt_rule() {
+    let frame = " Project notes ─\n❯ \n──────────\n? shortcuts";
+    assert_eq!(classify("claude", frame, "").0, "idle");
+    assert_eq!(
+        classify("claude", &frame.replace('❯', "❯ draft"), "").1,
+        "composer_has_text"
+    );
+    assert_ne!(
+        classify("claude", &frame.replace(" ─\n", "\n"), "").0,
+        "idle"
+    );
+}
+
+#[test]
+fn packet_quoted_timer_is_not_live() {
+    for prose in [
+        "It showed Working (12s • esc to interrupt)",
+        "  Working (12s • esc to interrupt)",
+    ] {
+        let screen = format!("{prose}\n──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts");
+        assert_eq!(classify("codex", &screen, "host").0, "unknown");
+    }
+}
+
+#[test]
+fn packet_corner_detail_below_live_status() {
+    let box_rows =
+        "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts";
+    for label in [
+        "Working",
+        "Running tests",
+        "Waiting for background terminal",
+    ] {
+        for detail in ["cargo test", "Tip: check help"] {
+            let screen=format!("• {label} (3m 53s • esc to interrupt) · 2 background terminals running …\n  └ {detail}\n{box_rows}");
+            for title in ["", "⠋ project"] {
+                assert_eq!(classify("codex", &screen, title).0, "working");
+            }
+        }
+    }
+    for summary in [
+        "• Build passed (12s)",
+        "It showed Working (12s • esc to interrupt)",
+    ] {
+        assert_ne!(
+            classify("codex", &format!("{summary}\n  └ details\n{box_rows}"), "").0,
+            "working"
+        );
+    }
+}
+
+#[test]
+fn packet_claude_capture_keeps_link_labels_only() {
+    let plain="✻ Finished · 3 shells still running\n──────────\n❯\n──────────\n⏵⏵ accept edits on · 3 shells · ↓ to manage";
+    for end in ["\x1b\\", "\x07"] {
+        let linked = plain.replace(
+            "3 shells still running",
+            &format!("\x1b]8;id=x;https://example.org{end}3 shells still running\x1b]8;;{end}"),
+        );
+        let clean = claude_capture::screen(&linked);
+        assert_eq!(clean, plain);
+        assert_eq!(
+            classify("claude", &clean, "").1,
+            "background_footer_working"
+        );
+    }
+}
+
+#[test]
+fn packet_shortcuts_never_clear_a_pending_turn() {
+    for footer in [
+        "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
+        "›\n──────────\nlocal · studio\n? for shortcuts",
+    ] {
+        assert_eq!(classify("codex", footer, "host").0, "idle");
+        for status in [
+            "↳ run tests and\nthen report back",
+            "• Working (9s • esc to interrupt)\n• Ran the tests",
+            "• Queued follow-up inputs\n  ↳ next\n    shift+← edit last queued message",
+        ] {
+            assert_ne!(
+                classify("codex", &format!("{status}\n{footer}"), "host").0,
+                "idle"
+            );
+        }
+    }
+}
+
+#[test]
+fn packet_amp_selected_approval_is_blocked() {
+    for marker in ["❯", ">", "›", "•", "*"] {
+        assert_eq!(
+            classify(
+                "amp",
+                &format!("{marker} Approve\n  Deny with feedback"),
+                "project - amp - session"
+            )
+            .0,
+            "blocked"
+        );
+    }
+    assert_ne!(
+        classify(
+            "amp",
+            "Example: Approve\nDeny with feedback",
+            "project - amp - session"
+        )
+        .0,
+        "blocked"
+    );
+}
+
+#[test]
+fn packet_goal_immediately_above_box_rule_is_live() {
+    let frame="Pursuing goal (2m)\n──────────\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(classify("codex", frame, "host").0, "working");
+    assert_eq!(
+        classify("codex", &frame.replace("(2m)", "(2m)\n• Completed"), "host").0,
+        "idle"
+    );
+}
+
+#[test]
+fn packet_turkish_project_in_compact_footer() {
+    let frame = "› Ask Codex to do anything\nGPT-6 · çalışma · medium";
+    assert_eq!(classify("codex", frame, "host").0, "idle");
+    assert_ne!(
+        classify("codex", &frame.replace("çalışma", "iki sözcük"), "host").0,
+        "idle"
+    );
+}
+
+#[test]
+fn packet_multiline_draft_is_named() {
+    let frame = "› one\n  two\n  three\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts";
+    assert_eq!(
+        classify("codex", frame, "host"),
+        ("unknown".into(), "composer_has_text".into())
+    );
+    assert_ne!(
+        classify(
+            "codex",
+            &frame.replace("› one", "› Ask Codex to do anything"),
+            "host"
+        )
+        .0,
+        "idle"
+    );
 }

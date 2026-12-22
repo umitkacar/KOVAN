@@ -275,3 +275,95 @@ fn the_private_directory_is_removed_on_every_path() {
     let path = seen.into_inner().unwrap();
     assert!(path.is_absolute() && !path.exists(), "{}", path.display());
 }
+
+#[test]
+fn live_claude_suggestion_and_draft_have_distinct_attributes() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let create = [
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-d",
+        "-s",
+        SESSION,
+        "-x",
+        "100",
+        "-y",
+        "24",
+    ];
+    let mut expected = Vec::new();
+    for (body, footer, state, detail) in [
+        ("plain draft", "shortcuts", "unknown", "composer_has_text"),
+        (
+            "plain draft",
+            "⏵⏵ accept edits on · 3 shells · ↓ to manage",
+            "unknown",
+            "composer_has_text",
+        ),
+        (
+            "\\033[2mHint\\033[0m draft",
+            "shortcuts",
+            "unknown",
+            "composer_has_text",
+        ),
+        (
+            "draft\\033[2m hint\\033[0m",
+            "shortcuts",
+            "unknown",
+            "composer_has_text",
+        ),
+        (
+            "\\033[38;2;2;100;100mcolored draft\\033[0m",
+            "shortcuts",
+            "unknown",
+            "composer_has_text",
+        ),
+        (
+            "\\033[2mSuggested next action\\033[0m",
+            "shortcuts",
+            "idle",
+            "live_prompt_box",
+        ),
+        (
+            "\\033[2mSuggested next action\\033[0m",
+            "⏵⏵ accept edits on · 3 shells · ↓ to manage",
+            "working",
+            "background_footer_working",
+        ),
+    ] {
+        let top = if footer.contains("shells") {
+            " Project summary ─"
+        } else {
+            "──────────"
+        };
+        let sequence = format!(
+            "✻ Finished · 3 shells still running\\n{top}\\n❯ {body}\\n──────────\\n{footer}\\n"
+        );
+        let id = server.pane(
+            if expected.is_empty() {
+                &create
+            } else {
+                &["new-window", "-d"]
+            },
+            &sequence,
+        );
+        server.tmux(&["set-option", "-p", "-t", &id, "@kovan-agent", "claude"]);
+        expected.push((id, state, detail));
+    }
+    let rows = server.list();
+    for (id, state, detail) in expected {
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap();
+        assert_eq!(row["state"], state, "{row}");
+        assert_eq!(row["detail"], detail, "{row}");
+        if state == "working" {
+            assert_eq!(row["work_mode"], "background");
+        }
+    }
+}

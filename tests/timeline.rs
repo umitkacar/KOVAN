@@ -188,3 +188,43 @@ fn evidence_is_scoped_and_expires() {
         ]
     );
 }
+
+#[test]
+fn hunt_nested_thread_context_error_has_the_same_cause_as_a_flat_row() {
+    let error = "API Error: 400 request (1025 tokens) exceeds the available context size (1024 tokens) PRIVATE";
+    let row = json!({"threadId":"PRIVATE","status":"failed","error":error});
+    let result = run(
+        "t3",
+        json!([
+            {"at_ms":1,"row":row},
+            {"at_ms":2,"row":{"thread":row}}
+        ]),
+        true,
+    );
+    assert_eq!(result["segments"][0]["cause"], "context_limit");
+    assert_eq!(result["segments"][0]["samples"], 2);
+}
+
+#[test]
+fn hunt_positional_sample_cannot_claim_offline() {
+    run(
+        "kovan",
+        json!([[1,null,{"kind":"endpoint","failed_probes":2,"until_ms":20}]]),
+        false,
+    );
+}
+
+#[test]
+fn packet_positional_evidence_is_not_an_endpoint() {
+    run(
+        "kovan",
+        json!([{"at_ms":1,"row":null,"evidence":["endpoint",2,20]}]),
+        false,
+    );
+    let good = run(
+        "kovan",
+        json!([{"at_ms":1,"row":null,"evidence":{"kind":"endpoint","failed_probes":2,"until_ms":20}}]),
+        true,
+    );
+    assert_eq!(good["segments"][0]["primary"], "offline");
+}

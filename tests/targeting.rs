@@ -542,3 +542,63 @@ fn open_refuses_a_window_moved_after_inventory() {
     );
     assert!(!result.status.success(), "stale target reported success");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn live_nested_shells_keep_foreground_codex_visible() {
+    let Some(mut server) = Server::start() else {
+        return;
+    };
+    server.session("depth", "base");
+    let agent = server.root.join("codex");
+    let launcher = server.root.join("node");
+    stand_in("/bin/cat", &agent);
+    stand_in("/bin/sh", &launcher);
+    let script = server.root.join("nested.bash");
+    fs::write(
+        &script,
+        r#"
+if (( $1 > 1 )); then
+    bash "$0" "$(($1-1))" "$2" "$3"
+else
+    "$2" -c '"$1" -u; :' node "$3"
+fi
+:
+"#,
+    )
+    .unwrap();
+    server.tmux(&[
+        "new-window",
+        "-d",
+        "-t",
+        "depth:",
+        "-n",
+        "stack",
+        "bash",
+        script.to_str().unwrap(),
+        "6",
+        launcher.to_str().unwrap(),
+        agent.to_str().unwrap(),
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        let text = checked(
+            server
+                .command(KOVAN)
+                .args(["-t", "depth", "list"])
+                .output()
+                .unwrap(),
+        );
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let row = rows
+            .iter()
+            .find(|r| r["window"].as_str().unwrap().ends_with(" stack"))
+            .unwrap();
+        if row["agent"] == "codex" {
+            assert_eq!(row["kind"], "agent");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{row}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
