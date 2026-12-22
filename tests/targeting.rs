@@ -194,6 +194,30 @@ fn accept_recovers_an_already_written_handoff() {
     assert!(!cli(&["accept", id]).status.success());
 }
 
+#[test]
+fn closing_session_does_not_hide_healthy_sessions() {
+    let Some(mut server) = Server::start() else {
+        common::skip("server inventory needs tmux");
+        return;
+    };
+    server.session("healthy", "work");
+    server.session("closing", "work");
+    server.tmux(&["set-option", "-t", "closing", "@kovan-ending", "1"]);
+    for verb in ["snapshot", "machine-inventory"] {
+        let raw = checked(server.command(KOVAN).arg(verb).output().unwrap());
+        let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let panes = data["panes"].as_array().unwrap();
+        assert_eq!(panes.len(), 1, "{verb}: {raw}");
+        assert_eq!(panes[0]["pin"]["pane"], 0, "{verb}: {raw}");
+    }
+    assert!(!server
+        .command(KOVAN)
+        .args(["-t", "closing", "list"])
+        .status()
+        .unwrap()
+        .success());
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let mut ok = true;

@@ -629,6 +629,10 @@ fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
         }
         found = Some(session);
         if ending == "1" {
+            // Server-wide readers can still inventory the other sessions.
+            if machine {
+                continue;
+            }
             return Err(io::ErrorKind::Interrupted.into());
         }
         // Count distinct windows, not panes, before excluding sidebars.
