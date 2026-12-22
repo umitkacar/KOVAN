@@ -214,6 +214,35 @@ fn wrapped_default_model(row: &str) -> bool {
         && fields.all(|field| footer_word(field) && !matches!(field, "queued" | "interrupt"))
 }
 
+// Codex uses the same arrow for a recap and a queued message. Read
+// bottom-up so a queue edit hint survives wrapped text, and check the
+// preceding nonempty row for the queue heading before dropping the arrow.
+fn codex_status_rows(screen: &str) -> impl Iterator<Item = &str> {
+    let mut rows = screen
+        .lines()
+        .rev()
+        .filter(|s| !s.trim().is_empty())
+        .peekable();
+    let mut edit_hint = false;
+    std::iter::from_fn(move || {
+        let row = rows.next()?;
+        let text = row.trim();
+        edit_hint |= text.ends_with("edit last queued message");
+        if !edit_hint
+            && row.starts_with("  ↳ Recap: ")
+            && !rows.peek().is_some_and(|above| {
+                let above = above.trim().trim_start_matches("• ");
+                above.starts_with("Queued follow-up inputs")
+                    || above.starts_with("Messages to be submitted")
+                    || above.ends_with("send immediately)")
+            })
+        {
+            return Some(text.trim_start_matches("↳ "));
+        }
+        Some(text)
+    })
+}
+
 // A row Codex draws while a turn is pending: a queued follow-up (`↳ …`) or a row with the
 // `esc to interrupt` hint, the markers `codex_active_footer` reads. The bare words "queued"
 // or "interrupt" in an answer are not such a row.
@@ -230,11 +259,7 @@ fn codex_turn_row(row: &str) -> bool {
 // A pending turn in the eight non-empty rows above the composer. `below` counts the composer
 // row and the footer rows under it; rows are trimmed and counted exactly as `tail` is.
 fn codex_turn_above(screen: &str, below: usize) -> bool {
-    screen
-        .lines()
-        .rev()
-        .map(str::trim)
-        .filter(|row| !row.is_empty())
+    codex_status_rows(screen)
         .skip(below)
         .take(8)
         .any(codex_turn_row)
@@ -394,13 +419,7 @@ fn refine(
         }
     }
     if id == "codex" && !matches!(state, "working" | "blocked") && rule != "transcript_viewer" {
-        let recent: Vec<_> = screen
-            .lines()
-            .rev()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .take(9)
-            .collect();
+        let recent: Vec<_> = codex_status_rows(screen).take(9).collect();
         // Inspect the live footer and at most its adjacent status above the composer.
         let prompt_pos = recent.iter().position(|line| line.starts_with('›'));
         let limit = prompt_pos
@@ -2478,4 +2497,71 @@ fn claude_status_below_box_preserves_draft() {
             "{frame}"
         );
     }
+}
+
+#[test]
+fn codex_idle_recap_is_not_a_queued_follow_up() {
+    for footer in [
+        "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
+        "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts",
+    ] {
+        for recap in [
+            "  ↳ Recap: Tests passed.",
+            "  ↳ Recap: Fixed the parser and\n    checked the result.",
+        ] {
+            let screen = format!("• Finished.\n{recap}\n{footer}");
+            assert_eq!(
+                classify("codex", &screen, "host"),
+                ("idle".into(), "codex_compact_ready".into()),
+                "{screen}"
+            );
+            assert_ne!(
+                classify(
+                    "codex",
+                    &screen.replace("Ask Codex to do anything", "draft"),
+                    "host"
+                )
+                .0,
+                "idle"
+            );
+        }
+    }
+}
+
+#[test]
+fn codex_queue_markers_override_recap_text() {
+    let footer = "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    for above in [
+        "• Queued follow-up inputs\n  ↳ Recap: continue",
+        "Queued follow-up inputs\n  ↳ Recap: continue\n    with the tests",
+        "  ↳ Recap: continue\n    shift+← edit last queued message",
+        "  ↳ Recap: continue\n    with the tests\n    shift+← edit last queued message",
+        "• Working (9s • esc to interrupt)\n  ↳ Recap: continue",
+        "  ↳ ordinary queue item",
+        "↳ Recap: unindented",
+    ] {
+        assert_ne!(
+            classify("codex", &format!("{above}\n{footer}"), "host").0,
+            "idle",
+            "{above}"
+        );
+    }
+}
+
+#[test]
+fn codex_recap_queued_until_turn_end() {
+    let screen = "• Messages to be submitted at end of turn\n  ↳ Recap: continue\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(
+        classify("codex", screen, "host"),
+        ("unknown".into(), "codex_queued_input".into())
+    );
+}
+
+#[test]
+fn codex_recap_queued_after_tool_call_with_wrapped_hint() {
+    let screen = "• Messages to be submitted after next tool call (press esc to\n  interrupt and send immediately)\n  ↳ Recap: continue\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(
+        classify("codex", screen, "host"),
+        ("unknown".into(), "codex_queued_input".into())
+    );
 }
