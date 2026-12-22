@@ -9,10 +9,12 @@ mod journal;
 mod launch;
 mod lifecycle;
 mod machines;
+mod paint;
 mod preview;
 mod snapshot;
 mod tasks;
 mod timeline;
+mod typed;
 mod wait;
 mod workspace;
 use crate::{

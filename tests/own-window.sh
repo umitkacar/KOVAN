@@ -291,6 +291,151 @@ tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  12 multiline input arrived as one bracketed paste'
 
+# The view shows the pane as the pane is: colours, line drawing, the cursor, and what the program
+# asked of the keys and the mouse.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; printf "\033[31mRED\033[0m \033(0qx\033(B \033[1;44mBAR   \033[0m\033[?1h\033[?1000h\033[?1006h\033[3;7H"; exec cat > asked'
+seen shared RED
+first=$(pin %0)
+start_one RED
+state() { tmux -S "$v" display-message -pt '=one:' '#{cursor_x} #{cursor_y} #{cursor_flag} #{keypad_cursor_flag} #{mouse_standard_flag} #{mouse_sgr_flag}'; }
+for _ in {1..100}; do
+    if [[ $(state) == '6 2 1 1 1 1' ]]; then break; fi
+    sleep .05
+done
+[[ $(state) == '6 2 1 1 1 1' ]] || fail "cursor and modes of the view: $(state)"
+picture=$(tmux -S "$v" capture-pane -e -N -p -t '=one:' | head -n 1)
+[[ $picture == *$'\033[31mRED\033['* && $picture == *' ─│ '* && $picture == *$'\033[44mBAR   \033['* ]] ||
+    fail "picture of the view: $(printf %q "$picture")"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  14 colours, line drawing, cursor and modes'
+
+# A prompt turns the paste mode off while it works and on again for the next line. Keys go on, at any speed.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty -echo -icanon; while printf "\033[?2004hREADY "; IFS= read -r line; do printf "\033[?2004l"; sleep .03; echo "$line" >> lines; done'
+seen shared READY
+first=$(pin %0)
+start_one READY
+for n in {1..12}; do
+    for key in r o w "$n" Enter; do
+        tmux -S "$v" send-keys -t '=one:' "$key"
+        sleep .02
+    done
+done
+for _ in {1..100}; do
+    if cmp -s <(printf 'row%s\n' {1..12}) "$socket_dir/lines"; then break; fi
+    sleep .05
+done
+cmp <(printf 'row%s\n' {1..12}) "$socket_dir/lines" || fail "lines typed into a prompt"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  15 typing goes on when a prompt changes the paste mode'
+
+# What a receiver got, and nothing else. It is alive when it also gets the ! that comes last, from the source itself.
+holds() {
+    tmux -S "$s" send-keys -t %0 -l '!'
+    for _ in {1..100}; do
+        if cmp -s <(printf "$2") "$socket_dir/$1"; then return 0; fi
+        sleep .05
+    done
+    fail "$3: $(od -c "$socket_dir/$1" | head -n 3)"
+}
+
+# The same change while a paste waits in the view: the paste must not arrive, a key must.
+changes_mode() {
+    : > "$socket_dir/$1"
+    tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+        "stty raw -echo; printf '\\033[?2004hASK'; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004lOFF'; exec cat > $1"
+    seen shared ASK
+    first=$(pin %0)
+    start_one ASK
+    pause_one
+    tmux -S "$s" send-keys -t %0 x
+    seen shared OFF
+}
+changes_mode late-paste
+printf 'one\ntwo\n' | tmux -S "$v" load-buffer -
+tmux -S "$v" paste-buffer -d -p -r -t '=one:'
+kill -CONT "$reader"
+stopped=
+gone one
+holds late-paste '!' "a paste arrived under another paste mode"
+changes_mode late-key
+tmux -S "$v" send-keys -t '=one:' k
+kill -CONT "$reader"
+stopped=
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/late-key") == k ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+# Where the program wants marks, a paste whose mark is cut in two arrives whole. Escape and an arrow arrive once each.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > cut-good'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30
+sleep .2
+tmux -S "$v" send-keys -t '=one:' -H 30 7e 6f 6e 65 0a 1b 5b 32 30 31 7e
+sleep .1
+tmux -S "$v" send-keys -t '=one:' -H 1b
+sleep .2
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 41
+printf '\033[200~one\n\033[201~\033\033[A' > "$socket_dir/expected"
+for _ in {1..100}; do
+    if cmp -s "$socket_dir/expected" "$socket_dir/cut-good"; then break; fi
+    sleep .05
+done
+cmp "$socket_dir/expected" "$socket_dir/cut-good" || fail "a paste in two parts, Escape or an arrow"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  16 a waiting paste is refused under another paste mode, a key is not'
+
+# Over a slow line our terminal hears of a new mode later than the view. What it sent until its answer was made under
+# the old one. A program that begins to want marks must not get lines without them, and a program that leaves them must
+# not get any part of a marked paste, wherever the mark is cut in two. The Escape key looks like the first part of one.
+if command -v python3 >/dev/null; then
+    slow() { # begins or leaves, what the terminal does, what has to arrive
+        local before=l after=h
+        if [[ $1 == leaves ]]; then before=h after=l; fi
+        : > "$socket_dir/slow-$1-$2"
+        tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+            "stty raw -echo; printf '\\033[?2004${before}ASK'; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004${after}ON'; exec cat > slow-$1-$2"
+        seen shared ASK
+        first=$(pin %0)
+        python3 -I "$(dirname "$0")/slow_terminal.py" "$bin" "$s" "$first" "$1" "$2"
+        holds "slow-$1-$2" "$3!" "slow terminal, the program $1 marks, $2"
+    }
+    slow begins lines-before ''
+    slow begins line-256 ''
+    slow begins line-300 ''
+    slow begins lines-after 'one\rtwo\r'
+    for cut in 1 2 3 4 5; do slow leaves "cut-$cut" ''; done
+    slow leaves escape '\033'
+    echo 'PASS  17 the answer of a slow terminal says under which paste mode its input was made'
+else
+    echo 'SKIP  17 python3 is missing'
+fi
+
+# A paste arrives as it is, also when it holds the bytes of a terminal's answer. Leaving the view in the middle of
+# a paste closes it, or the program would take the next keys of anybody as text.
+: > "$socket_dir/half"
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > half'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+sleep .3
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30 30 7e 61 1b 5b 30 6e 62 1b 5b 32 30 31 7e
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30 30 7e 63
+sleep .3
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+holds half '\033[200~a\033[0nb\033[201~\033[200~c\033[201~!' "a paste was changed or left open"
+echo 'PASS  18 a paste arrives as it is, and is closed when the view is left in its middle'
+
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \
