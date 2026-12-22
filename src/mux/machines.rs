@@ -15,6 +15,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::Cell,
     collections::HashSet,
     env, fs,
     io::{self, Read, Write},
@@ -848,13 +849,15 @@ struct OwnWindow<'a> {
     pin: &'a Pin,
     subject: (u32, u64),
     stopping: Arc<AtomicBool>,
+    /// The end mark of a paste is on its way. No wish to stop comes before it, however often it is said.
+    closing: Cell<bool>,
     socket: &'a str,
     operator_session: Option<String>,
 }
 
 impl OwnWindow<'_> {
     fn check_subject(&self) -> io::Result<()> {
-        if self.stopping.load(Ordering::Relaxed) {
+        if self.stopping.load(Ordering::Relaxed) && !self.closing.get() {
             return Err(io::ErrorKind::Interrupted.into());
         }
         if crate::detect::launcher::subject(self.pin.pid) != Some(self.subject) {
@@ -1067,7 +1070,7 @@ impl OwnWindow<'_> {
         if pasting {
             // The program waits for the end mark, and would take the next keys of somebody else as text. The same
             // conditions hold as for a key, but for the wish to stop.
-            self.stopping.store(false, Ordering::Relaxed);
+            self.closing.set(true);
             if self.check().is_ok() {
                 let _ = self.guarded(Ask::Keys(PASTE_END, true));
             }
@@ -1313,6 +1316,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     mux,
                     pin: &p,
                     stopping: Arc::new(AtomicBool::new(false)),
+                    closing: Cell::new(false),
                     subject: crate::detect::launcher::subject(p.pid).ok_or_else(|| {
                         io::Error::other("own-window foreground identity unavailable")
                     })?,

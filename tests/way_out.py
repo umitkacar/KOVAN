@@ -9,7 +9,7 @@ nobody: the next program has to get what is typed for it afterwards, and not one
 line by line. RECEIVED is the file of the program in the pane. HOW:
 
   key       Ctrl-]                               still     Ctrl-], then the line stands still for 1.5 seconds
-  signal    TERM, twice                          lines     the same for a paste without marks
+  signal    TERM, 40 times in 0.2 s              lines     the same for a paste without marks
   gone      another program takes the pane       display   the display of the view goes away, not its input
   mode      the program leaves its paste marks   deaf      a terminal that never answers
   between   a tmux between the terminal and the view answers for itself
@@ -187,9 +187,9 @@ while not os.path.exists(behind + ".ready"):
         if how == "signal":
             view = subprocess.run(["pgrep", "-P", str(child)], capture_output=True, text=True, check=True).stdout.split()[0]
             with contextlib.suppress(ProcessLookupError):
-                os.kill(int(view), signal.SIGTERM)
-                wait(0.05)
-                os.kill(int(view), signal.SIGTERM)
+                for _ in range(40):
+                    os.kill(int(view), signal.SIGTERM)
+                    time.sleep(0.005)
         elif how == "gone":
             subprocess.run(["tmux", "-S", socket, "respawn-pane", "-k", "-t", "%" + pin.split(".")[4], f"cat > {replaced}"],
                            check=True, env=env)
