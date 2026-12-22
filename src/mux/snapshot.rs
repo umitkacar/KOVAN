@@ -177,10 +177,11 @@ struct Row {
 /// The text after the pin is `WINDOW PRINTED RECORD`: two times in seconds and the record of the
 /// agent's hooks. The time of the window also moves with its other panes and when it is selected.
 ///
-/// This is the second word. A clock that was set back gives no time ahead.
+/// This is the second word. An output after the start of the pass is not told: a time cut down to it
+/// would lie before the output, and would move at the next pass although nothing was printed.
 fn printed(text: &str, captured_ms: u64) -> Option<u64> {
     let seconds: u64 = text.split(' ').nth(1)?.parse().ok()?;
-    (seconds > 0).then(|| seconds.saturating_mul(1000).min(captured_ms))
+    Some(seconds.saturating_mul(1000)).filter(|ms| (1..=captured_ms).contains(ms))
 }
 
 /// The first word and the record.
@@ -758,7 +759,10 @@ mod tests {
         for (text, expected) in [
             ("9 7 2/5/claude", Some(7_000)),
             ("9 7 ", Some(7_000)),
-            ("9 9999 ", Some(50_000)),
+            ("9 50 ", Some(50_000)),
+            // The pass began at 50.813 s, and the pane printed in the second after that.
+            ("9 51 ", None),
+            ("9 9999 ", None),
             ("9 0 ", None),
             // Before the first output, and an older tmux.
             ("9  2/5/claude", None),
@@ -766,7 +770,7 @@ mod tests {
             ("9 x ", None),
             ("9", None),
         ] {
-            assert_eq!(printed(text, 50_000), expected, "{text:?}");
+            assert_eq!(printed(text, 50_813), expected, "{text:?}");
         }
     }
 
