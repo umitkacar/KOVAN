@@ -61,6 +61,9 @@ impl Open {
     pub(crate) fn began(&self, start: u64, end: u64) -> bool {
         (self.from.saturating_sub(START_MS)..=self.last(end)).contains(&start)
     }
+    pub(crate) fn since(&self) -> u64 {
+        self.from
+    }
     pub(crate) fn last(&self, end: u64) -> u64 {
         self.to.unwrap_or(end).saturating_add(START_MS)
     }
@@ -241,6 +244,11 @@ impl Record {
             self.signal,
             "idle" | "done" | "failed" | "interrupted" | "ended"
         )
+    }
+
+    /// The tools of the turn that is open. A sub-agent does not report its own here.
+    pub(crate) fn tools(&self) -> impl Iterator<Item = &Open> {
+        self.open.iter().filter(|o| o.to.is_none())
     }
 
     pub(crate) fn left_commands(&self) -> bool {

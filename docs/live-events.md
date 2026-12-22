@@ -71,6 +71,16 @@ Three traps:
 - A watch, such as Claude's Monitor, is a fact in `signals` and does not make the agent busy.
 - A pane in copy mode cannot be read. Then the record alone says that a turn or a question is open.
 
+## Is it stuck?
+
+KOVAN gives three facts and no verdict:
+
+1. **What is open, and since when.** `signals` has a `tool` for each open tool of the turn, an `approval` or `waiting` for each question, `background` and `delegated`, each with its `at_ms`.
+2. **Whether something runs below the agent since then.** A `tool` has `processes`, the number of processes below the agent that began since the tool did, and `cpu_ms`, their processor time so far. They are found by their time, not by the tool: with two open tools the same process counts for both, and a process that something else began in that time counts too. Compare two readings: if `cpu_ms` grows, something there works. A tool that needs no process, such as a web request of the agent itself, has 0. On macOS both members are absent.
+3. **Since when the pane is quiet.** `printed_ms`, its own last output, with or without hooks. An agent that draws a moving sign prints all the time, so an output is no proof of progress, and silence is none of a fault.
+
+Who can end it follows from the first one: a tool its process, a question the person, a delegated task the sub-agent. "Stalled" needs a deadline that somebody declared; KOVAN has none and does not use the word.
+
 ## What the agent did until now
 
 `kovan timeline PIN` answers "what did this agent do in the last hour?". The same hook that writes the record also keeps the changes of state, in `@kovan-timeline` beside it: letters and times, no text. `PIN` is the pane's identity as `snapshot` gives it, in the form `SERVER.STARTED.SESSION.WINDOW.PANE.PID`. [Fields](json-api.md#timeline)

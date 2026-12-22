@@ -230,10 +230,22 @@ fn agent(pane_pid: u32) -> Option<Process> {
     None
 }
 
-/// When the processes below `pid` started, on the clock of the record. None when they cannot all be
-/// seen.
-#[cfg(target_os = "linux")]
+/// A process below the agent.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Child {
+    /// On the clock of the record.
+    pub started: u64,
+    /// The processor time of it and of its children that have ended.
+    pub cpu_ms: u64,
+}
+
+/// When the processes below `pid` started. None when they cannot all be seen.
 pub(super) fn below(pid: u32) -> Option<Vec<u64>> {
+    Some(children(pid)?.iter().map(|child| child.started).collect())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn children(pid: u32) -> Option<Vec<Child>> {
     const LIMIT: usize = 512;
     let mut found = Vec::new();
     let mut next = vec![pid];
@@ -252,9 +264,17 @@ pub(super) fn below(pid: u32) -> Option<Vec<u64>> {
                 if found.len() == LIMIT {
                     return None;
                 }
-                // Linux gives this in hundredths of a second on each machine KOVAN runs on.
-                if let Some(ticks) = stat(child, 19).filter(|_| stat_letter(child) != Some('Z')) {
-                    found.push(ticks * 10);
+                let Some(fields) = stat_fields(child) else {
+                    continue;
+                };
+                let fields: Vec<&str> = fields.split_ascii_whitespace().collect();
+                let number = |n: usize| fields.get(n).and_then(|f| f.parse::<u64>().ok());
+                // Linux gives times in hundredths of a second on each machine KOVAN runs on.
+                if let Some(ticks) = number(19).filter(|_| fields[0] != "Z") {
+                    found.push(Child {
+                        started: ticks * 10,
+                        cpu_ms: (11..15).filter_map(number).sum::<u64>() * 10,
+                    });
                     next.push(child);
                 }
             }
@@ -263,7 +283,7 @@ pub(super) fn below(pid: u32) -> Option<Vec<u64>> {
     Some(found)
 }
 #[cfg(not(target_os = "linux"))]
-pub(super) fn below(_: u32) -> Option<Vec<u64>> {
+pub(super) fn children(_: u32) -> Option<Vec<Child>> {
     None
 }
 
@@ -292,10 +312,6 @@ fn stat(pid: u32, field: usize) -> Option<u64> {
         .nth(field)?
         .parse()
         .ok()
-}
-#[cfg(target_os = "linux")]
-fn stat_letter(pid: u32) -> Option<char> {
-    stat_fields(pid)?.trim_start().chars().next()
 }
 
 #[cfg(not(target_os = "linux"))]

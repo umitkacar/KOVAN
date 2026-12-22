@@ -3,7 +3,7 @@
 //! The rules are written down in docs/live-events.md. Two of them come before all others: an open
 //! question to the operator is not hidden behind activity, and a hook never makes a pane `idle`
 //! that the screen does not call idle. Without a record the screen decides alone, as before.
-use super::home::activity::WorkMode;
+use super::{home::activity::WorkMode, hook::Child};
 use crate::observe::hook::{Question, Record};
 use serde::Serialize;
 
@@ -19,6 +19,17 @@ pub(super) struct Signal {
     source: &'static str,
     confidence: &'static str,
     at_ms: u64,
+    /// Of an open tool: what runs for it. Absent where the processes cannot be seen.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    work: Option<Work>,
+}
+
+/// The processes below the agent that began since the tool did. A tool without a process of its own
+/// has none. Nothing here says that it is stuck: a caller compares two readings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+struct Work {
+    processes: usize,
+    cpu_ms: u64,
 }
 
 /// What the screen says.
@@ -178,12 +189,19 @@ fn after_turn(record: &Record, below: impl FnOnce() -> Option<Vec<u64>>) -> Opti
 }
 
 /// Every fact with its witness, whatever the one state says.
-pub(super) fn signals(screen: Screen<'_>, record: &Record, reading: Reading) -> Vec<Signal> {
+/// The processes are asked for only when a tool is open.
+pub(super) fn signals(
+    screen: Screen<'_>,
+    record: &Record,
+    reading: Reading,
+    children: impl FnOnce() -> Option<Vec<Child>>,
+) -> Vec<Signal> {
     let hook = |signal, at: u64| Signal {
         signal,
         source: "hook",
         confidence: "direct",
         at_ms: reading.wall(at),
+        work: None,
     };
     let mut all = vec![hook(record.signal, record.at_ms)];
     all.extend(record.questions.iter().map(|q| {
@@ -193,6 +211,22 @@ pub(super) fn signals(screen: Screen<'_>, record: &Record, reading: Reading) -> 
         };
         hook(signal, q.at)
     }));
+    if record.tools().next().is_some() {
+        let children = children();
+        all.extend(record.tools().map(|tool| {
+            let work = children.as_ref().map(|all| {
+                let mine = all.iter().filter(|c| tool.began(c.started, u64::MAX));
+                Work {
+                    processes: mine.clone().count(),
+                    cpu_ms: mine.map(|c| c.cpu_ms).sum(),
+                }
+            });
+            Signal {
+                work,
+                ..hook("tool", tool.since())
+            }
+        }));
+    }
     let tasks = record.tasks;
     if tasks.shells + tasks.inner > 0 || record.left_commands() {
         all.push(hook("background", record.turn_ms));
@@ -219,6 +253,7 @@ pub(super) fn signals(screen: Screen<'_>, record: &Record, reading: Reading) -> 
             "inferred"
         },
         at_ms: reading.captured_ms,
+        work: None,
     });
     all
 }
@@ -421,7 +456,7 @@ mod tests {
         // A watch is a fact of its own. It does not make the agent busy.
         let r = record("done", NOW - 60_000, "watch=1");
         assert_eq!(state(screen("idle"), &r, Some(vec![5])), "idle");
-        assert!(signals(screen("idle"), &r, HERE)
+        assert!(signals(screen("idle"), &r, HERE, || None)
             .iter()
             .any(|s| s.signal == "monitoring"));
     }
@@ -466,7 +501,7 @@ mod tests {
             assert_eq!(late.wall(v.at_ms), 4_950_007);
             assert!(late.wall(v.at_ms) < HERE.wall_ms - 40_000);
             assert_eq!(
-                signals(screen("unknown"), &r, late)[1].at_ms,
+                signals(screen("unknown"), &r, late, || None)[1].at_ms,
                 4_950_007,
                 "{delay}"
             );
@@ -524,13 +559,57 @@ mod tests {
     }
 
     #[test]
+    fn an_open_tool_says_since_when_and_what_runs_for_it() {
+        let child = |started, cpu_ms| Child { started, cpu_ms };
+        // Two tools of the turn, and a command that an earlier turn left running.
+        let r = record(
+            "executing",
+            40_000,
+            "open=a.40000.0+b.60000.0+c.10000.20000",
+        );
+        let tools = |children: Option<Vec<Child>>| -> Vec<(u64, Option<Work>)> {
+            signals(screen("unknown"), &r, HERE, || children)
+                .iter()
+                .filter(|s| s.signal == "tool")
+                .map(|s| (s.at_ms, s.work))
+                .collect()
+        };
+        let work = |processes, cpu_ms| Some(Work { processes, cpu_ms });
+        let (first, second) = (4_940_007, 4_960_007);
+        assert_eq!(tools(None), [(first, None), (second, None)]);
+        // A server of the agent is older and is not counted.
+        let all = vec![child(1_000, 9_000), child(40_010, 70), child(60_020, 5)];
+        assert_eq!(
+            tools(Some(all)),
+            [(first, work(2, 75)), (second, work(1, 5))]
+        );
+        assert_eq!(
+            tools(Some(vec![])),
+            [(first, work(0, 0)), (second, work(0, 0))]
+        );
+        let one = signals(screen("unknown"), &r, HERE, || Some(vec![child(60_020, 5)]));
+        let text = serde_json::to_value(&one[2]).unwrap();
+        assert_eq!(
+            text,
+            serde_json::json!({"signal": "tool", "source": "hook", "confidence": "direct",
+                               "at_ms": second, "processes": 1, "cpu_ms": 5})
+        );
+        assert!(serde_json::to_value(&one[0])
+            .unwrap()
+            .get("processes")
+            .is_none());
+    }
+
+    #[test]
     fn each_fact_keeps_its_witness() {
         let r = record(
             "done",
             30_000,
             "shells=1 watch=1 asked=i.m.1.29000+a.ab.1.28000+a.cd.1.27000",
         );
-        let all = signals(with("working", WorkMode::Waiting), &r, HERE);
+        let all = signals(with("working", WorkMode::Waiting), &r, HERE, || {
+            panic!("no tool is open")
+        });
         let text: Vec<_> = all
             .iter()
             .map(|s| format!("{}/{}/{}/{}", s.signal, s.source, s.confidence, s.at_ms))

@@ -165,19 +165,33 @@ struct Row {
     state_reason: String,
     active: bool,
     synchronized: bool,
+    /// The last output of this pane, as tmux knows it: in whole seconds. Absent before the first one,
+    /// and where the server is a tmux that does not know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    printed_ms: Option<u64>,
     /// Each fact with its witness. Only where the agent's own hooks have recorded something.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     signals: Vec<join::Signal>,
 }
 
-/// The record of the agent's hooks and the last output of the window, in one text after the pin:
-/// `SECONDS RECORD`.
+/// The text after the pin is `WINDOW PRINTED RECORD`: two times in seconds and the record of the
+/// agent's hooks. The time of the window also moves with its other panes and when it is selected.
+///
+/// This is the second word. An output after the start of the pass is not told: a time cut down to it
+/// would lie before the output, and would move at the next pass although nothing was printed.
+fn printed(text: &str, captured_ms: u64) -> Option<u64> {
+    let seconds: u64 = text.split(' ').nth(1)?.parse().ok()?;
+    Some(seconds.saturating_mul(1000)).filter(|ms| (1..=captured_ms).contains(ms))
+}
+
+/// The first word and the record.
 fn witness(text: &str, process: Option<Process>, reading: join::Reading) -> Option<(u64, Record)> {
-    let (printed_s, record) = text.split_once(' ')?;
+    let (window_s, rest) = text.split_once(' ')?;
+    let (_, record) = rest.split_once(' ')?;
     let record = Record::parse(record)?;
     let process = process?;
     (record.process == (process.pid, process.started) && reading.accepts(&record))
-        .then_some((printed_s.parse().unwrap_or(u64::MAX), record))
+        .then_some((window_s.parse().unwrap_or(u64::MAX), record))
 }
 
 #[derive(Debug, Serialize)]
@@ -375,7 +389,7 @@ fn read(
         .transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
     let format = format!(
-        "{identity} #{{window_activity}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
+        "{identity} #{{window_activity}} #{{pane_last_output_time}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
         hook::OPTION,
         super::PANE_FORMAT
     );
@@ -414,15 +428,17 @@ fn read(
         let mut state_reason = clean(&pane.activity.state_reason);
         let mut signals = Vec::new();
         let mut evidence_ms = evidence(entry.report, counted, captured_ms);
-        if let Some((printed_s, record)) = witness(rest, process, reading) {
+        if let Some((window_s, record)) = witness(rest, process, reading) {
             let screen = join::Screen {
                 state: &state,
                 mode: work_mode,
                 // tmux gives whole seconds, and other panes were read since it did.
                 still_ms: captured_ms
-                    .saturating_sub(printed_s.saturating_add(1).saturating_mul(1000)),
+                    .saturating_sub(window_s.saturating_add(1).saturating_mul(1000)),
             };
-            signals = join::signals(screen, &record, reading);
+            signals = join::signals(screen, &record, reading, || {
+                hook::children(record.process.0)
+            });
             let verdict = join::join(screen, &record, reading, || hook::below(record.process.0));
             if let Some(verdict) = verdict {
                 state = verdict.state.into();
@@ -457,6 +473,7 @@ fn read(
             state_reason,
             active: pane.active,
             synchronized,
+            printed_ms: printed(rest, captured_ms),
             signals,
         });
     }
@@ -603,6 +620,7 @@ mod tests {
             state_reason: "osc_title_working".into(),
             active: true,
             synchronized: false,
+            printed_ms: None,
             signals: Vec::new(),
         }
     }
@@ -734,6 +752,26 @@ mod tests {
         assert_eq!(in_scope(raw, None).unwrap(), ["1 a", "2 b", "3 c"]);
         assert!(in_scope("1 a\x1f/a/t\x1fone", Some(&grant)).is_err());
         assert!(in_scope("1 a", None).is_err());
+    }
+
+    #[test]
+    fn the_last_output_is_read_with_or_without_a_record() {
+        for (text, expected) in [
+            ("9 7 2/5/claude", Some(7_000)),
+            ("9 7 ", Some(7_000)),
+            ("9 50 ", Some(50_000)),
+            // The pass began at 50.813 s, and the pane printed in the second after that.
+            ("9 51 ", None),
+            ("9 9999 ", None),
+            ("9 0 ", None),
+            // Before the first output, and an older tmux.
+            ("9  2/5/claude", None),
+            ("9  ", None),
+            ("9 x ", None),
+            ("9", None),
+        ] {
+            assert_eq!(printed(text, 50_813), expected, "{text:?}");
+        }
     }
 
     #[test]
