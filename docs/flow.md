@@ -50,6 +50,8 @@ kovan -L kovan flow studio verify docs1 reviewer 1 --subject "$(git rev-parse HE
 
 `show` then has `"review":"subject"`. Without a version, also in a journal from before this option, it has `"review":"no version given"`, and the desk shows `REVIEWED` in place of `VERIFIED`.
 
+The word stands in the thread, as an event after the result. So it survives an older KOVAN that writes the same journal during an update. An older KOVAN does not ask for the word when it records a review: such a review reads `no version given`, although the result names one.
+
 | Situation | Action |
 | --- | --- |
 | Lost response | Query `show ID`. Replay the same submission with its original ID and arguments. Conflicting content is refused. A repeated start is refused. An identical result returns the recorded outcome. |

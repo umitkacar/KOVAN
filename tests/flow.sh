@@ -61,7 +61,7 @@ f result job1 alice 1 ok "Reviewed" "docs.md" --subject tree-1 | jq -e '.subject
 reject f result job1 alice 1 ok "Reviewed" "docs.md" --subject tree-2
 reject f result job1 alice 1 ok "Reviewed" "docs.md"
 reject f result job1 alice 1 ok "Changed" "docs.md"
-f show job1 | jq -e '[.events[].kind]==["submitted","recorded","seen","accepted","started","question","answer","result"]' >/dev/null
+f show job1 | jq -e '[.events[].kind]==["submitted","recorded","seen","accepted","started","question","answer","result","subject"]' >/dev/null
 reject f verify job1 alice 1
 reject "$bin" -S "$socket" flow other show job1
 # Verification requires an independent enrolled pane. Exercise the real
@@ -83,10 +83,15 @@ done
 jq -e '.state=="verified" and .subject=="tree-1" and .review=="subject"' "$root/verified.json" >/dev/null
 [[ ! -e $root/wrong ]] || fail "a review for another version, or for none"
 f desk | grep -E '^  job1 +verified ' >/dev/null || fail "$(f desk)"
-# A journal from before the option: the review stays, and nobody takes it for a checked version.
+# An older KOVAN writes back only the fields that it knows. The version is in the thread and stays.
 journal="$root/state/kovan/flow-v1.json"
-jq -c '(.jobs[]|select(.id=="job1")) |= del(.subject)' "$journal" >"$root/old.json"
-cat "$root/old.json" >"$journal"
+rewrite() { jq -c "$1" "$journal" >"$root/old.json" && cat "$root/old.json" >"$journal"; }
+rewrite '.jobs |= map({project,id,origin,skill,title,worker,pin,attempt,previous,state,events:[.events[]|{seq,at_ms,kind,actor,to,body}],read,heartbeat_ms,outcome,evidence,summary})'
+f show job1 | jq -e '.subject=="tree-1" and .review=="subject"' >/dev/null || fail "$(f show job1)"
+# Its own review names no version, and neither does a journal from before. Nobody takes them for checked.
+rewrite '(.jobs[]|select(.id=="job1").events[]|select(.kind=="verified")).body = ""'
+f show job1 | jq -e '.subject=="tree-1" and .review=="no version given"' >/dev/null || fail "$(f show job1)"
+rewrite '(.jobs[]|select(.id=="job1").events) |= [.[]|select(.kind!="subject")]'
 f show job1 | jq -e '.state=="verified" and .subject==null and .review=="no version given"' >/dev/null
 f desk | grep -E '^  job1 +reviewed ' >/dev/null || fail "$(f desk)"
 f tick | jq -e '.jobs[1].state=="recorded"' >/dev/null

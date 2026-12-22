@@ -339,10 +339,10 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | `heartbeat_ms` | integer | Last lease renewal, 0 before acceptance. |
 | `outcome` | string | `ok`, `failed`, `partial` or empty. |
 | `summary`, `evidence` | string | From `result`. |
-| `subject` | string or null | The version of the work that the result is about, from `result ... --subject`. Null: nobody said. |
-| `review` | string | `none` until `verified`. Then `subject` if the review was for that version, or `no version given`. |
+| `subject` | string or null | The version of the work that the result is about, read from the `subject` event right after the result. Null: nobody said, or the thread contradicts itself. |
+| `review` | string | `none` until `verified`. Then `subject` if the review names the same version, or `no version given`. |
 
-**Event**: `seq` (1-based, contiguous), `at_ms`, `kind` (`submitted`, `recorded`, `seen`, `accepted`, `decline`, `started`, `question`, `answer`, `cancel`, `stopped`, `result`, `late_result`, `verified`, `stalled`), `actor` (label or `system`), `to` (recipient label, empty for `submitted` or when no worker is assigned yet), `body` (the title for `recorded`, the text for `question` and `answer`, the summary for `result` and `late_result`, the subject or `no version given` for `verified`, `No current heartbeat` for `stalled`, else empty). The transitions behind each kind are listed in [architecture.md](architecture.md#flow-ledger).
+**Event**: `seq` (1-based, contiguous), `at_ms`, `kind` (`submitted`, `recorded`, `seen`, `accepted`, `decline`, `started`, `question`, `answer`, `cancel`, `stopped`, `result`, `late_result`, `subject`, `verified`, `stalled`), `actor` (label or `system`), `to` (recipient label, empty for `submitted` and `subject` or when no worker is assigned yet), `body` (the title for `recorded`, the text for `question` and `answer`, the summary for `result` and `late_result`, the word for `subject`, that word or `no version given` for `verified`, `No current heartbeat` for `stalled`, else empty). The transitions behind each kind are listed in [architecture.md](architecture.md#flow-ledger).
 
 **Report** (`status`, `tick`):
 
