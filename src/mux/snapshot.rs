@@ -5,7 +5,9 @@
 use super::{
     home::activity::{Feed, WorkMode},
     inbox::clean,
-    lifecycle, Kind, Mux,
+    lifecycle,
+    machines::Operator,
+    Kind, Mux,
 };
 use crate::detect::launcher;
 use serde::Serialize;
@@ -115,6 +117,9 @@ struct Snapshot {
     /// Panes that ended or changed their identity during the pass, or have no process number.
     /// They are not in `panes`.
     skipped: usize,
+    /// Only the sessions of an operator grant were read. The others are not counted anywhere.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    limited: bool,
     panes: Vec<Row>,
     #[serde(skip_serializing_if = "Option::is_none")]
     clients: Option<Vec<Client>>,
@@ -215,7 +220,19 @@ fn pane_sample(raw: &str) -> io::Result<(Pin, bool)> {
     Ok((Pin::parse(identity)?, sync))
 }
 
-fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
+/// Whether a row belongs to the answer. A grant is for one server, so another one is an error and not
+/// an empty answer.
+fn granted(grant: Option<&Operator>, socket: &str, session: &str) -> io::Result<bool> {
+    let Some(grant) = grant else {
+        return Ok(true);
+    };
+    if !grant.is_for(socket) {
+        return Err(io::Error::other("The operator grant is for another server"));
+    }
+    Ok(grant.lists(socket, session))
+}
+
+fn read(mux: &Mux, names: bool, clients: bool, grant: Option<&Operator>) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
     let clients_before = clients.then(|| read_clients(mux)).transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
@@ -224,6 +241,10 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
     let mut feed = Feed::load();
     let mut rows = Vec::new();
     for (prefix, entry) in super::parse_rows(&raw, true)? {
+        // Before anything of the pane is read.
+        if !granted(grant, entry.socket_path, entry.session_name)? {
+            continue;
+        }
         let (pin, synchronized) = pane_sample(prefix)?;
         let process = process(&pin);
         feed.drop_before(pin.started);
@@ -259,11 +280,22 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
             synchronized,
         });
     }
-    let raw = mux.query(&["-N", "list-panes", "-a", "-F", &identity])?;
-    let after = raw
-        .lines()
-        .map(pane_sample)
-        .collect::<io::Result<HashSet<_>>>()?;
+    let format = format!("{identity}\x1f#{{socket_path}}\x1f#{{session_name}}");
+    let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
+    let mut after = HashSet::new();
+    for line in raw.lines() {
+        let mut fields = line.splitn(3, '\x1f');
+        let mut field = || {
+            fields
+                .next()
+                .ok_or_else(|| io::Error::other("invalid pane identity"))
+        };
+        let (sample, socket, session) = (field()?, field()?, field()?);
+        // A session can get another name during the pass.
+        if granted(grant, socket, session)? {
+            after.insert(pane_sample(sample)?);
+        }
+    }
     let (panes, skipped) = settle(rows, &after, process);
     let clients = match clients_before {
         Some(before) => Some(stable_clients(before, read_clients(mux)?, &panes)),
@@ -274,6 +306,7 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
         captured_ms,
         finished_ms: lifecycle::now(),
         skipped,
+        limited: grant.is_some(),
         panes,
         clients,
     })
@@ -282,17 +315,24 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
 pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
     let mut seen = HashSet::new();
     for &flag in flags {
-        if !matches!(flag, "--json" | "--names" | "--clients") || !seen.insert(flag) {
+        if !matches!(flag, "--json" | "--names" | "--clients" | "--operator") || !seen.insert(flag)
+        {
             return Err(io::Error::other(
-                "use kovan snapshot [--json] [--names] [--clients]",
+                "use kovan snapshot [--json] [--names] [--clients] [--operator]",
             ));
         }
     }
+    // Without a readable grant there is no answer, and no narrower one either.
+    let grant = seen
+        .contains("--operator")
+        .then(Operator::load_labels)
+        .transpose()?;
     // The document is complete before its first byte is written: a failure prints no JSON.
     let mut text = serde_json::to_vec(&read(
         mux,
         seen.contains("--names"),
         seen.contains("--clients"),
+        grant.as_ref(),
     )?)?;
     text.push(b'\n');
     io::stdout().lock().write_all(&text)
@@ -445,6 +485,17 @@ mod tests {
     }
 
     #[test]
+    fn a_grant_is_for_one_server_and_names_its_sessions() {
+        let grant: Operator =
+            toml::from_str("socket='/a/s'\nkeyboard=false\nsessions=['one','two']").unwrap();
+        for (session, listed) in [("one", true), ("two", true), ("on", false), ("one ", false)] {
+            assert_eq!(granted(Some(&grant), "/a/s", session).unwrap(), listed);
+        }
+        assert!(granted(Some(&grant), "/a/t", "one").is_err());
+        assert!(granted(None, "/a/t", "any").unwrap());
+    }
+
+    #[test]
     fn synchronization_must_be_known_and_stable() {
         let identity = "10 1700000000 $0 @0 %0 500";
         let on = pane_sample(&format!("1 {identity}")).unwrap();
@@ -467,6 +518,7 @@ mod tests {
             finished_ms: 6,
             skipped: 0,
             clients: None,
+            limited: false,
             panes: vec![row("10 1700000000 $0 @0 %0 500")],
         })
         .unwrap();

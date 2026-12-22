@@ -122,7 +122,7 @@ enum Colony {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Operator {
+pub(super) struct Operator {
     socket: String,
     keyboard: bool,
     sessions: Vec<String>,
@@ -145,7 +145,7 @@ impl Operator {
         Self::read()?.checked(true)
     }
     /// Inventory only: a `keyboard = false` grant may still name sessions and teams.
-    fn load_labels() -> io::Result<Self> {
+    pub(super) fn load_labels() -> io::Result<Self> {
         Self::read()?.checked(false)
     }
     fn read() -> io::Result<Self> {
@@ -179,8 +179,11 @@ impl Operator {
         }
         Ok(self)
     }
+    pub(super) fn is_for(&self, socket: &str) -> bool {
+        self.socket == socket
+    }
     /// Inventory scope only: which rows a grant names. Input stays behind `permits`.
-    fn lists(&self, socket: &str, session: &str) -> bool {
+    pub(super) fn lists(&self, socket: &str, session: &str) -> bool {
         self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
     fn permits(&self, socket: &str, session: &str) -> bool {
