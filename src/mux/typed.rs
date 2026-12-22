@@ -36,8 +36,10 @@ const SILENT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(100);
 const STILL: Duration = Duration::from_millis(500);
 const GONE: Duration = Duration::from_secs(30);
-/// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
+/// Half a key is no key, so it may wait for its rest at any time. What a line has cut comes at once behind it.
 const CUT: Duration = Duration::from_secs(1);
+/// Escape alone is a key, too. It waits only as long as nobody notices.
+const ESCAPE: Duration = Duration::from_millis(25);
 /// More letters than a hand types between two reads. A long paste comes in parts, and the first part may hold
 /// no line end.
 const HAND: usize = 32;
@@ -148,21 +150,37 @@ fn tell(out: &mut impl Write, text: &str) {
     let _ = write!(out, "\x1b[999;1H\x1b[2K\x1b[0;7m {text} \x1b[0m").and_then(|()| out.flush());
 }
 
-/// The length of the first part of a mark, an answer or a report of the mouse at the end of these bytes.
+/// How many bytes at the end of these are the beginning of something that has not come whole yet: a key with a name, a mark,
+/// an answer, a report of the mouse, or a letter of more than one byte. Escape alone is the beginning of one, or a key.
 fn cut(bytes: &[u8]) -> usize {
-    if let Some(at) = bytes.iter().rposition(|b| *b == 0x1b) {
-        let numbers = bytes[at..].strip_prefix(b"\x1b[<");
-        if numbers.is_some_and(|n| n.len() < 16 && n.iter().all(|b| matches!(b, b'0'..=b';'))) {
-            return bytes.len() - at;
-        }
-    }
-    let begins = |n: &usize| {
-        [PASTE_START, PASTE_END, ANSWER]
-            .iter()
-            .chain(&WORDS)
-            .any(|mark| *n < mark.len() && bytes.ends_with(&mark[..*n]))
+    let rest = |b: &u8| matches!(b, 0x80..=0xbf);
+    let known = bytes.iter().rev().take_while(|b| rest(b)).count();
+    let (before, last) = bytes.split_at(bytes.len() - known);
+    let letter = match before.last() {
+        Some(0xc0..=0xdf) => 1,
+        Some(0xe0..=0xef) => 2,
+        Some(0xf0..=0xf7) => 3,
+        _ => 0,
     };
-    (1..WORDS[0].len()).rev().find(begins).unwrap_or(0)
+    if last.len() < letter {
+        // With Alt when Escape stands before it.
+        let alt = before[..before.len() - 1].ends_with(b"\x1b");
+        return 1 + known + usize::from(alt);
+    }
+    let Some(at) = bytes.iter().rposition(|b| *b == 0x1b) else {
+        return 0;
+    };
+    let whole = match &bytes[at + 1..] {
+        [] | [b'O'] => false,
+        // Numbers and signs, and then the letter or `~` that ends it.
+        [b'[', rest @ ..] => rest.len() > 30 || rest.iter().any(|b| !matches!(b, b' '..=b'?')),
+        _ => true,
+    };
+    if whole {
+        0
+    } else {
+        bytes.len() - at
+    }
 }
 
 /// How many letters are in these bytes, spaces and line ends among them. Keys with a name, control keys and reports of the
@@ -438,11 +456,12 @@ impl Typed {
             bytes.drain(..at + found.len());
         }
         let cut = cut(&bytes);
-        let waits = !self.wishes.is_empty();
-        if cut > 1 || (cut == 1 && waits) {
+        if cut > 0 {
             self.held = bytes.split_off(bytes.len() - cut);
-            self.held_until = if waits {
+            self.held_until = if !self.wishes.is_empty() {
                 self.asked + SILENT
+            } else if self.held == b"\x1b" {
+                Instant::now() + ESCAPE
             } else {
                 Instant::now() + CUT
             };
@@ -450,10 +469,28 @@ impl Typed {
         self.give(&bytes);
     }
 
-    fn give(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
+    /// A paste with marks is a batch of its own. What stands before and behind it in the same read are keys.
+    fn give(&mut self, mut bytes: &[u8]) {
+        let find =
+            |bytes: &[u8], mark: &[u8]| bytes.windows(mark.len()).position(|part| part == mark);
+        while !bytes.is_empty() {
+            let keys = if self.open {
+                0
+            } else {
+                find(bytes, PASTE_START).unwrap_or(bytes.len())
+            };
+            let length = if keys > 0 {
+                keys
+            } else {
+                find(bytes, PASTE_END).map_or(bytes.len(), |end| end + PASTE_END.len())
+            };
+            let (first, rest) = bytes.split_at(length);
+            self.batch(first);
+            bytes = rest;
         }
+    }
+
+    fn batch(&mut self, bytes: &[u8]) {
         let mut marked = self.open;
         let known = self.tail.len();
         self.tail.extend(bytes);
@@ -707,20 +744,61 @@ mod tests {
     }
 
     #[test]
-    fn a_report_of_the_mouse_stays_in_one_piece() {
-        let report = b"\x1b[<64;120;40M";
-        for at in 2..report.len() {
-            let (terminal, mut typed) = Terminal::open();
-            terminal.sends(&[b"a", &report[..at]].concat());
-            assert_eq!(got(&mut typed), (b"a".to_vec(), Keys), "{at}");
-            assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout), "{at}");
-            terminal.sends(&report[at..]);
-            assert_eq!(got(&mut typed), (report.to_vec(), Keys), "{at}");
+    fn half_a_key_waits_for_its_rest() {
+        for key in [
+            &b"\x1b[<64;120;40M"[..],
+            b"\x1b[6;2~",
+            b"\x1b[A",
+            b"\x1bOA",
+            "ü".as_bytes(),
+            "中".as_bytes(),
+            "\x1b😀".as_bytes(),
+        ] {
+            for at in 1..key.len() {
+                let (terminal, mut typed) = Terminal::open();
+                terminal.sends(&[b"a", &key[..at]].concat());
+                assert_eq!(got(&mut typed), (b"a".to_vec(), Keys), "{key:?} {at}");
+                terminal.sends(&key[at..]);
+                assert_eq!(got(&mut typed), (key.to_vec(), Keys), "{key:?} {at}");
+            }
         }
-        // Something else that begins like that does not wait for ever.
+        // Something that never ends does not wait for ever, and what is whole does not wait.
         let (terminal, mut typed) = Terminal::open();
         terminal.sends(b"\x1b[<12");
+        assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
         assert_eq!(got(&mut typed), (b"\x1b[<12".to_vec(), Keys));
+        for whole in [
+            &b"\x1b[A"[..],
+            b"\x1bk",
+            b"ab",
+            "aü".as_bytes(),
+            b"\xbf",
+            b"\xe4bc",
+        ] {
+            assert_eq!(cut(whole), 0, "{whole:?}");
+        }
+    }
+
+    #[test]
+    fn a_paste_is_a_batch_of_its_own() {
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\r\x1b[200~one\r\x1b[201~k\x1b[200~two\x1b[201~\x1b[200~three");
+        terminal.sends(b"\r\x1b[201~\x1b[B");
+        for (bytes, kind, open) in [
+            (&b"\r"[..], Keys, false),
+            (b"\x1b[200~one\r\x1b[201~", Marked, false),
+            (b"k", Keys, false),
+            (b"\x1b[200~two\x1b[201~", Marked, false),
+            (b"\x1b[200~three", Marked, true),
+            (b"\r\x1b[201~", Marked, false),
+            (b"\x1b[B", Keys, false),
+        ] {
+            let batch = typed.next(WAIT).unwrap();
+            assert_eq!(
+                (&batch.bytes[..], batch.kind, batch.open),
+                (bytes, kind, open)
+            );
+        }
     }
 
     #[test]

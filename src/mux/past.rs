@@ -190,7 +190,9 @@ fn wheel(key: &[u8]) -> Option<isize> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::typed::{Kind, Typed};
     use super::*;
+    use std::{sync::mpsc::channel, time::Duration};
 
     const BEGIN: &[u8] = b"\x1b[5;2~";
     const UP: &[u8] = b"\x1b[<64;10;5M";
@@ -311,9 +313,35 @@ mod tests {
         }
     }
 
+    /// What the program gets and the place at the end when the keys come in these reads, with the reader in front as in the
+    /// loop of the view.
+    fn seen(reads: &[Vec<u8>]) -> (Vec<u8>, Option<usize>) {
+        let (to, from) = channel();
+        for read in reads {
+            to.send(read.clone()).unwrap();
+        }
+        drop(to);
+        let mut typed = Typed::new(from);
+        let (mut past, mut program) = (Past::default(), Vec::new());
+        while let Ok(mut batch) = typed.next(Duration::from_secs(5)) {
+            if batch.kind == Kind::Marked {
+                past.leave();
+            } else {
+                let (first, view) = past.takes(&batch.bytes, Some(PANE), 20, false);
+                typed.split(&mut batch, first);
+                if view {
+                    continue;
+                }
+            }
+            program.extend(batch.bytes);
+        }
+        (program, past.below())
+    }
+
     #[test]
     fn how_the_line_cuts_the_keys_changes_nothing() {
-        let keys: [&[u8]; 22] = [
+        let keys: [&[u8]; 24] = [
+            BEGIN,
             BEGIN,
             BEGIN,
             b"\x1b[6;2~",
@@ -326,7 +354,6 @@ mod tests {
             b"\x1b[F",
             b"\r",
             b"\x1b",
-            b"\x1b",
             b"\x03",
             b"y",
             b"1",
@@ -336,36 +363,36 @@ mod tests {
             b"\x1bk",
             b"\x1b[C",
             "ü".as_bytes(),
+            b"\x1b[200~p\r1\x1b[201~",
+            b"\x1b[200~\x1b[201~",
         ];
-        let mut chance = 1u64;
-        for _ in 0..1500 {
-            let mut row: Vec<&[u8]> = Vec::new();
-            for _ in 0..7 {
-                chance = chance
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                let key = keys[(chance >> 33) as usize % keys.len()];
+        let mut seed = 1u64;
+        let mut chance = |below: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        for _ in 0..4000 {
+            let mut row: Vec<Vec<u8>> = Vec::new();
+            for _ in 0..8 {
+                let key = keys[chance(keys.len())];
                 // Escape and a letter in one read are one key with Alt.
-                if row.last() != Some(&&b"\x1b"[..]) || key[0] == 0x1b {
-                    row.push(key);
+                if row.last().is_none_or(|last| last != b"\x1b") || key[0] == 0x1b {
+                    row.push(key.to_vec());
                 }
             }
-            let mut one = Past::default();
-            let alone: Vec<u8> = row.iter().flat_map(|key| one.keys(key)).collect();
-            for cuts in 0..1 << (row.len() - 1) {
-                let (mut past, mut got, mut read) = (Past::default(), Vec::new(), Vec::new());
-                for (at, key) in row.iter().enumerate() {
-                    read.extend(*key);
-                    if cuts >> at & 1 == 1 || at + 1 == row.len() {
-                        got.extend(past.keys(&read));
-                        read.clear();
+            let alone = seen(&row);
+            for often in [2, 3, 9, usize::MAX] {
+                let mut reads = vec![Vec::new()];
+                for byte in row.concat() {
+                    if chance(often) == 0 && often < usize::MAX {
+                        reads.push(Vec::new());
                     }
+                    reads.last_mut().unwrap().push(byte);
                 }
-                assert_eq!(
-                    (&got, past.below()),
-                    (&alone, one.below()),
-                    "{row:?}, cut {cuts:b}"
-                );
+                reads.retain(|read| !read.is_empty());
+                assert_eq!(seen(&reads), alone, "{row:?} came as {reads:?}");
             }
         }
     }
