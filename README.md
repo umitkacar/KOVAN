@@ -46,12 +46,12 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | s
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
-**0.9.0-alpha.4** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+**0.9.0-alpha.5** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
 
-To try the **0.9.0-alpha.5** candidate, build the checkout in a separate directory.
+To build the current checkout instead, use a separate installation directory.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
@@ -81,6 +81,10 @@ kovan demo
 <summary><b>Install options, package status and the offline tour</b></summary>
 
 **Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon have passed installation checks. The Mac source build uses Homebrew. The native image uses macOS system libraries at runtime. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
+
+<!-- release-key -->
+Releases are not signed yet. Until then a checksum shows a damaged download, not who made it.
+<!-- /release-key -->
 
 **Try a check-up** · Run `kovan check-up --smoke` to exercise a private terminal without touching your sessions. Use `kovan doctor --json` to share a report without local paths. [Package channels and availability](docs/distribution.md)
 

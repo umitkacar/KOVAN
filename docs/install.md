@@ -17,7 +17,7 @@ The source installer is available in this repository. The package targets below 
 
 ## Install from source
 
-For 0.9.0-alpha.5, install the prerequisites below and run `bash Install.command` in this checkout. To reproduce the earlier version, use the [source bootstrap](../install.sh) to download the pinned alpha.4 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.5 at b41acbac](https://github.com/umitkacar/KOVAN/commit/b41acbac82a46c9a00fa16345ba37ffb9f6fb27a), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
@@ -58,6 +58,16 @@ bash Install.command
 The [installer](../Install.command) checks the bundled tmux sources, fetches locked Rust dependencies, builds the pair and installs it under `~/.local`. With a populated cache, use `CARGO_NET_OFFLINE=true bash Install.command`. If you want the short command in the current shell, run `export PATH="$HOME/.local/bin:$PATH"`. No shell files are edited.
 
 To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. The 0.9.0-alpha.5 checkout installer can continue an interrupted copy. Run the same installer again: it completes a file at its own target path when all bytes of that file equal the start of the file that belongs there. Every other different file is refused, an empty one too. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
+
+## Check the signature
+
+A release has a list of its files, `SHA256SUMS`, and the owner's signature of that list, `SHA256SUMS.sig`. Together they show that the files are the ones the owner released. Take the key from this repository and not from the place of the download. `ssh-keygen` is part of macOS; on Ubuntu it comes with `openssh-client`.
+
+<!-- release-key -->
+Releases are not signed yet. Until then a checksum shows a damaged download, not who made it.
+<!-- /release-key -->
+
+The `install.sh` of a release makes the same check before it installs anything. It cannot vouch for itself, so check it here first if you did not get it from this repository. The [source bootstrap](../install.sh) builds from a pinned revision and does not use the signature.
 
 ## Install a native archive
 
