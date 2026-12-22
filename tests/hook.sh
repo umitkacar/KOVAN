@@ -81,6 +81,9 @@ head -c 5000000 /dev/zero | tr '\0' ' ' > "$dir/doc"
 printf '{"hook_event_name":"Interrupt"}' >> "$dir/doc"
 do_in_agent "\"\$kovan\" hook claude < $dir/doc > $dir/out 2>&1; echo \$? > $dir/rc"
 [[ $(cat "$dir/rc") == 0 && ! -s $dir/out && $(record) == "$before" ]] || fail "a document that is too large"
+# Its writer can finish, too.
+do_in_agent "set -o pipefail; cat $dir/doc | \"\$kovan\" hook claude; echo \$? > $dir/rc; set +o pipefail"
+[[ $(cat "$dir/rc") == 0 ]] || fail "the writer of a large document met a closed pipe"
 
 # An input that never ends: the agent waits for a moment, not for ever.
 do_in_agent "mkfifo $dir/never; exec 9<>$dir/never; s=\$(date +%s%3N); \"\$kovan\" hook claude <&9; echo \$? > $dir/rc; echo \$((\$(date +%s%3N) - s)) > $dir/ms"
@@ -99,6 +102,23 @@ echo '{"hook_event_name":"Interrupt"}' > "$dir/doc"
 TMUX="$socket,1,0" TMUX_PANE=%0 "$bin" hook claude < "$dir/doc" || fail "exit code outside"
 "$bin" hook claude < "$dir/doc" || fail "exit code without a pane"
 [[ $(record) == "$before" ]] || fail "a stranger wrote the record: $(record)"
+
+# An agent that this agent runs as a tool speaks for itself, with a terminal or without one.
+cp /bin/bash "$dir/bin/codex"
+send claude '{"hook_event_name":"PreToolUse","tool_use_id":"outer"}'
+send claude '{"hook_event_name":"PermissionRequest"}'
+before=$(record)
+for inner in claude codex; do
+    for event in Stop SessionEnd UserPromptSubmit; do
+        echo "{\"hook_event_name\":\"$event\"}" > "$dir/doc"
+        printf '%s\n' "\"$bin\" hook $inner < $dir/doc" 'exit 0' > "$dir/inner.sh"
+        do_in_agent "$dir/bin/$inner $dir/inner.sh; setsid -w $dir/bin/$inner $dir/inner.sh < /dev/null"
+        [[ $(record) == "$before" ]] || fail "an inner $inner wrote $event: $(record)"
+    done
+done
+# The times count from the start of the computer, so setting the clock changes nothing.
+up=$(cut -d. -f1 /proc/uptime)
+[[ $(($(field 2) / 1000)) -le $((up + 1)) && $(($(field 2) / 1000)) -ge $((up - 60)) ]] || fail "time $(field 2) at $up s"
 
 # Text of somebody else in the option is replaced, not run.
 tmux -S "$socket" set-option -pt %0 @kovan-hook "}#(touch $dir/ran)';x"
@@ -122,4 +142,4 @@ for provider in claude codex; do
         all(.hooks[]; .[0].hooks[0].command|endswith($p))' >/dev/null || fail "settings of $provider"
 done
 if "$bin" hook gemini < /dev/null 2>/dev/null; then fail "an unknown provider was accepted"; fi
-echo 'PASS  hook record, privacy, time limit, parallel hooks, foreign callers and a new agent'
+echo 'PASS  hook record, privacy, time limit, parallel hooks, foreign callers, an agent inside an agent and a new agent'

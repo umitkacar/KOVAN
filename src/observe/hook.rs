@@ -34,7 +34,8 @@ pub(crate) enum Question {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Record {
-    /// The time of the newest event that decided `signal`.
+    /// The time of the newest event that decided `signal`. All times are milliseconds since the
+    /// computer was started.
     pub at_ms: u64,
     pub provider: &'static str,
     pub signal: &'static str,

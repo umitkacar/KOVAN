@@ -2,7 +2,7 @@
 //!
 //! An agent waits for its hooks. So this command prints nothing, exits 0 whatever it reads, and ends
 //! after a fixed time. A fault here may cost a state; it never costs the agent a turn.
-use super::{lifecycle::now, Mux};
+use super::Mux;
 use crate::{
     detect::launcher,
     observe::hook::{apply, event, provider, Process, Record},
@@ -48,6 +48,17 @@ const CODEX: [&str; 10] = [
     "SessionEnd",
 ];
 
+/// Milliseconds since the computer was started, sleep included. No change of the wall clock moves
+/// it, so a clock that was set back cannot make every later event look old.
+pub(super) fn since_boot() -> u64 {
+    #[cfg(target_os = "linux")]
+    let id = rustix::time::ClockId::Boottime;
+    #[cfg(not(target_os = "linux"))]
+    let id = rustix::time::ClockId::Monotonic;
+    let at = rustix::time::clock_gettime(id);
+    at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000
+}
+
 pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
     match args {
         ["--print", name] if provider(name).is_some() => print(name),
@@ -55,7 +66,7 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
             let Some(kind) = provider(name) else {
                 return Err(usage());
             };
-            let at_ms = now();
+            let at_ms = since_boot();
             thread::spawn(|| {
                 thread::sleep(TIME);
                 std::process::exit(0);
@@ -93,8 +104,11 @@ fn print(name: &str) -> io::Result<()> {
 
 fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
     let mut bytes = Vec::new();
-    io::stdin().take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    let mut stdin = io::stdin().lock();
+    (&mut stdin).take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > LIMIT {
+        // Read on to the end, or the agent would write into a closed pipe.
+        let _ = io::copy(&mut stdin, &mut io::sink());
         return None;
     }
     let event = event(kind, &serde_json::from_slice(&bytes).ok()?)?;
@@ -156,7 +170,8 @@ fn swap(mux: &Mux, pane: &str, old: &str, new: &str) -> Option<String> {
 }
 
 /// The agent process that `snapshot` names for this pane, if it is one of our ancestors. A hook
-/// that somebody runs from elsewhere speaks for no agent.
+/// that somebody runs from elsewhere speaks for no agent, and an agent that this one started as a
+/// tool speaks for itself: its `Stop` must not close a question of the outer one.
 fn agent(pane_pid: u32) -> Option<Process> {
     let subject = launcher::subject(pane_pid)?;
     let mut pid = std::process::id();
@@ -165,11 +180,18 @@ fn agent(pane_pid: u32) -> Option<Process> {
         if pid == subject.0 {
             return Some(subject);
         }
-        if pid <= 1 || pid == pane_pid {
+        if pid <= 1 || pid == pane_pid || is_agent(pid) {
             return None;
         }
     }
     None
+}
+
+#[cfg(target_os = "linux")]
+use launcher::is_agent;
+#[cfg(not(target_os = "linux"))]
+fn is_agent(_: u32) -> bool {
+    true
 }
 
 #[cfg(target_os = "linux")]

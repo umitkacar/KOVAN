@@ -17,9 +17,11 @@ Codex runs a new or changed hook only after you trusted it with `/hooks`.
 
 ## The record
 
-`@kovan-hook` on the pane has twelve fields, separated by `/`: version, time of the event that decided the signal, provider, signal, background tasks, watches, agent process with its start, last turn boundary, last clearing of tools, open question of the main turn, open question of a sub-agent, open tools. An empty field is `-`. An open tool is a short hash of its call and a time. There is no prompt, answer, tool name, command, path or provider ID in it.
+`@kovan-hook` on the pane has twelve fields, separated by `/`: version, time of the event that decided the signal, provider, signal, background tasks, watches, agent process with its start, last turn boundary, last clearing of tools, open question of the main turn, open question of a sub-agent, open tools. An empty field is `-`. An open tool is a short hash of its call and a time. All times are milliseconds since the computer was started, so setting the clock changes nothing. There is no prompt, answer, tool name, command, path or provider ID in it.
 
-The record belongs to one agent process. Another agent in the same shell starts with an empty one.
+The record belongs to one agent process. Another agent in the same shell starts with an empty one. An agent that this agent runs as a tool, such as `codex exec` or `claude -p`, writes nothing into it.
+
+**The record is a hint and not a proof.** Each command that the agent runs could call `kovan hook` as well and say something else. So no dispatch, merge or approval may rest on it alone, and a question on the screen wins over a record without one.
 
 ## What the events mean
 
@@ -47,7 +49,7 @@ Three traps:
 
 ## Limits
 
-- One document of at most 4 MiB. One call ends after 200 ms at the latest. An event that is lost this way is not repeated.
+- One document of at most 4 MiB. A larger one is read to its end and ignored. One call ends after 200 ms at the latest. An event that is lost this way is not repeated.
 - At most 16 open tools; the oldest is dropped.
 - Hooks can overtake each other. Each part of the record has its own time: an event of an earlier turn opens no question and no tool, and an older question does not replace a newer one.
 - Do not add `"async": true` to the hook. Both programs wait for a hook before they go on, and that keeps the start of a tool before its end.
