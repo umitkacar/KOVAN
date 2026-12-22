@@ -277,6 +277,43 @@ fn the_private_directory_is_removed_on_every_path() {
 }
 
 #[test]
+fn claude_live_shell_summary_survives_status_rows() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let sequence = concat!(
+        "✻ Finished · 2 shells still running\\n",
+        "※ Recap: the build finished and the sample\\n  report is ready.\\n",
+        "How is Claude doing this session?\\n  1: Bad   2: Fine   3: Good   0: Dismiss\\n",
+        "                    ◎ /goal active (2h)\\n",
+        "──────────────\\n❯ \\n──────────────\\n",
+        "  project\\n  ⏵⏵ accept edits on · 2 shells · ↓ to manage\\n"
+    );
+    let id = server.pane(
+        &[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            SESSION,
+            "-x",
+            "100",
+            "-y",
+            "24",
+        ],
+        sequence,
+    );
+    server.tmux(&["set-option", "-p", "-t", &id, "@kovan-agent", "claude"]);
+    let rows = server.list();
+    let row = &rows[0];
+    assert_eq!(row["id"], id);
+    assert_eq!(row["detail"], "background_footer_working", "{row}");
+    assert_eq!(row["state"], "working");
+    assert_eq!(row["work_mode"], "background");
+}
+
+#[test]
 fn live_claude_suggestion_and_draft_have_distinct_attributes() {
     let Some(server) = Server::start() else {
         return;

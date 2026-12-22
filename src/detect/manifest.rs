@@ -1006,10 +1006,11 @@ pub(super) fn running_shells(screen: &str) -> bool {
     let summary = SUMMARY.get_or_init(|| {
         Regex::new(r"^[✻✳✽✢✶*·] .+ · ([1-9][0-9]* shells?) still running$").unwrap()
     });
+    // Keep indentation until we have identified wrapped recap text.
     let mut rows = screen
         .lines()
         .rev()
-        .map(str::trim)
+        .map(str::trim_end)
         .filter(|s| !s.is_empty());
     let Some(footer) = rows.next() else {
         return false;
@@ -1017,7 +1018,10 @@ pub(super) fn running_shells(screen: &str) -> bool {
     if !rows.by_ref().take(2).any(is_horizontal_rule) {
         return false;
     }
-    if !rows.next().is_some_and(|line| line.starts_with('❯')) {
+    if !rows
+        .next()
+        .is_some_and(|line| line.trim_start().starts_with('❯'))
+    {
         return false;
     }
     if !rows
@@ -1026,10 +1030,37 @@ pub(super) fn running_shells(screen: &str) -> bool {
     {
         return false;
     }
-    let Some(count) = rows.next().and_then(|line| summary.captures(line)) else {
-        return false;
-    };
-    footer.split('·').any(|part| part.trim() == &count[1])
+    // Walk upward from the box, never past a turn boundary. A wrapped line
+    // must belong to a recap, and survey answers must have their question.
+    let mut needs_recap = false;
+    let mut needs_question = false;
+    for raw in rows {
+        let line = raw.trim_start();
+        if line.starts_with("How is Claude doing this session?") && !needs_recap {
+            needs_question = false;
+        } else if needs_question {
+            return false;
+        } else if line.starts_with("※ Recap:") || line.starts_with("※ recap:") {
+            needs_recap = false;
+        } else if let Some(count) = summary.captures(line) {
+            return !needs_recap && footer.split('·').any(|part| part.trim() == &count[1]);
+        } else if line.starts_with("◎ /goal ") && !needs_recap {
+            continue;
+        } else if line.starts_with("1: Bad")
+            && line.contains("2: Fine")
+            && line.contains("3: Good")
+            && !needs_recap
+        {
+            needs_question = true;
+        } else if raw != line
+            && !line.starts_with(['❯', '●', '✻', '✳', '✽', '✢', '✶', '*', '·', '─', '◎', '※'])
+        {
+            needs_recap = true;
+        } else {
+            return false;
+        }
+    }
+    false
 }
 
 fn after_last_horizontal_rule(content: &str) -> &str {
