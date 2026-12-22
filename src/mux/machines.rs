@@ -306,6 +306,13 @@ impl Pin {
     fn id(&self) -> String {
         format!("%{}", self.pane)
     }
+    fn reserve_view(&self, word: &str, job: Option<(u32, u64)>) -> io::Result<()> {
+        let identity = format!(
+            "{} {} ${} @{} %{} {}",
+            self.server, self.started, self.session, self.window, self.pane, self.pid
+        );
+        super::snapshot::views::reserve(word, &identity, job)
+    }
     fn dest(&self) -> String {
         format!("${}:@{}.%{}", self.session, self.window, self.pane)
     }
@@ -879,7 +886,7 @@ impl OwnWindow<'_> {
         ))
     }
 
-    fn run(&self) -> io::Result<()> {
+    fn run(&self, view: Option<&str>) -> io::Result<()> {
         use crossterm::{
             cursor,
             event::{DisableBracketedPaste, EnableBracketedPaste},
@@ -923,6 +930,9 @@ impl OwnWindow<'_> {
         execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
         self.check()?;
         let mut frame = self.guarded(None)?;
+        if let Some(word) = view {
+            self.pin.reserve_view(word, Some(self.subject))?;
+        }
         // Read ahead while tmux checks a batch. SIGKILL discards bytes
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
@@ -1055,9 +1065,16 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         }
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
-        ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..])
-            if matches!(extra, [] | ["--own-window"]) =>
-        {
+        ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
+            let (own, view) = match extra {
+                [] => (false, None),
+                ["--own-window"] => (true, None),
+                ["--view", word] => (false, Some(*word)),
+                ["--own-window", "--view", word] | ["--view", word, "--own-window"] => {
+                    (true, Some(*word))
+                }
+                _ => return Err(io::Error::other("invalid machine-join flags")),
+            };
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
             let mut operator_session = None;
@@ -1081,7 +1098,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             } else if super::home::desk::managed(&socket) {
                 return Err(io::Error::other("managed machine is monitor only"));
             }
-            if !extra.is_empty() {
+            if own {
                 return OwnWindow {
                     mux,
                     pin: &p,
@@ -1092,7 +1109,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     socket: &socket,
                     operator_session,
                 }
-                .run();
+                .run(view);
+            }
+            if let Some(word) = view {
+                p.reserve_view(word, None)?;
             }
             Err(Command::new(crate::core_path())
                 .args(&mux.socket)

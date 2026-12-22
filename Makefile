@@ -32,6 +32,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/report.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/views.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/move-recovery.sh
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/experience.py
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py

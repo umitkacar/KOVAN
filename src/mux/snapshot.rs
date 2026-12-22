@@ -15,11 +15,14 @@ use std::{
     time::Duration,
 };
 
+pub(super) mod views;
+
 const VERSION: u8 = 1;
 const IDENTITY: &str = "#{pid} #{start_time} #{session_id} #{window_id} #{pane_id} #{pane_pid}";
 
 /// The same six numbers, under the same names, as the pin of `machines --json`.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Pin {
     server: u32,
     started: u64,
@@ -118,6 +121,8 @@ struct Snapshot {
     panes: Vec<Row>,
     #[serde(skip_serializing_if = "Option::is_none")]
     clients: Option<Vec<Client>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    views: Option<Vec<views::View>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -215,9 +220,10 @@ fn pane_sample(raw: &str) -> io::Result<(Pin, bool)> {
     Ok((Pin::parse(identity)?, sync))
 }
 
-fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
+fn read(mux: &Mux, names: bool, clients: bool, views: bool) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
-    let clients_before = clients.then(|| read_clients(mux)).transpose()?;
+    let initial = views.then(views::sample).transpose()?;
+    let clients_before = (clients || views).then(|| read_clients(mux)).transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
     let format = format!("{identity}\x1f{}", super::PANE_FORMAT);
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
@@ -265,26 +271,37 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
         .map(pane_sample)
         .collect::<io::Result<HashSet<_>>>()?;
     let (panes, skipped) = settle(rows, &after, process);
-    let clients = match clients_before {
+    let stable = match clients_before {
         Some(before) => Some(stable_clients(before, read_clients(mux)?, &panes)),
         None => None,
     };
+    let views = initial
+        .map(|before| -> io::Result<_> {
+            Ok(views::settle(
+                before,
+                &views::sample()?,
+                stable.as_deref().unwrap_or_default(),
+                &panes,
+            ))
+        })
+        .transpose()?;
     Ok(Snapshot {
         version: VERSION,
         captured_ms,
         finished_ms: lifecycle::now(),
         skipped,
         panes,
-        clients,
+        clients: stable.filter(|_| clients),
+        views,
     })
 }
 
 pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
     let mut seen = HashSet::new();
     for &flag in flags {
-        if !matches!(flag, "--json" | "--names" | "--clients") || !seen.insert(flag) {
+        if !matches!(flag, "--json" | "--names" | "--clients" | "--views") || !seen.insert(flag) {
             return Err(io::Error::other(
-                "use kovan snapshot [--json] [--names] [--clients]",
+                "use kovan snapshot [--json] [--names] [--clients] [--views]",
             ));
         }
     }
@@ -293,6 +310,7 @@ pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
         mux,
         seen.contains("--names"),
         seen.contains("--clients"),
+        seen.contains("--views"),
     )?)?;
     text.push(b'\n');
     io::stdout().lock().write_all(&text)
@@ -313,7 +331,7 @@ mod tests {
         started: 70,
     });
 
-    fn row(identity: &str) -> Row {
+    pub(super) fn row(identity: &str) -> Row {
         Row {
             pin: Pin::parse(identity).unwrap(),
             process: AGENT,
@@ -467,6 +485,7 @@ mod tests {
             finished_ms: 6,
             skipped: 0,
             clients: None,
+            views: None,
             panes: vec![row("10 1700000000 $0 @0 %0 500")],
         })
         .unwrap();
