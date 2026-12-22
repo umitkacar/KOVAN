@@ -569,7 +569,8 @@ const PANE_FORMAT:&str = concat!(
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}\x1f",
     // OSC 9;4 progress bar as tmux holds it. Optional: last, and absent in older rows.
-    "#{pane_pb_state}:#{pane_pb_progress}"
+    "#{pane_pb_state}:#{pane_pb_progress}\x1f",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-report-owner}"
 );
 struct Entry<'a> {
     session_name: &'a str,
@@ -617,6 +618,11 @@ fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
             ("", line)
         };
         let mut fields: Vec<_> = line.split('\x1f').collect();
+        let owner = if fields.len() == 25 {
+            fields.pop().unwrap_or_default()
+        } else {
+            ""
+        };
         let progress = if fields.len() == 24 {
             fields.pop().unwrap_or_default()
         } else {
@@ -640,6 +646,10 @@ fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
         }
         found = Some(session);
         if ending == "1" {
+            // Server-wide readers can still inventory the other sessions.
+            if machine {
+                continue;
+            }
             return Err(io::ErrorKind::Interrupted.into());
         }
         // Count distinct windows, not panes, before excluding sidebars.
@@ -671,7 +681,7 @@ fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
                 command: if agent.is_empty() { cmd } else { agent },
                 label,
                 title,
-                report,
+                report: lifecycle::current_report(report, owner, pid.parse().unwrap_or(0)),
                 sample: sample == "1",
                 task,
                 lane,
@@ -788,6 +798,18 @@ impl Mux {
         // Only the agent arm captures a screen to classify it.
         let (state, detail, read_status) = if entry.dead {
             ("down".into(), "pane process exited".into(), ReadStatus::Ok)
+        } else if let Some((_, "waiting")) = event {
+            (
+                "working".into(),
+                "pane_report_waiting".into(),
+                ReadStatus::Ok,
+            )
+        } else if let Some((_, "paused")) = event {
+            (
+                "blocked".into(),
+                "pane_report_paused".into(),
+                ReadStatus::Ok,
+            )
         } else if let Some((_, state)) = event {
             (
                 state.to_owned(),
@@ -1720,7 +1742,7 @@ mod tests {
         let feed = home::activity::Feed::default();
         // PANE_FORMAT order; "-" stands for an empty field.
         let fields: Vec<&str> =
-            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock -"
+            "$1 @1 %1 0 1:80:24 1 1 DEAD 0 0 0 work CMD - 0 0 - - - - - main /tmp/sock - -"
                 .split(' ')
                 .map(|field| match field {
                     "-" => "",

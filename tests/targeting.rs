@@ -194,6 +194,84 @@ fn accept_recovers_an_already_written_handoff() {
     assert!(!cli(&["accept", id]).status.success());
 }
 
+#[test]
+fn closing_session_does_not_hide_healthy_sessions() {
+    let Some(mut server) = Server::start() else {
+        common::skip("server inventory needs tmux");
+        return;
+    };
+    server.session("healthy", "work");
+    server.session("closing", "work");
+    server.tmux(&["set-option", "-t", "closing", "@kovan-ending", "1"]);
+    for verb in ["snapshot", "machine-inventory"] {
+        let raw = checked(server.command(KOVAN).arg(verb).output().unwrap());
+        let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let panes = data["panes"].as_array().unwrap();
+        assert_eq!(panes.len(), 1, "{verb}: {raw}");
+        assert_eq!(panes[0]["pin"]["pane"], 0, "{verb}: {raw}");
+    }
+    assert!(!server
+        .command(KOVAN)
+        .args(["-t", "closing", "list"])
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
+fn wait_survives_a_silent_private_server_until_its_own_deadline() {
+    use rustix::process::{kill_process, Pid, Signal};
+
+    let Some(mut server) = Server::start() else {
+        common::skip("wait recovery needs tmux");
+        return;
+    };
+    let wait = |server: &Server, ms: &str| {
+        server
+            .command(KOVAN)
+            .args([
+                "wait",
+                "%0",
+                "--until",
+                "unknown",
+                "--timeout-ms",
+                ms,
+                "--json",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let missing = wait(&server, "20000").wait_with_output().unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    server.session("quiet", "work");
+    let pid = server.tmux(&["display-message", "-pt", "%0", "#{pid}"]);
+    let pid = Pid::from_raw(pid.parse().unwrap()).unwrap();
+    // Ensure even a failed spawn resumes this private server before teardown.
+    struct Resume(Pid);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            kill_process(self.0, Signal::CONT).unwrap();
+        }
+    }
+    kill_process(pid, Signal::STOP).unwrap();
+    let resume = Resume(pid);
+    let long = wait(&server, "20000");
+    let short = wait(&server, "4000");
+    thread::sleep(Duration::from_secs(5));
+    drop(resume);
+    let long = long.wait_with_output().unwrap();
+    let short = short.wait_with_output().unwrap();
+    let matched: serde_json::Value = serde_json::from_str(&checked(long)).unwrap();
+    assert_eq!(matched["matched"], true);
+    assert_eq!(short.status.code(), Some(124));
+    let expired: serde_json::Value = serde_json::from_slice(&short.stdout).unwrap();
+    assert_eq!(expired["timed_out"], true);
+    assert!(expired["elapsed_ms"].as_u64().unwrap() >= 4000);
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let mut ok = true;
