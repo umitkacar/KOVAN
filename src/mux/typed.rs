@@ -339,6 +339,8 @@ impl Typed {
                 Ok(bytes) => Ok(bytes),
             };
             match read {
+                // Our terminal has another size: time to look.
+                Ok(bytes) if bytes.is_empty() => return Err(RecvTimeoutError::Timeout),
                 Ok(bytes) => {
                     self.at_once = std::mem::take(&mut self.silent) < QUIET;
                     self.held.extend(bytes);
@@ -434,6 +436,7 @@ impl Typed {
             };
             let left = GONE.saturating_sub(last.elapsed());
             bytes = match self.from.recv_timeout(wait.min(left)) {
+                Ok(bytes) if bytes.is_empty() => bytes,
                 Ok(bytes) => {
                     rested = last.elapsed() >= STILL;
                     last = Instant::now();
@@ -915,6 +918,23 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_read_ends_the_wait_and_changes_nothing() {
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\x1b[<64;1");
+        terminal.sends(b"");
+        let begun = Instant::now();
+        assert_eq!(typed.next(WAIT), Err(RecvTimeoutError::Timeout));
+        assert!(begun.elapsed() < SHORT);
+        // Half a key goes on waiting for its rest.
+        terminal.sends(b";1M");
+        assert_eq!(got(&mut typed), (b"\x1b[<64;1;1M".to_vec(), Keys));
+        // On the way out it is no byte that somebody sent.
+        terminal.sends(b"");
+        let (time, asked) = drained(typed, &terminal, true);
+        assert!(time < STILL && !asked, "{time:?} {asked}");
+    }
+
+    #[test]
     fn a_batch_in_two_parts_is_judged_as_if_it_had_come_in_two_reads() {
         let (terminal, mut typed) = Terminal::open();
         terminal.sends(b"ab\rcd");
@@ -1179,7 +1199,9 @@ mod tests {
             let (terminal, mut typed) = Terminal::open();
             typed.asked(false);
             typed.asked(true);
-            terminal.sends(word);
+            if !word.is_empty() {
+                terminal.sends(word);
+            }
             terminal.sends(ANSWER);
             terminal.sends(ANSWER);
             terminal.sends(b"by hand");

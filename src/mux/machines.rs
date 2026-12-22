@@ -848,6 +848,10 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
+/// When nothing has changed for this long, one look in a second is enough. Each look starts a program, and many views stay
+/// open for hours beside an agent that waits. A key, and a new size of our terminal, wake the view at once.
+const RESTED: Duration = Duration::from_secs(10);
+const REST: Duration = Duration::from_secs(1);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
 
@@ -1194,6 +1198,16 @@ impl OwnWindow<'_> {
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
         let (tx, rx) = sync_channel(16 * 1024 / CHUNK);
+        // Another size of our terminal is an empty read. When the terminal is gone both threads end, and the channel with them.
+        let mut sizes = signal_hook::iterator::Signals::new([signal_hook::consts::SIGWINCH])?;
+        let (gone, resized) = (sizes.handle(), tx.clone());
+        thread::spawn(move || {
+            for _ in sizes.forever() {
+                if resized.send(Vec::new()).is_err() {
+                    break;
+                }
+            }
+        });
         thread::spawn(move || {
             let mut buf = [0; CHUNK];
             let mut stdin = io::stdin().lock();
@@ -1202,6 +1216,7 @@ impl OwnWindow<'_> {
                     break;
                 }
             }
+            gone.close();
         });
         let mut typed = Typed::new(rx);
         let mut out = io::stdout();
@@ -1290,6 +1305,8 @@ impl OwnWindow<'_> {
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
+        // When something has changed last: the picture, or what somebody typed.
+        let mut stirred = looked;
         let mut tries = 0;
         let mut past = Past::default();
         let mut typing = false;
@@ -1324,6 +1341,7 @@ impl OwnWindow<'_> {
             }
             match typed.next(wait) {
                 Ok(mut batch) => {
+                    stirred = Instant::now();
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
@@ -1384,10 +1402,13 @@ impl OwnWindow<'_> {
             }
             let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
-            wait = if next == frame {
+            wait = if next != frame {
+                stirred = looked;
+                FLOWING
+            } else if stirred.elapsed() < RESTED {
                 LONGEST.min(wait * 2)
             } else {
-                FLOWING
+                REST
             };
             frame = next;
         }
