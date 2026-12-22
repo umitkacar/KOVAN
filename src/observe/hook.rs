@@ -4,10 +4,12 @@
 //! the provider gets into it. docs/live-events.md has the measured table behind the mapping.
 use serde_json::Value;
 
-/// Commands that were started and whose end was not reported. More than that are not needed to
-/// say that something is open.
-const OPEN_LIMIT: usize = 16;
-const VERSION: &str = "1";
+/// The oldest is dropped beyond this. Commands of earlier turns that have ended are taken out
+/// before, so a command that still runs is not pushed out by them.
+const LIST_LIMIT: usize = 16;
+const VERSION: &str = "2";
+/// Process starts are known to a hundredth of a second, on the clock of the record.
+const START_MS: u64 = 50;
 const SIGNALS: [&str; 8] = [
     "unknown",
     "idle",
@@ -32,6 +34,36 @@ pub(crate) enum Question {
     Input,
 }
 
+/// A tool without a reported end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Open {
+    /// A short hash of the call.
+    id: u32,
+    from: u64,
+    /// When its turn ended. Only Codex leaves a command open beyond that.
+    to: Option<u64>,
+}
+
+impl Open {
+    /// Whether a process that began at `start` can be this command. `end` stands in for the end of
+    /// a turn that still runs.
+    pub(crate) fn began(&self, start: u64, end: u64) -> bool {
+        (self.from.saturating_sub(START_MS)..=self.last(end)).contains(&start)
+    }
+    pub(crate) fn last(&self, end: u64) -> u64 {
+        self.to.unwrap_or(end).saturating_add(START_MS)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Tasks {
+    /// Commands in the background: each has a process.
+    pub shells: u32,
+    /// Sub-agents and other tasks inside the agent, without a process of their own.
+    pub inner: u32,
+    pub watches: u32,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Record {
     /// The time of the newest event that decided `signal`. All times are milliseconds since the
@@ -39,20 +71,45 @@ pub(crate) struct Record {
     pub at_ms: u64,
     pub provider: &'static str,
     pub signal: &'static str,
-    /// Tasks and watches that go on after the turn, as the provider counts them.
-    pub background: u32,
-    pub watches: u32,
+    /// What goes on after the turn, as the provider counted it at the last `Stop`.
+    pub tasks: Tasks,
     pub process: Process,
     /// When the present turn began, or the last one ended. Nothing older can open a question.
     pub turn_ms: u64,
-    /// The same for tools. Codex may leave a command running beyond its turn.
-    pub cleared_ms: u64,
+    /// The same for tools.
+    cleared_ms: u64,
+    /// Nothing older can open a question of a sub-agent.
+    alone_ms: u64,
     /// The newest question of the main turn that nothing has closed yet.
     pub asked: Option<(Question, u64)>,
-    /// The same of a sub-agent. The main turn goes on beside it and does not close it.
-    pub sub_asked: Option<u64>,
-    /// Tools without a reported end: a short hash of the call and the time of its start.
-    pub open: Vec<(u32, u64)>,
+    /// Sub-agents that wait for a person: a short hash of the sub-agent and the time. The main turn
+    /// and other sub-agents go on beside them and close nothing.
+    pub subs: Vec<(u32, u64)>,
+    pub open: Vec<Open>,
+}
+
+fn list(items: impl Iterator<Item = String>) -> String {
+    let items: Vec<_> = items.collect();
+    if items.is_empty() {
+        "-".into()
+    } else {
+        items.join("+")
+    }
+}
+
+fn parse_list<T>(text: &str, item: impl Fn(&str) -> Option<T>) -> Option<Vec<T>> {
+    if text == "-" {
+        return Some(Vec::new());
+    }
+    let items = text.split('+').map(item).collect::<Option<Vec<_>>>()?;
+    (items.len() <= LIST_LIMIT).then_some(items)
+}
+
+fn push<T>(items: &mut Vec<T>, item: T) {
+    if items.len() == LIST_LIMIT {
+        items.remove(0);
+    }
+    items.push(item);
 }
 
 impl Record {
@@ -61,13 +118,13 @@ impl Record {
             at_ms: 0,
             provider,
             signal: "unknown",
-            background: 0,
-            watches: 0,
+            tasks: Tasks::default(),
             process,
             turn_ms: 0,
             cleared_ms: 0,
+            alone_ms: 0,
             asked: None,
-            sub_asked: None,
+            subs: Vec::new(),
             open: Vec::new(),
         }
     }
@@ -79,34 +136,33 @@ impl Record {
             Some((Question::Approval, at)) => format!("a{at}"),
             Some((Question::Input, at)) => format!("i{at}"),
         };
-        let sub_asked = self.sub_asked.map_or("-".into(), |at| at.to_string());
-        let open: Vec<_> = self
-            .open
-            .iter()
-            .map(|(id, at)| format!("{id:x}.{at}"))
-            .collect();
-        let open = if open.is_empty() {
-            "-".into()
-        } else {
-            open.join("+")
-        };
+        let subs = list(self.subs.iter().map(|(id, at)| format!("{id:x}.{at}")));
+        let open = list(
+            self.open
+                .iter()
+                .map(|o| format!("{:x}.{}.{}", o.id, o.from, o.to.unwrap_or(0))),
+        );
+        let Tasks {
+            shells,
+            inner,
+            watches,
+        } = self.tasks;
         format!(
-            "{VERSION}/{}/{}/{}/{}/{}/{}.{}/{}/{}/{asked}/{sub_asked}/{open}",
+            "{VERSION}/{}/{}/{}/{shells}/{inner}/{watches}/{}.{}/{}/{}/{}/{asked}/{subs}/{open}",
             self.at_ms,
             self.provider,
             self.signal,
-            self.background,
-            self.watches,
             self.process.0,
             self.process.1,
             self.turn_ms,
             self.cleared_ms,
+            self.alone_ms,
         )
     }
 
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let fields: Vec<&str> = text.split('/').collect();
-        let &[VERSION, at, kind, signal, background, watches, process, turn, cleared, asked, sub_asked, open] =
+        let &[VERSION, at, kind, signal, shells, inner, watches, process, turn, cleared, alone, asked, subs, open] =
             fields.as_slice()
         else {
             return None;
@@ -118,32 +174,34 @@ impl Record {
             ("i", at) => Some((Question::Input, at.parse().ok()?)),
             _ => return None,
         };
-        let open = if open == "-" {
-            Vec::new()
-        } else {
-            open.split('+')
-                .map(|entry| {
-                    let (id, at) = entry.split_once('.')?;
-                    Some((u32::from_str_radix(id, 16).ok()?, at.parse().ok()?))
-                })
-                .collect::<Option<Vec<_>>>()?
-        };
-        (open.len() <= OPEN_LIMIT).then_some(())?;
+        let hash = |id| u32::from_str_radix(id, 16).ok();
         Some(Self {
             at_ms: at.parse().ok()?,
             provider: provider(kind)?,
             signal: SIGNALS.into_iter().find(|s| *s == signal)?,
-            background: background.parse().ok()?,
-            watches: watches.parse().ok()?,
+            tasks: Tasks {
+                shells: shells.parse().ok()?,
+                inner: inner.parse().ok()?,
+                watches: watches.parse().ok()?,
+            },
             process: (pid.parse().ok()?, started.parse().ok()?),
             turn_ms: turn.parse().ok()?,
             cleared_ms: cleared.parse().ok()?,
+            alone_ms: alone.parse().ok()?,
             asked,
-            sub_asked: match sub_asked {
-                "-" => None,
-                at => Some(at.parse().ok()?),
-            },
-            open,
+            subs: parse_list(subs, |entry| {
+                let (id, at) = entry.split_once('.')?;
+                Some((hash(id)?, at.parse().ok()?))
+            })?,
+            open: parse_list(open, |entry| {
+                let mut parts = entry.split('.');
+                let open = Open {
+                    id: hash(parts.next()?)?,
+                    from: parts.next()?.parse().ok()?,
+                    to: Some(parts.next()?.parse().ok()?).filter(|to| *to > 0),
+                };
+                parts.next().is_none().then_some(open)
+            })?,
         })
     }
 
@@ -153,24 +211,38 @@ impl Record {
             "idle" | "done" | "failed" | "interrupted" | "ended"
         )
     }
+
+    pub(crate) fn left_commands(&self) -> bool {
+        self.open.iter().any(|o| o.to.is_some())
+    }
+
+    /// Take out the commands of earlier turns whose process is gone. `starts` are the start times of
+    /// all processes below the agent. Codex reports no such end.
+    pub(crate) fn forget_ended(&mut self, starts: &[u64]) {
+        self.open
+            .retain(|o| o.to.is_none() || starts.iter().any(|start| o.began(*start, 0)));
+    }
 }
 
 /// What one hook document changes. Everything else in it is dropped here.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Event {
     signal: Option<&'static str>,
-    /// Tasks and watches, where the provider counted them.
-    counted: Option<(u32, u32)>,
+    counted: Option<Tasks>,
     asks: Option<Question>,
-    sub_asks: bool,
     /// The turn began or ended: no earlier question of the main turn is open.
-    turns: bool,
-    /// A sub-agent went on, or none can be left: no earlier question of one is open.
-    sub_answers: bool,
+    pub(crate) turns: bool,
     opens: Option<u32>,
     closes: Option<u32>,
     /// No earlier tool is running.
     clears: bool,
+    /// The turn ended, and a command of it can go on.
+    leaves: bool,
+    /// A sub-agent waits for a person, or went on.
+    sub_asks: Option<u32>,
+    sub_answers: Option<u32>,
+    /// No earlier question of a sub-agent is open.
+    alone: bool,
 }
 
 /// FNV-1a. It only tells calls of one pane apart, so 32 bits are enough.
@@ -181,23 +253,16 @@ fn short(id: &Value) -> Option<u32> {
     }))
 }
 
-fn counted(doc: &Value) -> Option<(u32, u32)> {
-    let tasks = doc["background_tasks"].as_array()?;
-    let watches = tasks.iter().filter(|t| t["type"] == "monitor").count();
-    Some((
-        u32::try_from(tasks.len() - watches).ok()?,
-        u32::try_from(watches).ok()?,
-    ))
-}
-
-/// At the end of a turn: nobody is left who could still ask beside the main turn. A shell in the
-/// background asks nothing.
-fn no_sub_agent(doc: &Value) -> bool {
-    doc["background_tasks"].as_array().is_some_and(|tasks| {
-        tasks
-            .iter()
-            .all(|t| matches!(t["type"].as_str(), Some("shell" | "monitor")))
-    })
+fn counted(doc: &Value) -> Option<Tasks> {
+    let mut tasks = Tasks::default();
+    for task in doc["background_tasks"].as_array()? {
+        *match task["type"].as_str() {
+            Some("shell") => &mut tasks.shells,
+            Some("monitor") => &mut tasks.watches,
+            _ => &mut tasks.inner,
+        } += 1;
+    }
+    Some(tasks)
 }
 
 /// None for an event that says nothing about the state, or that this version does not know.
@@ -205,37 +270,43 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
     let name = doc["hook_event_name"].as_str()?;
     let base = Event::default();
     // A sub-agent works beside the main turn. Only its question reaches the operator.
-    if doc["agent_id"].as_str().is_some_and(|id| !id.is_empty()) {
+    if let Some(agent) = short(&doc["agent_id"]) {
         return match name {
             "PermissionRequest" => Some(Event {
-                sub_asks: true,
+                sub_asks: Some(agent),
                 ..base
             }),
-            "PostToolUse" | "PostToolUseFailure" => Some(Event {
-                sub_answers: true,
+            // `SubagentStop` also comes for agents that never asked. Then it finds no question.
+            "PostToolUse" | "PostToolUseFailure" | "SubagentStop" => Some(Event {
+                sub_answers: Some(agent),
                 ..base
             }),
             _ => None,
         };
     }
+    // Claude counts what goes on after a turn. Codex does not, and leaves its commands open.
     let over = Event {
         turns: true,
-        sub_answers: true,
+        clears: provider == "claude",
+        leaves: provider != "claude",
+        ..base
+    };
+    let session = Event {
+        turns: true,
         clears: true,
+        alone: true,
+        counted: Some(Tasks::default()),
         ..base
     };
     Some(match name {
         "SessionStart" if doc["source"] == "compact" => return None,
         "SessionStart" => Event {
             signal: Some("idle"),
-            ..over
+            ..session
         },
-        // Codex may still run a command of the turn before.
         "UserPromptSubmit" => Event {
             signal: Some("working"),
-            turns: true,
-            clears: provider == "claude",
-            ..base
+            ..over
         },
         "PreToolUse" => Event {
             signal: Some("executing"),
@@ -268,27 +339,29 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
             }),
             ..base
         },
-        // Claude counts what goes on. Codex does not, and leaves its open commands open.
-        "Stop" => Event {
-            signal: Some("done"),
-            counted: counted(doc),
-            turns: true,
-            sub_answers: no_sub_agent(doc),
-            clears: provider == "claude",
-            ..base
-        },
+        "Stop" => {
+            let counted = counted(doc);
+            Event {
+                signal: Some("done"),
+                counted,
+                alone: counted.is_some_and(|tasks| tasks.inner == 0),
+                ..over
+            }
+        }
+        // Sub-agents and commands in the background go on after both.
         "StopFailure" => Event {
             signal: Some("failed"),
             ..over
         },
+        // Esc also takes away the question that a sub-agent had on the screen.
         "Interrupt" => Event {
             signal: Some("interrupted"),
+            alone: true,
             ..over
         },
         "SessionEnd" => Event {
             signal: Some("ended"),
-            counted: Some((0, 0)),
-            ..over
+            ..session
         },
         _ => return None,
     })
@@ -308,51 +381,13 @@ pub(crate) fn apply(
     let mut record = before
         .filter(|r| r.provider == provider && r.process == process)
         .unwrap_or_else(|| Record::new(provider, process));
-    if event.clears {
-        record.cleared_ms = record.cleared_ms.max(at_ms);
-        record.open.retain(|(_, opened)| *opened >= at_ms);
-    }
-    if let Some(id) = event.closes {
-        record
-            .open
-            .retain(|(open, opened)| *open != id || *opened > at_ms);
-    }
-    if let Some(id) = event.opens {
-        let known = record.open.iter().any(|(open, _)| *open == id);
-        if !known && at_ms >= record.cleared_ms {
-            if record.open.len() == OPEN_LIMIT {
-                record.open.remove(0);
-            }
-            record.open.push((id, at_ms));
-        }
-    }
-    // The answer to a question has no event of its own. The end of a tool answers it only when no
-    // other tool is open: of two at once, the one that ends need not be the one that asked.
-    if event.turns {
-        record.turn_ms = record.turn_ms.max(at_ms);
-    }
-    let answered = event.turns || (event.closes.is_some() && record.open.is_empty());
-    if answered && record.asked.is_some_and(|(_, asked)| asked < at_ms) {
-        record.asked = None;
-    }
-    if event.sub_answers && record.sub_asked.is_some_and(|asked| asked < at_ms) {
-        record.sub_asked = None;
-    }
-    if let Some(question) = event.asks {
-        let newest = record.asked.is_none_or(|(_, asked)| asked <= at_ms);
-        if newest && at_ms >= record.turn_ms {
-            record.asked = Some((question, at_ms));
-        }
-    }
-    if event.sub_asks && at_ms >= record.cleared_ms {
-        record.sub_asked = record.sub_asked.max(Some(at_ms));
-    }
+    tools(&mut record, event, at_ms);
+    questions(&mut record, event, at_ms);
     if at_ms < record.at_ms {
         return record;
     }
-    if let Some((background, watches)) = event.counted {
-        record.background = background;
-        record.watches = watches;
+    if let Some(tasks) = event.counted {
+        record.tasks = tasks;
     }
     if let Some(signal) = event.signal {
         // A tool can end after its turn. That does not start another turn.
@@ -362,6 +397,69 @@ pub(crate) fn apply(
         }
     }
     record
+}
+
+fn tools(record: &mut Record, event: Event, at_ms: u64) {
+    if event.turns {
+        record.turn_ms = record.turn_ms.max(at_ms);
+    }
+    if event.clears {
+        record.cleared_ms = record.cleared_ms.max(at_ms);
+        record.open.retain(|o| o.from >= at_ms);
+    }
+    if event.leaves {
+        for open in &mut record.open {
+            if open.to.is_none() && open.from < at_ms {
+                open.to = Some(at_ms);
+            }
+        }
+    }
+    if let Some(id) = event.closes {
+        record.open.retain(|o| o.id != id || o.from > at_ms);
+    }
+    if let Some(id) = event.opens {
+        if at_ms >= record.cleared_ms && !record.open.iter().any(|o| o.id == id) {
+            let to = (at_ms < record.turn_ms).then_some(record.turn_ms);
+            push(
+                &mut record.open,
+                Open {
+                    id,
+                    from: at_ms,
+                    to,
+                },
+            );
+        }
+    }
+}
+
+fn questions(record: &mut Record, event: Event, at_ms: u64) {
+    // The answer to a question has no event of its own. The end of a tool answers it only when no
+    // other tool of the turn is open: of two at once, the one that ends need not have asked.
+    let last_tool = event.closes.is_some() && record.open.iter().all(|o| o.to.is_some());
+    if (event.turns || last_tool) && record.asked.is_some_and(|(_, asked)| asked < at_ms) {
+        record.asked = None;
+    }
+    if let Some(question) = event.asks {
+        let newest = record.asked.is_none_or(|(_, asked)| asked <= at_ms);
+        if newest && at_ms >= record.turn_ms {
+            record.asked = Some((question, at_ms));
+        }
+    }
+    if event.alone {
+        record.alone_ms = record.alone_ms.max(at_ms);
+        record.subs.retain(|(_, asked)| *asked >= at_ms);
+    }
+    if let Some(agent) = event.sub_answers {
+        record
+            .subs
+            .retain(|(id, asked)| *id != agent || *asked >= at_ms);
+    }
+    if let Some(agent) = event.sub_asks.filter(|_| at_ms >= record.alone_ms) {
+        match record.subs.iter_mut().find(|(id, _)| *id == agent) {
+            Some((_, asked)) => *asked = at_ms.max(*asked),
+            None => push(&mut record.subs, (agent, at_ms)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -403,6 +501,9 @@ mod tests {
         record.expect("no event was known")
     }
 
+    fn id(text: &str) -> u32 {
+        short(&json!(text)).unwrap()
+    }
     fn tool(id: &str) -> Value {
         json!({"tool_name": "Bash", "tool_use_id": id})
     }
@@ -438,7 +539,14 @@ mod tests {
                     (3, "Interrupt", json!({"reason": "stop"})),
                 ],
             );
-            assert_eq!((r.signal, r.open.len()), ("interrupted", 0));
+            // Codex may have left the command running. Its process tells.
+            let left: Vec<_> = r.open.iter().map(|o| (o.from, o.to)).collect();
+            let expected: &[_] = if provider == "codex" {
+                &[(2, Some(3))]
+            } else {
+                &[]
+            };
+            assert_eq!((r.signal, left.as_slice()), ("interrupted", expected));
         }
     }
 
@@ -489,7 +597,7 @@ mod tests {
             ),
         ];
         let before = play("claude", &base);
-        assert_eq!((before.signal, before.background), ("done", 1));
+        assert_eq!((before.signal, before.tasks.inner), ("done", 1));
         for name in [
             "PreToolUse",
             "PostToolUse",
@@ -519,10 +627,14 @@ mod tests {
         ];
         for n in 2..=events.len() {
             let r = play("claude", &events[..n]);
-            assert_eq!((r.sub_asked, r.asked), (Some(2), None), "{n}");
+            assert_eq!((r.subs, r.asked), (vec![(id("s1"), 2)], None), "{n}");
         }
         for (name, more) in [
             ("PostToolUse", json!({"agent_id": "s1", "tool_use_id": "z"})),
+            (
+                "SubagentStop",
+                json!({"agent_id": "s1", "background_tasks": []}),
+            ),
             ("Stop", json!({"background_tasks": []})),
             (
                 "Stop",
@@ -532,12 +644,59 @@ mod tests {
             ("SessionEnd", json!({})),
         ] {
             events.push((8, name, more));
-            assert_eq!(play("claude", &events).sub_asked, None, "{name}");
+            assert_eq!(play("claude", &events).subs, [], "{name}");
             events.pop();
         }
         events.push(sub(9, "PermissionRequest"));
         events.push(sub(8, "PostToolUse"));
-        assert_eq!(play("claude", &events).sub_asked, Some(9));
+        assert_eq!(play("claude", &events).subs, [(id("s1"), 9)]);
+    }
+
+    #[test]
+    fn one_sub_agent_does_not_answer_for_another() {
+        let sub = |at, name, id| (at, name, json!({"agent_id": id, "tool_use_id": "z"}));
+        let part = [
+            sub(2, "PermissionRequest", "s1"),
+            sub(3, "PostToolUse", "s2"),
+            sub(4, "SubagentStop", "s2"),
+            // The main turn ends meanwhile, and s1 is still there.
+            (
+                5,
+                "Stop",
+                json!({"background_tasks": [{"type": "subagent"}]}),
+            ),
+        ];
+        for order in permutations(part.len()) {
+            let mut events = vec![(1, "UserPromptSubmit", json!({}))];
+            events.extend(order.iter().map(|n| part[*n].clone()));
+            let r = play("claude", &events);
+            assert_eq!(
+                (r.subs, r.signal),
+                (vec![(id("s1"), 2)], "done"),
+                "{order:?}"
+            );
+        }
+        // Codex counts nothing at its `Stop`. The end of the sub-agent closes the question.
+        let mut events = vec![part[0].clone(), (5, "Stop", json!({}))];
+        assert_eq!(play("codex", &events).subs.len(), 1);
+        events.push(sub(6, "SubagentStop", "s1"));
+        assert_eq!(play("codex", &events).subs, []);
+    }
+
+    fn permutations(n: usize) -> Vec<Vec<usize>> {
+        if n == 0 {
+            return vec![Vec::new()];
+        }
+        permutations(n - 1)
+            .into_iter()
+            .flat_map(|p| {
+                (0..n).map(move |at| {
+                    let mut p = p.clone();
+                    p.insert(at, n - 1);
+                    p
+                })
+            })
+            .collect()
     }
 
     #[test]
@@ -559,8 +718,8 @@ mod tests {
                 assert_eq!((r.asked, r.open.len(), r.signal), (None, 0, "working"));
             }
         }
-        // Codex can leave a command running, so its late start still counts, but not after an Esc.
-        for (end, open) in [("Stop", 1), ("Interrupt", 0)] {
+        // Codex can leave a command running, so its late start still counts.
+        for (end, open) in [("Stop", 1), ("Interrupt", 1), ("SessionEnd", 0)] {
             let r = play(
                 "codex",
                 &[
@@ -651,15 +810,21 @@ mod tests {
         ];
         let claude = play("claude", &events);
         assert_eq!(
-            (claude.background, claude.watches, claude.open.len()),
+            (claude.tasks.shells, claude.tasks.watches, claude.open.len()),
             (1, 1, 0)
         );
         let codex = play("codex", &events);
-        assert_eq!(codex.open, [(short(&json!("a")).unwrap(), 2)]);
+        let left = Open {
+            id: id("a"),
+            from: 2,
+            to: Some(3),
+        };
+        assert_eq!(codex.open, [left]);
         // The next turn does not end the command. Its own late end does, and starts no turn.
         events.push((4, "UserPromptSubmit", json!({})));
         events.push((5, "Stop", json!({})));
-        assert_eq!(play("codex", &events).open.len(), 1);
+        // Later turns do not widen the time in which its process can have begun.
+        assert_eq!(play("codex", &events).open, [left]);
         events.push((6, "PostToolUse", tool("a")));
         let end = play("codex", &events);
         assert_eq!((end.signal, end.open.len()), ("done", 0));
@@ -742,22 +907,27 @@ mod tests {
         ] {
             assert_eq!(event("claude", &bad), None, "{bad}");
         }
-        assert!(Record::parse("1/5/claude/done/0/0/6.7/1/1/-/-/-").is_some());
+        let good = "2/5/claude/done/0/0/0/6.7/1/1/0/a4/ab.3/c.2.0+d.1.2";
+        assert_eq!(Record::parse(good).unwrap().text(), good);
         for bad in [
             "",
-            "1",
-            "2/5/claude/done/0/0/6.7/1/1/-/-/-",
-            "1/5/other/done/0/0/6.7/1/1/-/-/-",
-            "1/5/claude/approved/0/0/6.7/1/1/-/-/-",
-            "1/x/claude/done/0/0/6.7/1/1/-/-/-",
-            "1/5/claude/done/0/0/6/1/1/-/-/-",
-            "1/5/claude/done/0/0/6.7/1/1//-/-",
-            "1/5/claude/done/0/0/6.7/1/1/z9/-/-",
-            "1/5/claude/done/0/0/6.7/1/1/-/z/-",
-            "1/5/claude/done/0/0/6.7/x/1/-/-/-",
-            "1/5/claude/done/0/0/6.7/-/-",
-            "1/5/claude/done/0/0/6.7/1/1/-/-/q.1",
-            "1/5/claude/done/0/0/6.7/1/1/-/-/-/more",
+            "2",
+            "1/5/claude/done/0/0/6.7/1/1/-/-/-",
+            "1/5/claude/done/0/0/0/6.7/1/1/0/-/-/-",
+            "2/5/other/done/0/0/0/6.7/1/1/0/-/-/-",
+            "2/5/claude/approved/0/0/0/6.7/1/1/0/-/-/-",
+            "2/x/claude/done/0/0/0/6.7/1/1/0/-/-/-",
+            "2/5/claude/done/0/0/6.7/1/1/0/-/-/-",
+            "2/5/claude/done/0/0/0/6/1/1/0/-/-/-",
+            "2/5/claude/done/0/0/0/6.7/x/1/0/-/-/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0//-/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/z9/-/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/z/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/3/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/q.1.0",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/a.1",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/a.1.0.0",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/-/more",
         ] {
             assert_eq!(Record::parse(bad), None, "{bad}");
         }
@@ -770,7 +940,34 @@ mod tests {
             events.push((2 + n, "PreToolUse", tool(&format!("t{n}"))));
         }
         let r = play("codex", &events);
-        assert_eq!(r.open.len(), OPEN_LIMIT);
-        assert_eq!(r.open.last().unwrap().1, 41);
+        assert_eq!(r.open.len(), LIST_LIMIT);
+        assert_eq!(r.open.last().unwrap().from, 41);
+    }
+
+    #[test]
+    fn a_command_that_still_runs_is_not_pushed_out_by_ended_ones() {
+        // One command runs on. In each later turn another one is left behind and ends unreported.
+        let mut record = None;
+        let mut step = |at, name: &str, more| {
+            let next = event("codex", &doc(name, more)).unwrap();
+            if let Some(r) = record.as_mut().filter(|_| next.turns) {
+                Record::forget_ended(r, &[1_010]);
+            }
+            let r = apply(record.take(), next, at, "codex", AGENT);
+            record = Some(r.clone());
+            r
+        };
+        for turn in 1..=40 {
+            let at = turn * 1_000;
+            step(at, "PreToolUse", tool(&format!("t{turn}")));
+            step(at + 500, "Stop", json!({}));
+        }
+        let r = step(60_000, "UserPromptSubmit", json!({}));
+        assert_eq!(r.open.iter().map(|o| o.from).collect::<Vec<_>>(), [1_000]);
+        // A tool of the open turn stays, whether its process is there or not.
+        step(61_000, "PreToolUse", tool("now"));
+        let mut r = step(62_000, "PostCompact", json!({}));
+        r.forget_ended(&[]);
+        assert_eq!(r.open.iter().map(|o| o.from).collect::<Vec<_>>(), [61_000]);
     }
 }

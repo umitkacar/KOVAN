@@ -256,9 +256,9 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
             let screen = join::Screen {
                 state: &state,
                 mode: work_mode,
-                still_ms: (lifecycle::now() / 1000)
-                    .saturating_sub(printed_s)
-                    .saturating_mul(1000),
+                // tmux gives whole seconds, and other panes were read since it did.
+                still_ms: captured_ms
+                    .saturating_sub(printed_s.saturating_add(1).saturating_mul(1000)),
             };
             signals = join::signals(screen, &record, now_ms, lifecycle::now());
             let verdict = join::join(screen, &record, now_ms, || hook::below(record.process.0));

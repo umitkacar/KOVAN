@@ -11,8 +11,6 @@ use serde::Serialize;
 const DRAWN_MS: u64 = 1_000;
 /// A ready prompt has to stand still for so long before it ends a turn whose end was not reported.
 const STILL_MS: u64 = 3_000;
-/// Process starts are known to a hundredth of a second, on the clock of the record.
-const START_MS: u64 = 50;
 
 /// A single fact, kept beside the one state that is shown.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -23,11 +21,12 @@ pub(super) struct Signal {
     at_ms: u64,
 }
 
-/// What the screen says, and how long the window has printed nothing.
+/// What the screen says.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Screen<'a> {
     pub state: &'a str,
     pub mode: Option<WorkMode>,
+    /// For how long at least the window has printed nothing.
     pub still_ms: u64,
 }
 
@@ -46,11 +45,11 @@ const fn verdict(state: &'static str, reason: &'static str) -> Option<Verdict> {
     })
 }
 
-const BACKGROUND: Verdict = Verdict {
+const BACKGROUND: Option<Verdict> = Some(Verdict {
     state: "working",
     mode: Some(WorkMode::Background),
     reason: "hook_background_work",
-};
+});
 
 /// None: the screen stands as it is. `now_ms` and the times of the record count from the start of the
 /// computer, and so do the start times of the processes below the agent. Those are asked for only
@@ -64,62 +63,88 @@ pub(super) fn join(
     if matches!(screen.state, "down" | "blocked") {
         return None;
     }
-    let plain_work = screen.state == "working" && screen.mode.is_none();
+    let works = screen.state == "working";
     let age = |at: u64| now_ms.saturating_sub(at);
-    let asked = record.asked.map(|(_, at)| at).max(record.sub_asked);
+    let asked = record
+        .asked
+        .iter()
+        .map(|(_, at)| *at)
+        .chain(record.subs.iter().map(|(_, at)| *at))
+        .max();
     if let Some(at) = asked {
-        // Work on the screen is the only sign that a person has answered.
-        if screen.state != "working" || age(at) <= DRAWN_MS {
+        // Work of the turn on the screen is the only sign that a person has answered. Work beside
+        // the turn goes on while the question is open.
+        if !works || screen.mode.is_some() || age(at) <= DRAWN_MS {
             return verdict("blocked", "hook_question_open");
         }
     }
-    if matches!(record.signal, "working" | "executing") {
-        let ended_unseen =
-            screen.state == "idle" && screen.still_ms >= STILL_MS && age(record.at_ms) >= STILL_MS;
-        return if ended_unseen || plain_work {
-            None
+    match record.signal {
+        "unknown" => None,
+        "working" | "executing" => open_turn(screen, record, now_ms, below),
+        // A new turn can start by itself, so work on the screen counts, but not the last picture of
+        // the turn that has just ended.
+        _ if works && (screen.mode.is_some() || age(record.at_ms) > DRAWN_MS) => None,
+        _ => after_turn(record, below).or(if works {
+            verdict("unknown", "hook_turn_over")
         } else {
-            verdict("working", "hook_turn_open")
-        };
+            None
+        }),
     }
-    if record.signal == "unknown" {
-        return None;
-    }
-    // The turn is over. A new one can start by itself, so work on the screen counts, but not the
-    // last picture of the turn that has just ended.
-    if screen.state == "working" && (screen.mode.is_some() || age(record.at_ms) > DRAWN_MS) {
-        return None;
-    }
-    if record.background > 0 {
-        // Tasks inside the agent have no process. The screen names those by itself.
-        return match below() {
-            Some(starts) if starts.is_empty() => None,
-            _ => Some(BACKGROUND),
-        };
-    }
-    if let Some(first) = record.open.iter().map(|(_, at)| *at).min() {
-        return left_running(first, record.turn_ms, below());
-    }
-    // Just ended, and the screen still shows the work.
-    plain_work.then_some(Verdict {
-        state: "unknown",
-        mode: None,
-        reason: "hook_turn_over",
-    })
 }
 
-/// Codex does not say when a command that it left running ends. The command began between its
-/// `PreToolUse` and the end of the turn, and lives below the agent.
-fn left_running(first: u64, turn_end: u64, below: Option<Vec<u64>>) -> Option<Verdict> {
-    let Some(starts) = below else {
+fn open_turn(
+    screen: Screen<'_>,
+    record: &Record,
+    now_ms: u64,
+    below: impl FnOnce() -> Option<Vec<u64>>,
+) -> Option<Verdict> {
+    let old = now_ms.saturating_sub(record.at_ms) >= STILL_MS;
+    let ready = screen.state == "idle" && screen.still_ms >= STILL_MS && old;
+    // Either the end was not reported, or a command works without a word.
+    let ended = ready
+        && (record.open.is_empty()
+            || below().is_some_and(|starts| {
+                !record
+                    .open
+                    .iter()
+                    .any(|open| starts.iter().any(|start| open.began(*start, now_ms)))
+            }));
+    if ended || (screen.state == "working" && screen.mode.is_none()) {
+        None
+    } else {
+        verdict("working", "hook_turn_open")
+    }
+}
+
+fn after_turn(record: &Record, below: impl FnOnce() -> Option<Vec<u64>>) -> Option<Verdict> {
+    // The count is from the last `Stop`. After an Esc nobody has counted, and the screen names the
+    // tasks by itself.
+    if record.signal == "done" {
+        if record.tasks.inner > 0 {
+            return BACKGROUND;
+        }
+        if record.tasks.shells > 0 {
+            return below()
+                .is_none_or(|starts| !starts.is_empty())
+                .then_some(BACKGROUND)
+                .flatten();
+        }
+    }
+    if record.open.is_empty() {
+        return None;
+    }
+    // Codex does not say when a command that it left running ends. It began between its
+    // `PreToolUse` and the end of its turn, and lives below the agent.
+    let end = record.turn_ms;
+    let Some(starts) = below() else {
         return verdict("unknown", "hook_background_not_certain");
     };
-    let from = first.saturating_sub(START_MS);
-    let to = turn_end.saturating_add(START_MS);
-    if starts.iter().any(|at| (from..=to).contains(at)) {
-        Some(BACKGROUND)
-    } else if starts.iter().any(|at| *at > to) {
-        // Something that the command may have started later.
+    let is_one = |start: &u64| record.open.iter().any(|open| open.began(*start, end));
+    // The command may have started something later and ended itself.
+    let later = |start: &u64| record.open.iter().any(|open| *start > open.last(end));
+    if starts.iter().any(is_one) {
+        BACKGROUND
+    } else if starts.iter().any(later) {
         verdict("unknown", "hook_background_not_certain")
     } else {
         None
@@ -150,13 +175,12 @@ pub(super) fn signals(
             at,
         ));
     }
-    if let Some(at) = record.sub_asked {
-        all.push(hook("approval", at));
-    }
-    if record.background > 0 || (!record.open.is_empty() && record.signal == "done") {
+    all.extend(record.subs.iter().map(|(_, at)| hook("approval", *at)));
+    let tasks = record.tasks;
+    if tasks.shells + tasks.inner > 0 || record.left_commands() {
         all.push(hook("background", record.turn_ms));
     }
-    if record.watches > 0 {
+    if tasks.watches > 0 {
         all.push(hook("monitoring", record.turn_ms));
     }
     let shown = match (screen.state, screen.mode) {
@@ -201,20 +225,23 @@ mod tests {
             ..screen(state)
         }
     }
+    fn still(state: &str, still_ms: u64) -> Screen<'_> {
+        Screen {
+            still_ms,
+            ..screen(state)
+        }
+    }
     /// A record in the text form that the hook writes.
     fn record(signal: &str, at: u64, more: &str) -> Record {
-        let mut fields = ["0", "0", "-", "-", "-"];
+        const NAMES: [&str; 6] = ["shells", "inner", "watch", "asked", "subs", "open"];
+        let mut fields = ["0", "0", "0", "-", "-", "-"];
         for part in more.split_whitespace() {
             let (name, value) = part.split_once('=').unwrap();
-            let slot = ["bg", "watch", "asked", "sub", "open"]
-                .iter()
-                .position(|n| *n == name)
-                .unwrap();
-            fields[slot] = value;
+            fields[NAMES.iter().position(|n| *n == name).unwrap()] = value;
         }
-        let [bg, watch, asked, sub, open] = fields;
+        let [shells, inner, watch, asked, subs, open] = fields;
         Record::parse(&format!(
-            "1/{at}/codex/{signal}/{bg}/{watch}/600.70/{at}/0/{asked}/{sub}/{open}"
+            "2/{at}/codex/{signal}/{shells}/{inner}/{watch}/600.70/{at}/0/0/{asked}/{subs}/{open}"
         ))
         .unwrap()
     }
@@ -257,26 +284,40 @@ mod tests {
             // The prompt was sent just now, and nothing is drawn yet.
             (60_000, NOW - 2_999, "working"),
         ] {
-            let s = Screen {
-                still_ms,
-                ..screen("idle")
-            };
-            assert_eq!(state(s, &record("working", at, ""), None), expected);
+            let r = record("working", at, "");
+            assert_eq!(state(still("idle", still_ms), &r, None), expected);
+        }
+        // A command that works without a word is no end. Its process tells.
+        let r = record("executing", 40_000, "open=ab.40000.0");
+        for (below, expected) in [
+            (Some(vec![1_000, 40_010]), "working"),
+            (None, "working"),
+            (Some(vec![1_000]), "idle"),
+            (Some(vec![]), "idle"),
+        ] {
+            assert_eq!(state(still("idle", 60_000), &r, below), expected);
         }
     }
 
     #[test]
-    fn an_open_question_is_never_hidden() {
+    fn an_open_question_is_not_hidden() {
         let at = NOW - 60_000;
         for more in [
             format!("asked=a{at}"),
             format!("asked=i{at}"),
-            format!("sub={at}"),
+            format!("subs=ab.{at}"),
+            format!("subs=ab.7+cd.{at}"),
         ] {
-            for signal in ["executing", "done"] {
-                let r = record(signal, at, &format!("{more} bg=1"));
-                for s in ["unknown", "idle"] {
-                    assert_eq!(state(screen(s), &r, None), "blocked", "{signal} {more} {s}");
+            for signal in ["executing", "done", "interrupted"] {
+                let r = record(signal, at, &format!("{more} shells=1"));
+                for s in [
+                    screen("unknown"),
+                    screen("idle"),
+                    still("idle", 60_000),
+                    with("working", WorkMode::Background),
+                    with("working", WorkMode::Waiting),
+                ] {
+                    assert_eq!(state(s, &r, Some(vec![])), "blocked", "{signal} {more}");
                 }
                 assert_eq!(shown(screen("blocked"), &r, None).1, "screen");
                 // It was answered: the work goes on.
@@ -317,13 +358,19 @@ mod tests {
     #[test]
     fn background_tasks_that_claude_counted() {
         for at in [NOW, NOW - 60_000] {
-            let r = record("done", at, "bg=2");
+            let r = record("done", at, "shells=2");
             for s in ["idle", "unknown"] {
                 assert_eq!(state(screen(s), &r, Some(vec![5])), "background");
                 // The processes cannot be seen: the count stands.
                 assert_eq!(state(screen(s), &r, None), "background");
-                // Nothing runs below the agent any more, and the screen shows no task.
+                // Nothing runs below the agent any more.
                 assert_eq!(state(screen(s), &r, Some(vec![])), s);
+                // A sub-agent has no process of its own.
+                let inner = record("done", at, "inner=1");
+                assert_eq!(state(screen(s), &inner, Some(vec![])), "background");
+                // After an Esc nobody has counted.
+                let r = record("interrupted", at, "shells=1 inner=1");
+                assert_eq!(state(screen(s), &r, Some(vec![5])), s);
             }
             for mode in [WorkMode::Background, WorkMode::Waiting] {
                 assert_eq!(shown(with("working", mode), &r, None).1, "screen");
@@ -339,24 +386,26 @@ mod tests {
 
     #[test]
     fn a_command_that_codex_left_running() {
-        // It was asked for at 20 s, and the turn ended at 30 s.
-        let r = record("done", 30_000, "open=ab.20000");
-        for (below, expected) in [
-            (Some(vec![20_100]), "background"),
-            (Some(vec![1_000, 30_000]), "background"),
-            (Some(vec![1_000]), "idle"), // older than the command: a server of the agent
-            (Some(vec![]), "idle"),
-            (Some(vec![1_000, 40_000]), "unknown"),
-            (None, "unknown"),
-        ] {
-            assert_eq!(
-                state(screen("idle"), &r, below.clone()),
-                expected,
-                "{below:?}"
-            );
+        // It was asked for at 20 s, and its turn ended at 30 s. Another turn ended at 60 s.
+        for signal in ["done", "interrupted"] {
+            let r = record(signal, 60_000, "open=ab.20000.30000");
+            for (below, expected) in [
+                (Some(vec![20_100]), "background"),
+                (Some(vec![1_000, 30_000]), "background"),
+                (Some(vec![1_000]), "idle"), // older than the command: a server of the agent
+                (Some(vec![]), "idle"),
+                (Some(vec![1_000, 40_000]), "unknown"),
+                (None, "unknown"),
+            ] {
+                assert_eq!(
+                    state(screen("idle"), &r, below.clone()),
+                    expected,
+                    "{below:?}"
+                );
+            }
         }
         // In the next turn the turn counts.
-        let r = record("working", NOW, "open=ab.20000");
+        let r = record("working", NOW, "open=ab.20000.30000");
         assert_eq!(state(screen("unknown"), &r, Some(vec![20_100])), "working");
     }
 
@@ -368,7 +417,11 @@ mod tests {
 
     #[test]
     fn each_fact_keeps_its_witness() {
-        let r = record("done", 30_000, "bg=1 watch=1 asked=i29000 sub=28000");
+        let r = record(
+            "done",
+            30_000,
+            "shells=1 watch=1 asked=i29000 subs=ab.28000+cd.27000",
+        );
         let all = signals(with("working", WorkMode::Waiting), &r, NOW, NOW + 7);
         let text: Vec<_> = all
             .iter()
@@ -380,6 +433,7 @@ mod tests {
                 "done/hook/direct/30007",
                 "waiting/hook/direct/29007",
                 "approval/hook/direct/28007",
+                "approval/hook/direct/27007",
                 "background/hook/direct/30007",
                 "monitoring/hook/direct/30007",
                 "delegated/screen/inferred/100007",

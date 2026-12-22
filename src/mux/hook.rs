@@ -19,8 +19,7 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 const TIME: Duration = Duration::from_millis(200);
 pub(super) const OPTION: &str = "@kovan-hook";
 
-// `SubagentStop` is left out on purpose: it also comes without a sub-agent.
-const CLAUDE: [&str; 13] = [
+const CLAUDE: [&str; 14] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
@@ -28,6 +27,7 @@ const CLAUDE: [&str; 13] = [
     "PermissionDenied",
     "PostToolUse",
     "PostToolUseFailure",
+    "SubagentStop",
     "Stop",
     "StopFailure",
     "Interrupt",
@@ -35,12 +35,13 @@ const CLAUDE: [&str; 13] = [
     "PostCompact",
     "SessionEnd",
 ];
-const CODEX: [&str; 10] = [
+const CODEX: [&str; 11] = [
     "SessionStart",
     "UserPromptSubmit",
     "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
+    "SubagentStop",
     "Stop",
     "Interrupt",
     "PreCompact",
@@ -122,7 +123,17 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
     let mut stored = stored.to_owned();
     // Each round that fails is one in which another hook got its own event in. TIME ends the rest.
     loop {
-        let old = Record::parse(&stored);
+        let mut old = Record::parse(&stored);
+        // Codex reports no end of a command that it left running, so its process is looked for once
+        // in a turn.
+        if let Some(old) = old
+            .as_mut()
+            .filter(|old| event.turns && old.process == process && old.left_commands())
+        {
+            if let Some(starts) = below(process.0) {
+                old.forget_ended(&starts);
+            }
+        }
         let next = apply(old, event, at_ms, kind, process).text();
         if next == stored {
             return Some(());
