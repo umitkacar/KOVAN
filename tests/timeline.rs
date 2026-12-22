@@ -204,3 +204,12 @@ fn hunt_nested_thread_context_error_has_the_same_cause_as_a_flat_row() {
     assert_eq!(result["segments"][0]["cause"], "context_limit");
     assert_eq!(result["segments"][0]["samples"], 2);
 }
+
+#[test]
+fn hunt_positional_sample_cannot_claim_offline() {
+    run(
+        "kovan",
+        json!([[1,null,{"kind":"endpoint","failed_probes":2,"until_ms":20}]]),
+        false,
+    );
+}

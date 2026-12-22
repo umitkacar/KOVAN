@@ -212,6 +212,9 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
     let mut subject: Option<String> = None;
     let mut segments: Vec<Segment> = vec![];
     for value in samples {
+        if !value.is_object() {
+            return Err(invalid());
+        }
         let s = Sample::deserialize(value).map_err(|_| invalid())?;
         let row = if source == "t3" && s.row.get("thread").is_some() {
             &s.row["thread"]
