@@ -237,8 +237,10 @@ pub(super) fn project(source: &str, data: &Value) -> io::Result<Value> {
             canonical(source, raw, row)
         };
         let primary = apply(&s, base);
-        let cause = (source == "t3" && raw == "failed" && context_rejected(&s.row))
-            .then_some("context_limit");
+        let cause = (source == "t3"
+            && raw == "failed"
+            && (context_rejected(row) || context_rejected(&s.row)))
+        .then_some("context_limit");
         if let Some(last) = segments.last_mut() {
             if s.at_ms <= last.last_ms {
                 return Err(invalid());
