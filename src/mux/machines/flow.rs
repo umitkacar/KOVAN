@@ -23,9 +23,10 @@ const HELP: &str = "kovan [-S SOCKET | -L SERVER] flow [--via FILE HOST] PROJECT
   status | tick | show ID        Inspect, refresh scheduling, or open a thread
   mail NAME | read ID NAME SEQ   List unread events or acknowledge through SEQ
   quiet NAME FROM TO             Mute alerts between UTC hours (0 0 clears)
-  seen|accept|decline|started|heartbeat|cancel|stopped|verify ID ACTOR ATTEMPT
+  seen|accept|decline|started|heartbeat|cancel|stopped ID ACTOR ATTEMPT
+  verify ID ACTOR ATTEMPT [--subject WORD]  For the version that the result names
   ask|answer ID ACTOR ATTEMPT TEXT
-  result ID WORKER ATTEMPT ok|failed|partial SUMMARY EVIDENCE
+  result ID WORKER ATTEMPT ok|failed|partial SUMMARY EVIDENCE [--subject WORD]
   retry ID ORIGIN ATTEMPT NEW_ID  Reassign closed unsuccessful work once
   watch NAME SECONDS             Refresh queue and show new alerts
   serve NAME SECONDS             Opt in to fixed inventory checks only
@@ -105,7 +106,12 @@ struct Job {
     outcome: String,
     evidence: String,
     summary: String,
+    /// Which version of the work the result is about: an opaque word. None: nobody said.
+    #[serde(default)]
+    subject: Option<String>,
 }
+/// A review that nobody can tie to a version. Not the same as a checked version.
+const NO_VERSION: &str = "no version given";
 impl Job {
     fn new(project: &str, id: &str, origin: &str, skill: &str, title: &str, at: u64) -> Self {
         let mut j = Self {
@@ -125,6 +131,7 @@ impl Job {
             outcome: String::new(),
             evidence: String::new(),
             summary: String::new(),
+            subject: None,
         };
         j.event(at, "submitted", origin, "", "");
         j
@@ -198,6 +205,19 @@ impl Job {
             );
         }
     }
+    fn review(&self) -> &'static str {
+        match (&self.state, &self.subject) {
+            (Verified, Some(_)) => "subject",
+            (Verified, None) => NO_VERSION,
+            _ => "none",
+        }
+    }
+    /// The job as callers see it.
+    fn reply(&self) -> Value {
+        let mut value = json!(self);
+        value["review"] = self.review().into();
+        value
+    }
     fn assign(&mut self, w: &Worker, at: u64) {
         self.pin = Some(w.pin.clone());
         self.worker = w.name.clone();
@@ -227,6 +247,14 @@ impl Job {
         };
         let mut body = "";
         let mut kind = op;
+        let (args, subject) = match (op, args) {
+            ("result", [rest @ .., "--subject", word]) if rest.len() == 3 => (rest, Some(*word)),
+            ("verify", ["--subject", word]) => (&args[..0], Some(*word)),
+            _ => (args, None),
+        };
+        if let Some(word) = subject {
+            text(word, 128)?;
+        }
         // Only a scheduler tick reports an outstanding offer or closes a
         // cancellation. Worker actions still check the heartbeat lease.
         if matches!(self.state, Accepted | Running) {
@@ -292,7 +320,8 @@ impl Job {
                     return check(
                         self.outcome == *status
                             && self.summary == *summary
-                            && self.evidence == *evidence,
+                            && self.evidence == *evidence
+                            && self.subject.as_deref() == subject,
                         "conflicting result",
                     )
                     .map_err(|e| super::refuse("conflict", e));
@@ -312,9 +341,19 @@ impl Job {
                 self.outcome = status.to_string();
                 self.summary = summary.to_string();
                 self.evidence = evidence.to_string();
+                self.subject = subject.map(Into::into);
                 body = summary;
             }
             ("verify", Result, []) if !worker && !owner && actor != "system" => {
+                check(
+                    self.subject.as_deref() == subject,
+                    match (&self.subject, subject) {
+                        (Some(_), None) => "the result names a version; verify it with --subject",
+                        (None, _) => "the result names no version",
+                        _ => "the result is for another version",
+                    },
+                )?;
+                body = subject.unwrap_or(NO_VERSION);
                 self.state = Verified;
                 to = self.origin.clone();
                 kind = "verified";
@@ -459,6 +498,7 @@ impl Store {
         let jobs:Vec<_>=self.jobs.iter().filter(|j|j.project==project).map(|j|
             json!({"id":j.id,"title":j.title,"worker":j.worker,"attempt":j.attempt,"state":j.state,
             "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome,
+            "subject":j.subject,"review":j.review(),
             "server":j.pin.as_ref().map(|p|p.server)})
         ).collect();
         json!({"project":project,"workers":workers,"jobs":jobs})
@@ -670,7 +710,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     "conflicting retry",
                 )
                 .map_err(|e| super::refuse("conflict", e))?;
-                return Ok(json!(existing));
+                return Ok(existing.reply());
             }
             let mut job = Job::new(project, id, owner, &original.skill, &original.title, at);
             job.previous = Some(old.to_string());
@@ -680,7 +720,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 .ok_or_else(|| io::Error::other("attempt overflow"))?;
             db.jobs.push(job);
             db.dispatch(project, &db.scan(mux, project), mux)?;
-            json!(db.jobs.last())
+            db.jobs.last().map(Job::reply).into()
         }
         ["submit", id, origin, skill, title] => {
             session_name(id)?;
@@ -697,12 +737,12 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     "request ID conflict",
                 )
                 .map_err(|e| super::refuse("conflict", e))?;
-                return Ok(json!(j));
+                return Ok(j.reply());
             }
             db.jobs
                 .push(Job::new(project, id, origin, skill, title, at));
             db.dispatch(project, &db.scan(mux, project), mux)?;
-            json!(db.jobs.last())
+            db.jobs.last().map(Job::reply).into()
         }
         [op @ ("status" | "tick")] => {
             let scan = db.scan(mux, project);
@@ -747,7 +787,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 .find(|j| j.project == project && j.id == *id)
                 .ok_or_else(|| io::Error::other("unknown task in project"))?;
             match (*op, rest) {
-                ("show", []) => return Ok(json!(j)),
+                ("show", []) => return Ok(j.reply()),
                 ("read", [actor, seq]) => {
                     let n = seq.parse::<usize>().unwrap_or(0);
                     check(
@@ -780,7 +820,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 }
                 _ => return Err(io::Error::other(HELP)),
             }
-            json!(j)
+            j.reply()
         }
         _ => return Err(io::Error::other(HELP)),
     };
@@ -877,6 +917,14 @@ fn monitor(mux: &Mux, project: &str, mode: &str, name: &str, seconds: &str) -> i
     }
     Ok(())
 }
+/// The state for a person. A review without a version does not read like a checked version.
+fn state_word(job: &Value) -> String {
+    if job["review"] == NO_VERSION {
+        "reviewed".into()
+    } else {
+        super::clean(job["state"].as_str().unwrap_or(""))
+    }
+}
 fn display(data: &Value) -> io::Result<()> {
     render(&mut io::stdout().lock(), data)
 }
@@ -912,7 +960,7 @@ fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
         let state = if j["overdue"] == true {
             "overdue".to_string()
         } else {
-            s(&j["state"])
+            state_word(j)
         };
         // #42: a task with no recorded server prints "-", never a guessed one.
         let server = j["server"]
@@ -1120,6 +1168,72 @@ mod tests {
             "coordinator refused request"
         );
         assert_eq!(refusal_text(None), "coordinator refused request");
+    }
+    #[test]
+    fn a_review_is_for_the_version_of_the_result() {
+        let result = |word: Option<&'static str>| {
+            let mut job = accepted();
+            job.advance("started", "reader", "1", &[], 5).unwrap();
+            let args = ["ok", "done", "ref", "--subject", word.unwrap_or("")];
+            let n = if word.is_some() { 5 } else { 3 };
+            job.advance("result", "reader", "1", &args[..n], 6).unwrap();
+            job
+        };
+        let mut job = result(Some("tree-1"));
+        // The same result again is the same only for the same version.
+        for (args, same) in [
+            (&["ok", "done", "ref", "--subject", "tree-1"][..], true),
+            (&["ok", "done", "ref", "--subject", "tree-2"], false),
+            (&["ok", "done", "ref"], false),
+        ] {
+            assert_eq!(job.advance("result", "reader", "1", args, 7).is_ok(), same);
+        }
+        assert_eq!(job.reply()["review"], "none");
+        let before = json!(job);
+        for (args, why) in [
+            (&["--subject", "tree-2"][..], "another version"),
+            (&[], "--subject"),
+            (&["--subject", ""], "printable"),
+            (&["--subject", &"x".repeat(129)], "printable"),
+            (&["--subject"], "wrong actor, arguments"),
+        ] {
+            let error = job.advance("verify", "judge", "1", args, 8).unwrap_err();
+            assert!(error.to_string().contains(why), "{args:?}: {error}");
+        }
+        assert_eq!(json!(job), before);
+        let checked = &["--subject", "tree-1"];
+        job.advance("verify", "judge", "1", checked, 9).unwrap();
+        assert_eq!(job.events.last().unwrap().body, "tree-1");
+        let shown = job.reply();
+        assert_eq!(
+            (&shown["review"], &shown["subject"]),
+            (&json!("subject"), &json!("tree-1"))
+        );
+        assert_eq!(state_word(&shown), "verified");
+        // A result without a version cannot get one from the reviewer.
+        let mut job = result(None);
+        assert!(job.advance("verify", "judge", "1", checked, 9).is_err());
+        job.advance("verify", "judge", "1", &[], 9).unwrap();
+        let shown = job.reply();
+        assert_eq!(
+            (&shown["state"], &shown["review"]),
+            (&json!("verified"), &json!(NO_VERSION))
+        );
+        assert_eq!(state_word(&shown), "reviewed");
+    }
+    #[test]
+    fn a_journal_from_before_has_no_version() {
+        let mut job = reviewed();
+        job.advance("verify", "judge", "1", &[], 9).unwrap();
+        let mut old = json!(job);
+        old.as_object_mut().unwrap().remove("subject").unwrap();
+        let job: Job = serde_json::from_value(old).unwrap();
+        assert_eq!(job.reply()["review"], NO_VERSION);
+        // Other actions do not take the option.
+        let mut job = accepted();
+        assert!(job
+            .advance("started", "reader", "1", &["--subject", "a"], 5)
+            .is_err());
     }
     fn accepted() -> Job {
         let mut job = Job::new("studio", "docs", "author", "review", "Docs", 1);

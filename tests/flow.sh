@@ -56,8 +56,10 @@ f heartbeat job1 alice 1 >/dev/null
 f ask job1 alice 1 "Which scope?" >/dev/null
 reject f answer job1 stranger 1 "All"
 f answer job1 owner 1 "Docs" >/dev/null
-f result job1 alice 1 ok "Reviewed" "docs.md" >/dev/null
-f result job1 alice 1 ok "Reviewed" "docs.md" >/dev/null
+f result job1 alice 1 ok "Reviewed" "docs.md" --subject tree-1 >/dev/null
+f result job1 alice 1 ok "Reviewed" "docs.md" --subject tree-1 | jq -e '.subject=="tree-1" and .review=="none"' >/dev/null
+reject f result job1 alice 1 ok "Reviewed" "docs.md" --subject tree-2
+reject f result job1 alice 1 ok "Reviewed" "docs.md"
 reject f result job1 alice 1 ok "Changed" "docs.md"
 f show job1 | jq -e '[.events[].kind]==["submitted","recorded","seen","accepted","started","question","answer","result"]' >/dev/null
 reject f verify job1 alice 1
@@ -68,14 +70,25 @@ reject f verify job1 supervisor 1
 t new-window -d -t review: -n verifier /bin/sh -c '
     set -eu
     "$1" -S "$2" flow studio enroll supervisor check "$TMUX_PANE" >/dev/null
-    "$1" -S "$2" flow studio verify job1 supervisor 1 >"$3/verified.json"
+    # Not for another version than the one of the result, and not without saying which.
+    if "$1" -S "$2" flow studio verify job1 supervisor 1 --subject tree-2; then touch "$3/wrong"; fi
+    if "$1" -S "$2" flow studio verify job1 supervisor 1; then touch "$3/wrong"; fi
+    "$1" -S "$2" flow studio verify job1 supervisor 1 --subject tree-1 >"$3/verified.json"
     touch "$3/verified.ready"
 ' verify "$bin" "$socket" "$root"
 for i in {1..160}; do
     if [[ -f $root/verified.ready ]]; then break; fi
     sleep .05
 done
-jq -e '.state=="verified"' "$root/verified.json" >/dev/null
+jq -e '.state=="verified" and .subject=="tree-1" and .review=="subject"' "$root/verified.json" >/dev/null
+[[ ! -e $root/wrong ]] || fail "a review for another version, or for none"
+f desk | grep -E '^  job1 +verified ' >/dev/null || fail "$(f desk)"
+# A journal from before the option: the review stays, and nobody takes it for a checked version.
+journal="$root/state/kovan/flow-v1.json"
+jq -c '(.jobs[]|select(.id=="job1")) |= del(.subject)' "$journal" >"$root/old.json"
+cat "$root/old.json" >"$journal"
+f show job1 | jq -e '.state=="verified" and .subject==null and .review=="no version given"' >/dev/null
+f desk | grep -E '^  job1 +reviewed ' >/dev/null || fail "$(f desk)"
 f tick | jq -e '.jobs[1].state=="recorded"' >/dev/null
 f cancel job2 owner 1 >/dev/null
 echo 'PASS  capacity, scoped inbox, single start, conversation, result replay, review'
