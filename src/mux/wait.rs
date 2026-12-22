@@ -293,15 +293,19 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
             serde_json::json!({"id":opts.id,"state":state,"detail":detail,"matched":matched,
             "timed_out":!matched,"elapsed_ms":start.elapsed().as_millis()})
         );
-    } else if matched {
-        println!("{} {}", opts.id, state);
-    } else if detail.is_empty() {
-        eprintln!("{} timed out (last observation: {state})", opts.id);
     } else {
-        eprintln!(
-            "{} timed out (last observation: {state}, {detail})",
-            opts.id
-        );
+        let label =
+            crate::i18n::pane_label(&state, crate::i18n::Lang::from_env(), 13).unwrap_or(&state);
+        if matched {
+            println!("{} {label}", opts.id);
+        } else if detail.is_empty() {
+            eprintln!("{} timed out (last observation: {label})", opts.id);
+        } else {
+            eprintln!(
+                "{} timed out (last observation: {label}, {detail})",
+                opts.id
+            );
+        }
     }
     Ok(if matched { 0 } else { 124 })
 }
