@@ -750,14 +750,25 @@ impl Home {
         } else {
             let wide = width >= 72;
             let off = if wide { 18 } else { 0 };
-            let label = width - off - 26;
+            let lang = crate::i18n::Lang::from_env();
+            // Keep the bullet and the full approval label inside the state column.
+            let state_width = 13.max(crate::i18n::Msg::Blocked.text(lang).chars().count() + 2);
+            let process_x = w - state_width - 11;
+            let label = width - off - 13 - state_width;
             let heading = if wide { "PANE" } else { "WORKSPACE / PANE" };
             c.put((x + 2, 2), label, heading, DIM, NIGHT, false)?;
             if wide {
                 c.put((x + 2 + label, 2), off, "WORKSPACE", DIM, NIGHT, false)?;
             }
-            c.put((w - 24, 2), 11, "PROCESS", DIM, NIGHT, false)?;
-            c.put((w - 13, 2), 13, "STATE", DIM, NIGHT, false)?;
+            c.put((process_x, 2), 11, "PROCESS", DIM, NIGHT, false)?;
+            c.put(
+                (w - state_width, 2),
+                state_width,
+                "STATE",
+                DIM,
+                NIGHT,
+                false,
+            )?;
             for (j, &(i, pidx)) in rows.iter().skip(self.offset).take(height).enumerate() {
                 let s = &self.data[i];
                 let p = &s.panes[pidx];
@@ -786,7 +797,7 @@ impl Home {
                     c.put((x + 2 + label, y), off, &workspace, DIM, bg, false)?;
                 }
                 c.put(
-                    (w - 24, y),
+                    (process_x, y),
                     11,
                     p.agent
                         .as_deref()
@@ -795,7 +806,15 @@ impl Home {
                     bg,
                     false,
                 )?;
-                c.put((w - 13, y), 13, &format!("● {state}"), tint, bg, false)?;
+                let state = crate::i18n::pane_label(state, lang, state_width - 2).unwrap_or(state);
+                c.put(
+                    (w - state_width, y),
+                    state_width,
+                    &format!("● {state}"),
+                    tint,
+                    bg,
+                    false,
+                )?;
             }
         }
         let open_action = if rows
@@ -1595,6 +1614,23 @@ mod tests {
     }
 
     #[test]
+    fn home_displays_labels_but_filters_by_state() {
+        let mut view = Home::default();
+        for state in ["idle", "blocked"] {
+            let mut item = space("default", "$1", "local");
+            item.panes[0].state = state.into();
+            view.replace(vec![item]);
+            view.query = state.into();
+            assert_eq!(view.filtered().len(), 1);
+            let label = crate::i18n::pane_label(state, crate::i18n::Lang::from_env(), 13).unwrap();
+            for width in [40, 80, 120] {
+                let screen = String::from_utf8(view.draw_size(width, 24).unwrap()).unwrap();
+                assert!(screen.contains(&format!("● {label}")));
+            }
+        }
+    }
+
+    #[test]
     fn home_marks_cached_panes_stale_until_the_next_read() {
         let mut view = Home::default();
         let mut cached = space("default", "$1", "local");
@@ -1602,11 +1638,15 @@ mod tests {
         view.replace(vec![cached]);
         let screen = drawn(&mut view);
         assert!(screen.contains("STALE"));
-        assert!(!screen.contains("● idle"));
+        let idle = format!(
+            "● {}",
+            crate::i18n::Msg::Idle.text(crate::i18n::Lang::from_env())
+        );
+        assert!(!screen.contains(&idle));
         view.replace(vec![space("default", "$1", "local")]);
         let screen = drawn(&mut view);
         assert!(!screen.contains("STALE"));
-        assert!(screen.contains("● idle"));
+        assert!(screen.contains(&idle));
     }
 
     #[test]
