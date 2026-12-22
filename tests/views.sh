@@ -101,6 +101,10 @@ for name in private shared; do
     kill -KILL "$pid"
     if [[ $name == private ]]; then expect 'length==1 and .[0].word_hash==$a'; else expect 'length==0'; fi
 done
+if command -v python3 >/dev/null; then
+    python3 -I "$(dirname "$0")/suspended_view.py" "$bin" "$s" "$(pin %1)" 11223344556677889900aabbccddeeff || [[ $? == 77 ]] ||
+        fail "a suspended view"
+fi
 ledger="$XDG_STATE_HOME/kovan/views-v1.json"
 [[ -s "$ledger" && -r "$ledger" ]] || fail "view ledger missing"
 if grep -F -e "$first" -e "$second" "$ledger" >/dev/null; then fail "raw view word persisted"; fi
