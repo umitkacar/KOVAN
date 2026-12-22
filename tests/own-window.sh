@@ -332,8 +332,19 @@ tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  15 typing goes on when a prompt changes the paste mode'
 
+# What a receiver got, and nothing else. It is alive when it also gets the ! that comes last, from the source itself.
+holds() {
+    tmux -S "$s" send-keys -t %0 -l '!'
+    for _ in {1..100}; do
+        if cmp -s <(printf "$2") "$socket_dir/$1"; then return 0; fi
+        sleep .05
+    done
+    fail "$3: $(od -c "$socket_dir/$1" | head -n 3)"
+}
+
 # The same change while a paste waits in the view: the paste must not arrive, a key must.
 changes_mode() {
+    : > "$socket_dir/$1"
     tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
         "stty raw -echo; printf '\\033[?2004hASK'; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004lOFF'; exec cat > $1"
     seen shared ASK
@@ -349,7 +360,7 @@ tmux -S "$v" paste-buffer -d -p -r -t '=one:'
 kill -CONT "$reader"
 stopped=
 gone one
-[[ ! -s $socket_dir/late-paste ]] || fail "a paste arrived under another paste mode"
+holds late-paste '!' "a paste arrived under another paste mode"
 changes_mode late-key
 tmux -S "$v" send-keys -t '=one:' k
 kill -CONT "$reader"
@@ -390,12 +401,13 @@ if command -v python3 >/dev/null; then
     slow() { # begins or leaves, what the terminal does, what has to arrive
         local before=l after=h
         if [[ $1 == leaves ]]; then before=h after=l; fi
+        : > "$socket_dir/slow-$1-$2"
         tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
             "stty raw -echo; printf '\\033[?2004${before}ASK'; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004${after}ON'; exec cat > slow-$1-$2"
         seen shared ASK
         first=$(pin %0)
         python3 -I "$(dirname "$0")/slow_terminal.py" "$bin" "$s" "$first" "$1" "$2"
-        cmp <(printf "$3") "$socket_dir/slow-$1-$2" || fail "slow terminal, the program $1 marks, $2"
+        holds "slow-$1-$2" "$3!" "slow terminal, the program $1 marks, $2"
     }
     slow begins lines-before ''
     slow begins lines-after 'one\rtwo\r'
