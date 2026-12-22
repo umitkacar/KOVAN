@@ -3,7 +3,7 @@
 // Kovan changes: normalize names without inspecting processes, omit agents
 // without bundled screen rules, classify only the supplied tmux snapshot.
 
-mod claude_capture;
+pub(crate) mod claude_capture;
 pub mod launcher;
 mod manifest;
 mod startup;

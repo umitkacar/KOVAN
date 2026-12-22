@@ -316,9 +316,26 @@ fn claude_live_shell_summary_survives_status_rows() {
 
 #[test]
 fn claude_retry_hint_in_list_and_inbox() {
+    for (width, rows) in [("40", 3), ("80", 2), ("96", 2), ("200", 1)] {
+        check_retry_hint(width, rows);
+    }
+}
+
+fn check_retry_hint(width: &str, expected_rows: usize) {
     let Some(server) = Server::start() else {
         return;
     };
+    let create = [
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-d",
+        "-s",
+        SESSION,
+        "-x",
+        width,
+    ];
+    let error = "∷ API Error: 500 This is a server-side issue, usually temporary — try again in a moment. Request ID: example-12345.";
     let mut expected = Vec::new();
     let failed = ("last_turn_failed", "turn failed");
     let draft = ("composer_has_text", "unsent input");
@@ -335,13 +352,31 @@ fn claude_retry_hint_in_list_and_inbox() {
     ] {
         let id = server.pane(
             if expected.is_empty() {
-                &["-f", "/dev/null", "new-session", "-d", "-s", SESSION]
+                &create
             } else {
                 &["new-window", "-d"]
             },
-            &format!("∷ API Error: 500\\n──────────\\n❯ {body}\\n──────────\\n"),
+            &format!("{error}\\n──────────\\n❯ {body}\\n──────────\\n"),
         );
         server.tmux(&["set-option", "-p", "-t", &id, "@kovan-agent", "claude"]);
+        assert_eq!(
+            server.tmux(&["display-message", "-pt", &id, "#{pane_width}"]),
+            width
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let screen = loop {
+            let text = server.tmux(&["capture-pane", "-p", "-t", &id]);
+            if text.matches("──────────").count() == 2 {
+                break text;
+            }
+            assert!(Instant::now() < deadline, "missing box at {width}: {text}");
+            thread::sleep(Duration::from_millis(20));
+        };
+        let error_rows = screen
+            .lines()
+            .take_while(|s| !s.starts_with("────"))
+            .count();
+        assert_eq!(error_rows, expected_rows, "{screen}");
         expected.push((id, detail, item));
     }
     let rows = server.list();
