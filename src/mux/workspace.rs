@@ -164,13 +164,26 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
     )?;
     let file = path(mux, name)?;
     let (count, data) = snapshot(mux)?;
+    // Publish only complete checkpoints. A concurrent save must still lose
+    // with AlreadyExists rather than replacing the first writer's file.
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&file)?;
-    output.write_all(&data)?;
-    output.sync_all()?;
+        .open(&tmp)?;
+    let publish = || -> io::Result<()> {
+        output.write_all(&data)?;
+        output.sync_all()?;
+        drop(output);
+        use rustix::fs::{renameat_with, RenameFlags, CWD};
+        renameat_with(CWD, &tmp, CWD, &file, RenameFlags::NOREPLACE)?;
+        Ok(())
+    };
+    if let Err(error) = publish() {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
     File::open(file.parent().unwrap())?.sync_all()?;
     println!("Saved {count} windows to {}", file.display());
     Ok(())
