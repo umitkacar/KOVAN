@@ -751,7 +751,7 @@ impl Home {
             let wide = width >= 72;
             let off = if wide { 18 } else { 0 };
             let lang = crate::i18n::Lang::from_env();
-            // Keep the bullet and the full approval label inside the state column.
+            // Keep the bullet and the longest word for an open question inside the state column.
             let state_width = 13.max(crate::i18n::Msg::Blocked.text(lang).chars().count() + 2);
             let process_x = w - state_width - 11;
             let label = width - off - 13 - state_width;
@@ -806,7 +806,9 @@ impl Home {
                     bg,
                     false,
                 )?;
-                let state = crate::i18n::pane_label(state, lang, state_width - 2).unwrap_or(state);
+                let shown =
+                    crate::i18n::shown(state, crate::i18n::is_permission(&p.state, &p.detail));
+                let state = crate::i18n::pane_label(shown, lang, state_width - 2).unwrap_or(state);
                 c.put(
                     (w - state_width, y),
                     state_width,

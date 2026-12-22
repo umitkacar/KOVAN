@@ -37,6 +37,7 @@ impl Mux {
                         row.task
                     };
                     Card {
+                        permission: crate::i18n::is_permission(&row.state, &row.detail),
                         id: row.id,
                         name: row.name,
                         window: row.window,

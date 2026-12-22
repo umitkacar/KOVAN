@@ -4,6 +4,8 @@
 
 Use provider events for observations and task evidence for decisions. A session, a turn, a child task, and an assignment have different lifetimes. The twenty labels below describe several dimensions. The absence of evidence is **UNKNOWN**, never a free slot. Availability, progress and verification are separate decisions.
 
+The labels are names in the JSON. Two of them are other words on the screen: KOVAN shows **STANDBY** (Turkish: BEKLEMEDE) for `idle`. The label `standby`, a duty record, is shown to people as **ON CALL** (NÖBETTE).
+
 ## Trigger map
 
 **D** is a direct signal for the named scope. **C** requires correlation, metadata or a policy. **K** requires a KOVAN or external task record. These are design options. Only the preview subset below runs in this change.

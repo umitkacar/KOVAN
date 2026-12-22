@@ -372,6 +372,9 @@ struct Row {
     session: String,
     name: String,
     state: String,
+    /// The open question is a permission. Absent from an older far side, which then reads as unknown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    permission: bool,
     task: String,
     pin: Pin,
     #[serde(default)]
@@ -455,6 +458,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
+        let permission = crate::i18n::is_permission(&p.state, &p.detail);
         let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
@@ -479,6 +483,7 @@ fn read_rows(
             session,
             name: clean(&display_label),
             state,
+            permission,
             task: p.task,
             pin,
             active: e.active,
@@ -1956,6 +1961,7 @@ mod tests {
             session: session.into(),
             name: String::new(),
             state: "idle".into(),
+            permission: false,
             task: String::new(),
             pin: Pin {
                 server: 2,
