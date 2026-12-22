@@ -149,8 +149,10 @@ impl Log {
         log
     }
 
-    pub(crate) fn newest(&self) -> u64 {
-        self.last_ms
+    /// Somebody else wrote it: an event of this agent has no time, and has seen no sleep, that still
+    /// lies ahead. Next to such a log a real event would look old, and a real sleep would be hidden.
+    pub(crate) fn is_ahead(&self, boot_ms: u64, slept_ms: u64) -> bool {
+        self.last_ms > boot_ms || self.slept_ms > slept_ms.saturating_add(SLEEP_MS)
     }
 
     fn push(&mut self, step: Step, mut ended: Option<char>, at_ms: u64) {
@@ -291,7 +293,7 @@ pub(crate) fn segments(
     // A log of another process, or from a time that still lies ahead, is not about this agent.
     let log = log.filter(|log| {
         log.process == process
-            && log.newest() <= now.boot_ms
+            && !log.is_ahead(now.boot_ms, now.slept_ms)
             && log.steps.first().is_some_and(|c| c.at_ms >= started_ms)
     });
     let wall = |at: u64| now.wall_ms.saturating_sub(now.boot_ms.saturating_sub(at));
@@ -499,11 +501,16 @@ mod tests {
         };
         let helper = json!({"background_tasks": [{"type": "subagent"}]});
         let ends = |events: &[(u64, u64, &str, Value)]| -> Vec<Option<&str>> {
-            segments(Some(&play("claude", events)), AGENT, STARTED, at(9_000, 0))
-                .iter()
-                .filter(|s| matches!(s.primary, "approval" | "waiting"))
-                .map(|s| s.ended_by)
-                .collect()
+            segments(
+                Some(&play("claude", events)),
+                AGENT,
+                STARTED,
+                at(9_000, events[events.len() - 1].1),
+            )
+            .iter()
+            .filter(|s| matches!(s.primary, "approval" | "waiting"))
+            .map(|s| s.ended_by)
+            .collect()
         };
         for (name, more, expected) in [
             ("PostToolUse", tool("a"), "tool_ended"),
@@ -670,6 +677,22 @@ mod tests {
         assert_eq!(
             shown(Some(&log), at(1_500, 0)),
             ["unknown:not_recorded 700-1500+"]
+        );
+        // So does the sleep of a log that claims more of it than the computer has had.
+        let text = |slept: u64| format!("1/600.70/0/2000/{slept}/w1005+d2000");
+        for (slept, now, read) in [(0, 0, true), (5_900, 5_000, true), (6_100, 5_000, false)] {
+            let log = Log::parse(&text(slept)).unwrap();
+            assert_eq!(log.is_ahead(3_000, now), !read);
+            assert_eq!(
+                shown(Some(&log), at(3_000, now)).len(),
+                if read { 3 } else { 1 }
+            );
+        }
+        // Otherwise an hour of sleep would read as `done`.
+        let honest = Log::parse(&text(0)).unwrap();
+        assert_eq!(
+            shown(Some(&honest), at(3_603_000, 3_600_000))[2..],
+            ["done 2000-2000", "unknown:machine_slept 2000-3603000+"]
         );
         // A log from before the process began is none of it.
         let all = segments(Some(&log), AGENT, 1_006, at(3_000, 0));

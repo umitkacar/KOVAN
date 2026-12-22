@@ -144,7 +144,7 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
         // Somebody else wrote a time that still lies ahead. Next to it each real event would look old.
         let now_ms = since_boot();
         let mut old = Record::parse(&stored).filter(|old| old.newest() <= now_ms);
-        let old_log = Log::parse(&log).filter(|log| log.newest() <= now_ms);
+        let old_log = Log::parse(&log).filter(|log| !log.is_ahead(now_ms, slept_ms));
         // Codex reports no end of a command that it left running, so its process is looked for once
         // in a turn.
         if let Some(old) = old

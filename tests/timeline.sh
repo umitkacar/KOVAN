@@ -91,6 +91,14 @@ for option in @kovan-hook @kovan-timeline; do
     hook Stop '"background_tasks":[]'
 done
 
+# And a sleep that the computer never had. It would hide each real one.
+honest=$(tmux -S "$socket" show-options -pqv -t '=work:' @kovan-timeline)
+tmux -S "$socket" set-option -p -t '=work:' @kovan-timeline "$(sed -E 's|^(1/[0-9.]+/[01]/[0-9]+)/[0-9]+/|\1/99999999999999/|' <<<"$honest")"
+[[ $(words "$(timeline)") == "unknown:not_recorded+" ]] || fail "$(timeline)"
+hook UserPromptSubmit
+[[ $(words "$(timeline)") == "unknown:not_recorded working+" ]] || fail "$(timeline)"
+[[ $(tmux -S "$socket" show-options -pqv -t '=work:' @kovan-timeline | cut -d/ -f5) -lt 9999999999999 ]] || fail "a sleep ahead stays"
+
 # A second agent in the same pane has nothing of the first one.
 old=$(jq .process.pid <<<"$(timeline)")
 : > "$dir/in/stop"
