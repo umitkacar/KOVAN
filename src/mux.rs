@@ -11,6 +11,7 @@ mod lifecycle;
 mod machines;
 mod paint;
 mod preview;
+mod screens;
 mod snapshot;
 mod tasks;
 mod timeline;
@@ -630,6 +631,35 @@ struct Entry<'a> {
     progress: &'a str,
 }
 
+/// What a row of tmux and the process say about the program, before anybody looks at its screen.
+struct Known<'a> {
+    /// A fresh report from the pane: the agent and its state.
+    event: Option<(&'a str, &'a str)>,
+    agent: Option<&'a str>,
+}
+
+impl<'a> Known<'a> {
+    fn of(entry: &Entry<'a>, sampled_at: u64) -> Self {
+        let event = lifecycle::fresh(entry.report, sampled_at);
+        let agent = event
+            .map(|(kind, _)| kind)
+            .or_else(|| detect::canonical_agent(entry.command))
+            .or_else(|| detect::launcher::identify(entry.pid, entry.command));
+        Self { event, agent }
+    }
+
+    /// The screen on which the state depends. None: something else decides.
+    fn screen(&self, entry: &Entry<'_>) -> Option<screens::Wanted> {
+        if entry.dead || entry.in_mode || self.event.is_some() {
+            return None;
+        }
+        self.agent.map(|agent| screens::Wanted {
+            target: format!("{}:{}.{}", entry.session, entry.window, entry.id),
+            styled: agent == "claude",
+        })
+    }
+}
+
 fn parse_inventory(raw: &str) -> io::Result<Vec<Entry<'_>>> {
     Ok(parse_rows(raw, false)?
         .into_iter()
@@ -800,11 +830,23 @@ impl Mux {
         timeout: Duration,
         feed: &home::activity::Feed,
     ) -> Pane {
-        let event = lifecycle::fresh(entry.report, sampled_at);
-        let agent = event
-            .map(|(kind, _)| kind)
-            .or_else(|| detect::canonical_agent(entry.command))
-            .or_else(|| detect::launcher::identify(entry.pid, entry.command));
+        let known = Known::of(entry, sampled_at);
+        self.classify(entry, &known, feed, || {
+            let one = known.screen(entry)?;
+            let styled: &[&str] = if one.styled { &["-e"] } else { &[] };
+            let ask = [&["capture-pane", "-p"], styled, &["-t", &one.target]].concat();
+            self.query_with_timeout(&ask, timeout).ok()
+        })
+    }
+
+    /// `screen` is asked only when the state depends on it and this process does not know it from a moment ago.
+    fn classify(
+        &self,
+        entry: &Entry<'_>,
+        &Known { event, agent }: &Known<'_>,
+        feed: &home::activity::Feed,
+        screen: impl FnOnce() -> Option<String>,
+    ) -> Pane {
         let kind = if agent.is_some() {
             Kind::Agent
         } else if detect::terminal_command(entry.command) {
@@ -857,16 +899,7 @@ impl Mux {
         } else if entry.in_mode {
             ("unknown".into(), "pane in mode".into(), ReadStatus::Ok)
         } else if let Some(kind) = agent {
-            let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
-            cache::detect(self, entry, kind, || {
-                if kind == "claude" {
-                    self.query_with_timeout(&["capture-pane", "-p", "-e", "-t", &target], timeout)
-                        .ok()
-                } else {
-                    self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
-                        .ok()
-                }
-            })
+            cache::detect(self, entry, kind, screen)
         } else if kind == Kind::Terminal {
             ("unknown".into(), "terminal process".into(), ReadStatus::Ok)
         } else {

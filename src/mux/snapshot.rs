@@ -400,7 +400,7 @@ fn read(
         boot_ms: hook::since_boot(),
     };
     let mut feed = Feed::load();
-    let mut rows = Vec::new();
+    let (mut entries, mut wanted) = (Vec::new(), Vec::new());
     for (prefix, entry) in super::parse_rows(&raw, true)? {
         // Before anything of the pane is read.
         if !granted(grant, entry.socket_path, entry.session_name)? {
@@ -415,9 +415,24 @@ fn read(
         if !first.as_ref().is_none_or(|s| s.contains(&pin.session())) {
             continue;
         }
+        // Before the screens are read. `settle` compares it with the process behind them.
         let process = process(&pin);
+        let known = super::Known::of(&entry, captured_ms);
+        let screen = known.screen(&entry).map(|one| {
+            wanted.push(one);
+            wanted.len() - 1
+        });
+        entries.push((entry, rest, pin, synchronized, process, known, screen));
+    }
+    let timeout = Duration::from_secs(2);
+    let mut screens = mux.screens(&wanted, timeout);
+    let mut rows = Vec::new();
+    for (entry, rest, pin, synchronized, process, known, screen) in entries {
         feed.drop_before(pin.started);
-        let pane = mux.classify_entry(&entry, captured_ms, Duration::from_secs(2), &feed);
+        let pane = match (&mut screens, screen) {
+            (Some(screens), Some(n)) => mux.classify(&entry, &known, &feed, || screens[n].take()),
+            _ => mux.classify_entry(&entry, captured_ms, timeout, &feed),
+        };
         let counted = pane
             .activity
             .activity_observed_at
