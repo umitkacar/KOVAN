@@ -102,8 +102,8 @@ pub(super) struct Typed {
     /// Whether the last text was a part of a paste without marks, and whether what is read now has come at once behind it.
     paste: bool,
     at_once: bool,
-    /// Since when nothing has come although we wait for it. The time in which we did something else is no silence.
-    silent: Option<Instant>,
+    /// How long we have waited since something came. The time in which we did something else is no silence.
+    silent: Duration,
 }
 
 fn chance() -> u64 {
@@ -294,7 +294,7 @@ impl Typed {
             loose: false,
             paste: false,
             at_once: false,
-            silent: None,
+            silent: Duration::ZERO,
         }
     }
 
@@ -331,18 +331,16 @@ impl Typed {
             let until = if holds { end.min(self.held_until) } else { end };
             let read = match self.from.try_recv() {
                 Err(TryRecvError::Empty) => {
-                    self.silent.get_or_insert(now);
-                    self.from.recv_timeout(until.saturating_duration_since(now))
+                    let read = self.from.recv_timeout(until.saturating_duration_since(now));
+                    self.silent += now.elapsed();
+                    read
                 }
                 Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
                 Ok(bytes) => Ok(bytes),
             };
             match read {
                 Ok(bytes) => {
-                    self.at_once = self
-                        .silent
-                        .take()
-                        .is_none_or(|since| since.elapsed() < QUIET);
+                    self.at_once = std::mem::take(&mut self.silent) < QUIET;
                     self.held.extend(bytes);
                     self.sort();
                 }
@@ -707,6 +705,15 @@ mod tests {
             terminal.sends(b"cd\r");
             assert_eq!(got(&mut typed), (b"cd\r".to_vec(), Keys));
         }
+        // It comes while we do something else, and we had waited for it in vain for a moment.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(&long);
+        assert_eq!(got(&mut typed).1, Lines);
+        assert_eq!(typed.next(QUIET / 10), Err(RecvTimeoutError::Timeout));
+        std::thread::sleep(QUIET + SHORT);
+        terminal.sends(b"reboot\r");
+        std::thread::sleep(QUIET / 10);
+        assert_eq!(got(&mut typed), (b"reboot\r".to_vec(), Lines));
         // The view takes something out of the middle of it. Each part is judged as before.
         let (terminal, mut typed) = Terminal::open();
         terminal.sends(&long);
