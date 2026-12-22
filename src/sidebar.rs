@@ -557,7 +557,8 @@ impl List {
                     let active = if row.active { "▸" } else { " " };
                     put(mark, 1, GOLD, bg, true)?;
                     if w < 14 {
-                        put(&label[..3], 4, color, bg, true)?;
+                        put(label, 3, color, bg, true)?;
+                        put(" ", 1, color, bg, true)?;
                         put(&row.name, w, INK, bg, selected)?;
                     } else {
                         put(active, 1, BLUE, bg, true)?;
@@ -962,6 +963,19 @@ mod tests {
     }
     fn key(l: &mut List, code: KeyCode) -> Action {
         l.key(KeyEvent::new(code, KeyModifiers::NONE), 2)
+    }
+
+    #[test]
+    fn narrow_background_badge_survives_resize() {
+        let mut list = List::default();
+        list.replace(vec![row("%1", "background", true)]);
+        for cols in [14, 13, 3, 1, 9] {
+            let mut frame = Vec::new();
+            list.draw(&mut frame, Layout::new(cols, 1)).unwrap();
+            if cols >= 3 {
+                assert!(String::from_utf8_lossy(&frame).contains("BG"));
+            }
+        }
     }
 
     #[test]
