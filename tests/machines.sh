@@ -7,15 +7,9 @@ fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 source "$(dirname "$0")/test-root.sh"
+room_for_desk kv-host
 test_root kv-host
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state" TMUX_TMPDIR="$root"
-# The desk opens a server of its own, tmux-UID/kovan-desk-PID-NANOSECONDS below this folder. A socket has room for
-# 103 letters on macOS and 107 on Linux. Below a deep folder there is none left, and the desk ends at once.
-longest="$root/tmux-$(id -u)/kovan-desk-9999999-9999999999999999999"
-if (( ${#longest} > 103 )); then
-    TMUX_TMPDIR=$(mktemp -d /tmp/kv-desk.XXXXXX)
-    export TMUX_TMPDIR
-fi
 # Transfer request IDs are intentionally repeated in each test run.
 if [[ -f $XDG_STATE_HOME/kovan/handoffs.json ]]; then
     printf '[]\n' > "$XDG_STATE_HOME/kovan/handoffs.json"

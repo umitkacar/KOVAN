@@ -4,6 +4,16 @@ test_tmpdir() {
     printf '%s\n' "${TMPDIR:-$PWD/target}"
 }
 
+# A desk opens a server of its own below the root NAME. A socket has room for 103 letters on macOS and 107 on Linux.
+# Below a deep folder there is none left and the desk ends at once, so the root goes into /tmp then: the same slot
+# for each run, with the same checks and lock.
+room_for_desk() {
+    local uid path
+    uid=$(id -u)
+    path="$(test_tmpdir)/$1-$uid/tmux-$uid/kovan-desk-9999999-9999999999999999999"
+    if (( ${#path} > 103 )); then export TMPDIR=/tmp; fi
+}
+
 test_root() {
     local uid unsafe mode
     uid=$(id -u)
