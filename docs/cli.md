@@ -337,6 +337,8 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 | `--timeout-ms N` | Budget in milliseconds, digits only, default 30000. `0` times out immediately. |
 | `--json` | Print a JSON object instead of text. |
 
+Home and the text output of `inbox` and `wait` display `APPROVAL` for `blocked` and `STANDBY` for `idle` (Turkish: `ONAY BEKLİYOR` and `BEKLEMEDE`). This includes the last observation in a timeout. Use the original state names for searches, `--until` and JSON. For automation use `--json`. Exit codes are unchanged.
+
 The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 
 The state is the combined state described in [Activity and the read-only desk](#activity-and-the-read-only-desk), so an active background job can make an idle-looking pane `working`, and an idle pane whose activity evidence is missing or stale reads `unknown`. An explicit `--until unknown` can match a live pane whose state cannot be confirmed. A failed capture (`snapshot unavailable`) never matches, not even `--until unknown`: the wait keeps polling and, at the deadline, reports that detail. Never treat an `unknown` match as permission to dispatch work. <!-- src/mux/wait.rs:79-238 -->
@@ -382,7 +384,7 @@ Exit 0 when complete. When a session, a pane snapshot or the journal could not b
 $ kovan -L kovan -t studio inbox
 KOVAN  INBOX   ·   studio   ·   1 item
 PENDING   studio  h1797375551939000001  %0 → %2  ·  verify  ·  0h 0m  ·  Write the CLI reference
-0 working   ·   0 idle   ·   3 unknown   ·   * active pane
+0 working   ·   0 STANDBY   ·   3 unknown   ·   * active pane
 ```
 
 ### `fleet`
@@ -647,8 +649,23 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 | `machine-welcome` | `desk --machines` | Placeholder right pane. |
 | `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
 | `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. |
+| `machine-join PIN --interactive --own-window` | terminal | Open a private view of one pinned pane. Use `--operator` instead of `--interactive` when the original session has an operator keyboard grant. |
 | `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
 | `machine-flow` | `flow --via` | Reads a JSON argument array from stdin and prints the flow reply. |
+
+### Independent keyboard view
+
+Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six numeric pin fields from the inventory. Press Ctrl-] to leave. Without `--own-window`, the normal shared attachment is unchanged.
+
+The independent view shows plain text, clipped to the terminal width and following the cursor row. It polls the source and forwards keyboard bytes directly to the pinned pane. It creates no source session or attached client, changes no selection or size, and offers no tmux prefix commands or scrollback. Another client can change windows without redirecting this keyboard.
+
+The view follows the pane's bracketed paste mode. When both the application and your terminal support it, pasted lines arrive inside one pair of paste markers. Otherwise each newline can act as Enter. A change of paste mode during forwarding stops the view.
+
+The view binds to the same process identity as `snapshot` (PID and start time). It stops when that identity changes or becomes unavailable, including when a foreground job hands the terminal back to its shell. This check currently requires Linux. Where `snapshot` cannot identify a process, including macOS, `--own-window` refuses input.
+
+Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. SIGKILL cannot run cleanup. The view reads ahead in 256-byte chunks (up to 16 KiB queued in the process), but a forced kill can still leave the terminal in raw mode and unread text in the caller's input queue. Bytes arriving after exit also go to the caller.
+
+The window must have exactly one live pane with input enabled. Set `synchronize-panes` to `off` on both the window and the pane. A pane override cannot opt a synchronized window back in. Splitting the window or enabling synchronization ends the view and discards pending input. Entering copy mode, replacing the pinned process or closing the pane also ends the view. A managed server still refuses interactive access. Operator access uses the original socket and session name. Rejoin explicitly with a fresh pin after a change.
 
 ## Pane options
 
