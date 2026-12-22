@@ -43,19 +43,31 @@ received() {
     done
     fail "wrong receipt for $1"
 }
-# A paste without marks was cut. The view asks for a word before it leaves.
-word() {
-    local word
+# The code that the view asks for when it cannot prove that nothing is on its way. It counts after a rest.
+asked() {
+    tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | sed -n 's/.*Type \([0-9]\{4\}\) to leave.*/\1/p'
+}
+code() {
     for _ in {1..100}; do
-        word=$(tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | sed -n 's/.*Type \([a-z]\{4\}\) to leave.*/\1/p')
-        if [[ -n $word ]]; then tmux -S "$v" send-keys -t "=$1:" "$word"; return 0; fi
+        if [[ -n $(asked "$1") ]]; then
+            sleep .7
+            tmux -S "$v" send-keys -t "=$1:" "$(asked "$1")"
+            return 0
+        fi
         sleep .05
     done
-    fail "view $1 did not ask for a word"
+    fail "view $1 did not ask for a code"
 }
+# The view has ended. Behind text without paste marks it asks first.
 gone() {
-    for _ in {1..100}; do
+    local typed=
+    for _ in {1..200}; do
         if ! tmux -S "$v" has-session -t "=$1" 2>/dev/null; then return 0; fi
+        if [[ -z $typed && -n $(asked "$1") ]]; then
+            typed=1
+            sleep .7
+            tmux -S "$v" send-keys -t "=$1:" "$(asked "$1")" 2>/dev/null || true
+        fi
         sleep .05
     done
     fail "view $1 is still running"
@@ -182,6 +194,7 @@ reject_sync
 tmux -S "$s" set-option -pu -t %0 synchronize-panes
 echo 'PASS  10 reject synchronized windows and panes, including changes with queued input'
 tmux -S "$s" kill-pane -t %1
+code two
 gone two
 seen shared FIRST
 if "$bin" -S "$s" machine-join "$second" --interactive --own-window 2>"$root/error"; then fail "dead pin"; fi
@@ -256,7 +269,7 @@ for sig in TERM HUP INT QUIT; do
     kill -s "$sig" "$reader"
     kill -CONT "$reader"
     stopped=
-    word one
+    code one
     gone one
     [[ $(cat "$socket_dir/input-$sig") == clear ]] || fail "pending input after $sig"
     cmp "$socket_dir/before-$sig" "$socket_dir/after-$sig" || fail "raw mode after $sig"
@@ -277,7 +290,7 @@ tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -
 seen one ONELINE
 printf 'probe-%03d\n' {1..800} | tmux -S "$v" load-buffer -
 tmux -S "$v" paste-buffer -d -t '=one:'
-word one
+code one
 gone one
 [[ $(tmux -S "$s" display-message -p -t %0 '#{pane_dead}') == 1 ]] || fail "expected retained dead pane"
 [[ $(cat "$socket_dir/input") == clear ]] || fail "pending input returned to caller"
@@ -437,7 +450,7 @@ if command -v python3 >/dev/null; then
     # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
     # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
     here=$(cd "$(dirname "$0")" && pwd)
-    ways=(key still lines signal gone mode display deaf between between-lines every)
+    ways=(key still lines signal gone mode display deaf between between-lines every slow-lines between-first-lines)
     way() {
         local pane
         : > "$socket_dir/way-$1"
@@ -482,6 +495,28 @@ tmux -S "$v" send-keys -t '=one:' -H 64 1b 5b 32 30 31 7e
 gone one
 holds half '\033[200~a\033[0nb\033[201~\033[200~c\033[201~!' "a paste was changed or left open"
 echo 'PASS  18 a paste arrives as it is, and is closed when the view is left in its middle'
+
+# Typed by hand: where the program wants paste marks and the terminal has said that it makes them, the view leaves at once.
+# Without marks one letter could be the first one of a paste, and it asks.
+leaves() { # begins with marks or without, whether it has to ask
+    tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" "stty raw -echo; printf '\\033[?2004$1ASK'; exec cat > typed"
+    seen shared ASK
+    first=$(pin %0)
+    start_one ASK
+    sleep .3
+    for key in m a k e; do tmux -S "$v" send-keys -t '=one:' "$key"; done
+    tmux -S "$v" send-keys -t '=one:' C-]
+    if [[ $2 == asks ]]; then code one; fi
+    for _ in {1..30}; do
+        if [[ -n $(asked one) && $2 != asks ]]; then fail "a code after typing by hand"; fi
+        if ! tmux -S "$v" has-session -t '=one' 2>/dev/null; then return 0; fi
+        sleep .05
+    done
+    fail "view one is still running"
+}
+leaves h at-once
+leaves l asks
+echo 'PASS  23 typing by hand leaves at once where a paste would have marks, and asks where it would not'
 
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.

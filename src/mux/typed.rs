@@ -24,8 +24,6 @@ const SILENT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(100);
 const STILL: Duration = Duration::from_millis(500);
 const GONE: Duration = Duration::from_secs(30);
-/// Letters without a pause and without paste marks. No hand types so many.
-const BURST: usize = 256;
 /// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
 const CUT: Duration = Duration::from_secs(1);
 /// More letters than a hand types between two reads. A long paste comes in parts, and the first part may hold
@@ -81,10 +79,11 @@ pub(super) struct Typed {
     asked: Instant,
     /// Whether our terminal has ever answered.
     answers: bool,
-    /// What came without marks since the last pause, and when it was a paste the last time.
-    burst: usize,
-    last: Instant,
-    pasted: Option<Instant>,
+    /// Whether our terminal has said that it makes marks now. Text without them is typed by hand then.
+    proven: bool,
+    /// Text came without marks and without that word. It can be a part of a paste, and nobody sees where such a paste
+    /// ends, also when our terminal makes marks for the next one.
+    loose: bool,
 }
 
 fn chance() -> u64 {
@@ -109,27 +108,25 @@ fn places(out: &mut impl Write) -> Option<Vec<u8>> {
     Some(answers.into_bytes())
 }
 
-/// Four letters that are on every keyboard and look like no other.
-fn new_word() -> String {
-    const LETTERS: &[u8; 16] = b"bcdfghjkmnprstvz";
-    let chance = chance();
-    (0..4)
-        .map(|n| LETTERS[(chance >> (4 * n)) as usize % LETTERS.len()] as char)
-        .collect()
+/// Four digits, because they are on every keyboard.
+fn new_code() -> String {
+    (1000 + chance() % 9000).to_string()
 }
 
-/// Whether a person has typed the word, letter by letter or at once, and nothing else since its first letter.
-fn says(word: &str, said: &mut Vec<u8>, bytes: &[u8]) -> bool {
-    let new = bytes.iter().map(u8::to_ascii_lowercase);
-    let new: Vec<_> = new.filter(|b| !matches!(b, b'\r' | b'\n')).collect();
-    said.extend(&new);
-    if !word.as_bytes().starts_with(said) {
-        *said = new;
+/// Whether a person has typed the code: the first digit after a rest, and then nothing else but the others and Enter.
+fn says(code: &str, said: &mut Vec<u8>, keys: &[u8], rested: bool) -> bool {
+    let keys = keys.strip_suffix(b"\r").unwrap_or(keys);
+    if !keys.is_empty() {
+        let begun = !said.is_empty();
+        said.extend(keys);
+        if !(begun && code.as_bytes().starts_with(said)) {
+            said.clear();
+            if rested && code.as_bytes().starts_with(keys) {
+                said.extend(keys);
+            }
+        }
     }
-    if !word.as_bytes().starts_with(said) {
-        said.clear();
-    }
-    said == word.as_bytes()
+    said == code.as_bytes()
 }
 
 /// One line at the bottom.
@@ -147,7 +144,8 @@ fn cut(bytes: &[u8]) -> usize {
     (1..PASTE_START.len()).rev().find(begins).unwrap_or(0)
 }
 
-/// How many letters are in these bytes. Keys with a name and reports of the mouse are no letters.
+/// How many letters are in these bytes, spaces and line ends among them. Keys with a name, control keys and reports of the
+/// mouse are no letters.
 fn letters(bytes: &[u8]) -> usize {
     let mut count = 0;
     let mut at = 0;
@@ -163,6 +161,8 @@ fn letters(bytes: &[u8]) -> usize {
             }
             [0x1b, b'O', ..] => 3,
             [0x1b, ..] => 2,
+            // Control keys, and the rest of a letter that takes more than one byte.
+            [0..=8 | 11 | 12 | 14..=31 | 0x7f..=0xbf, ..] => 1,
             _ => {
                 count += 1;
                 1
@@ -200,9 +200,8 @@ impl Typed {
             given_up: 0,
             asked: now,
             answers: false,
-            burst: 0,
-            last: now,
-            pasted: None,
+            proven: false,
+            loose: false,
         }
     }
 
@@ -210,6 +209,7 @@ impl Typed {
     pub(super) fn asked(&mut self, marks: bool) {
         self.wishes.push_back(marks);
         self.asked = Instant::now();
+        self.proven = false;
     }
 
     pub(super) fn next(&mut self, wait: Duration) -> Result<Batch, RecvTimeoutError> {
@@ -247,21 +247,21 @@ impl Typed {
     /// Throws away what our terminal still sends when the view ends. The rest of a paste would reach the next
     /// program in the terminal, and a shell would run its lines.
     ///
-    /// What comes before the answer to a question is from before. A tmux between us and the terminal answers for
-    /// itself, though, while the paste is still on its way to it. So no paste may be open either, and nothing may
-    /// come for a moment. A paste without marks has no end that anybody could see: when one was cut, a person has to
-    /// say that it is over, with a word that no paste can know.
-    /// False: that was in doubt, and nothing has come for long.
+    /// The view leaves by itself only with a proof that nothing is on its way: its question is answered, no paste is
+    /// open, nothing has come for a moment, and there was no text that could be a part of a paste without marks. Such
+    /// a paste has no end that anybody could see, and a tmux between us and the terminal answers for itself while it is
+    /// still coming. So a person says that it is over, with a code that no paste can know.
+    /// False: nobody said it, and nothing has come for long.
     pub(super) fn drain(mut self, out: &mut impl Write, lang: Lang) -> bool {
         let begun = Instant::now();
         let (mut last, mut told) = (begun, false);
         let (mut quiet, mut pause) = (QUIET, STILL);
         let mut answer = places(out);
         let mut answered = false;
-        let (mut word, mut said) = (None::<String>, Vec::new());
+        let mut doubt = self.loose;
+        let (mut code, mut said, mut rested) = (None::<String>, Vec::new(), false);
         let mut seen = std::mem::take(&mut self.tail);
         let mut bytes = std::mem::take(&mut self.held);
-        self.pasted = self.pasted.filter(|at| at.elapsed() < GONE);
         loop {
             let marked = self.open;
             for &byte in &bytes {
@@ -281,23 +281,29 @@ impl Typed {
                     seen.drain(..64);
                 }
             }
-            if !marked && !self.open {
-                self.count(&bytes);
-            }
-            let by_hand = word
+            // Late answers of our terminal say nothing here, and what stands in a paste is typed by nobody.
+            let answers = bytes.ends_with(b"R") && letters(&bytes) == 0;
+            let keys = if marked || self.open || answers {
+                &[]
+            } else {
+                &bytes[..]
+            };
+            // Our terminal makes no marks from here on.
+            doubt |= letters(keys) > 0;
+            let by_hand = code
                 .as_ref()
-                .is_some_and(|word| says(word, &mut said, &bytes));
+                .is_some_and(|code| says(code, &mut said, keys, rested));
             let over = answered && !self.open;
             // Nobody to ask: only a silence can say that it is over.
             let deaf = !answered && !self.open && (answer.is_none() || !self.answers);
-            let sure = by_hand || ((over || deaf) && self.pasted.is_none());
-            if !told && word.is_none() && !bytes.is_empty() && begun.elapsed() >= SILENT {
+            let sure = by_hand || ((over || deaf) && !doubt);
+            if !told && code.is_none() && !bytes.is_empty() && begun.elapsed() >= SILENT {
                 told = true;
                 tell(out, Msg::StillSending.text(lang));
             }
             let wait = if by_hand {
-                QUIET
-            } else if word.is_some() && !sure {
+                STILL
+            } else if code.is_some() && !sure {
                 pause
             } else if over {
                 quiet
@@ -309,6 +315,7 @@ impl Typed {
             let left = GONE.saturating_sub(last.elapsed());
             bytes = match self.from.recv_timeout(wait.min(left)) {
                 Ok(bytes) => {
+                    rested = last.elapsed() >= STILL;
                     last = Instant::now();
                     bytes
                 }
@@ -317,11 +324,18 @@ impl Typed {
                 Err(RecvTimeoutError::Timeout) if sure => return true,
                 Err(RecvTimeoutError::Timeout) if last.elapsed() >= GONE => return false,
                 Err(RecvTimeoutError::Timeout) => {
-                    if word.is_none() && (over || deaf || last.elapsed() >= SILENT) {
-                        let new = new_word();
+                    if self.open {
+                        // Its end mark may still come. Until then a code would be a part of it.
+                        if !told && last.elapsed() >= SILENT {
+                            told = true;
+                            tell(out, Msg::StillSending.text(lang));
+                        }
+                    } else if code.is_none() && (over || deaf || last.elapsed() >= SILENT) {
+                        let new = new_code();
                         tell(out, &Msg::PasteMayCome.text(lang).replace("{}", &new));
-                        word = Some(new);
-                    } else if !answered {
+                        code = Some(new);
+                    }
+                    if !answered {
                         // Only the last question counts, so that no answer is on its way when we leave.
                         answer = places(out);
                     }
@@ -329,22 +343,6 @@ impl Typed {
                     Vec::new()
                 }
             };
-        }
-    }
-
-    /// Counts what comes without paste marks and without a pause. So much at once is a paste.
-    fn count(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        let now = Instant::now();
-        if now - self.last >= QUIET {
-            self.burst = 0;
-        }
-        self.last = now;
-        self.burst += letters(bytes);
-        if self.burst >= BURST {
-            self.pasted = Some(now);
         }
     }
 
@@ -378,6 +376,7 @@ impl Typed {
                     self.given_up -= 1;
                 } else if let Some(marks) = self.wishes.pop_front() {
                     self.marks = marks;
+                    self.proven = marks && self.wishes.is_empty();
                 }
             }
             bytes.drain(..at + ANSWER.len());
@@ -411,13 +410,10 @@ impl Typed {
         self.tail
             .drain(..self.tail.len().saturating_sub(PASTE_START.len() - 1));
         if marked {
-            (self.burst, self.pasted) = (0, None);
-        } else {
-            self.count(bytes);
-            if self.burst <= 4 {
-                // One key after a pause: a hand. Everything comes in order, so the paste before it is over.
-                self.pasted = None;
-            }
+            // Everything comes in order. What came before a paste with marks is over.
+            self.loose = false;
+        } else if !self.proven && letters(bytes) > 0 {
+            self.loose = true;
         }
         self.ready.push_back(Batch {
             bytes: bytes.to_vec(),
@@ -611,12 +607,12 @@ mod tests {
         }
     }
 
-    /// Our side of a terminal that says where its cursor is, or keeps that to itself. A person types the word there.
+    /// Our side of a terminal that says where its cursor is, or keeps that to itself. A person types the code there.
     struct Asked {
         to: Sender<Vec<u8>>,
         answers: bool,
         written: Vec<u8>,
-        word: bool,
+        code: bool,
     }
 
     impl Write for Asked {
@@ -630,33 +626,39 @@ mod tests {
                 let places = text.replace("H\x1b[6n", "R");
                 self.to.send(places.into_bytes()).unwrap();
             }
-            if let Some((_, word)) = text.split_once("Type ") {
-                self.word = true;
-                // The first letter twice: a slip of the finger.
-                for letter in word[..1].bytes().chain(word[..4].bytes()) {
-                    self.to.send(vec![letter]).unwrap();
-                }
+            if let Some((_, code)) = text.split_once("Type ") {
+                self.code = true;
+                let (to, code) = (self.to.clone(), code[..4].to_owned());
+                std::thread::spawn(move || {
+                    // A slip of the finger first. The code counts only after a rest.
+                    for keys in ["x", &code] {
+                        std::thread::sleep(STILL * 6 / 5);
+                        for key in keys.bytes() {
+                            let _ = to.send(vec![key]);
+                        }
+                    }
+                });
             }
             Ok(())
         }
     }
 
-    /// How long the way out takes, and whether it needed the word.
+    /// How long the way out takes, and whether it needed the code.
     fn drained(typed: Typed, terminal: &Terminal, answers: bool) -> (Duration, bool) {
         let begun = Instant::now();
         let mut out = Asked {
             to: terminal.0.clone(),
             answers,
             written: Vec::new(),
-            word: false,
+            code: false,
         };
         assert!(typed.drain(&mut out, Lang::En));
-        (begun.elapsed(), out.word)
+        (begun.elapsed(), out.code)
     }
 
     #[test]
     fn on_the_way_out_everything_up_to_the_answer_is_thrown_away() {
-        for (start, end, word) in [(PASTE_START, PASTE_END, false), (b"", b"", true)] {
+        for (start, end, code) in [(PASTE_START, PASTE_END, false), (b"", b"", true)] {
             let (terminal, mut typed) = Terminal::open();
             typed.asked(true);
             terminal.sends(start);
@@ -666,8 +668,11 @@ mod tests {
             terminal.sends(end);
             // Without marks nobody can see the end of a paste. A person says it.
             let (time, asked) = drained(typed, &terminal, true);
-            assert!((QUIET..STILL).contains(&time), "{time:?}");
-            assert_eq!(asked, word);
+            let limit = if code { SILENT * 2 } else { STILL };
+            assert!(
+                (QUIET..limit).contains(&time) && asked == code,
+                "{time:?} {asked}"
+            );
             assert!(terminal.0.send(Vec::new()).is_err());
         }
     }
@@ -690,25 +695,92 @@ mod tests {
     }
 
     #[test]
-    fn a_paste_is_so_much_at_once_and_a_hand_is_behind_it() {
-        let (terminal, mut typed) = Terminal::open();
-        let mut pasted = |bytes: &[u8]| {
-            terminal.sends(bytes);
+    fn text_without_marks_is_a_doubt_where_a_paste_could_have_none() {
+        let mouse = b"\x1b[<35;120;40M\x1b[M #!";
+        for (reads, doubt) in [
+            // Keys with a name, control keys and the mouse are no text. One letter is.
+            (vec![&b"\x1b[A\x1bOB\x03\x7f\x1d"[..], mouse], false),
+            (vec![b"x"], true),
+            (vec![b"\r"], true),
+            // A paste with marks proves that everything before it is over, as soon as it begins.
+            (
+                vec![b"x", PASTE_START, b"one\r", PASTE_END, b"\x1b[A"],
+                false,
+            ),
+            (vec![PASTE_START, PASTE_END, b"x"], true),
+        ] {
+            let (terminal, mut typed) = Terminal::open();
+            for bytes in &reads {
+                terminal.sends(bytes);
+            }
             while typed.next(SHORT).is_ok() {}
-            typed.pasted.is_some()
+            assert_eq!(typed.loose, doubt, "{reads:?}");
+        }
+        // A terminal that has said that it makes marks: there a letter is typed by hand.
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
+        terminal.sends(ANSWER);
+        terminal.sends(b"by hand");
+        while typed.next(SHORT).is_ok() {}
+        let (time, asked) = drained(typed, &terminal, true);
+        assert!(time < STILL && !asked, "{time:?} {asked}");
+        // Text from before its answer can be the beginning of a slow paste, and what comes behind the answer the rest of it.
+        // After the wish to leave the marks there is no such word either.
+        for wishes in [&[true][..], &[true, false]] {
+            let (terminal, mut typed) = Terminal::open();
+            for wish in wishes {
+                typed.asked(*wish);
+            }
+            terminal.sends(b"early");
+            while typed.next(SHORT).is_ok() {}
+            terminal.sends(ANSWER);
+            terminal.sends(b"late");
+            while typed.next(SHORT).is_ok() {}
+            assert!(typed.loose);
+        }
+    }
+
+    #[test]
+    fn the_code_counts_after_a_rest_and_alone() {
+        let typed = |reads: &[(&[u8], bool)]| {
+            let mut said = Vec::new();
+            let mut sure = false;
+            for (keys, rested) in reads {
+                sure = says("1123", &mut said, keys, *rested);
+            }
+            sure
         };
-        assert!(!pasted(b"a line\r"));
-        assert!(!pasted(&b"\x1b[<35;120;40M".repeat(40)));
-        assert!(pasted(&[b'a'; BURST]));
-        std::thread::sleep(QUIET);
-        assert!(!pasted(b"x"));
-        assert!(!pasted(&[PASTE_START, &[b'a'; BURST], PASTE_END].concat()));
+        assert!(typed(&[
+            (b"1", true),
+            (b"1", false),
+            (b"2", true),
+            (b"3", false)
+        ]));
+        assert!(typed(&[(b"1123\r", true)]) && typed(&[(b"1123", true), (b"\r", false)]));
+        // In the middle of something, behind a wrong key, or with something behind it.
+        assert!(!typed(&[(b"1123", false)]) && !typed(&[(b"line-1123", true)]));
+        assert!(!typed(&[(b"11", true), (b"9", false), (b"23", false)]));
+        assert!(!typed(&[(b"1123", true), (b"4", false)]));
+        assert!(typed(&[(b"9", true), (b"1123", true)]));
+    }
+
+    #[test]
+    fn a_paste_without_its_end_is_waited_for_and_takes_no_code() {
+        let (terminal, typed) = Terminal::open();
+        terminal.sends(b"\x1b[200~one\r");
+        let end = terminal.0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(SILENT * 2);
+            end.send(PASTE_END.to_vec()).unwrap();
+        });
+        let (time, asked) = drained(typed, &terminal, true);
+        assert!(time > SILENT * 2 && !asked, "{time:?} {asked}");
     }
 
     #[test]
     fn a_silence_ends_it_only_for_a_terminal_that_never_answers() {
         let (terminal, typed) = Terminal::open();
-        terminal.sends(b"text");
+        terminal.sends(b"\x1b[A");
         let (time, asked) = drained(typed, &terminal, false);
         assert!(
             (SILENT..SILENT * 2).contains(&time) && !asked,

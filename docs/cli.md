@@ -681,7 +681,18 @@ The view binds to the same process identity as `snapshot` (PID and start time). 
 
 Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. It asks the terminal where its cursor is, and discards everything up to the answer, up to the end of an open paste, and until nothing has come for a moment. This takes as long as the terminal sends, and a line on the screen says so. A terminal that never answers is done when nothing has come for 2 seconds.
 
-A pause is no proof that a paste has ended, and a paste without markers has no end that the view could see. When such a paste was cut, or when the terminal has fallen silent, the last row shows a word of four letters: type it when nothing is on its way any more, and the view leaves. Without the word it leaves when nothing has come for 30 seconds. What comes after that reaches the program behind the view, and a shell runs it line by line. Paste a large text into the program's own window, not into this view.
+A pause is no proof that a paste has ended, and a paste without markers has no end that the view could see. So the view leaves by itself only when it can prove that nothing is on its way:
+
+| What came last | On the way out |
+| --- | --- |
+| Nothing, or only keys with a name, control keys and the mouse | leaves |
+| Text, all of it while the program wants paste markers and your terminal has confirmed that it makes them | leaves |
+| A paste between its markers, and nothing behind its end | leaves |
+| Any text without that proof, however little, also when the view ends by itself or by TERM | asks |
+| The terminal does not answer any more | asks after 2 seconds |
+| A paste whose end marker has not come | waits for the marker |
+
+It asks in the last row: `Type 4821 to leave`. The digits are new each time. They count after half a second in which nothing else has come, and any other key clears them. Without them the view leaves when nothing at all has come for 30 seconds. What comes after that reaches the program behind the view, and a shell runs it line by line. A script that sends TERM behind text has to close the terminal, wait, or use KILL. Paste a large text into the program's own window, not into this view.
 
 SIGKILL cannot run cleanup. The view reads ahead in 256-byte chunks (up to 16 KiB queued in the process), but a forced kill can still leave the terminal in raw mode and unread text in the caller's input queue. Bytes arriving after exit also go to the caller.
 

@@ -1059,7 +1059,9 @@ impl OwnWindow<'_> {
         let sure = typed.drain(&mut out, lang);
         drop(reset);
         if !sure {
-            eprintln!(
+            // The terminal may be gone, so this must not fail.
+            let _ = writeln!(
+                io::stderr(),
                 "kovan: nothing came for 30 seconds; what is left of a paste reaches the next program"
             );
         }
