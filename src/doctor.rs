@@ -6,7 +6,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use wait_timeout::ChildExt;
 
@@ -57,15 +57,19 @@ fn probe(args: &[&str]) -> io::Result<String> {
 }
 
 fn smoke() -> io::Result<()> {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let root = env::temp_dir().join(format!("kv-{}-{nonce}", std::process::id()));
+    // Fixed-width suffix, independent of PID length. Exclusive mkdir below
+    // must succeed before any tmux command can use this path.
+    let mut nonce = [0; 4];
+    fs::File::open("/dev/urandom")?.read_exact(&mut nonce)?;
+    let root = env::temp_dir().join(format!("kv{:08x}", u32::from_ne_bytes(nonce)));
     let socket = root.join("s");
+    // TMPDIR cannot contain NUL. Check the native sun_path byte capacity,
+    // including room for the terminator, without binding a socket.
+    std::os::unix::net::SocketAddr::from_pathname(&socket)
+        .map_err(|_| rustix::io::Errno::NAMETOOLONG)?;
     let path = socket
         .to_str()
-        .filter(|s| socket.is_absolute() && s.len() < 103 && !s.ends_with(';'))
+        .filter(|s| socket.is_absolute() && !s.ends_with(';'))
         .ok_or_else(|| io::Error::other("invalid socket path"))?;
     fs::DirBuilder::new().mode(0o700).create(&root)?;
     let result = probe(&[
@@ -190,20 +194,28 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
         });
     }
     if flags.contains(&"--smoke") {
-        let ok = problem.is_none() && smoke().is_ok();
+        let (status, message, fix) = match problem.is_none().then(smoke) {
+            Some(Ok(())) => ("pass", "Isolated tmux session opened, read and closed", ""),
+            Some(Err(e))
+                if e.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) =>
+            {
+                (
+                    "fail",
+                    "TMPDIR path is too long for the isolated tmux socket",
+                    "Retry with a shorter temporary directory, for example TMPDIR=/tmp.",
+                )
+            }
+            _ => (
+                "fail",
+                "Isolated session unavailable",
+                "Check the core first, then retry with TMPDIR=/tmp.",
+            ),
+        };
         checks.push(Check {
             id: "smoke",
-            status: if ok { "pass" } else { "fail" },
-            message: if ok {
-                "Isolated tmux session opened, read and closed"
-            } else {
-                "Isolated session unavailable"
-            },
-            fix: if ok {
-                ""
-            } else {
-                "Check the core first, then retry with TMPDIR=/tmp."
-            },
+            status,
+            message,
+            fix,
         });
     }
     let ready = !checks.iter().any(|c| c.status == "fail");
