@@ -882,8 +882,9 @@ impl Fit {
                 ..Self::new(now)
             };
         }
-        // Nobody works in a terminal like that. It is one that has not got its size yet, or a corner of a window.
-        let small = size.0 < 20 || size.1 < 5;
+        // Nobody works in a terminal like that. It is one that has not got its size yet, or a corner of a window, and the pane
+        // would keep the size when it is closed.
+        let small = size.0 < 40 || size.1 < 10;
         if small || pane == (size.0.into(), size.1.into()) {
             return false;
         }
@@ -1087,8 +1088,8 @@ impl OwnWindow<'_> {
             // Only while no client of tmux has this window, in its session, one of the same group or another one: it would
             // draw what they see anew. The option goes back at once, so that the next client decides on the size, as always.
             Ask::Fit(columns, (width, height), panes) => {
-                fields.push_str(".#{window_panes}.#{window_zoomed_flag}.#{window_linked_sessions}.#{session_attached}.#{?session_group_attached,1,0}");
-                expected.push_str(&format!(".{panes}.0.1.0.0"));
+                fields.push_str(".#{window_panes}.#{window_zoomed_flag}.#{window_linked_sessions}.#{session_attached}.#{?session_group_attached,1,0}.#{==:#{window-size},manual}");
+                expected.push_str(&format!(".{panes}.0.1.0.0.0"));
                 // Beside the own sidebar of KOVAN tmux shares the new columns out between the two. They are all for the pane.
                 let all = if panes > 1 {
                     format!(" ; resize-pane -t '{dest}' -x {columns}")
@@ -1259,11 +1260,12 @@ impl OwnWindow<'_> {
         self.look(past.lines(rows))
     }
 
-    /// Whether somebody has decided on the size of this window. Then it is not ours to change.
-    fn fixed(&self) -> io::Result<bool> {
+    /// Whether somebody has decided on the size of this window, by a value of its own for `window-size`. Then it is not
+    /// ours to change, and the value is not ours to take away. Asked each time, because they can do it at any time.
+    fn fixed(&self) -> bool {
         let dest = self.pin.dest();
         let own = ["-N", "show-options", "-wqv", "-t", &dest, "window-size"];
-        Ok(!self.mux.query(&own)?.is_empty())
+        self.mux.query(&own).map_or(true, |value| !value.is_empty())
     }
 
     /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
@@ -1291,16 +1293,17 @@ impl OwnWindow<'_> {
         let mut tries = 0;
         let mut past = Past::default();
         let mut typing = false;
-        let mut fit = (self.fit && !self.fixed()?).then(|| Fit::new(Instant::now()));
+        let mut fit = self.fit.then(|| Fit::new(Instant::now()));
         let lang = crate::i18n::Lang::from_env();
         loop {
             let size = terminal::size()?;
             let typed_now = std::mem::take(&mut typing);
             if let Some(fit) = fit.as_mut().filter(|_| past.below().is_none()) {
                 if fit.due(size, frame.size(), typed_now, Instant::now()) {
-                    // Refused: somebody looks at it. The next look says whether anything else is wrong.
-                    if let Some(window) = frame.window_for(size) {
-                        self.guarded(Ask::Fit(size.0, window, frame.panes))?;
+                    // Refused: somebody looks at it. It may also fail, for example by a hook of the user. The view is good
+                    // without it, and the next look says what is really wrong.
+                    if let Some(window) = frame.window_for(size).filter(|_| !self.fixed()) {
+                        let _ = self.guarded(Ask::Fit(size.0, window, frame.panes));
                     }
                     wait = FLOWING;
                 } else if fit.waits() {
@@ -1995,7 +1998,7 @@ mod tests {
         assert!(fit.due(large, pane, true, at(6002)));
         // It fits, or our terminal is no place to work in.
         assert!(!fit.due(large, (200, 50), true, at(9000)));
-        for size in [(0, 0), (19, 50), (200, 4)] {
+        for size in [(0, 0), (39, 50), (200, 9)] {
             assert!(!fit.due(size, pane, true, at(9001)));
             assert!(!fit.due(size, pane, true, at(19_000)));
         }

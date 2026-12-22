@@ -143,7 +143,9 @@ impl Frame {
         }
         let step = (width / 3).max(1);
         let beyond = (self.cursor.0 + 1).saturating_sub(width);
-        (beyond.div_ceil(step) * step).min(self.wide.saturating_sub(width))
+        (beyond.div_ceil(step) * step)
+            .min(self.wide.saturating_sub(width))
+            .min(self.cursor.0)
     }
 }
 
@@ -664,6 +666,30 @@ mod tests {
             "3 1 1 bar 0 0 40 7 0 80 107 41 1 0 0 0 0 0 0\n",
         ] {
             assert!(Frame::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// A terminal has no size before somebody gives it one.
+    #[test]
+    fn a_terminal_of_any_size_can_show_a_pane() {
+        for (x, width, height) in
+            (0..12).flat_map(|x| (0..8).flat_map(move |w| (0..4).map(move |h| (x, w, h))))
+        {
+            let line = format!("{x} 1 1 bar 0 0 3 7 0 11 11 3 1 0 0 0 0 0 0 0");
+            let frame = Frame::parse(&format!("{line}\none\n0123456789a\nthree\n")).unwrap();
+            assert!(frame.left(width) <= x, "{x} in {width}");
+            let size = (width as u16, height as u16);
+            let mut screen = Screen::default();
+            screen.show(&mut Vec::new(), &frame, size).unwrap();
+            // The cursor is in sight. After the last column it waits on the last one.
+            let shown = frame.visible && width > 0 && height > 0;
+            assert_eq!(screen.cursor.is_some(), shown, "{x} in {width} x {height}");
+            for below in [0, 3] {
+                let note = (below, "{} lines back");
+                screen
+                    .show_past(&mut Vec::new(), &frame, note, size)
+                    .unwrap();
+            }
         }
     }
 

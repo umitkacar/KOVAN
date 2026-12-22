@@ -820,6 +820,19 @@ stays 100x30 'the client has gone'
 tmux -S "$v" send-keys -t '=one:' c
 becomes 66x18 'somebody types when the client has gone'
 [[ $(tmux -S "$v" display-message -p -t '=one:' '#{pane_dead}') == 0 ]] || fail "the view has ended"
+# Somebody gives the window a size while the view is there. It stays, and so does their option.
+tmux -S "$s" resize-window -t "$alone" -x 100 -y 26
+tmux -S "$v" send-keys -t '=one:' d
+stays 100x26 'a size that somebody gives later'
+[[ $(tmux -S "$s" show-options -wv -t "$alone" window-size) == manual ]] || fail "the size that somebody gave later was let go"
+tmux -S "$s" set-option -wu -t "$alone" window-size
+# A hook of the user that fails does not end the view.
+tmux -S "$s" set-hook -g after-resize-window 'select-window -t nobody:9'
+tmux -S "$v" send-keys -t '=one:' e
+becomes 66x18 'with a hook that fails'
+tmux -S "$v" send-keys -t '=one:' f
+seen one ALONEabcdef
+tmux -S "$s" set-hook -gu after-resize-window
 for name in one two; do
     tmux -S "$v" send-keys -t "=$name:" C-]
     gone "$name"
