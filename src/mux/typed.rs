@@ -307,9 +307,11 @@ impl Typed {
         let (mut code, mut said, mut rested) = (None::<String>, Vec::new(), false);
         let mut seen = std::mem::take(&mut self.tail);
         let mut bytes = std::mem::take(&mut self.held);
+        // The beginning of an answer or a key that the line has cut. Its rest comes with the next read.
+        let mut half = Vec::new();
         loop {
             // What came outside of a paste, and whether a part of one came too.
-            let (mut keys, mut paste) = (Vec::new(), self.open);
+            let (mut keys, mut paste) = (std::mem::take(&mut half), self.open);
             for &byte in &bytes {
                 if answered {
                     // Somebody between us has answered, or a hand types on.
@@ -330,6 +332,9 @@ impl Typed {
                 if seen.len() > 128 {
                     seen.drain(..64);
                 }
+            }
+            if !bytes.is_empty() {
+                half = keys.split_off(keys.len() - cut(&keys));
             }
             // Our terminal makes no marks from here on.
             doubt |= letters(&keys) > 0;
@@ -820,6 +825,8 @@ mod tests {
     struct Asked {
         to: Sender<Vec<u8>>,
         answers: bool,
+        /// How many bytes of an answer come in one read.
+        piece: usize,
         written: Vec<u8>,
         code: bool,
         /// What the person does when the code is asked for: each thing after its own rest.
@@ -845,7 +852,9 @@ mod tests {
             let text = String::from_utf8(std::mem::take(&mut self.written)).unwrap();
             if self.answers && text.ends_with("\x1b[6n") {
                 let places = text.replace("H\x1b[6n", "R");
-                self.to.send(places.into_bytes()).unwrap();
+                for piece in places.as_bytes().chunks(self.piece) {
+                    self.to.send(piece.to_vec()).unwrap();
+                }
             }
             if let Some((_, code)) = text.split_once("Type ") {
                 self.code = true;
@@ -876,6 +885,7 @@ mod tests {
         let mut out = Asked {
             to: terminal.0.clone(),
             answers,
+            piece: usize::MAX,
             written: Vec::new(),
             code: false,
             types,
@@ -902,6 +912,25 @@ mod tests {
                 "{time:?} {asked}"
             );
             assert!(terminal.0.send(Vec::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn an_answer_that_the_line_cuts_is_no_text() {
+        for piece in 1..12 {
+            let (terminal, typed) = Terminal::open();
+            terminal.sends(b"\x1b[A");
+            let begun = Instant::now();
+            let mut out = Asked {
+                to: terminal.0.clone(),
+                answers: true,
+                piece,
+                written: Vec::new(),
+                code: false,
+                types: a_slip,
+            };
+            assert!(typed.drain(&mut out, Lang::En));
+            assert!(!out.code && begun.elapsed() < SILENT, "{piece}");
         }
     }
 
