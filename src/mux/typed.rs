@@ -80,7 +80,7 @@ pub(super) struct Typed {
     answers: bool,
 }
 
-/// Puts the cursor somewhere by chance and asks where it is. The answer, which no text can know before.
+/// Puts the cursor somewhere by chance and asks where it is. The answer: a text would have to hold every one there is.
 fn place(out: &mut impl Write) -> Option<Vec<u8>> {
     let (columns, rows) = crossterm::terminal::size().unwrap_or((80, 24));
     let chance = RandomState::new().hash_one(QUESTION);
