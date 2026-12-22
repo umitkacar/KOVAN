@@ -40,9 +40,10 @@ bir oturuma ait panel için komut JSON yazmadan 1 koduyla çıkar.
 | Kelime | Anlamı |
 | --- | --- |
 | ÇALIŞIYOR | Ajan şu an bir tur yürütüyor |
-| BOŞTA | Ajan hazır, yeni iş bekliyor |
+| BEKLEMEDE | Ajan hazır, yeni iş bekliyor |
 | ARKA PLAN | Tur bitti, arka planda iş sürüyor |
-| BEKLİYOR | Onay veya seçim bekliyor |
+| ASKIDA | Ajan devam etmek için bir yanıt veya başka bir görevin sonucunu bekliyor |
+| ONAY BEKLİYOR | Onay veya seçim bekliyor |
 | BİTTİ | Tur sonucu verdi |
 
 Makine listesinde **RO** yalnız izlenen bir makineyi gösterir; o makinenin satırları durum kelimesinden sonra **%** taşır.

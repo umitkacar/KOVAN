@@ -71,7 +71,7 @@ catalog! {
     Idle => "STANDBY", "BEKLEMEDE";
     Background => "BACKGROUND", "ARKA PLAN";
     Blocked => "APPROVAL", "ONAY BEKLİYOR";
-    Waiting => "WAITING", "BEKLEMEDE";
+    Waiting => "WAITING", "ASKIDA";
     Done => "DONE", "BİTTİ";
     // #11: a session that missed the scan budget shows its last good read.
     Stale => "STALE", "ESKİ";
@@ -91,7 +91,8 @@ catalog! {
     IdleShort => "STANDBY", "BEKLEME";
     BlockedTiny => "APP", "ONY";
     IdleTiny => "STB", "BKL";
-    WaitingShort => "WAIT", "BEKLE";
+    WaitingShort => "WAIT", "ASKIDA";
+    WaitingTiny => "WAI", "ASK";
     UnreadShort => "UNREAD", "YENİ";
     UnknownShort => "UNKNOWN", "MEÇHUL";
     OfflineShort => "OFFLINE", "KOPUK";
@@ -122,6 +123,9 @@ catalog! {
     PickerNew => " New", " Yeni";
     PickerKeys => " ↵ Start  Esc Cancel", " ↵ Başlat  Esc İptal";
     // Roster summary and empty states.
+    InboxWorking => "working", "ÇALIŞIYOR";
+    InboxUnknown => "unknown", "BELİRSİZ";
+    ActivePane => "active pane", "etkin panel";
     SumWorking => "working", "aktif";
     SumIdle => "standby", "beklemede";
     SumHelp => "need help", "bekleyen";
@@ -178,6 +182,7 @@ pub(crate) fn pane_label(state: &str, lang: Lang, cells: usize) -> Option<&'stat
     let words = match state {
         "blocked" => [Msg::Blocked, Msg::BlockedShort, Msg::BlockedTiny],
         "idle" => [Msg::Idle, Msg::IdleShort, Msg::IdleTiny],
+        "waiting" if lang == Lang::Tr => [Msg::Waiting, Msg::WaitingShort, Msg::WaitingTiny],
         _ => return None,
     };
     words
