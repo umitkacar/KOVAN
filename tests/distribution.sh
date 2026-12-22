@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the generated and signed assets without publishing, changing shell files or contacting a registry.
+# Exercise the generated assets without publishing, changing shell files or contacting a registry.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
@@ -51,8 +51,10 @@ bootstrap "$root/repeat.log"
 "$KOVAN_PREFIX/bin/kovan" check-up --smoke --json | jq -e '.ready' >/dev/null
 echo 'PASS  pinned local bootstrap, repeat, smoke'
 mkdir -p "$root/bad"
-cat "$assets/SHA256SUMS" > "$root/bad/SHA256SUMS"
-cat "$assets/SHA256SUMS.sig" > "$root/bad/SHA256SUMS.sig"
+if [[ -e $assets/SHA256SUMS.sig ]]; then
+    cat "$assets/SHA256SUMS" > "$root/bad/SHA256SUMS"
+    cat "$assets/SHA256SUMS.sig" > "$root/bad/SHA256SUMS.sig"
+fi
 printf 'corrupted' > "$root/bad/kovan-$version-$(uname -s)-$(uname -m).tar.gz"
 if KOVAN_ARCHIVE_DIR="$root/bad" KOVAN_PREFIX="$root/rejected" sh "$assets/install.sh" > "$root/bad.log" 2>&1; then
     echo 'Unexpected success with wrong digest' >&2

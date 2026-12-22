@@ -46,18 +46,20 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | s
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
-source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+**0.9.0-alpha.4** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
 
-For a manual checkout, use the following commands.
+To try the **0.9.0-alpha.5** candidate, build the checkout in a separate directory.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
 cd KOVAN
-bash Install.command
-export PATH="$HOME/.local/bin:$PATH"
+prefix="$HOME/.local/kovan-alpha5"
+bash Install.command "$prefix"
+export PATH="$prefix/bin:$PATH"
+kovan --version
 kovan doctor
 kovan demo
 ```
@@ -86,7 +88,7 @@ Releases are not signed yet. Until then a checksum shows a damaged download, not
 
 **Try a check-up** · Run `kovan check-up --smoke` to exercise a private terminal without touching your sessions. Use `kovan doctor --json` to share a report without local paths. [Package channels and availability](docs/distribution.md)
 
-The installer builds the Rust client and its matching tmux 3.8a core under `~/.local`. It preserves existing files and shell profiles. For a separate version, choose a fresh prefix with `bash Install.command "$HOME/.local/kovan-09"`.
+The checkout installer builds the Rust client and its matching tmux 3.8a core together. It leaves shell profiles unchanged. Choose a fresh prefix for each version. See [retry behavior](docs/install.md#install-from-source) if a copy was interrupted.
 
 [Archive and Ubuntu package instructions](docs/install.md) · [Check published releases](https://github.com/umitkacar/KOVAN/releases) · [Build instructions](docs/terminal-guide.md#build-both-components)
 

@@ -122,8 +122,10 @@ end
 
 
 def release_signer():
+    """The public release key, or nothing while the owner has not chosen one."""
     path = ROOT / "release-signers"
-    require(path.exists(), "No release key: see scripts/release-key.py")
+    if not path.exists() and not path.is_symlink():
+        return ""
     line = regular(path).decode()
     require(SIGNER.fullmatch(line), "release-signers must hold one line with the public release key")
     return line.strip()
@@ -165,7 +167,9 @@ def main():
         (dest / (name + ".sha256")).write_text(f"{pins[name]}  {name}\n")
     manifest = "".join(f"{checksum(path.read_bytes())}  {path.name}\n" for path in sorted(dest.iterdir()))
     (dest / "SHA256SUMS").write_text(manifest)
-    print(f"KOVAN {VERSION} unsigned candidates in {dest}. Next: bash scripts/sign-release.sh KEY {dest}")
+    print(f"KOVAN {VERSION} unsigned candidates in {dest}")
+    print(f"Next: bash scripts/sign-release.sh KEY {dest}" if signer else
+          "NOT SIGNED: there is no release key, and install.sh says so (scripts/release-key.py)")
 
 
 if __name__ == "__main__":

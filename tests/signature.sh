@@ -174,7 +174,21 @@ sed 's/`SHA256:./`SHA256:?/' "$repo/README.md" > "$root/README.changed"
 cat "$root/README.changed" > "$repo/README.md"
 if python3 -IB "$repo/scripts/release-key.py" check >/dev/null 2>&1; then fail "a wrong fingerprint in the README"; fi
 mv "$repo/release-signers" "$root/set-aside.signers"
-if assemble "$root/no-key" 2> "$root/key.log"; then fail "assembled without a release key"; fi
-grep -Fq 'No release key' "$root/key.log" || fail
-echo 'PASS  private key refused, wrong fingerprint found, no release without a key'
+echo 'PASS  private key refused, wrong fingerprint found'
+
+# Before the owner has chosen a key: the release installs, and it says what it is.
+python3 -IB "$repo/scripts/distribute.py" "$root/dist" "$root/no-key" > "$root/key.log"
+grep -Fq 'NOT SIGNED' "$root/key.log" || fail
+KOVAN_ARCHIVE_DIR="$root/no-key" KOVAN_PREFIX="$root/prefix-no-key" /bin/sh "$root/no-key/install.sh" > "$root/no-key.log" 2>&1 \
+    || { cat "$root/no-key.log" >&2; fail "no key"; }
+[[ $(cat "$root/prefix-no-key/mark") == installed ]] || fail
+grep -Fq 'NOT SIGNED' "$root/no-key.log" || fail "an unsigned release did not say so"
+if grep -Fq 'NOT SIGNED' "$root/good.log"; then fail "a signed release was called unsigned"; fi
+stays no-key "$key" 'no release key yet'
+printf 'x' >> "$root/no-key/$archive"
+if KOVAN_ARCHIVE_DIR="$root/no-key" KOVAN_PREFIX="$root/prefix-changed" /bin/sh "$root/no-key/install.sh" > "$root/no-key.log" 2>&1; then
+    fail "an unsigned release with a changed archive was installed"
+fi
+[[ ! -e $root/prefix-changed ]] || fail
+echo 'PASS  a release without a key installs, and says that it is not signed'
 python3 -IB "$source/scripts/release-key.py" check

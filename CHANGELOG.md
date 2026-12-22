@@ -1,12 +1,15 @@
 # KOVAN changelog
 
-## Unreleased
+## 0.9.0-alpha.5 · desktop candidate (unreleased)
 
-- Sign releases with a key of their own. The installer of a release refuses a missing or wrong signature before it installs anything. [Check a download](docs/install.md#check-the-signature)
-- The one-command source installer now builds 0.9.0-alpha.4. [Remove KOVAN](docs/install.md#remove-kovan) lists every file of an installation and the records it leaves.
-- Let the hooks of Claude Code and Codex record what their agent does with `kovan hook`. It keeps numbers and fixed words on the pane, prints nothing and never stops the agent. [Events](docs/live-events.md)
-- Join that record with the screen in `kovan snapshot`: a turn, an open question and background work show where the screen alone does not know. Each fact is listed with its witness in `signals`. Without hooks nothing changes. [Rules](docs/live-events.md#screen-and-hook-together)
-- Read identity, state, reason and capture time of every pane in one versioned call with `kovan snapshot`. A pane that changes during the read is left out instead of getting the state of another process. [Fields](docs/json-api.md#snapshot)
+- **A clearer view of each agent.** Claude background shell counts can remain visible through goal, recap, feedback and clear-hint rows. Codex summaries and queued input have separate checks. A question that needs an answer keeps its waiting signal when a permission event follows.
+- **Opt-in provider events.** `kovan hook` records bounded facts from Claude Code and Codex. `kovan snapshot` combines them with the screen and returns their sources and times. No hooks are enabled by installation. See [live events](docs/live-events.md).
+- **Terminal identity.** [Snapshots](docs/json-api.md#snapshot) report pane and process lifetimes, synchronization and evidence age. Display labels, client bindings, launch correlations and operator scope are explicit options. Linux can provide an application-specific host hint. None of these observations authorizes input.
+- **Independent keyboard view.** `machine-join --own-window` follows one foreground job on a supported single-pane target. Read [the constraints](docs/cli.md#independent-keyboard-view) before using this plain text view.
+- **Task tracking and display.** The Turkish interface distinguishes an idle agent from one waiting for helpers. [Flow](docs/flow.md) alerts the origin once per overdue offer on a scheduler tick. Pane reports distinguish waiting and paused, and waits preserve their deadline across temporary read timeouts.
+- **Recovery.** Disable automatic saves with `KOVAN_CHECKPOINTS=off`. Preview old layouts with `kovan checkpoints --clean`. Check [the recovery limits](docs/workspace-recovery.md) before removing any files.
+- **Signed releases, prepared.** The owner can sign the list of files of a release. An installer made with the public key refuses a missing or wrong signature before it installs anything. No key is chosen yet, and an installer made without one says that the release is not signed. [Check a download](docs/install.md#check-the-signature)
+- **Installation.** Build this candidate from the checkout with `bash Install.command`. The separate network bootstrap still pins 0.9.0-alpha.4. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
 
 ## 0.9.0-alpha.4 · distribution candidate
 

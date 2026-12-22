@@ -6,7 +6,7 @@
 
 `kovan doctor --json` and `kovan check-up --json` report `schema` (1), `version`, `os`, `arch`, `ready` and `checks`. Entries include `id`, `status` (pass, info, optional, fail), `message` and `fix`. A failure returns exit code 1 and still produces a JSON document. The optional `--smoke` flag adds a check for an isolated tmux session. [Doctor reference](cli.md#doctor-and-check-up)
 
-This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.4, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
+This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.5, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
 
 ## Conventions
 
@@ -35,7 +35,7 @@ unknown fields never imply readiness. See [provider semantics](agent-state-v2.md
 | `flow --via` exchange | `version: 1` | Checked by the caller. <!-- src/mux/machines/flow.rs:781-819 --> |
 | Flow ledger | file name `flow-v1.json` | Internal storage, not an API. |
 
-0.9.0-alpha.4 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
+0.9.0-alpha.5 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
 
 ## `list`
 

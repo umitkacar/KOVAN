@@ -50,7 +50,7 @@ bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution   # the re
 bash tests/distribution.sh "$PWD/target/distribution"
 ```
 
-Use a fresh output folder for every assembly. The [assembler](../scripts/distribute.py) checks both native payload manifests, platform labels, notices, lockfiles, and outer checksums. It creates a self-contained npm tarball with both native pairs and no installation hooks, a Homebrew formula with archive hashes, a pinned shell installer, and a SHA-256 inventory. It never publishes or signs, and it needs the public release key in `release-signers`. The test uses a local package with npm scripts and binary linking disabled, invokes its entry point, repeats the shell install, and refuses a corrupted archive. It requires Node 18+, npm and jq.
+Use a fresh output folder for every assembly. The [assembler](../scripts/distribute.py) checks both native payload manifests, platform labels, notices, lockfiles, and outer checksums. It creates a self-contained npm tarball with both native pairs and no installation hooks, a Homebrew formula with archive hashes, a pinned shell installer, and a SHA-256 inventory. It never publishes or signs. With the public release key in `release-signers` the installer demands a signature; without one it says that the release is not signed. The test uses a local package with npm scripts and binary linking disabled, invokes its entry point, repeats the shell install, and refuses a corrupted archive. It requires Node 18+, npm and jq.
 
 To install offline from a signed distribution directory with the installer, the native archive, `SHA256SUMS` and `SHA256SUMS.sig`, use an empty prefix:
 
