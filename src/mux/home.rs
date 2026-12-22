@@ -55,22 +55,33 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
 
 fn scan_with(
     socket: &[String],
-    probe: impl Fn(Vec<String>) -> io::Result<Snapshot>,
+    probe: impl Fn(Vec<String>) -> io::Result<Snapshot> + Sync,
 ) -> io::Result<(Snapshot, Completeness)> {
     let mut found = Vec::new();
     let mut complete = Completeness::new();
     let mut failed = None;
-    let sockets = if socket.is_empty() {
-        vec![
-            vec!["-L".into(), "default".into()],
-            vec!["-L".into(), "kovan".into()],
-        ]
+    // Start both probes against the same deadline. Keep display order
+    // independent of which server answered first.
+    let results = if socket.is_empty() {
+        std::thread::scope(|scope| {
+            let default = std::thread::Builder::new()
+                .spawn_scoped(scope, || probe(vec!["-L".into(), "default".into()]));
+            let personal = probe(vec!["-L".into(), "kovan".into()]);
+            let default = default.and_then(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| io::Error::other("default server scan stopped"))?
+            });
+            vec![("default".into(), default), ("kovan".into(), personal)]
+        })
     } else {
-        vec![socket.to_vec()]
+        vec![(
+            socket.get(1).cloned().unwrap_or_default(),
+            probe(socket.to_vec()),
+        )]
     };
-    for args in sockets {
-        let server = args.get(1).cloned().unwrap_or_default();
-        match probe(args) {
+    for (server, result) in results {
+        match result {
             Ok(spaces) => {
                 complete.insert(server, spaces.iter().all(|s| !s.unavailable));
                 found.extend(spaces);
@@ -1631,6 +1642,24 @@ mod tests {
         view.query = "codex".into();
         assert!(drawn(&mut view).contains("Enter Open"));
         assert_eq!(opened(view.open_current()).as_deref(), Some("$2 %7"));
+    }
+
+    #[test]
+    fn a_stalled_default_does_not_spend_the_personal_servers_budget() {
+        let (ready, observed) = mpsc::channel();
+        let observed = std::sync::Mutex::new(observed);
+        let (spaces, complete) = scan_with(&[], |args| {
+            if args[1] == "default" {
+                observed.lock().unwrap().recv_timeout(SCAN_BUDGET).unwrap();
+                Err(io::ErrorKind::TimedOut.into())
+            } else {
+                ready.send(()).unwrap();
+                Ok(vec![space("kovan", "$0", "studio")])
+            }
+        })
+        .unwrap();
+        assert_eq!(spaces[0].name, "studio");
+        assert!(!complete["default"] && complete["kovan"]);
     }
 
     #[test]
