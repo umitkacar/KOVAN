@@ -14,6 +14,9 @@ use std::{
 
 const FILE: &str = "views-v1.json";
 const MAX: usize = 256;
+/// The job of a view that stays with its pane, whatever runs there. No process has these numbers, so an older KOVAN that
+/// reads the same file leaves such a view out.
+pub(in crate::mux) const ANY: (u32, u64) = (0, 0);
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +27,7 @@ pub(super) struct Lease {
     start: u64,
     boot: String,
     target: Pin,
-    // An independent view stays on the initial pane and foreground job.
+    // An independent view stays on the initial pane and foreground job, or with ANY on the pane alone.
     // A shared client follows the actual tmux client across focus changes.
     job: Option<(u32, u64)>,
 }
@@ -200,11 +203,11 @@ pub(super) fn settle(
             let pin = match r.job {
                 Some(job) => {
                     let row = panes.iter().find(|p| p.pin == r.target)?;
-                    let process = row.process.as_ref()?;
-                    if (process.pid, process.started) != job
-                        || row.synchronized
-                        || row.state == "down"
-                    {
+                    let same = || {
+                        let process = row.process.as_ref();
+                        process.is_some_and(|p| (p.pid, p.started) == job)
+                    };
+                    if !(job == ANY || same()) || row.synchronized || row.state == "down" {
                         return None;
                     }
                     &row.pin
@@ -258,6 +261,18 @@ mod tests {
         pane.process.as_mut().unwrap().started += 1;
         assert_eq!(seen(&pane), 0);
         pane.process = None;
+        assert_eq!(seen(&pane), 0);
+        // One that stays with its pane is named whatever runs there, but not while keys go to other panes too.
+        let follows = || Lease {
+            job: Some(ANY),
+            ..view()
+        };
+        let seen =
+            |p: &Row| settle(vec![follows()], &[follows()], &[], std::slice::from_ref(p)).len();
+        assert_eq!(seen(&pane), 1);
+        assert_eq!(seen(&row(text)), 1);
+        assert_eq!(seen(&row("10 1700000000 $0 @0 %1 500")), 0);
+        pane.synchronized = true;
         assert_eq!(seen(&pane), 0);
     }
 }

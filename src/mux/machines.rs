@@ -865,7 +865,8 @@ enum Ask<'a> {
 struct OwnWindow<'a> {
     mux: &'a Mux,
     pin: &'a Pin,
-    subject: (u32, u64),
+    /// The program that gets the keys. None: whatever runs in the pane, as in a terminal.
+    subject: Option<(u32, u64)>,
     stopping: Arc<AtomicBool>,
     /// The end mark of a paste is on its way. No wish to stop comes before it, however often it is said.
     closing: Cell<bool>,
@@ -878,7 +879,8 @@ impl OwnWindow<'_> {
         if self.stopping.load(Ordering::Relaxed) && !self.closing.get() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        if crate::detect::launcher::subject(self.pin.pid) != Some(self.subject) {
+        if self.subject.is_some() && crate::detect::launcher::subject(self.pin.pid) != self.subject
+        {
             return Err(io::Error::other(
                 "own-window foreground process changed or unavailable",
             ));
@@ -1165,7 +1167,8 @@ impl OwnWindow<'_> {
         self.check()?;
         let mut frame = self.look(None)?;
         if let Some(word) = view {
-            self.pin.reserve_view(word, Some(self.subject))?;
+            let job = self.subject.unwrap_or(super::snapshot::views::ANY);
+            self.pin.reserve_view(word, Some(job))?;
         }
         let mut screen = Screen::default();
         let mut wait = FLOWING;
@@ -1307,15 +1310,28 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (own, view) = match extra {
-                [] => (false, None),
-                ["--own-window"] => (true, None),
-                ["--view", word] => (false, Some(*word)),
-                ["--own-window", "--view", word] | ["--view", word, "--own-window"] => {
-                    (true, Some(*word))
-                }
-                _ => return Err(io::Error::other("invalid machine-join flags")),
-            };
+            let (mut own, mut follow, mut view) = (false, false, None);
+            let mut rest = extra;
+            while !rest.is_empty() {
+                rest = match rest {
+                    ["--own-window", rest @ ..] if !own => {
+                        own = true;
+                        rest
+                    }
+                    ["--follow-pane", rest @ ..] if !follow => {
+                        follow = true;
+                        rest
+                    }
+                    ["--view", word, rest @ ..] if view.is_none() => {
+                        view = Some(*word);
+                        rest
+                    }
+                    _ => return Err(io::Error::other("invalid machine-join flags")),
+                };
+            }
+            if follow && !own {
+                return Err(io::Error::other("--follow-pane needs --own-window"));
+            }
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
             let mut operator_session = None;
@@ -1340,14 +1356,18 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                 return Err(io::Error::other("managed machine is monitor only"));
             }
             if own {
+                let subject = crate::detect::launcher::subject(p.pid);
+                if subject.is_none() && !follow {
+                    return Err(io::Error::other(
+                        "own-window foreground identity unavailable",
+                    ));
+                }
                 return OwnWindow {
                     mux,
                     pin: &p,
                     stopping: Arc::new(AtomicBool::new(false)),
                     closing: Cell::new(false),
-                    subject: crate::detect::launcher::subject(p.pid).ok_or_else(|| {
-                        io::Error::other("own-window foreground identity unavailable")
-                    })?,
+                    subject: subject.filter(|_| !follow),
                     socket: &socket,
                     operator_session,
                 }
