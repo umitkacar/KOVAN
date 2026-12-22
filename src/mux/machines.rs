@@ -8,7 +8,7 @@ use super::{
     journal, lifecycle,
     paint::{Frame, Screen},
     parse_rows, session_name,
-    typed::{Kind, Typed},
+    typed::{Kind, Typed, PASTE_END},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -1039,6 +1039,7 @@ impl OwnWindow<'_> {
         let mut wait = FLOWING;
         let mut looked = Instant::now();
         let mut tries = 0;
+        let mut pasting = false;
         loop {
             if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
                 typed.asked(marks);
@@ -1047,8 +1048,13 @@ impl OwnWindow<'_> {
                 Ok(batch) => {
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
+                        // Ctrl-] in the middle of a paste: the program waits for the end mark, and would take
+                        // the next keys of somebody else as text. The same conditions hold as for a key.
+                        if pasting && self.check().is_ok() {
+                            let _ = self.guarded(Some((PASTE_END, true)));
+                        }
                         return Ok(());
-                    } // Ctrl-]
+                    }
                     self.check()?;
                     if batch.outdated(frame.bracketed()) {
                         return Err(Self::too_late(batch.kind));
@@ -1074,6 +1080,7 @@ impl OwnWindow<'_> {
                         continue;
                     }
                     tries = 0;
+                    pasting = batch.open;
                     if looked.elapsed() < LONGEST {
                         continue;
                     }

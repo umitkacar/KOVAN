@@ -671,7 +671,7 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 
 ### Independent keyboard view
 
-Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six numeric pin fields from the inventory. Press Ctrl-] to leave. Without `--own-window`, the normal shared attachment is unchanged.
+Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six numeric pin fields from the inventory. Press Ctrl-] to leave. In the middle of a paste this sends its end marker first. Without `--own-window`, the normal shared attachment is unchanged.
 
 The independent view shows the pane with its colours, attributes, line drawing and cursor, clipped to the terminal width. In a smaller terminal it shows the end of the pane, and always the cursor row. Links, titles and clipboard requests in the captured text do not pass. The view looks at the source again a few milliseconds after a key and more seldom while nothing changes, at least every 0.4 seconds, and forwards keyboard bytes directly to the pinned pane. Your terminal is asked for the same cursor key and mouse modes as the program asked for. The mouse modes stay off while rows of the pane are cut off above. It creates no source session or attached client, changes no selection or size, and offers no tmux prefix commands or scrollback. Another client can change windows without redirecting this keyboard.
 

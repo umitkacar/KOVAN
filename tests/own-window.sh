@@ -420,6 +420,22 @@ else
     echo 'SKIP  17 python3 is missing'
 fi
 
+# A paste arrives as it is, also when it holds the bytes of a terminal's answer. Leaving the view in the middle of
+# a paste closes it, or the program would take the next keys of anybody as text.
+: > "$socket_dir/half"
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > half'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+sleep .3
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30 30 7e 61 1b 5b 30 6e 62 1b 5b 32 30 31 7e
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30 30 7e 63
+sleep .3
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+holds half '\033[200~a\033[0nb\033[201~\033[200~c\033[201~!' "a paste was changed or left open"
+echo 'PASS  18 a paste arrives as it is, and is closed when the view is left in its middle'
+
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \

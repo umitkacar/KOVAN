@@ -8,7 +8,7 @@ use std::{
 };
 
 const PASTE_START: &[u8] = b"\x1b[200~";
-const PASTE_END: &[u8] = b"\x1b[201~";
+pub(super) const PASTE_END: &[u8] = b"\x1b[201~";
 /// Our terminal obeys a new paste mode a moment after it was asked. This question goes behind each such wish.
 /// Terminals answer in order: what comes in before the answer was made under the old mode, what comes behind
 /// it under the new one.
@@ -35,6 +35,8 @@ pub(super) enum Kind {
 pub(super) struct Batch {
     pub bytes: Vec<u8>,
     pub kind: Kind,
+    /// Whether a paste goes on behind this: its end mark has not come yet.
+    pub open: bool,
     /// Whether our terminal put marks around a paste when it made this.
     marks: bool,
 }
@@ -188,14 +190,20 @@ impl Typed {
     /// Gives out what is read, as far as it can be judged.
     fn sort(&mut self) {
         let mut bytes = std::mem::take(&mut self.held);
-        while let Some(at) = bytes.windows(ANSWER.len()).position(|part| part == ANSWER) {
+        // The same bytes are text when no answer is due, or in the middle of a paste.
+        while self.given_up + self.wishes.len() > 0 {
+            let Some(at) = bytes.windows(ANSWER.len()).position(|part| part == ANSWER) else {
+                break;
+            };
             self.give(&bytes[..at]);
-            bytes.drain(..at + ANSWER.len());
-            if self.given_up > 0 {
+            if self.open {
+                self.give(ANSWER);
+            } else if self.given_up > 0 {
                 self.given_up -= 1;
             } else if let Some(marks) = self.wishes.pop_front() {
                 self.marks = marks;
             }
+            bytes.drain(..at + ANSWER.len());
         }
         let cut = cut(&bytes);
         let waits = !self.wishes.is_empty();
@@ -228,6 +236,7 @@ impl Typed {
         self.ready.push_back(Batch {
             bytes: bytes.to_vec(),
             kind: kind(bytes, marked),
+            open: self.open,
             marks: self.marks,
         });
     }
@@ -381,6 +390,39 @@ mod tests {
         typed.again(batch);
         assert_eq!(got(&mut typed), (b"a".to_vec(), Keys));
         assert_eq!(got(&mut typed), (b"b".to_vec(), Keys));
+    }
+
+    #[test]
+    fn an_answer_that_nobody_waits_for_is_text() {
+        let (terminal, mut typed) = Terminal::open();
+        let paste = b"\x1b[200~ab\x1b[0ncd\x1b[201~";
+        terminal.sends(paste);
+        assert_eq!(got(&mut typed), (paste.to_vec(), Marked));
+        // An answer is due: in the middle of a paste the same bytes are still text, behind it they are the answer.
+        typed.asked(true);
+        terminal.sends(b"\x1b[200~ab\x1b[0ncd\x1b[201~\x1b[0nk");
+        let mut all = Vec::new();
+        while !all.ends_with(b"k") {
+            let batch = typed.next(WAIT).unwrap();
+            all.extend(batch.bytes);
+        }
+        assert_eq!(all, b"\x1b[200~ab\x1b[0ncd\x1b[201~k");
+        assert!(typed.marks && typed.wishes.is_empty());
+    }
+
+    #[test]
+    fn a_batch_knows_whether_its_paste_goes_on() {
+        let (terminal, mut typed) = Terminal::open();
+        for (bytes, open) in [
+            (&b"a"[..], false),
+            (b"\x1b[200~one", true),
+            (b"two", true),
+            (b"\x1b[201~", false),
+            (b"\x1b[200~one\x1b[201~", false),
+        ] {
+            terminal.sends(bytes);
+            assert_eq!(typed.next(WAIT).unwrap().open, open);
+        }
     }
 
     #[test]
