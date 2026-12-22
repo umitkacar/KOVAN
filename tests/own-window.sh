@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# Exercise the opt-in pinned terminal with real clients and independent receipts.
+set -euo pipefail
+unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
+bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+fail() { echo "own-window: $*" >&2; exit 1; }
+source "$(dirname "$0")/test-root.sh"
+test_root kv-own
+export HOME="$root" TERM=xterm-256color SHELL=/bin/sh XDG_STATE_HOME="$root/state"
+socket_dir=$(mktemp -d "$root/run.XXXXXX")
+s="$socket_dir/source"
+v="$socket_dir/views"
+cleanup() {
+    if [[ -n ${stopped:-} ]] && [[ $(ps -o ppid= -p "$stopped" | tr -d ' ') == "$parent" ]]; then
+        kill -CONT "$stopped" 2>/dev/null || true
+    fi
+    for name in one two shared operator replaced; do
+        tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
+    done
+    tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'echo "own-window line $LINENO" >&2' ERR
+seen() {
+    for _ in {1..100}; do
+        if tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | grep -F "$2" >/dev/null; then return 0; fi
+        sleep .05
+    done
+    fail "view $1 did not show $2"
+}
+# The terminal echoes input before cat necessarily reads the line. Wait
+# for the complete receipt without sending the input a second time.
+received() {
+    for _ in {1..100}; do
+        if printf '%s\n' "$2" | cmp -s - "$root/$1"; then return 0; fi
+        sleep .05
+    done
+    fail "wrong receipt for $1"
+}
+gone() {
+    for _ in {1..100}; do
+        if ! tmux -S "$v" has-session -t "=$1" 2>/dev/null; then return 0; fi
+        sleep .05
+    done
+    fail "view $1 is still running"
+}
+pin() {
+    tmux -S "$s" display-message -p -t "$1" '#{pid}.#{start_time}.#{session_id}.#{window_id}.#{pane_id}.#{pane_pid}' | tr -d '@$%'
+}
+tmux -S "$s" -f /dev/null new-session -d -s studio -n first -x 100 -y 30 -c "$root" 'echo FIRST; exec cat > first'
+tmux -S "$s" new-window -d -t studio:1 -n second -c "$root" 'echo SECOND; exec cat > second'
+first=$(pin %0)
+second=$(pin %1)
+if [[ $(uname -s) != Linux ]]; then
+    if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then
+        fail "accepted an unverifiable foreground identity"
+    fi
+    grep -F 'foreground identity unavailable' "$root/error"
+    echo 'PASS  own-window refuses a missing process identity'
+    exit 0
+fi
+tmux -S "$v" -f /dev/null new-session -d -s shared -x 100 -y 30 /usr/bin/env -u TMUX -u TMUX_PANE tmux -S "$s" attach-session -t studio
+seen shared FIRST
+# Let the shared client size both windows (including its status row)
+# before any independent view starts.
+tmux -S "$s" select-window -t studio:1
+seen shared SECOND
+tmux -S "$s" select-window -t studio:0
+seen shared FIRST
+sizes() { tmux -S "$s" list-windows -t studio -F '#{window_id} #{window_width} #{window_height}'; }
+before=$(sizes)
+# tmux continues a stopped direct child. Keep the view one level below
+# the pane shell so the later split can be tested with pending input.
+start_one() {
+    tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+        '"$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty & echo $! > "$4/reader-$$"; wait "$!"' \
+        view "$bin" "$s" "$first" "$socket_dir"
+    seen one "${1:-FIRST}"
+}
+pause_one() {
+    parent=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
+    reader=$(cat "$socket_dir/reader-$parent")
+    actual=$(ps -o ppid= -p "$reader" | tr -d ' ')
+    [[ $actual == "$parent" ]] || fail "view $reader parent $actual, expected $parent"
+    stopped=$reader
+    kill -STOP "$reader"
+}
+queue_and_resume() {
+    tmux -S "$v" send-keys -t '=one:' lost Enter
+    kill -CONT "$reader"
+    stopped=
+    gone one
+    [[ $(cat "$root/first") == alpha ]] || fail "input after $1"
+}
+start_one
+tmux -S "$v" new-session -d -s two -x 120 -y 36 /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$s" machine-join "$second" --interactive --own-window
+seen two SECOND
+seen shared FIRST
+tmux -S "$s" select-window -t studio:1
+seen shared SECOND
+tmux -S "$v" send-keys -t '=one:' alpha Enter
+tmux -S "$s" select-window -t studio:0
+seen shared FIRST
+tmux -S "$v" send-keys -t '=two:' beta Enter
+seen one alpha
+seen two beta
+received first alpha
+received second beta
+tmux -S "$v" send-keys -t '=two:' -l 'İzmir; #{pane_id}'
+tmux -S "$v" send-keys -t '=two:' Enter
+seen two 'İzmir; #{pane_id}'
+received second $'beta\nİzmir; #{pane_id}'
+[[ $(sizes) == "$before" ]] || fail "view resized a source window: $before -> $(sizes)"
+echo 'PASS  1,2,4 independent input, selection and size'
+[[ $(tmux -S "$s" list-sessions -F '#{session_name}') == studio ]] || fail "extra session"
+[[ $(tmux -S "$s" list-clients -F '#{client_width} #{client_height}') == '100 30' ]] || fail "extra or resized client"
+"$bin" -S "$s" -t studio list | jq -e 'length==2' >/dev/null
+"$bin" -S "$s" snapshot | jq -e '.panes|length==2' >/dev/null
+"$bin" -S "$s" machine-inventory | jq -e '.panes|length==2' >/dev/null
+"$bin" -S "$s" inbox --all --json | jq -e '.sessions | length==1' >/dev/null
+"$bin" -S "$s" -t studio next
+seen shared FIRST
+echo 'PASS  7 no extra source session, window, pane or client'
+# Queue input while the view is stopped so it cannot observe the split
+# before the test sends the key. On resume it must fail closed.
+pause_one
+tmux -S "$s" split-window -h -t %0 -c "$root" 'echo NEIGHBOUR; exec cat > third'
+seen shared NEIGHBOUR
+queue_and_resume split
+[[ ! -s $root/third ]] || fail "input reached neighbour after split"
+if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then fail "split accepted"; else rc=$?; fi
+[[ $rc == 1 ]] || fail "unexpected split refusal status"
+grep -F 'single-pane' "$root/error"
+echo 'PASS  3 refuse splits both before and during a view'
+tmux -S "$s" kill-pane -t %2
+# Exercise synchronization independently of the pane-count refusal.
+reject_sync() {
+    if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then
+        fail "synchronized window accepted"
+    else
+        rc=$?
+    fi
+    [[ $rc == 1 ]] || fail "unexpected synchronization refusal status"
+    grep -F 'synchronize-panes' "$root/error" || fail "wrong refusal: $(cat "$root/error")"
+}
+# An explicit pane override must not hide a synchronized window.
+tmux -S "$s" set-option -p -t %0 synchronize-panes off
+start_one
+pause_one
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes on
+queue_and_resume synchronization
+reject_sync
+tmux -S "$s" set-option -pu -t %0 synchronize-panes
+reject_sync
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes off
+# No keystroke should be needed to notice a synchronized window.
+start_one
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes on
+gone one
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes off
+start_one
+pause_one
+tmux -S "$s" set-option -p -t %0 synchronize-panes on
+queue_and_resume "pane synchronization"
+reject_sync
+tmux -S "$s" set-option -pu -t %0 synchronize-panes
+echo 'PASS  10 reject synchronized windows and panes, including changes with queued input'
+tmux -S "$s" kill-pane -t %1
+gone two
+seen shared FIRST
+if "$bin" -S "$s" machine-join "$second" --interactive --own-window 2>"$root/error"; then fail "dead pin"; fi
+grep -F 'unavailable' "$root/error"
+echo 'PASS  5,9 dead pin refused, removed pane ends its client'
+
+# A stale process in a recycled pane must not inherit the view.
+tmux -S "$v" new-session -d -s replaced /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$s" machine-join "$first" --interactive --own-window
+seen replaced FIRST
+tmux -S "$s" respawn-pane -k -t %0 -c "$root" 'echo FRESH; exec cat > fresh'
+seen shared FRESH
+gone replaced
+[[ ! -s $root/fresh ]] || fail "typed into the replacement"
+if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then fail "old process pin accepted"; else rc=$?; fi
+[[ $rc == 1 ]] || fail "unexpected stale pin status"
+grep -F 'unavailable' "$root/error"
+first=$(pin %0)
+echo 'PASS  5 process replacement ends the view and invalidates the pin'
+
+refresh_pair "$bin" "$root/endpoint"
+bash scripts/install.sh "$bin" "$root/endpoint" >/dev/null
+endpoint="$root/endpoint/bin/kovan"
+grant="$root/endpoint/lib/kovan/machine-operator.toml"
+export KOVAN_ACTIVITY_FILE="$root/managed"
+if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then fail "managed input"; fi
+grep -F 'monitor only' "$root/error"
+printf 'socket="%s"\nkeyboard=true\nsessions=["elsewhere"]\n' "$s" > "$grant"
+chmod 600 "$grant"
+if "$endpoint" -S "$s" machine-join "$first" --operator --own-window 2>"$root/error"; then fail "wrong session"; fi
+grep -F 'not authorized' "$root/error"
+printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n' "$s" > "$grant"
+tmux -S "$v" new-session -d -s operator /usr/bin/env -u TMUX -u TMUX_PANE KOVAN_ACTIVITY_FILE="$root/managed" "$endpoint" -S "$s" machine-join "$first" --operator --own-window
+seen operator FRESH
+tmux -S "$v" send-keys -t '=operator:' approved Enter
+seen operator approved
+received fresh approved
+tmux -S "$s" rename-session -t '=studio' renamed
+gone operator
+tmux -S "$s" rename-session -t '=renamed' studio
+unset KOVAN_ACTIVITY_FILE
+echo 'PASS  8 managed refusal, original session grant and rename'
+
+tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$s" machine-join "$first" --interactive --own-window
+seen one FRESH
+pid=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
+kill -KILL "$pid"
+gone one
+[[ $(tmux -S "$s" list-sessions -F '#{session_name}') == studio ]] || fail "left a session"
+[[ $(tmux -S "$s" list-clients -F '#{client_width} #{client_height}') == '100 30' ]] || fail "left a client"
+echo 'PASS  6 client killed without leaving source state'
+
+tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$s" machine-join "$first" --interactive --own-window
+seen one FRESH
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+seen shared FRESH
+echo 'PASS  6 normal detach leaves the shared terminal running'
+
+# Queue input just before termination, with an inert reader as the caller.
+for sig in TERM HUP INT QUIT; do
+    tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+        'stty -g > "$4/before-$5"
+         "$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty &
+         echo $! > "$4/reader-$$"; wait "$!"
+         stty -g > "$4/after-$5"
+         if IFS= read -r -n 1 -t 1 byte; then echo leftover; else echo clear; fi > "$4/input-$5"' \
+        view "$bin" "$s" "$first" "$socket_dir" "$sig"
+    seen one FRESH
+    pause_one
+    printf 'probe-%03d\n' {1..390} | tmux -S "$v" load-buffer -
+    tmux -S "$v" paste-buffer -d -t '=one:'
+    kill -s "$sig" "$reader"
+    kill -CONT "$reader"
+    stopped=
+    gone one
+    [[ $(cat "$socket_dir/input-$sig") == clear ]] || fail "pending input after $sig"
+    cmp "$socket_dir/before-$sig" "$socket_dir/after-$sig" || fail "raw mode after $sig"
+    received fresh approved
+    echo "PASS  13 $sig discarded pending input and restored terminal settings"
+done
+
+# The program exits after one line but remain-on-exit keeps the dead pane.
+# An inert reader behind the view detects keys returned to the caller.
+tmux -S "$s" set-option -w -t studio:0 remain-on-exit on
+tmux -S "$s" respawn-pane -k -t %0 'echo ONELINE; IFS= read -r line'
+seen shared ONELINE
+first=$(pin %0)
+tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+    '"$1" -S "$2" machine-join "$3" --interactive --own-window
+     if IFS= read -r -n 1 -t 1 byte; then echo leftover; else echo clear; fi > "$4"' \
+    view "$bin" "$s" "$first" "$socket_dir/input"
+seen one ONELINE
+printf 'probe-%03d\n' {1..800} | tmux -S "$v" load-buffer -
+tmux -S "$v" paste-buffer -d -t '=one:'
+gone one
+[[ $(tmux -S "$s" display-message -p -t %0 '#{pane_dead}') == 1 ]] || fail "expected retained dead pane"
+[[ $(cat "$socket_dir/input") == clear ]] || fail "pending input returned to caller"
+echo 'PASS  9 a retained dead pane also ends the view'
+
+# A bracket-aware receiver must see a multiline paste as a single block,
+# including when the bytes span multiple input batches.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; printf "PLAIN"; IFS= read -r line; printf "\033[?2004hPASTE"; exec cat > paste'
+seen shared PLAIN
+first=$(pin %0)
+start_one PLAIN
+[[ $(tmux -S "$v" display-message -pt '=one:' '#{bracket_paste_flag}') == 0 ]] || fail "early paste mode"
+tmux -S "$v" send-keys -t '=one:' C-j
+seen shared PASTE
+seen one PASTE
+[[ $(tmux -S "$v" display-message -pt '=one:' '#{bracket_paste_flag}') == 1 ]] || fail "missing paste mode"
+printf 'part-%02d\n' {1..50} > "$socket_dir/prompt"
+{ printf '\033[200~'; cat "$socket_dir/prompt"; printf '\033[201~'; } > "$socket_dir/expected"
+tmux -S "$v" load-buffer "$socket_dir/prompt"
+tmux -S "$v" paste-buffer -d -p -r -t '=one:'
+for _ in {1..100}; do
+    if cmp -s "$socket_dir/expected" "$socket_dir/paste"; then break; fi
+    sleep .05
+done
+cmp "$socket_dir/expected" "$socket_dir/paste" || fail "missing bracketed paste boundary"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  12 multiline input arrived as one bracketed paste'
+
+# The pane and its shell survive, but a foreground job exits with input
+# pending in the view. The returning shell reads inert data, never commands.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \
+    'echo JOB; cat > job; echo BACK; while IFS= read -r data; do echo "$data" >>caller; done'
+seen shared JOB
+first=$(pin %0)
+for _ in {1..100}; do
+    if [[ $(tmux -S "$s" display-message -p -t %0 '#{pane_current_command}') == cat ]]; then break; fi
+    sleep .05
+done
+"$bin" -S "$s" snapshot > "$socket_dir/before"
+jq -e '.panes[0] | .process.pid > 0 and .process.pid != .pin.pid' "$socket_dir/before" >/dev/null
+start_one JOB
+pause_one
+tmux -S "$s" send-keys -t %0 C-d
+seen shared BACK
+[[ $(pin %0) == "$first" ]] || fail "shell changed"
+"$bin" -S "$s" snapshot > "$socket_dir/after"
+jq -es '.[0].panes[0].process != .[1].panes[0].process and
+    .[1].panes[0].process.pid == .[1].panes[0].pin.pid' "$socket_dir/before" "$socket_dir/after" >/dev/null
+queue_and_resume "job change"
+[[ ! -s $socket_dir/caller ]] || fail "input reached the returning shell"
+echo 'PASS  11 same pane and shell, changed foreground job refused'

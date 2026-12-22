@@ -149,7 +149,7 @@ impl Mux {
         ))
     }
 
-    fn caller(&self) -> io::Result<&str> {
+    pub(super) fn caller(&self) -> io::Result<&str> {
         self.anchor
             .as_deref()
             .filter(|a| valid_id(a, '%') && self.socket.is_empty() && env::var_os("TMUX").is_some())

@@ -138,6 +138,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
  "toml",
  "unicode-width",
  "wait-timeout",

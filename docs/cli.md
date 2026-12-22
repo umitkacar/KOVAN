@@ -277,6 +277,17 @@ Run inside the pane being reported, without `-L`/`-S` (otherwise: `run this comm
 
 Example: `kovan report codex blocked`
 
+### `hook`
+
+```text
+kovan hook claude|codex
+kovan hook --print claude|codex
+```
+
+The first form is called by a hook of the agent, inside its pane. It reads one hook document (JSON, at most 4 MiB) from stdin and updates one record on the pane, `@kovan-hook`. The record holds numbers and fixed words: no prompt, answer, tool name, path or provider ID. An agent waits for its hooks, so the command prints nothing, ends after 200 ms at the latest and exits 0 for each document, also for one it does not know. It records nothing when the agent process of the pane is not one of its own ancestors. Linux only for now. <!-- src/mux/hook.rs -->
+
+`--print` shows the settings a person would add. It writes nothing. `snapshot` joins the record with the screen. [Live events](live-events.md) has the rules, the mapping and what was measured.
+
 ## Task board
 
 ### `board`
@@ -638,8 +649,23 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 | `machine-welcome` | `desk --machines` | Placeholder right pane. |
 | `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
 | `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. |
+| `machine-join PIN --interactive --own-window` | terminal | Open a private view of one pinned pane. Use `--operator` instead of `--interactive` when the original session has an operator keyboard grant. |
 | `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
 | `machine-flow` | `flow --via` | Reads a JSON argument array from stdin and prints the flow reply. |
+
+### Independent keyboard view
+
+Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six numeric pin fields from the inventory. Press Ctrl-] to leave. Without `--own-window`, the normal shared attachment is unchanged.
+
+The independent view shows plain text, clipped to the terminal width and following the cursor row. It polls the source and forwards keyboard bytes directly to the pinned pane. It creates no source session or attached client, changes no selection or size, and offers no tmux prefix commands or scrollback. Another client can change windows without redirecting this keyboard.
+
+The view follows the pane's bracketed paste mode. When both the application and your terminal support it, pasted lines arrive inside one pair of paste markers. Otherwise each newline can act as Enter. A change of paste mode during forwarding stops the view.
+
+The view binds to the same process identity as `snapshot` (PID and start time). It stops when that identity changes or becomes unavailable, including when a foreground job hands the terminal back to its shell. This check currently requires Linux. Where `snapshot` cannot identify a process, including macOS, `--own-window` refuses input.
+
+Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. SIGKILL cannot run cleanup. The view reads ahead in 256-byte chunks (up to 16 KiB queued in the process), but a forced kill can still leave the terminal in raw mode and unread text in the caller's input queue. Bytes arriving after exit also go to the caller.
+
+The window must have exactly one live pane with input enabled. Set `synchronize-panes` to `off` on both the window and the pane. A pane override cannot opt a synchronized window back in. Splitting the window or enabling synchronization ends the view and discards pending input. Entering copy mode, replacing the pinned process or closing the pane also ends the view. A managed server still refuses interactive access. Operator access uses the original socket and session name. Rejoin explicitly with a fresh pin after a change.
 
 ## Pane options
 
