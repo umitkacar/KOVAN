@@ -913,7 +913,7 @@ fn transfer(args: &[&str]) -> io::Result<()> {
         || !super::valid_id(&receipt.id, 'h')
         || !matches!(
             receipt.state.as_str(),
-            "pending" | "assigning" | "accepted" | "cancelled" | "restored"
+            "pending" | "assigning" | "accepted" | "cancelled" | "restored" | "expired"
         )
     {
         return Err(io::Error::other("invalid destination receipt"));
