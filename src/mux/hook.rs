@@ -17,7 +17,7 @@ use std::{
 /// A hook document can hold the whole output of a tool. A larger one is ignored.
 const LIMIT: u64 = 4 * 1024 * 1024;
 const TIME: Duration = Duration::from_millis(200);
-const OPTION: &str = "@kovan-hook";
+pub(super) const OPTION: &str = "@kovan-hook";
 
 // `SubagentStop` is left out on purpose: it also comes without a sub-agent.
 const CLAUDE: [&str; 13] = [
@@ -187,6 +187,43 @@ fn agent(pane_pid: u32) -> Option<Process> {
     None
 }
 
+/// When the processes below `pid` started, on the clock of the record. None when they cannot all be
+/// seen.
+#[cfg(target_os = "linux")]
+pub(super) fn below(pid: u32) -> Option<Vec<u64>> {
+    const LIMIT: usize = 512;
+    let mut found = Vec::new();
+    let mut next = vec![pid];
+    while let Some(pid) = next.pop() {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+            continue; // it has just ended
+        };
+        for task in tasks {
+            let Ok(children) =
+                task.and_then(|t| std::fs::read_to_string(t.path().join("children")))
+            else {
+                continue;
+            };
+            for child in children.split_ascii_whitespace() {
+                let child: u32 = child.parse().ok()?;
+                if found.len() == LIMIT {
+                    return None;
+                }
+                // Linux gives this in hundredths of a second on each machine KOVAN runs on.
+                if let Some(ticks) = stat(child, 19).filter(|_| stat_letter(child) != Some('Z')) {
+                    found.push(ticks * 10);
+                    next.push(child);
+                }
+            }
+        }
+    }
+    Some(found)
+}
+#[cfg(not(target_os = "linux"))]
+pub(super) fn below(_: u32) -> Option<Vec<u64>> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 use launcher::is_agent;
 #[cfg(not(target_os = "linux"))]
@@ -196,14 +233,26 @@ fn is_agent(_: u32) -> bool {
 
 #[cfg(target_os = "linux")]
 fn parent(pid: u32) -> Option<u32> {
+    stat(pid, 1)?.try_into().ok()
+}
+
+/// The fields of /proc/PID/stat after the name. The name may hold spaces and parentheses itself.
+#[cfg(target_os = "linux")]
+fn stat_fields(pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // The name in parentheses may hold spaces and parentheses itself.
-    stat.rsplit_once(')')?
-        .1
+    Some(stat.rsplit_once(')')?.1.to_owned())
+}
+#[cfg(target_os = "linux")]
+fn stat(pid: u32, field: usize) -> Option<u64> {
+    stat_fields(pid)?
         .split_ascii_whitespace()
-        .nth(1)?
+        .nth(field)?
         .parse()
         .ok()
+}
+#[cfg(target_os = "linux")]
+fn stat_letter(pid: u32) -> Option<char> {
+    stat_fields(pid)?.trim_start().chars().next()
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -190,6 +190,16 @@ fn counted(doc: &Value) -> Option<(u32, u32)> {
     ))
 }
 
+/// At the end of a turn: nobody is left who could still ask beside the main turn. A shell in the
+/// background asks nothing.
+fn no_sub_agent(doc: &Value) -> bool {
+    doc["background_tasks"].as_array().is_some_and(|tasks| {
+        tasks
+            .iter()
+            .all(|t| matches!(t["type"].as_str(), Some("shell" | "monitor")))
+    })
+}
+
 /// None for an event that says nothing about the state, or that this version does not know.
 pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
     let name = doc["hook_event_name"].as_str()?;
@@ -263,7 +273,7 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
             signal: Some("done"),
             counted: counted(doc),
             turns: true,
-            sub_answers: counted(doc) == Some((0, 0)),
+            sub_answers: no_sub_agent(doc),
             clears: provider == "claude",
             ..base
         },
@@ -514,6 +524,10 @@ mod tests {
         for (name, more) in [
             ("PostToolUse", json!({"agent_id": "s1", "tool_use_id": "z"})),
             ("Stop", json!({"background_tasks": []})),
+            (
+                "Stop",
+                json!({"background_tasks": [{"type": "shell"}, {"type": "monitor"}]}),
+            ),
             ("Interrupt", json!({})),
             ("SessionEnd", json!({})),
         ] {

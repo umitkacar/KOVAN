@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Let the hooks of Claude Code and Codex record what their agent does with `kovan hook`. It keeps numbers and fixed words on the pane, prints nothing and never stops the agent. No state uses the record yet. [Events](docs/live-events.md)
+- Let the hooks of Claude Code and Codex record what their agent does with `kovan hook`. It keeps numbers and fixed words on the pane, prints nothing and never stops the agent. [Events](docs/live-events.md)
+- Join that record with the screen in `kovan snapshot`: a turn, an open question and background work show where the screen alone does not know. Each fact is listed with its witness in `signals`. Without hooks nothing changes. [Rules](docs/live-events.md#screen-and-hook-together)
 - Read identity, state, reason and capture time of every pane in one versioned call with `kovan snapshot`. A pane that changes during the read is left out instead of getting the state of another process. [Fields](docs/json-api.md#snapshot)
 
 ## 0.9.0-alpha.4 · distribution candidate

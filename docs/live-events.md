@@ -2,7 +2,7 @@
 
 # Live events of Claude Code and Codex
 
-Both programs can run a command when something happens to them. `kovan hook` is such a command. It turns the event into one small record on the agent's pane. **No state uses the record yet.** Today's detection from the screen is unchanged.
+Both programs can run a command when something happens to them. `kovan hook` is such a command. It turns the event into one small record on the agent's pane. [`kovan snapshot`](json-api.md#snapshot) joins the record with the screen. The other commands still read the screen alone. Without hooks nothing changes anywhere.
 
 ## Switch it on
 
@@ -46,6 +46,28 @@ Three traps:
 - **There is no event for the answer to a permission.** The question closes with the end of the last open tool, with the end of the turn or with the next prompt. Until then the screen has to say whether it is still there.
 - **`SubagentStop` also comes without a sub-agent**, about a second after an ordinary `Stop`. It is not used. Of a sub-agent only a permission request is used, and the end of its next tool, which closes that request. The main turn goes on beside it and does not close it.
 - **Codex does not report the end of a command that it left running.** Such a command stays open in the record.
+
+## Screen and hook together
+
+`snapshot` shows one state and keeps every fact with its witness in `signals`. The first line that fits decides:
+
+| Case | State | `state_reason` |
+|---|---|---|
+| The pane ended, or the screen shows a question | as the screen says | the screen's |
+| A question is open in the record, and the screen shows no work | `blocked` | `hook_question_open` |
+| The turn is open | `working` | `hook_turn_open`, or the screen's |
+| The turn is open, but the prompt is ready and the window has printed nothing for 3 s | `idle` | the screen's |
+| The turn is over for more than 1 s, and the screen shows work | as the screen says: a turn can start by itself | the screen's |
+| Claude counted background tasks, and something still runs below the agent | `working`, `work_mode` `background` | `hook_background_work` |
+| Codex left a command running, and a process from that time lives below it | the same | `hook_background_work` |
+| The same, but the process cannot be told from others | `unknown` | `hook_background_not_certain` |
+| Anything else | as the screen says | the screen's |
+
+- A hook never makes a pane `idle`. Only the screen can do that.
+- An open question is not hidden: for the first second not even by work on the screen, because the screen is drawn later.
+- A tool may run for hours. The age of its start ends nothing, as long as the agent process lives.
+- A watch, such as Claude's Monitor, is a fact in `signals` and does not make the agent busy.
+- A pane in copy mode cannot be read. Then the record alone says that a turn or a question is open.
 
 ## Limits
 

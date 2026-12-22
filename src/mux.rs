@@ -4,6 +4,7 @@ mod fleet;
 mod home;
 mod hook;
 mod inbox;
+mod join;
 mod journal;
 mod launch;
 mod lifecycle;
