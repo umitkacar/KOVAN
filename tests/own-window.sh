@@ -361,18 +361,7 @@ done
 [[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
-# The view knows the new mode now, and the mark of a late paste comes in two parts. No byte of it may arrive.
-for cut in 1 2 3 4 5; do
-    changes_mode "cut-$cut"
-    kill -CONT "$reader"
-    stopped=
-    seen one OFF
-    mark=(1b 5b 32 30 30 7e)
-    tmux -S "$v" send-keys -t '=one:' -H "${mark[@]:0:cut}" ';' send-keys -t '=one:' -H "${mark[@]:cut}" 6f 6e 65 0a
-    gone one
-    [[ ! -s $socket_dir/cut-$cut ]] || fail "a part of a refused paste arrived, cut after $cut"
-done
-# Where the program wants marks, the same two parts arrive whole. Escape and an arrow arrive once each.
+# Where the program wants marks, a paste whose mark is cut in two arrives whole. Escape and an arrow arrive once each.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > cut-good'
 seen shared ASK
 first=$(pin %0)
@@ -392,21 +381,27 @@ done
 cmp "$socket_dir/expected" "$socket_dir/cut-good" || fail "a paste in two parts, Escape or an arrow"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
-echo 'PASS  16 a waiting paste is refused under another paste mode, whole or in parts, a key is not'
+echo 'PASS  16 a waiting paste is refused under another paste mode, a key is not'
 
-# The other way round, over a slow line: the program asks for marks, and lines come in that our terminal made
-# before it knew. Each line end would act as Enter. What it makes after its answer is new.
+# Over a slow line our terminal hears of a new mode later than the view. What it sent until its answer was made under
+# the old one. A program that begins to want marks must not get lines without them, and a program that leaves them must
+# not get any part of a marked paste, wherever the mark is cut in two. The Escape key looks like the first part of one.
 if command -v python3 >/dev/null; then
-    for when in before after; do
+    slow() { # begins or leaves, what the terminal does, what has to arrive
+        local before=l after=h
+        if [[ $1 == leaves ]]; then before=h after=l; fi
         tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
-            "stty raw -echo; printf ASK; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004hON'; exec cat > lines-$when"
+            "stty raw -echo; printf '\\033[?2004${before}ASK'; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004${after}ON'; exec cat > slow-$1-$2"
         seen shared ASK
         first=$(pin %0)
-        python3 -I "$(dirname "$0")/slow_terminal.py" "$bin" "$s" "$first" "$when"
-    done
-    [[ ! -s $socket_dir/lines-before ]] || fail "lines made without marks arrived in a program that wants them"
-    cmp <(printf 'one\rtwo\r') "$socket_dir/lines-after" || fail "lines made after the answer"
-    echo 'PASS  17 lines from before the marks are refused, lines after them arrive'
+        python3 -I "$(dirname "$0")/slow_terminal.py" "$bin" "$s" "$first" "$1" "$2"
+        cmp <(printf "$3") "$socket_dir/slow-$1-$2" || fail "slow terminal, the program $1 marks, $2"
+    }
+    slow begins lines-before ''
+    slow begins lines-after 'one\rtwo\r'
+    for cut in 1 2 3 4 5; do slow leaves "cut-$cut" ''; done
+    slow leaves escape '\033'
+    echo 'PASS  17 the answer of a slow terminal says under which paste mode its input was made'
 else
     echo 'SKIP  17 python3 is missing'
 fi

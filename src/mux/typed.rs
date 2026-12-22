@@ -1,5 +1,6 @@
 //! What our own terminal sends, in batches that can be judged.
-//! Keys mean the same in every paste mode. A paste does not, so each batch knows under which mode it was made.
+//! Keys mean the same in every paste mode. A paste does not, so each batch knows whether our terminal made
+//! paste marks at that time.
 use std::{
     collections::VecDeque,
     sync::mpsc::{Receiver, RecvTimeoutError},
@@ -8,16 +9,15 @@ use std::{
 
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
-/// Our terminal obeys a new mode a moment after it was asked. This question goes behind the wish for paste
-/// marks. Terminals answer in order, so what comes in before the answer was made without marks.
+/// Our terminal obeys a new paste mode a moment after it was asked. This question goes behind each such wish.
+/// Terminals answer in order: what comes in before the answer was made under the old mode, what comes behind
+/// it under the new one.
 pub(super) const QUESTION: &str = "\x1b[5n";
 const ANSWER: &[u8] = b"\x1b[0n";
 /// A terminal that has not answered by then never does.
-const SILENT: Duration = Duration::from_secs(3);
-/// How long the first part of a mark waits for its rest. One byte is also the Escape key, two are Alt and a
-/// bracket, three or more are no key at all.
-const ESCAPE: Duration = Duration::from_millis(30);
-const CUT: Duration = Duration::from_millis(1000);
+const SILENT: Duration = Duration::from_secs(2);
+/// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
+const CUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Kind {
@@ -32,8 +32,8 @@ pub(super) enum Kind {
 pub(super) struct Batch {
     pub bytes: Vec<u8>,
     pub kind: Kind,
-    /// Made before our terminal knew that the program wants paste marks.
-    early: bool,
+    /// Whether our terminal put marks around a paste when it made this.
+    marks: bool,
 }
 
 impl Batch {
@@ -44,7 +44,7 @@ impl Batch {
             // Marks that nobody wants any more would arrive as text.
             Kind::Marked => !marks_wanted,
             // Each line end would act as Enter in a program that wants marks to prevent just that.
-            Kind::Lines => marks_wanted && self.early,
+            Kind::Lines => marks_wanted && !self.marks,
         }
     }
 }
@@ -52,28 +52,50 @@ impl Batch {
 pub(super) struct Typed {
     from: Receiver<Vec<u8>>,
     ready: VecDeque<Batch>,
-    /// The last bytes, for a mark that is cut in two, and whether a paste is open.
+    /// Read, but not given out yet: the first part of a mark, and until when it waits for the rest.
+    held: Vec<u8>,
+    held_until: Instant,
+    /// The last bytes given out, for a mark that is cut in two, and whether a paste is open.
     tail: Vec<u8>,
     open: bool,
-    unanswered: usize,
+    /// Whether our terminal makes marks, by its last answer. Behind it what it was asked for since then, and how
+    /// many answers would come too late to be waited for.
+    marks: bool,
+    wishes: VecDeque<bool>,
+    given_up: usize,
     asked: Instant,
+}
+
+/// The length of the first part of a mark or an answer at the end of these bytes.
+fn cut(bytes: &[u8]) -> usize {
+    let begins = |n: &usize| {
+        [PASTE_START, PASTE_END, ANSWER]
+            .iter()
+            .any(|mark| *n < mark.len() && bytes.ends_with(&mark[..*n]))
+    };
+    (1..PASTE_START.len()).rev().find(begins).unwrap_or(0)
 }
 
 impl Typed {
     pub(super) fn new(from: Receiver<Vec<u8>>) -> Self {
+        let now = Instant::now();
         Self {
             from,
             ready: VecDeque::new(),
+            held: Vec::new(),
+            held_until: now,
             tail: Vec::new(),
             open: false,
-            unanswered: 0,
-            asked: Instant::now(),
+            marks: false,
+            wishes: VecDeque::new(),
+            given_up: 0,
+            asked: now,
         }
     }
 
-    /// Our terminal was asked for paste marks just now, with the question behind it.
-    pub(super) fn asked(&mut self) {
-        self.unanswered += 1;
+    /// Our terminal was asked to make paste marks, or to leave them, just now, with the question behind it.
+    pub(super) fn asked(&mut self, marks: bool) {
+        self.wishes.push_back(marks);
         self.asked = Instant::now();
     }
 
@@ -83,42 +105,71 @@ impl Typed {
             if let Some(batch) = self.ready.pop_front() {
                 return Ok(batch);
             }
-            let bytes = self.whole(end.saturating_duration_since(Instant::now()))?;
-            let mut rest = &bytes[..];
-            while let Some(at) = rest.windows(ANSWER.len()).position(|part| part == ANSWER) {
-                self.keep(&rest[..at]);
-                self.unanswered = self.unanswered.saturating_sub(1);
-                rest = &rest[at + ANSWER.len()..];
+            if !self.wishes.is_empty() && self.asked.elapsed() >= SILENT {
+                self.marks = self.wishes[self.wishes.len() - 1];
+                self.given_up += self.wishes.len();
+                self.wishes.clear();
             }
-            self.keep(rest);
+            let now = Instant::now();
+            let holds = !self.held.is_empty();
+            if holds && now >= self.held_until {
+                let bytes = std::mem::take(&mut self.held);
+                self.give(&bytes);
+                continue;
+            }
+            let until = if holds { end.min(self.held_until) } else { end };
+            match self.from.recv_timeout(until.saturating_duration_since(now)) {
+                Ok(bytes) => {
+                    self.held.extend(bytes);
+                    self.sort();
+                }
+                // Our terminal is gone. What it sent last still counts.
+                Err(RecvTimeoutError::Disconnected) if holds => self.held_until = now,
+                Err(RecvTimeoutError::Timeout) if until < end => (),
+                Err(why) => return Err(why),
+            }
         }
     }
 
-    /// The next bytes. The first part of a mark is not given out ahead of its rest, because nobody can say
-    /// yet whether the pane may have it.
-    fn whole(&self, wait: Duration) -> Result<Vec<u8>, RecvTimeoutError> {
-        let mut bytes = self.from.recv_timeout(wait)?;
-        // No mark comes in more parts than it has bytes. Somebody can hold Escape down.
-        for _ in 0..PASTE_START.len() {
-            let cut = (1..PASTE_START.len()).rev().find(|n| {
-                [PASTE_START, PASTE_END, ANSWER]
-                    .iter()
-                    .any(|mark| *n < mark.len() && bytes.ends_with(&mark[..*n]))
-            });
-            let hold = match cut {
-                None => break,
-                Some(1) => ESCAPE,
-                Some(_) => CUT,
+    /// Takes a batch of keys back that tmux refused, because the program had changed its paste mode.
+    /// One byte of a mark looks like the Escape key. The answer to the wish that went out since then says which
+    /// of the two it was.
+    pub(super) fn again(&mut self, batch: Batch) {
+        if self.ready.is_empty() {
+            let behind = std::mem::replace(&mut self.held, batch.bytes);
+            self.held.extend(behind);
+            self.sort();
+        } else {
+            self.ready.push_front(batch);
+        }
+    }
+
+    /// Gives out what is read, as far as it can be judged.
+    fn sort(&mut self) {
+        let mut bytes = std::mem::take(&mut self.held);
+        while let Some(at) = bytes.windows(ANSWER.len()).position(|part| part == ANSWER) {
+            self.give(&bytes[..at]);
+            bytes.drain(..at + ANSWER.len());
+            if self.given_up > 0 {
+                self.given_up -= 1;
+            } else if let Some(marks) = self.wishes.pop_front() {
+                self.marks = marks;
+            }
+        }
+        let cut = cut(&bytes);
+        let waits = !self.wishes.is_empty();
+        if cut > 1 || (cut == 1 && waits) {
+            self.held = bytes.split_off(bytes.len() - cut);
+            self.held_until = if waits {
+                self.asked + SILENT
+            } else {
+                Instant::now() + CUT
             };
-            match self.from.recv_timeout(hold) {
-                Ok(rest) => bytes.extend(rest),
-                Err(_) => break,
-            }
         }
-        Ok(bytes)
+        self.give(&bytes);
     }
 
-    fn keep(&mut self, bytes: &[u8]) {
+    fn give(&mut self, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
         }
@@ -143,7 +194,7 @@ impl Typed {
             } else {
                 Kind::Keys
             },
-            early: self.unanswered > 0 && self.asked.elapsed() < SILENT,
+            marks: self.marks,
         });
     }
 }
@@ -155,113 +206,155 @@ mod tests {
     use Kind::{Keys, Lines, Marked};
 
     const WAIT: Duration = Duration::from_secs(5);
+    const SHORT: Duration = Duration::from_millis(60);
 
-    fn terminal() -> (Sender<Vec<u8>>, Typed) {
-        let (tx, rx) = channel();
-        (tx, Typed::new(rx))
+    struct Terminal(Sender<Vec<u8>>);
+
+    impl Terminal {
+        fn open() -> (Self, Typed) {
+            let (tx, rx) = channel();
+            (Self(tx), Typed::new(rx))
+        }
+
+        fn sends(&self, bytes: &[u8]) {
+            self.0.send(bytes.to_vec()).unwrap();
+        }
     }
 
-    fn kinds(batches: &[&[u8]]) -> Vec<Kind> {
-        let (tx, mut typed) = terminal();
-        batches
-            .iter()
-            .map(|b| {
-                tx.send(b.to_vec()).unwrap();
-                typed.next(WAIT).unwrap().kind
-            })
-            .collect()
+    fn got(typed: &mut Typed) -> (Vec<u8>, Kind) {
+        let batch = typed.next(WAIT).unwrap();
+        (batch.bytes, batch.kind)
     }
 
     #[test]
     fn a_batch_is_keys_a_marked_paste_or_lines() {
-        let letter = "\u{11f}".as_bytes();
-        assert_eq!(
-            kinds(&[b"a", b"\r", b"\n", b"\x1b[A", letter, b"ab"]),
-            [Keys; 6]
-        );
-        assert_eq!(kinds(&[b"a\rb", b"ls\n", b"x"]), [Lines, Lines, Keys]);
-        assert_eq!(
-            kinds(&[b"\x1b[200~one\n", b"\r", b"two\x1b[201~", b"\r"]),
-            [Marked, Marked, Marked, Keys]
-        );
-    }
-
-    #[test]
-    fn the_first_part_of_a_mark_waits_for_its_rest() {
-        let (tx, mut typed) = terminal();
-        for whole in [
-            &b"\x1b[200~one\n"[..],
-            b"two\x1b[201~",
-            b"\x1b[2~",
-            b"\x1b[20~",
+        let (terminal, mut typed) = Terminal::open();
+        for (bytes, kind) in [
+            (&b"a"[..], Keys),
+            (b"\r", Keys),
+            (b"\n", Keys),
+            (b"\x1b[A", Keys),
+            ("\u{11f}".as_bytes(), Keys),
+            (b"\x1b[<0;3;4M", Keys),
+            (b"a\rb", Lines),
+            (b"ls\n", Lines),
+            (b"\x1b[200~one\n", Marked),
+            (b"\r", Marked),
+            (b"two\x1b[201~", Marked),
+            (b"\r", Keys),
         ] {
-            let start = whole.iter().position(|b| *b == 0x1b).unwrap();
-            for cut in start + 1..(start + 6).min(whole.len()) {
-                tx.send(whole[..cut].to_vec()).unwrap();
-                tx.send(whole[cut..].to_vec()).unwrap();
-                assert_eq!(typed.next(WAIT).unwrap().bytes, whole, "cut at {cut}");
-            }
+            terminal.sends(bytes);
+            assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
         }
-        for part in [&b"a\x1b"[..], b"[20", b"0~b"] {
-            tx.send(part.to_vec()).unwrap();
-        }
-        assert_eq!(typed.next(WAIT).unwrap().bytes, b"a\x1b[200~b");
-        // A key that is complete does not wait. Escape waits a moment and comes alone.
-        for key in [&b"\x1b[A"[..], b"x", b"\x1bb", b"\x1b[<0;3;4M"] {
-            tx.send(key.to_vec()).unwrap();
-            tx.send(b"next".to_vec()).unwrap();
-            assert_eq!(typed.next(WAIT).unwrap().bytes, key);
-            assert_eq!(typed.next(WAIT).unwrap().bytes, b"next");
-        }
-        let started = Instant::now();
-        tx.send(b"\x1b".to_vec()).unwrap();
-        assert_eq!(typed.next(WAIT).unwrap().bytes, b"\x1b");
-        assert!(started.elapsed() >= ESCAPE);
-        // The terminal is gone: what it sent last still counts, then the end.
-        tx.send(b"\x1b[2".to_vec()).unwrap();
-        drop(tx);
-        assert_eq!(typed.next(WAIT).unwrap().bytes, b"\x1b[2");
-        assert_eq!(typed.next(WAIT), Err(RecvTimeoutError::Disconnected));
     }
 
     #[test]
     fn a_paste_is_refused_under_another_mode_than_it_was_made_in() {
-        let (tx, mut typed) = terminal();
-        let send = |bytes: &[u8], typed: &mut Typed| {
-            tx.send(bytes.to_vec()).unwrap();
+        let (terminal, mut typed) = Terminal::open();
+        let next = |bytes: &[u8], typed: &mut Typed| {
+            terminal.sends(bytes);
             typed.next(WAIT).unwrap()
         };
         // Nobody asked for marks: lines are lines. Marks that are not wanted are refused.
-        assert!(!send(b"one\rtwo\r", &mut typed).outdated(false));
-        assert!(send(b"\x1b[200~one\x1b[201~", &mut typed).outdated(false));
-        assert!(!send(b"\x1b[200~one\x1b[201~", &mut typed).outdated(true));
+        assert!(!next(b"one\rtwo\r", &mut typed).outdated(false));
+        assert!(next(b"\x1b[200~one\x1b[201~", &mut typed).outdated(false));
+        assert!(!next(b"\x1b[200~one\x1b[201~", &mut typed).outdated(true));
         // Our terminal was told, and has not answered yet. A key is never outdated.
-        typed.asked();
-        assert!(send(b"one\rtwo\r", &mut typed).outdated(true));
-        assert!(!send(b"\r", &mut typed).outdated(true));
+        typed.asked(true);
+        assert!(next(b"one\rtwo\r", &mut typed).outdated(true));
+        assert!(!next(b"\r", &mut typed).outdated(true));
         // The answer goes to nobody. What came before it is old, what comes behind it is new.
-        let old = send(b"one\rtwo\r\x1b[0na\rb", &mut typed);
-        assert_eq!(
-            (&old.bytes[..], old.outdated(true)),
-            (&b"one\rtwo\r"[..], true)
-        );
+        let old = next(b"one\rtwo\r\x1b[0na\rb", &mut typed);
+        assert_eq!(old.bytes, b"one\rtwo\r");
+        assert!(old.outdated(true));
         let new = typed.next(WAIT).unwrap();
-        assert_eq!((&new.bytes[..], new.outdated(true)), (&b"a\rb"[..], false));
-        // Two wishes need two answers, also when an answer is cut in two.
-        typed.asked();
-        typed.asked();
-        tx.send(b"\x1b[0n\x1b[0".to_vec()).unwrap();
-        tx.send(b"na\rb".to_vec()).unwrap();
-        assert!(!typed.next(WAIT).unwrap().outdated(true));
-        // An answer alone is no batch. A terminal that never answers does not stop the lines for ever.
-        tx.send(b"\x1b[0n".to_vec()).unwrap();
-        assert_eq!(
-            typed.next(Duration::from_millis(50)),
-            Err(RecvTimeoutError::Timeout)
-        );
-        typed.asked();
+        assert_eq!(new.bytes, b"a\rb");
+        assert!(!new.outdated(true));
+        // Off and on again: two wishes need two answers, also when one is cut in two.
+        typed.asked(false);
+        typed.asked(true);
+        assert!(next(b"\x1b[0na\rb\x1b[0", &mut typed).outdated(true));
+        assert!(!next(b"nc\rd", &mut typed).outdated(true));
+        // An answer alone is no batch.
+        typed.asked(false);
+        terminal.sends(b"\x1b[0n");
+        assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
+    }
+
+    #[test]
+    fn the_answer_says_whether_one_byte_was_escape_or_a_part_of_a_mark() {
+        let paste = b"\x1b[200~one\r\x1b[201~";
+        for at in 1..PASTE_START.len() {
+            let (terminal, mut typed) = Terminal::open();
+            typed.asked(true);
+            terminal.sends(b"\x1b[0n");
+            assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
+            // The program left the marks, and our terminal has not heard of it.
+            typed.asked(false);
+            terminal.sends(&paste[..at]);
+            assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout), "{at}");
+            terminal.sends(&paste[at..]);
+            let batch = typed.next(WAIT).unwrap();
+            assert_eq!((&batch.bytes[..], batch.kind), (&paste[..], Marked));
+            assert!(batch.outdated(false));
+        }
+        // The Escape key: the answer comes behind it, so no rest can come.
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
+        terminal.sends(b"\x1b");
+        assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
+        terminal.sends(b"\x1b[0n");
+        assert_eq!(got(&mut typed), (b"\x1b".to_vec(), Keys));
+        // Without an open question Escape does not wait.
+        let started = Instant::now();
+        terminal.sends(b"\x1b");
+        assert_eq!(got(&mut typed), (b"\x1b".to_vec(), Keys));
+        assert!(started.elapsed() < SHORT);
+    }
+
+    #[test]
+    fn a_refused_escape_is_looked_at_again() {
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
+        terminal.sends(b"\x1b[0n\x1b");
+        let batch = typed.next(WAIT).unwrap();
+        // tmux refused it: the program wants no marks any more, and our terminal was told so.
+        typed.asked(false);
+        typed.again(batch);
+        assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
+        terminal.sends(b"[200~one\r");
+        assert_eq!(got(&mut typed), (b"\x1b[200~one\r".to_vec(), Marked));
+        // Other keys come back at once, and in order.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"a");
+        let batch = typed.next(WAIT).unwrap();
+        terminal.sends(b"b");
+        typed.asked(true);
+        typed.again(batch);
+        assert_eq!(got(&mut typed), (b"a".to_vec(), Keys));
+        assert_eq!(got(&mut typed), (b"b".to_vec(), Keys));
+    }
+
+    #[test]
+    fn a_silent_terminal_counts_as_obeying() {
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
         typed.asked = Instant::now() - SILENT;
-        tx.send(b"a\rb".to_vec()).unwrap();
+        terminal.sends(b"a\rb");
         assert!(!typed.next(WAIT).unwrap().outdated(true));
+        // Its answer comes after all. It says nothing of the next wish, and does not reach the pane.
+        typed.asked(false);
+        typed.asked(true);
+        terminal.sends(b"\x1b[0nx");
+        assert_eq!(got(&mut typed), (b"x".to_vec(), Keys));
+        assert_eq!(typed.wishes.len(), 2);
+        // A part of a mark does not wait for ever, and not longer than our terminal lives.
+        typed.asked = Instant::now() + SHORT - SILENT;
+        terminal.sends(b"\x1b");
+        assert_eq!(got(&mut typed), (b"\x1b".to_vec(), Keys));
+        terminal.sends(b"\x1b[2");
+        drop(terminal);
+        assert_eq!(got(&mut typed), (b"\x1b[2".to_vec(), Keys));
+        assert_eq!(typed.next(WAIT), Err(RecvTimeoutError::Disconnected));
     }
 }

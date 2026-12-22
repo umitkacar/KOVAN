@@ -102,13 +102,13 @@ impl Screen {
         write!(out, "\x1b[?7h\x1b[0m")
     }
 
-    /// True: our terminal was asked for paste marks, and has a question to answer when it obeys.
+    /// Some: our terminal was asked for paste marks, or to leave them, and has a question to answer when it obeys.
     pub(super) fn show(
         &mut self,
         out: &mut impl Write,
         frame: &Frame,
         size: (u16, u16),
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<bool>> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let top = frame.top(height);
         // A click names a row of our terminal. With rows cut off above, it would name another one of the pane.
@@ -122,8 +122,8 @@ impl Screen {
                 write!(new, "\x1b[?{mode}{}", if now { 'h' } else { 'l' })?;
             }
         }
-        let asks = modes[0] && !self.modes[0];
-        if asks {
+        let asked = (modes[0] != self.modes[0]).then_some(modes[0]);
+        if asked.is_some() {
             write!(new, "{QUESTION}")?;
         }
         self.modes = modes;
@@ -146,7 +146,7 @@ impl Screen {
         let cursor =
             (frame.visible && x < width && y - top < height).then_some((y - top + 1, x + 1));
         if new.is_empty() && cursor == self.cursor {
-            return Ok(false);
+            return Ok(None);
         }
         self.cursor = cursor;
         write!(out, "\x1b[?25l")?;
@@ -155,7 +155,7 @@ impl Screen {
             write!(out, "\x1b[{row};{column}H\x1b[?25h")?;
         }
         out.flush()?;
-        Ok(asks)
+        Ok(asked)
     }
 }
 
@@ -534,7 +534,7 @@ mod tests {
         // A hidden cursor stays hidden, a mode ends, a new size paints all.
         assert_eq!(
             show("2 1 0 0 1 0 0 0 0 0", "a\nbc\n", (4, 2)),
-            "\x1b[?25l\x1b[?2004l"
+            "\x1b[?25l\x1b[?2004l\x1b[5n"
         );
         assert!(show("2 1 0 0 1 0 0 0 0 0", "a\nbc\n", (5, 2)).contains("\x1b[2J"));
     }

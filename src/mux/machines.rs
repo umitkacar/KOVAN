@@ -1035,9 +1035,10 @@ impl OwnWindow<'_> {
         let mut typed = Typed::new(rx);
         let mut wait = FLOWING;
         let mut looked = Instant::now();
+        let mut tries = 0;
         loop {
-            if screen.show(&mut out, &frame, terminal::size()?)? {
-                typed.asked();
+            if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
+                typed.asked(marks);
             }
             match typed.next(wait) {
                 Ok(batch) => {
@@ -1045,32 +1046,31 @@ impl OwnWindow<'_> {
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     } // Ctrl-]
-                    let mut tries = 5;
-                    loop {
-                        self.check()?;
-                        if batch.outdated(frame.bracketed()) {
-                            return Err(Self::too_late(batch.kind));
-                        }
-                        let input = Some((&batch.bytes[..], frame.bracketed()));
-                        if self.guarded(input)?.is_some() {
-                            break;
-                        }
-                        // The look has every condition but the paste mode, so it ends the view when one
-                        // of them fails. Otherwise the program changed that mode since our last look, as a
-                        // prompt does at each line. Keys mean the same under both. A paste does not.
+                    self.check()?;
+                    if batch.outdated(frame.bracketed()) {
+                        return Err(Self::too_late(batch.kind));
+                    }
+                    let input = Some((&batch.bytes[..], frame.bracketed()));
+                    wait = SOON;
+                    if self.guarded(input)?.is_none() {
+                        // The look has every condition but the paste mode, so it ends the view when one of
+                        // them fails. Otherwise the program changed that mode since our last look, as a prompt
+                        // does at each line. Keys mean the same under both, so they go out again.
                         frame = self.look()?;
                         if batch.kind != Kind::Keys {
                             return Err(Self::too_late(batch.kind));
                         }
-                        if tries == 0 {
+                        tries += 1;
+                        if tries > 5 {
                             return Err(Self::refused());
                         }
-                        tries -= 1;
-                        if screen.show(&mut out, &frame, terminal::size()?)? {
-                            typed.asked();
+                        if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
+                            typed.asked(marks);
                         }
+                        typed.again(batch);
+                        continue;
                     }
-                    wait = SOON;
+                    tries = 0;
                     if looked.elapsed() < LONGEST {
                         continue;
                     }
