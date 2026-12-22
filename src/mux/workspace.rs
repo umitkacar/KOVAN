@@ -1,10 +1,13 @@
 //! Private layout checkpoints. Restore directories and metadata, never commands or transcripts.
 use super::{journal, session_name, valid_id, Mux};
+use rustix::fs::{self as unix, AtFlags, FileType, Mode, OFlags, Stat};
+use rustix::process::{geteuid, test_kill_process, Pid};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -15,6 +18,229 @@ const AUTO_EVERY: Duration = Duration::from_secs(30);
 /// only once they are also older than AUTO_KEEP_AGE.
 const AUTO_KEEP: usize = 3;
 const AUTO_KEEP_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+const PARTIAL_KEEP_AGE: Duration = Duration::from_secs(3600);
+
+pub(super) fn disabled() -> bool {
+    std::env::var_os("KOVAN_CHECKPOINTS").as_deref() == Some(std::ffi::OsStr::new("off"))
+}
+
+struct Automatic {
+    socket_hash: u32,
+    start: u64,
+    server: Pid,
+    partial: bool,
+}
+
+// Accept only the two leaf forms written by store, including the writer PID
+// before .tmp. The PID in the middle identifies the tmux server in both cases.
+fn automatic(file: &str) -> Option<Automatic> {
+    fn pid(s: &str) -> Option<Pid> {
+        let n: i32 = s.parse().ok()?;
+        if n <= 0 || n.to_string() != s {
+            return None;
+        }
+        Pid::from_raw(n)
+    }
+    let stem = file.strip_prefix("workspace-v1-")?;
+    let (name, partial) = if let Some(name) = stem.strip_suffix(".json") {
+        (name, false)
+    } else {
+        let (name, writer) = stem.strip_suffix(".tmp")?.rsplit_once('.')?;
+        pid(writer)?;
+        (name, true)
+    };
+    session_name(name).ok()?;
+    let mut fields = name.strip_prefix("auto-")?.splitn(4, '-');
+    let hash = fields.next()?;
+    if hash.len() != 8
+        || !hash
+            .bytes()
+            .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
+    {
+        return None;
+    }
+    let stamp = fields.next()?;
+    let start: u64 = stamp.parse().ok()?;
+    let server = pid(fields.next()?)?;
+    if start == 0 || start.to_string() != stamp || fields.next()?.is_empty() {
+        return None;
+    }
+    Some(Automatic {
+        socket_hash: u32::from_str_radix(hash, 16).ok()?,
+        start,
+        server,
+        partial,
+    })
+}
+
+fn owned_file(st: &Stat) -> bool {
+    FileType::from_raw_mode(st.st_mode) == FileType::RegularFile
+        && st.st_uid == geteuid().as_raw()
+        && st.st_nlink == 1
+}
+
+fn private_dir(meta: &fs::Metadata) -> io::Result<()> {
+    require(
+        meta.is_dir() && meta.uid() == geteuid().as_raw() && meta.mode() & 0o077 == 0,
+        "expected your private state directory",
+    )
+}
+
+fn eligible(entry: &Automatic, age: Duration) -> bool {
+    let limit = if entry.partial {
+        PARTIAL_KEEP_AGE
+    } else {
+        AUTO_KEEP_AGE
+    };
+    // A reused PID, a permission error or an unknown process status is not
+    // proof of death. Retain ambiguous files on both Linux and macOS.
+    age > limit && test_kill_process(entry.server) == Err(rustix::io::Errno::SRCH)
+}
+
+#[derive(Default)]
+struct Totals {
+    count: u64,
+    bytes: u64,
+    oldest: Duration,
+    last_layouts: usize,
+}
+
+impl Totals {
+    fn add(&mut self, size: u64, age: Duration) {
+        self.count += 1;
+        self.bytes = self.bytes.saturating_add(size);
+        self.oldest = self.oldest.max(age);
+    }
+}
+
+fn inspect(dir: &File, clean: bool, apply: bool) -> io::Result<Totals> {
+    require(!apply || clean, "removal requires --clean")?;
+    private_dir(&dir.metadata()?)?;
+    let device = unix::fstat(dir)?.st_dev;
+    let now = SystemTime::now();
+    let mut totals = Totals::default();
+    let mut losing_last = HashMap::new();
+    let mut pending = Vec::new();
+    for entry in unix::Dir::read_from(dir)? {
+        let entry = entry?;
+        let Ok(leaf) = entry.file_name().to_str() else {
+            continue;
+        };
+        let Some(auto) = automatic(leaf) else {
+            continue;
+        };
+        let st = match unix::statat(dir, leaf, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(info) => info,
+            Err(rustix::io::Errno::NOENT) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if !owned_file(&st) || st.st_dev != device || auto.start > st.st_mtime.max(0) as u64 {
+            continue;
+        }
+        let modified = SystemTime::UNIX_EPOCH.checked_add(Duration::new(
+            st.st_mtime.max(0) as u64,
+            st.st_mtime_nsec as u32,
+        ));
+        let age = modified
+            .and_then(|time| now.duration_since(time).ok())
+            .unwrap_or_default();
+        let selected = !clean || eligible(&auto, age);
+        // A socket loses its last layout only if every complete save is
+        // selected. Partial writes cannot restore a layout.
+        if clean && !apply && !auto.partial {
+            *losing_last.entry(auto.socket_hash).or_insert(true) &= selected;
+        }
+        if !selected {
+            continue;
+        }
+        if apply {
+            pending.push((leaf.to_owned(), st, age));
+        } else {
+            totals.add(st.st_size as u64, age);
+        }
+    }
+    totals.last_layouts = losing_last.values().filter(|&&lost| lost).count();
+    // Finish enumeration before mutating it. Both checks and removal stay
+    // relative to the same directory descriptor even if its path changes.
+    remove_pending(dir, pending, &mut totals)?;
+    Ok(totals)
+}
+
+fn remove_pending(
+    dir: &File,
+    pending: Vec<(String, Stat, Duration)>,
+    totals: &mut Totals,
+) -> io::Result<()> {
+    pending
+        .into_iter()
+        .try_for_each(|(leaf, prior, age)| -> io::Result<()> {
+            private_dir(&dir.metadata()?)?;
+            let auto =
+                automatic(&leaf).ok_or_else(|| io::Error::other("invalid checkpoint name"))?;
+            let st = unix::statat(dir, &leaf, AtFlags::SYMLINK_NOFOLLOW)?;
+            require(
+                owned_file(&st)
+                    && st.st_dev == prior.st_dev
+                    && st.st_ino == prior.st_ino
+                    && st.st_mtime == prior.st_mtime
+                    && st.st_mtime_nsec == prior.st_mtime_nsec
+                    && st.st_ctime == prior.st_ctime
+                    && st.st_ctime_nsec == prior.st_ctime_nsec
+                    && st.st_size == prior.st_size
+                    && eligible(&auto, age),
+                "checkpoint changed, cleanup stopped",
+            )?;
+            unix::unlinkat(dir, &leaf, AtFlags::empty())?;
+            totals.add(st.st_size as u64, age);
+            Ok(())
+        })
+        .map_err(|err| {
+            let plural = if totals.count == 1 { "" } else { "s" };
+            io::Error::new(
+                err.kind(),
+                format!(
+                    "Removed {} file{plural} before stopping: {err}",
+                    totals.count
+                ),
+            )
+        })
+}
+
+pub(super) fn checkpoints(flags: &[&str]) -> io::Result<()> {
+    let (clean, apply, label) = match flags {
+        [] => (false, false, "Automatic checkpoints:"),
+        ["--clean"] => (true, false, "Would remove"),
+        ["--clean", "--apply"] => (true, true, "Removed"),
+        _ => {
+            return Err(io::Error::other(
+                "usage: kovan checkpoints [--clean [--apply]]",
+            ))
+        }
+    };
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let totals = match unix::open(journal::directory()?, flags, Mode::empty()) {
+        Ok(fd) => inspect(&File::from(fd), clean, apply)?,
+        Err(rustix::io::Errno::NOENT) => Totals::default(),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = io::stdout().lock();
+    write!(
+        out,
+        "{label} {} files, {} bytes, oldest age {} seconds",
+        totals.count,
+        totals.bytes,
+        totals.oldest.as_secs()
+    )?;
+    if totals.last_layouts > 0 {
+        let plural = if totals.last_layouts == 1 { "" } else { "s" };
+        write!(
+            out,
+            ", including the last saved layout of {} socket{plural}",
+            totals.last_layouts
+        )?;
+    }
+    writeln!(out)
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -731,6 +957,75 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         dir
     }
+    #[test]
+    fn cleanup_requires_owner_regular_type_and_single_link() {
+        let dir = scratch("metadata");
+        let file = File::create(dir.join("example")).unwrap();
+        let mut meta = unix::fstat(&file).unwrap();
+        assert!(owned_file(&meta));
+        meta.st_uid = meta.st_uid.wrapping_add(1);
+        assert!(!owned_file(&meta));
+        meta.st_uid = geteuid().as_raw();
+        meta.st_nlink = 2;
+        assert!(!owned_file(&meta));
+        meta.st_nlink = 1;
+        for kind in [
+            FileType::Symlink,
+            FileType::Directory,
+            FileType::Fifo,
+            FileType::Socket,
+        ] {
+            meta.st_mode = kind.as_raw_mode();
+            assert!(!owned_file(&meta));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_apply_counts_only_successful_removals() {
+        let root = scratch("partial-apply");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = File::open(&root).unwrap();
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let age = Duration::from_secs(8 * 86400);
+        let mut pending = Vec::new();
+        for name in ["first", "second"] {
+            let leaf = format!("workspace-v1-auto-01234567-100-{pid}-{name}.json");
+            File::create(root.join(&leaf))
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+            let st = unix::statat(&dir, &leaf, AtFlags::SYMLINK_NOFOLLOW).unwrap();
+            pending.push((leaf, st, age));
+        }
+        let first = root.join(&pending[0].0);
+        let second = root.join(&pending[1].0);
+        fs::write(&second, "changed after scan").unwrap();
+        let err = remove_pending(&dir, pending, &mut Totals::default()).unwrap_err();
+        assert!(!first.exists());
+        assert_eq!(fs::read_to_string(second).unwrap(), "changed after scan");
+        assert!(err.to_string().contains("Removed 1 file"), "{err}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cleanup_thresholds_are_strict() {
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        for (ext, limit) in [("json", 604800), ("42.tmp", 3600)] {
+            let leaf = format!("workspace-v1-auto-01234567-100-{pid}-demo.{ext}");
+            let auto = automatic(&leaf).unwrap();
+            assert!(!eligible(&auto, Duration::from_secs(limit)));
+            assert!(eligible(
+                &auto,
+                Duration::from_secs(limit) + Duration::from_nanos(1)
+            ));
+        }
+    }
+
     fn put(
         dir: &Path,
         saved: &mut Option<(String, Vec<u8>)>,

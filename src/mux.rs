@@ -73,6 +73,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan history [ID] [--notes] [--json]  Local handoff history, notes hidden by default
   kovan restore ID %TO                 Copy recorded task into an empty pane
   kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
+  kovan checkpoints [--clean [--apply]]   Inspect automatic saves, preview cleanup or apply it
   kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
   kovan doctor [--json] [--smoke]       Check the install. Alias: check-up
   kovan --version
@@ -125,6 +126,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan history [ID] [--notes] [--json]  Yerel devir geçmişi, notlar varsayılan olarak gizli
   kovan restore ID %TO                 Kayıtlı görevi boş bir panele kopyala
   kovan -L SERVER -t SESSION save-workspace NAME   Özel bir düzen noktası kaydet
+  kovan checkpoints [--clean [--apply]]   Otomatik kayıtları incele, temizliği göster veya uygula
   kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
   kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
   kovan --version
@@ -515,8 +517,10 @@ impl Mux {
         // The split runs only if no pane of the window is a sidebar, by option or by the
         // command it was started with (an opener that has not marked its pane yet). The words
         // are quoted for tmux's own parser; a path it could not quote is refused.
+        // An existing server may have inherited a different environment.
+        let checkpoints = if workspace::disabled() { "off" } else { "on" };
         let split = format!(
-            "split-window -bfhdP -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
+            "split-window -bfhdP -e KOVAN_CHECKPOINTS={checkpoints} -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
             tmux_quote(&win),
             tmux_quote(exe),
             tmux_quote(&win)
@@ -1295,6 +1299,7 @@ pub fn run() -> io::Result<()> {
         ["launch", agent, dir, task] if mux.socket.is_empty() && mux.anchor.is_none() => {
             launch::run(agent, dir, task)?
         }
+        ["checkpoints", flags @ ..] if mux.socket.is_empty() => workspace::checkpoints(flags)?,
         ["save-workspace", name] => workspace::save(&mux, name)?,
         ["recover-workspace", name, session] => workspace::recover(&mux, name, session)?,
         ["desk", "--machines", file] if mux.socket.is_empty() && mux.anchor.is_none() => {
@@ -1423,7 +1428,9 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
-            let mut saver = workspace::Instance::of(&mux, sid)
+            let mut saver = (!workspace::disabled())
+                .then(|| workspace::Instance::of(&mux, sid))
+                .flatten()
                 .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
             let exit = sidebar::run(
                 move || {
