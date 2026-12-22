@@ -757,26 +757,47 @@ struct OwnWindow<'a> {
 impl OwnWindow<'_> {
     fn check(&self) -> io::Result<()> {
         check_target(self.mux, self.pin)?;
-        let dest = self.pin.dest();
-        let panes = self.mux.query(&[
-            "-N",
-            "display-message",
-            "-p",
-            "-t",
-            &dest,
-            "#{window_panes}",
-        ])?;
-        if panes != "1" {
-            return Err(io::Error::other(
-                "--own-window requires a single-pane window",
-            ));
-        }
+        self.check_window()?;
         if let Some(name) = &self.operator_session {
             if !Operator::load()?.permits(self.socket, name) {
                 return Err(io::Error::other("Operator session not authorized"));
             }
         } else if super::home::desk::managed(self.socket) {
             return Err(io::Error::other("managed machine is monitor only"));
+        }
+        Ok(())
+    }
+
+    fn check_window(&self) -> io::Result<()> {
+        // A pane override can mask the window option in a pane format.
+        // Inspect the inherited window value and the effective pane value.
+        let dest = self.pin.dest();
+        let state = self.mux.query(&[
+            "-N",
+            "show-options",
+            "-Awv",
+            "-t",
+            &dest,
+            "synchronize-panes",
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            &dest,
+            "#{window_panes} #{?synchronize-panes,1,0}",
+        ])?;
+        let Some((window, pane)) = state.split_once('\n') else {
+            return Err(io::Error::other("could not verify synchronize-panes"));
+        };
+        if !pane.starts_with("1 ") {
+            return Err(io::Error::other(
+                "--own-window requires a single-pane window",
+            ));
+        }
+        if window != "off" || pane != "1 0" {
+            return Err(io::Error::other(
+                "--own-window requires synchronize-panes off on both window and pane",
+            ));
         }
         Ok(())
     }
@@ -914,6 +935,7 @@ impl OwnWindow<'_> {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => (),
             }
+            self.check_window()?;
             frame = self.guarded(None)?;
         }
     }

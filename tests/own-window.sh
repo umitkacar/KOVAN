@@ -55,10 +55,27 @@ sizes() { tmux -S "$s" list-windows -t studio -F '#{window_id} #{window_width} #
 before=$(sizes)
 # tmux continues a stopped direct child. Keep the view one level below
 # the pane shell so the later split can be tested with pending input.
-tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
-    '"$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty & echo $! > "$4"; wait "$!"' \
-    view "$bin" "$s" "$first" "$socket_dir/reader"
-seen one FIRST
+start_one() {
+    tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+        '"$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty & echo $! > "$4"; wait "$!"' \
+        view "$bin" "$s" "$first" "$socket_dir/reader"
+    seen one FIRST
+}
+pause_one() {
+    parent=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
+    reader=$(cat "$socket_dir/reader")
+    [[ $(ps -o ppid= -p "$reader" | tr -d ' ') == "$parent" ]] || fail "wrong private view"
+    stopped=$reader
+    kill -STOP "$reader"
+}
+queue_and_resume() {
+    tmux -S "$v" send-keys -t '=one:' lost Enter
+    kill -CONT "$reader"
+    stopped=
+    gone one
+    [[ $(cat "$root/first") == alpha ]] || fail "input after $1"
+}
+start_one
 tmux -S "$v" new-session -d -s two -x 120 -y 36 /usr/bin/env -u TMUX -u TMUX_PANE "$bin" -S "$s" machine-join "$second" --interactive --own-window
 seen two SECOND
 seen shared FIRST
@@ -88,23 +105,48 @@ seen shared FIRST
 echo 'PASS  7 no extra source session, window, pane or client'
 # Queue input while the view is stopped so it cannot observe the split
 # before the test sends the key. On resume it must fail closed.
-parent=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
-reader=$(cat "$socket_dir/reader")
-[[ $(ps -o ppid= -p "$reader" | tr -d ' ') == "$parent" ]] || fail "wrong private view"
-stopped=$reader
-kill -STOP "$reader"
+pause_one
 tmux -S "$s" split-window -h -t %0 -c "$root" 'echo NEIGHBOUR; exec cat > third'
 seen shared NEIGHBOUR
-tmux -S "$v" send-keys -t '=one:' lost Enter
-kill -CONT "$reader"
-stopped=
-gone one
-[[ ! -s $root/third && $(cat "$root/first") == alpha ]] || fail "input after split"
+queue_and_resume split
+[[ ! -s $root/third ]] || fail "input reached neighbour after split"
 if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then fail "split accepted"; else rc=$?; fi
 [[ $rc == 1 ]] || fail "unexpected split refusal status"
 grep -F 'single-pane' "$root/error"
 echo 'PASS  3 refuse splits both before and during a view'
 tmux -S "$s" kill-pane -t %2
+# Exercise synchronization independently of the pane-count refusal.
+reject_sync() {
+    if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then
+        fail "synchronized window accepted"
+    else
+        rc=$?
+    fi
+    [[ $rc == 1 ]] || fail "unexpected synchronization refusal status"
+    grep -F 'synchronize-panes' "$root/error" || fail "wrong refusal: $(cat "$root/error")"
+}
+# An explicit pane override must not hide a synchronized window.
+tmux -S "$s" set-option -p -t %0 synchronize-panes off
+start_one
+pause_one
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes on
+queue_and_resume synchronization
+reject_sync
+tmux -S "$s" set-option -pu -t %0 synchronize-panes
+reject_sync
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes off
+# No keystroke should be needed to notice a synchronized window.
+start_one
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes on
+gone one
+tmux -S "$s" set-option -w -t studio:0 synchronize-panes off
+start_one
+pause_one
+tmux -S "$s" set-option -p -t %0 synchronize-panes on
+queue_and_resume "pane synchronization"
+reject_sync
+tmux -S "$s" set-option -pu -t %0 synchronize-panes
+echo 'PASS  10 reject synchronized windows and panes, including changes with queued input'
 tmux -S "$s" kill-pane -t %1
 gone two
 seen shared FIRST
