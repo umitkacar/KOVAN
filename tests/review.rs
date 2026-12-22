@@ -96,6 +96,48 @@ fn child_directory_review_keeps_repo_scope_and_recipe_whitespace() {
 }
 
 #[test]
+fn review_json_keeps_blank_context_despite_git_display_preferences() {
+    let root = env::temp_dir().join(format!(
+        "kovan-blank-{}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+        common::next_id()
+    ));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let _teardown = common::Root(root.clone());
+    let git = |args: &[&str]| run(&root, &root, "git", args);
+    git(&["init", "--quiet", "--template="]);
+    git(&["config", "diff.suppressBlankEmpty", "true"]);
+    let path = root.join("sample");
+    fs::write(&path, "top\n\nbase\n").unwrap();
+    git(&["add", "sample"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    fs::write(&path, "top\n\nindex\n").unwrap();
+    git(&["add", "sample"]);
+    fs::write(&path, "top\n\nworktree\n").unwrap();
+    for args in [&["review", "--json"][..], &["review", "--staged", "--json"]] {
+        let result = run(&root, &root, env!("CARGO_BIN_EXE_kovan"), args);
+        let doc: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            doc["files"][0]["hunks"][0]["lines"][1],
+            serde_json::json!({"kind":"context","text":""})
+        );
+    }
+    assert_eq!(git(&["config", "diff.suppressBlankEmpty"]).trim(), "true");
+}
+
+#[test]
 fn review_json_separates_index_and_worktree_changes() {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

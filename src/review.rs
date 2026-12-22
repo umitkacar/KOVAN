@@ -446,6 +446,8 @@ impl Review {
                 cmd.args([
                     "-c",
                     "core.quotePath=false",
+                    "-c",
+                    "diff.suppressBlankEmpty=false",
                     "diff",
                     "--patch",
                     "--no-relative",
