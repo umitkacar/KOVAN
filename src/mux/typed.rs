@@ -46,7 +46,7 @@ pub(super) enum Kind {
     Keys,
     /// A part of a paste between its marks.
     Marked,
-    /// A line end between other bytes, or many letters: a paste without marks, or many keys at once.
+    /// Text behind a line end, or many letters: a paste without marks, or many keys at once.
     Lines,
 }
 
@@ -234,13 +234,21 @@ pub(super) fn pasted(bytes: &[u8]) -> bool {
     letters(bytes) > HAND
 }
 
+/// Whether text goes on behind a line end. A few letters and Enter are no paste: a hand that types quickly, or a line that
+/// stands still for a moment, gives them in one read, and they mean the same as one by one.
+fn goes_on(bytes: &[u8]) -> bool {
+    let line_end = |b: &u8| matches!(b, b'\r' | b'\n');
+    let Some(at) = bytes.iter().position(line_end) else {
+        return false;
+    };
+    let behind = &bytes[at + 1..];
+    letters(behind) > behind.iter().filter(|b| line_end(b)).count()
+}
+
 fn kind(bytes: &[u8], marked: bool) -> Kind {
-    let line_end = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
-    // Alt and Enter are two bytes and one key.
-    let one_key = bytes.len() == 1 || matches!(bytes, [0x1b, _]);
     if marked {
         Kind::Marked
-    } else if (line_end && !one_key) || pasted(bytes) {
+    } else if goes_on(bytes) || pasted(bytes) {
         Kind::Lines
     } else {
         Kind::Keys
@@ -601,7 +609,14 @@ mod tests {
             ("\u{11f}".as_bytes(), Keys),
             (b"\x1b[<0;3;4M", Keys),
             (b"a\rb", Lines),
-            (b"ls\n", Lines),
+            (b"ls\rcd\r", Lines),
+            (b"\ra", Lines),
+            // Typed by hand, and the line has put it into one read.
+            (b"ls\n", Keys),
+            (b"q\r", Keys),
+            (b"\x1b[A\r", Keys),
+            (b"\r\r", Keys),
+            (b"\r\x1b[B\r", Keys),
             (b"\x1b[200~one\n", Marked),
             (b"\r", Marked),
             (b"two\x1b[201~", Marked),
