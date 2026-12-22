@@ -883,6 +883,17 @@ fn discard(wait: Duration) -> io::Result<Option<bool>> {
     }
     Ok(Some(matches!(event::read()?, Event::Key(_))))
 }
+fn home_key(key: event::KeyEvent) -> Option<K> {
+    if matches!(key.code, K::Char(_))
+        && key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    Some(key.code)
+}
+
 fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open> {
     terminal::enable_raw_mode()?;
     let _reset = Reset;
@@ -1014,7 +1025,8 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                 if k.code == K::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                     return Ok(Open::Quit);
                 }
-                k.code
+                let Some(code) = home_key(k) else { continue };
+                code
             }
             Event::Mouse(m) if !home.help && !home.editing && home.ssh.is_none() => {
                 let y = m.row as usize;
@@ -1546,6 +1558,16 @@ mod tests {
 
     fn drawn(view: &mut Home) -> String {
         String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn control_keys_do_not_launch_home_actions() {
+        for ch in ['d', 'w'] {
+            let key = |mods| event::KeyEvent::new(K::Char(ch), mods);
+            assert_eq!(home_key(key(KeyModifiers::CONTROL)), None);
+            assert_eq!(home_key(key(KeyModifiers::ALT)), None);
+            assert_eq!(home_key(key(KeyModifiers::NONE)), Some(K::Char(ch)));
+        }
     }
 
     #[test]
