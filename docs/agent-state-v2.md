@@ -180,9 +180,11 @@ control characters, the same at its start and at its end. The late answer to a
 check that was overtaken is then accepted and counts for nothing, and the output
 has `test_subject` and `review_subject` of the present checks. Without subjects
 a late answer cannot be told from the answer to the check that runs now.
-With git, `git merge-tree --write-tree BASE HEAD` before the merge gives the tree
-that a test is about, and `git patch-id --stable` of that change a word for a
-review, which stays the same when only the base moves. KOVAN runs neither.
+With git, use the full commit of the reviewed head for a review. It stays the
+same when only the base moves, and every new commit asks for a new review. Use
+the tree that will land for a test: `git merge-tree --write-tree BASE HEAD` gives
+it before the merge. Do not use `git patch-id --stable`: it ignores indentation,
+so two changes with another meaning can share one word. KOVAN runs no git.
 
 Testing and review may overlap. A failed check ends the attempt. Pending
 branches in a failed trace describe the last recorded state. Invalid transitions,
