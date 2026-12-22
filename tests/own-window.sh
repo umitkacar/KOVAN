@@ -2,6 +2,8 @@
 # Exercise the opt-in pinned terminal with real clients and independent receipts.
 set -euo pipefail
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
+# A view that a program opened leaves at once only where nothing says that its keys come from another terminal.
+unset SSH_CONNECTION SSH_TTY STY ZELLIJ
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 fail() { echo "own-window: $*" >&2; exit 1; }
 source "$(dirname "$0")/test-root.sh"
