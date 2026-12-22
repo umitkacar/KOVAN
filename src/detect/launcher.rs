@@ -62,6 +62,9 @@ mod linux {
     const MAX_CHILDREN: usize = 32;
     const MAX_BYTES: usize = 4096;
     const MAX_HOPS: usize = 4;
+    // Login shells can precede the launcher in separate jobs or in one
+    // foreground group. Bound the shell prefix without extending timeout chains.
+    const MAX_SHELLS: usize = 12;
 
     fn node(name: &str) -> bool {
         matches!(name, "node" | "nodejs")
@@ -218,7 +221,7 @@ mod linux {
         let mut chain = Vec::new();
         let mut next = leader.parent;
         while next != pane.pid && leader.pid != pane.pid {
-            if chain.len() == 3 || next == 0 {
+            if chain.len() == MAX_SHELLS || next == 0 {
                 return None;
             }
             let parent = read_process(next)?;
@@ -241,7 +244,9 @@ mod linux {
         // Only a unique same-job path can identify an agent. A Node process
         // must launch the agent directly, never an arbitrary script tree.
         let mut path = vec![leader];
-        for _ in 0..MAX_HOPS {
+        let mut shells = chain.len();
+        let mut hops = 0;
+        while hops < MAX_HOPS {
             let parent = path.last()?;
             let child = only_child(parent)?;
             if let Some(kind) =
@@ -265,6 +270,14 @@ mod linux {
             }
             if node(&parent.name) || !wrapper(&child) {
                 return None;
+            }
+            if hops == 0 && shell(&parent.name) && shell(&child.name) {
+                if shells == MAX_SHELLS {
+                    return None;
+                }
+                shells += 1;
+            } else {
+                hops += 1;
             }
             path.push(child);
         }
@@ -309,6 +322,10 @@ mod linux {
                 _ => None,
             };
             assert_eq!(shell_chain(&pane, &leader, read).unwrap().len(), 2);
+            let nested = |pid| Some(row(pid, "bash", pid - 1, pid));
+            assert_eq!(shell_chain(&pane, &leader, nested).unwrap().len(), 9);
+            let too_deep = row(20, "bash", 40, 20);
+            assert!(shell_chain(&pane, &too_deep, nested).is_none());
             assert!(shell_chain(&pane, &leader, |_| None).is_none());
             assert!(shell_chain(&pane, &leader, |p| Some(row(p, "bash", p, p))).is_none());
             assert!(shell_chain(&pane, &leader, |p| Some(row(p, "python", 10, p))).is_none());
