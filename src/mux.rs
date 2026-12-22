@@ -9,6 +9,7 @@ mod journal;
 mod launch;
 mod lifecycle;
 mod machines;
+mod paint;
 mod preview;
 mod snapshot;
 mod tasks;

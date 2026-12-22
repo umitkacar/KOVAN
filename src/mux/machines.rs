@@ -3,7 +3,12 @@
 mod desk;
 mod flow;
 mod roster;
-use super::{inbox::clean, journal, lifecycle, parse_rows, session_name, Mux};
+use super::{
+    inbox::clean,
+    journal, lifecycle,
+    paint::{Frame, Screen},
+    parse_rows, session_name, Mux,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -810,6 +815,52 @@ fn list(file: &str, json: bool) -> io::Result<()> {
     }
     Ok(())
 }
+/// The own view looks again this soon after a key, and this soon after a change. While nothing changes
+/// each wait is twice the last one, up to the longest.
+const SOON: Duration = Duration::from_millis(5);
+const FLOWING: Duration = Duration::from_millis(40);
+const LONGEST: Duration = Duration::from_millis(400);
+
+/// Follows the marks of a bracketed paste through the batches, also when a mark is cut in two.
+#[derive(Default)]
+struct Paste {
+    tail: Vec<u8>,
+    open: bool,
+}
+
+/// What one batch from our terminal is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Batch {
+    /// Keys alone. They mean the same in every paste mode.
+    Keys,
+    /// A part of a paste between its marks. It was made while the pane wanted those marks.
+    Marked,
+    /// A line end between other bytes: a paste without marks, or many keys at once.
+    Lines,
+}
+
+impl Paste {
+    fn read(&mut self, bytes: &[u8]) -> Batch {
+        let mut marked = self.open;
+        self.tail.extend(bytes);
+        for part in self.tail.windows(6) {
+            match part {
+                b"\x1b[200~" => (self.open, marked) = (true, true),
+                b"\x1b[201~" => (self.open, marked) = (false, true),
+                _ => (),
+            }
+        }
+        self.tail.drain(..self.tail.len().saturating_sub(5));
+        match marked {
+            true => Batch::Marked,
+            false if bytes.len() > 1 && bytes.iter().any(|b| matches!(b, b'\r' | b'\n')) => {
+                Batch::Lines
+            }
+            false => Batch::Keys,
+        }
+    }
+}
+
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
 struct OwnWindow<'a> {
@@ -874,17 +925,28 @@ impl OwnWindow<'_> {
             ));
         }
         if window != "off" || pane != "1 0" {
-            return Err(io::Error::other(
-                "--own-window requires synchronize-panes off on both window and pane",
-            ));
+            return Err(Self::synchronized());
         }
         Ok(())
+    }
+
+    fn synchronized() -> io::Error {
+        io::Error::other("--own-window requires synchronize-panes off on both window and pane")
+    }
+
+    fn refused() -> io::Error {
+        io::Error::other("--own-window needs the original live, single-pane, unsynchronized target")
+    }
+
+    fn pasted_too_late() -> io::Error {
+        io::Error::other("the program changed its paste mode under a paste; paste it again")
     }
 
     // Run the condition and its immediate branch on the same server queue.
     // Only numeric pin fields, a validated operator session name and hex
     // bytes enter the command. No key material goes in the process arguments.
-    fn guarded(&self, input: Option<(&[u8], bool)>) -> io::Result<String> {
+    // None: tmux refused, and nothing was sent.
+    fn guarded(&self, input: Option<(&[u8], bool)>) -> io::Result<Option<String>> {
         let p = self.pin;
         let dest = p.dest();
         let mut fields = concat!(
@@ -915,8 +977,11 @@ impl OwnWindow<'_> {
             }
             format!("{keys} ; display-message -p ok")
         } else {
+            // The window's own value of synchronize-panes is no part of the
+            // condition above, so it is the first line of the answer.
             format!(
-                "display-message -p -t '{dest}' 'ok #{{cursor_y}} #{{bracket_paste_flag}}' ; capture-pane -p -t '{dest}'"
+                "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}' ; capture-pane -e -N -p -t '{dest}'",
+                Frame::format()
             )
         };
         let request = format!("if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ display-message -p refused }}\n");
@@ -926,27 +991,24 @@ impl OwnWindow<'_> {
             Some(request.into_bytes()),
             Duration::from_secs(3),
         )?;
-        let reply = String::from_utf8_lossy(&reply);
-        if input.is_some() && reply == "ok\n" {
-            return Ok(String::new());
+        match String::from_utf8_lossy(&reply) {
+            reply if reply == "refused\n" => Ok(None),
+            reply if input.is_none() || reply == "ok\n" => Ok(Some(reply.into_owned())),
+            _ => Err(io::Error::other("unexpected answer from tmux")),
         }
-        if input.is_none() {
-            self.check_subject()?;
-            if let Some(frame) = reply.strip_prefix("ok ") {
-                return Ok(frame.to_owned());
-            }
+    }
+
+    fn look(&self) -> io::Result<Frame> {
+        let reply = self.guarded(None)?.ok_or_else(Self::refused)?;
+        self.check_subject()?;
+        match reply.split_once('\n') {
+            Some(("off", frame)) => Frame::parse(frame),
+            _ => Err(Self::synchronized()),
         }
-        Err(io::Error::other(
-            "--own-window needs the original live, single-pane, unsynchronized target",
-        ))
     }
 
     fn run(&self, view: Option<&str>) -> io::Result<()> {
-        use crossterm::{
-            cursor,
-            event::{DisableBracketedPaste, EnableBracketedPaste},
-            execute, terminal,
-        };
+        use crossterm::{cursor, execute, terminal};
         use std::io::IsTerminal;
         use std::sync::mpsc::{sync_channel, RecvTimeoutError};
         self.check()?;
@@ -957,12 +1019,8 @@ impl OwnWindow<'_> {
         struct Reset(termios::Termios);
         impl Drop for Reset {
             fn drop(&mut self) {
-                let _ = execute!(
-                    io::stdout(),
-                    DisableBracketedPaste,
-                    cursor::Show,
-                    terminal::LeaveAlternateScreen
-                );
+                let _ = Screen::reset(&mut io::stdout());
+                let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
                 // Restore and discard unread input in the same tty operation.
                 if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.0).is_err() {
                     let _ = termios::tcflush(io::stdin(), termios::QueueSelector::IFlush);
@@ -984,7 +1042,7 @@ impl OwnWindow<'_> {
         let mut out = io::stdout();
         execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
         self.check()?;
-        let mut frame = self.guarded(None)?;
+        let mut frame = self.look()?;
         if let Some(word) = view {
             self.pin.reserve_view(word, Some(self.subject))?;
         }
@@ -1001,74 +1059,58 @@ impl OwnWindow<'_> {
                 }
             }
         });
-        let mut previous = None;
-        let mut paste_mode = None;
+        let mut screen = Screen::default();
+        let mut paste = Paste::default();
+        let mut wait = FLOWING;
+        let mut looked = Instant::now();
         loop {
-            let size = terminal::size()?;
-            let (metadata, text) = frame
-                .split_once('\n')
-                .ok_or_else(|| io::Error::other("missing pane cursor"))?;
-            let (cursor_y, paste) = metadata
-                .split_once(' ')
-                .ok_or_else(|| io::Error::other("missing pane paste mode"))?;
-            let bracketed = match paste {
-                "1" => true,
-                "0" => false,
-                _ => return Err(io::Error::other("invalid pane paste mode")),
-            };
-            if paste_mode != Some(bracketed) {
-                if bracketed {
-                    execute!(out, EnableBracketedPaste)?;
-                } else {
-                    execute!(out, DisableBracketedPaste)?;
-                }
-                paste_mode = Some(bracketed);
-            }
-            if previous
-                .as_ref()
-                .is_none_or(|(old, dimensions)| *old != frame || *dimensions != size)
-            {
-                let y = cursor_y.parse::<u16>().map_err(io::Error::other)?;
-                let top = y.saturating_add(1).saturating_sub(size.1);
-                crossterm::queue!(
-                    out,
-                    cursor::MoveTo(0, 0),
-                    terminal::Clear(terminal::ClearType::All)
-                )?;
-                for (row, line) in text
-                    .lines()
-                    .skip(top.into())
-                    .take(size.1.into())
-                    .enumerate()
-                {
-                    crossterm::queue!(out, cursor::MoveTo(0, row as u16))?;
-                    let mut width = usize::from(size.0);
-                    for ch in clean(line).chars() {
-                        let cells = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                        if cells > width {
-                            break;
-                        }
-                        width -= cells;
-                        write!(out, "{ch}")?;
-                    }
-                }
-                out.flush()?;
-            }
-            previous = Some((frame, size));
-            match rx.recv_timeout(Duration::from_millis(150)) {
+            screen.show(&mut out, &frame, terminal::size()?)?;
+            match rx.recv_timeout(wait) {
                 Ok(bytes) => {
                     self.check_subject()?;
                     if bytes.contains(&0x1d) {
                         return Ok(());
                     } // Ctrl-]
-                    self.check()?;
-                    self.guarded(Some((&bytes, bracketed)))?;
+                    let batch = paste.read(&bytes);
+                    let mut tries = 5;
+                    loop {
+                        self.check()?;
+                        // Marks that come after the program stopped asking for them would arrive as text.
+                        if batch == Batch::Marked && !frame.bracketed() {
+                            return Err(Self::pasted_too_late());
+                        }
+                        if self.guarded(Some((&bytes, frame.bracketed())))?.is_some() {
+                            break;
+                        }
+                        // The look has every condition but the paste mode, so it ends the view when one
+                        // of them fails. Otherwise the program changed that mode since our last look, as a
+                        // prompt does at each line. Keys mean the same under both. A paste does not.
+                        frame = self.look()?;
+                        if batch != Batch::Keys {
+                            return Err(Self::pasted_too_late());
+                        }
+                        if tries == 0 {
+                            return Err(Self::refused());
+                        }
+                        tries -= 1;
+                        screen.show(&mut out, &frame, terminal::size()?)?;
+                    }
+                    wait = SOON;
+                    if looked.elapsed() < LONGEST {
+                        continue;
+                    }
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => (),
             }
-            self.check_window()?;
-            frame = self.guarded(None)?;
+            let next = self.look()?;
+            looked = Instant::now();
+            wait = if next == frame {
+                LONGEST.min(wait * 2)
+            } else {
+                FLOWING
+            };
+            frame = next;
         }
     }
 }
@@ -1604,6 +1646,37 @@ fn exchange_with_timeout(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_batch_is_keys_a_marked_paste_or_lines() {
+        use super::Batch::{Keys, Lines, Marked};
+        let read = |batches: &[&[u8]]| {
+            let mut paste = super::Paste::default();
+            batches.iter().map(|b| paste.read(b)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            read(&[
+                b"a",
+                b"\r",
+                b"\n",
+                b"\x1b[A",
+                "\u{11f}".as_bytes(),
+                b"\x1b",
+                b"ab"
+            ]),
+            [Keys; 7]
+        );
+        assert_eq!(read(&[b"a\rb", b"ls\n", b"x"]), [Lines, Lines, Keys]);
+        assert_eq!(
+            read(&[b"\x1b[200~one\n", b"\r", b"two\x1b[201~", b"\r"]),
+            [Marked, Marked, Marked, Keys]
+        );
+        // A mark that is cut in two, at its start and at its end.
+        assert_eq!(
+            read(&[b"k\x1b[2", b"00~one", b"\r", b"two\x1b[201", b"~", b"\r"]),
+            [Keys, Marked, Marked, Marked, Marked, Keys]
+        );
+    }
+
     use super::*;
     #[test]
     fn ssh_routes_share_preference_and_rate_limit_failback() {

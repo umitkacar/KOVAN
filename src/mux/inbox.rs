@@ -10,17 +10,19 @@ Use --all for every session on this socket, or -t SESSION for one session.
 Reading this report leaves focus, tasks and handoff acknowledgements unchanged.";
 
 pub(super) fn clean(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\u{061c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '�',
-            c if c.is_control() => '�',
-            _ => c,
-        })
-        .collect()
+    text.chars().map(clean_char).collect()
+}
+
+pub(super) fn clean_char(c: char) -> char {
+    match c {
+        '\u{061c}'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{2028}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' => '�',
+        c if c.is_control() => '�',
+        _ => c,
+    }
 }
 
 #[derive(Serialize)]

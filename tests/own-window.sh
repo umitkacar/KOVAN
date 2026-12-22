@@ -291,6 +291,78 @@ tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  12 multiline input arrived as one bracketed paste'
 
+# The view shows the pane as the pane is: colours, line drawing, the cursor, and what the program
+# asked of the keys and the mouse.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; printf "\033[31mRED\033[0m \033(0qx\033(B \033[1;44mBAR   \033[0m\033[?1h\033[?1000h\033[?1006h\033[3;7H"; exec cat > asked'
+seen shared RED
+first=$(pin %0)
+start_one RED
+state() { tmux -S "$v" display-message -pt '=one:' '#{cursor_x} #{cursor_y} #{cursor_flag} #{keypad_cursor_flag} #{mouse_standard_flag} #{mouse_sgr_flag}'; }
+for _ in {1..100}; do
+    if [[ $(state) == '6 2 1 1 1 1' ]]; then break; fi
+    sleep .05
+done
+[[ $(state) == '6 2 1 1 1 1' ]] || fail "cursor and modes of the view: $(state)"
+picture=$(tmux -S "$v" capture-pane -e -N -p -t '=one:' | head -n 1)
+[[ $picture == *$'\033[31mRED\033['* && $picture == *' ─│ '* && $picture == *$'\033[44mBAR   \033['* ]] ||
+    fail "picture of the view: $(printf %q "$picture")"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  14 colours, line drawing, cursor and modes'
+
+# A prompt turns the paste mode off while it works and on again for the next line. Keys go on, at any speed.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty -echo -icanon; while printf "\033[?2004hREADY "; IFS= read -r line; do printf "\033[?2004l"; sleep .03; echo "$line" >> lines; done'
+seen shared READY
+first=$(pin %0)
+start_one READY
+for n in {1..12}; do
+    for key in r o w "$n" Enter; do
+        tmux -S "$v" send-keys -t '=one:' "$key"
+        sleep .02
+    done
+done
+for _ in {1..100}; do
+    if cmp -s <(printf 'row%s\n' {1..12}) "$socket_dir/lines"; then break; fi
+    sleep .05
+done
+cmp <(printf 'row%s\n' {1..12}) "$socket_dir/lines" || fail "lines typed into a prompt"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  15 typing goes on when a prompt changes the paste mode'
+
+# The same change while a paste waits in the view: the paste must not arrive, a key must.
+changes_mode() {
+    tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+        "stty raw -echo; printf '\\033[?2004hASK'; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004lOFF'; exec cat > $1"
+    seen shared ASK
+    first=$(pin %0)
+    start_one ASK
+    pause_one
+    tmux -S "$s" send-keys -t %0 x
+    seen shared OFF
+}
+changes_mode late-paste
+printf 'one\ntwo\n' | tmux -S "$v" load-buffer -
+tmux -S "$v" paste-buffer -d -p -r -t '=one:'
+kill -CONT "$reader"
+stopped=
+gone one
+[[ ! -s $socket_dir/late-paste ]] || fail "a paste arrived under another paste mode"
+changes_mode late-key
+tmux -S "$v" send-keys -t '=one:' k
+kill -CONT "$reader"
+stopped=
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/late-key") == k ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  16 a waiting paste is refused under another paste mode, a key is not'
+
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \
