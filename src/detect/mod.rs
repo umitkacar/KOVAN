@@ -2410,3 +2410,21 @@ fn wrapped_default_codex_footer_requires_an_empty_box() {
         assert_ne!(classify("codex", frame, title).0, "idle");
     }
 }
+
+#[test]
+fn old_titled_prompt_does_not_hide_an_edit_confirmation() {
+    let screen = " Project summary ─\n❯ old question\n● Edit\n──────────────\nDo you want to make this edit to a.rs?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend";
+    assert_eq!(
+        classify("claude", screen, "✳ ready"),
+        ("blocked".into(), "legacy_no_prompt_blocker".into())
+    );
+}
+
+#[test]
+fn old_titled_prompt_does_not_hide_three_numbered_options() {
+    let screen = " Project summary ─\n❯ old question\n  continued\n● Bash command\n──────────────\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again for this command\n  3. No\n\nEsc to cancel · Tab to amend";
+    assert_eq!(
+        classify("claude", screen, "✳ ready"),
+        ("blocked".into(), "bash_permission_prompt".into())
+    );
+}

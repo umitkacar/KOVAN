@@ -1057,18 +1057,21 @@ fn prompt_box_top_border_index(lines: &[&str]) -> Option<usize> {
     // A long title can leave only the trailing rule glyph. Accept that
     // shape only directly above a composer with a full lower rule.
     let bottom = lines.iter().rposition(|line| is_horizontal_rule(line))?;
-    // A draft can wrap across several rows. Stop at the previous rule
-    // instead of looking for a prompt in earlier transcript boxes.
+    // Only blank or indented rows continue a draft. A flush-left answer
+    // above a dialog rule separates that dialog from the old composer.
     for prompt in (1..bottom).rev() {
-        let line = lines[prompt].trim_start();
+        let line = lines[prompt];
         if is_horizontal_rule(line) {
             break;
         }
-        if line.starts_with('❯') {
+        if line.trim_start().starts_with('❯') {
             let title = lines[prompt - 1];
             if title.trim_end().ends_with(" ─") && !title.trim_start().starts_with('❯') {
                 return Some(prompt - 1);
             }
+        }
+        if !line.is_empty() && !line.starts_with(char::is_whitespace) {
+            break;
         }
     }
     let mut border_count = 0;
