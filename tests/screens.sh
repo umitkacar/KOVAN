@@ -10,7 +10,12 @@ export HOME="$dir" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$dir/state"
 one="$dir/s"
 real=$(command -v tmux)
 if [[ -n ${KOVAN_PLAIN_TMUX:-} ]]; then PATH="$KOVAN_PLAIN_TMUX:$PATH"; fi
-trap 'if [[ -S $one ]]; then tmux -S "$one" kill-session -t "=snap" 2>/dev/null || true; fi' EXIT
+# The folder stays, as those of the other tests. The copy of the program in it is large, so it is emptied.
+over() {
+    if [[ -S $one ]]; then tmux -S "$one" kill-session -t "=snap" 2>/dev/null || true; fi
+    if [[ -f $dir/app/bin/kovan ]]; then : > "$dir/app/bin/kovan"; fi
+}
+trap over EXIT
 tmux -S "$one" -f /dev/null new-session -d -s snap -n plain -x 100 -y 30 /bin/cat
 
 # A core of our own counts the requests, and closes a pane behind the list and before the screens.
