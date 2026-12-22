@@ -53,15 +53,19 @@ def _report(text: str, now_ms: int | None = None) -> str:
     Anything that does not have that shape is shown as plain text."""
     stamp, sep1, rest = text.partition("/")
     agent, sep2, state = rest.partition("/")
-    if sep1 and sep2 and stamp.isdigit() and agent and state:
+    if sep1 and sep2 and stamp.isascii() and stamp.isdigit() and agent and state:
         try:
-            when = datetime.fromtimestamp(int(stamp) / 1000, UTC).strftime("%H:%M:%SZ")
+            stamp_ms = int(stamp)
+        except ValueError:
+            return f"last report {_plain(text)}"
+        try:
+            when = datetime.fromtimestamp(stamp_ms / 1000, UTC).strftime("%H:%M:%SZ")
         except (OverflowError, OSError, ValueError):
             when = f"t={stamp}"
         if now_ms is None:
             import time
             now_ms = int(time.time() * 1000)
-        expired = " (expired)" if now_ms - int(stamp) > REPORT_EFFECT_MS else ""
+        expired = " (expired)" if now_ms - stamp_ms > REPORT_EFFECT_MS else ""
         return f"last report {when} {_plain(agent)} {_plain(state)}{expired}"
     return f"last report {_plain(text)}"
 
