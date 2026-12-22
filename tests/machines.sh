@@ -178,6 +178,24 @@ grep -q "explicit input" "$root/rejected.log"
 propose() {
     "$bin" transfer "$file" "$a" "$b" --id job-01 --note "$1" --stage verify
 }
+# Replaying an expired proposal returns the original receipt without renewing it.
+expired_request() {
+    "$bin" transfer "$file" "$a" "$b" --id job-expired --note "Expired"
+}
+expired_id=$(expired_request | jq -er 'select(.state=="pending") | .id')
+ledger="$XDG_STATE_HOME/kovan/handoffs.json"
+python3 - "$ledger" "$expired_id" <<'PY'
+import json, sys
+with open(sys.argv[1], "r+") as ledger:
+    rows = json.load(ledger)
+    assert len(rows) == 1 and rows[0]["id"] == sys.argv[2]
+    rows[0]["created"] = rows[0]["updated"] = 1
+    ledger.seek(0)
+    json.dump(rows, ledger)
+    ledger.truncate()
+PY
+expired_request | jq -e --arg id "$expired_id" '.id==$id and .state=="expired"' >/dev/null
+jq -e 'length==1 and .[0].created==1' "$ledger" >/dev/null
 id=$(propose 'Compare results' | jq -er 'select(.state=="pending") | .id')
 [[ $(propose 'Compare results' | jq -er '.id') == "$id" ]] || fail
 reject propose 'Conflicting replay'
