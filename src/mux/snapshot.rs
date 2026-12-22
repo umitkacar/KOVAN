@@ -165,9 +165,18 @@ struct Row {
     state_reason: String,
     active: bool,
     synchronized: bool,
+    /// The last output of the window, as tmux knows it: in whole seconds, and of all its panes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    printed_ms: Option<u64>,
     /// Each fact with its witness. Only where the agent's own hooks have recorded something.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     signals: Vec<join::Signal>,
+}
+
+/// The first word of the text that `witness` reads. A clock that was set back gives no time ahead.
+fn printed(text: &str, captured_ms: u64) -> Option<u64> {
+    let seconds: u64 = text.split(' ').next()?.parse().ok()?;
+    (seconds > 0).then(|| seconds.saturating_mul(1000).min(captured_ms))
 }
 
 /// The record of the agent's hooks and the last output of the window, in one text after the pin:
@@ -422,7 +431,9 @@ fn read(
                 still_ms: captured_ms
                     .saturating_sub(printed_s.saturating_add(1).saturating_mul(1000)),
             };
-            signals = join::signals(screen, &record, reading);
+            signals = join::signals(screen, &record, reading, || {
+                hook::children(record.process.0)
+            });
             let verdict = join::join(screen, &record, reading, || hook::below(record.process.0));
             if let Some(verdict) = verdict {
                 state = verdict.state.into();
@@ -457,6 +468,7 @@ fn read(
             state_reason,
             active: pane.active,
             synchronized,
+            printed_ms: printed(rest, captured_ms),
             signals,
         });
     }
@@ -600,6 +612,7 @@ mod tests {
             state_reason: "osc_title_working".into(),
             active: true,
             synchronized: false,
+            printed_ms: None,
             signals: Vec::new(),
         }
     }
@@ -731,6 +744,21 @@ mod tests {
         assert_eq!(in_scope(raw, None).unwrap(), ["1 a", "2 b", "3 c"]);
         assert!(in_scope("1 a\x1f/a/t\x1fone", Some(&grant)).is_err());
         assert!(in_scope("1 a", None).is_err());
+    }
+
+    #[test]
+    fn the_last_output_is_read_with_or_without_a_record() {
+        for (text, expected) in [
+            ("7 2/5/claude", Some(7_000)),
+            ("7 ", Some(7_000)),
+            ("7", Some(7_000)),
+            ("9999 ", Some(50_000)),
+            ("0 ", None),
+            (" 2/5/claude", None),
+            ("x ", None),
+        ] {
+            assert_eq!(printed(text, 50_000), expected, "{text:?}");
+        }
     }
 
     #[test]

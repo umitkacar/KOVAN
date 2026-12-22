@@ -106,6 +106,27 @@ expect claude blocked hook hook_question_open
 hook claude SubagentStop '"agent_id":"PLANTED"'
 expect claude working+background hook hook_background_work
 
+# An open tool says since when, and what runs for it. Two readings show whether it works.
+hook claude UserPromptSubmit
+run claude 'sleep 60 & server=$!'
+sleep 0.3
+hook claude PreToolUse '"tool_use_id":"t",'"$call"
+tool() { row claude | jq -c '[.signals[]|select(.signal=="tool")]'; }
+jq -e 'length==1 and .[0].source=="hook" and .[0].processes==0 and .[0].cpu_ms==0' <<<"$(tool)" >/dev/null || fail "$(tool)"
+since=$(jq '.[0].at_ms' <<<"$(tool)")
+run claude 'sleep 60 & child=$!'
+jq -e '.[0].processes==1 and .[0].cpu_ms<=20' <<<"$(tool)" >/dev/null || fail "asleep: $(tool)"
+run claude 'kill $child; wait $child 2>/dev/null; (while :; do :; done) & child=$!'
+sleep 0.4
+one=$(jq '.[0].cpu_ms' <<<"$(tool)")
+sleep 0.4
+two=$(jq '.[0].cpu_ms' <<<"$(tool)")
+[[ $one -gt 0 && $two -gt $one ]] || fail "at work: $one, then $two"
+[[ $(jq '.[0].at_ms' <<<"$(tool)") -ge $((since - 5)) && $(jq '.[0].at_ms' <<<"$(tool)") -le $((since + 5)) ]] || fail "the start moved"
+run claude 'kill $child $server; wait $child $server 2>/dev/null; :'
+hook claude PostToolUse '"tool_use_id":"t",'"$call"
+[[ $(tool) == "[]" ]] || fail "$(tool)"
+
 # Claude counts its tasks. The count holds while something runs below the agent.
 run claude 'sleep 60 & child=$!'
 hook claude Stop '"background_tasks":[{"type":"shell"}]'
