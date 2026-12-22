@@ -545,6 +545,9 @@ fn questions(record: &mut Record, event: Event, at_ms: u64) {
 }
 
 #[cfg(test)]
+mod orders;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
