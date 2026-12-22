@@ -12,7 +12,10 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -751,35 +754,14 @@ struct OwnWindow<'a> {
     mux: &'a Mux,
     pin: &'a Pin,
     subject: (u32, u64),
+    stopping: Arc<AtomicBool>,
     socket: &'a str,
     operator_session: Option<String>,
 }
 
-// A machine-join is the lifetime of this process. A catchable termination
-// must unwind the terminal guard instead of returning raw input to a shell.
-static VIEW_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn watch_view_termination() -> io::Result<()> {
-    use rustix::process::Signal;
-    unsafe extern "C" {
-        fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-    }
-    extern "C" fn stop(_: i32) {
-        VIEW_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    for sig in [Signal::TERM, Signal::HUP, Signal::INT, Signal::QUIT] {
-        // SAFETY: the handler lives for the process and only sets an atomic
-        // flag. The old handler is never called. SIG_ERR is (void *) -1.
-        if unsafe { signal(sig.as_raw(), stop) } == usize::MAX {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-
 impl OwnWindow<'_> {
     fn check_subject(&self) -> io::Result<()> {
-        if VIEW_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.stopping.load(Ordering::Relaxed) {
             return Err(io::ErrorKind::Interrupted.into());
         }
         if crate::detect::launcher::subject(self.pin.pid) != Some(self.subject) {
@@ -926,7 +908,12 @@ impl OwnWindow<'_> {
                 }
             }
         }
-        watch_view_termination()?;
+        // This command owns the process until exit. Leave tty cleanup to
+        // Reset on the main thread, never to the signal handler.
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+        for sig in [SIGTERM, SIGHUP, SIGINT, SIGQUIT] {
+            signal_hook::flag::register(sig, Arc::clone(&self.stopping))?;
+        }
         let saved = termios::tcgetattr(io::stdin())?;
         let mut raw = saved.clone();
         raw.make_raw();
@@ -936,9 +923,12 @@ impl OwnWindow<'_> {
         execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
         self.check()?;
         let mut frame = self.guarded(None)?;
-        let (tx, rx) = sync_channel(1);
+        // Read ahead while tmux checks a batch. SIGKILL discards bytes
+        // already in this process, but cannot flush the tty for the caller.
+        const CHUNK: usize = 256;
+        let (tx, rx) = sync_channel(16 * 1024 / CHUNK);
         thread::spawn(move || {
-            let mut buf = [0; 256];
+            let mut buf = [0; CHUNK];
             let mut stdin = io::stdin().lock();
             while let Ok(n) = stdin.read(&mut buf) {
                 if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
@@ -1095,6 +1085,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                 return OwnWindow {
                     mux,
                     pin: &p,
+                    stopping: Arc::new(AtomicBool::new(false)),
                     subject: crate::detect::launcher::subject(p.pid).ok_or_else(|| {
                         io::Error::other("own-window foreground identity unavailable")
                     })?,

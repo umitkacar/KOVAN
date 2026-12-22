@@ -226,25 +226,27 @@ seen shared FRESH
 echo 'PASS  6 normal detach leaves the shared terminal running'
 
 # Queue input just before termination, with an inert reader as the caller.
-tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
-    'stty -g > "$4/tty-before"
-     "$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty &
-     echo $! > "$4/reader-$$"; wait "$!"
-     stty -g > "$4/tty-after"
-     if IFS= read -r -n 1 -t 1 byte; then echo leftover; else echo clear; fi > "$4/term"' \
-    view "$bin" "$s" "$first" "$socket_dir"
-seen one FRESH
-pause_one
-printf 'probe-%03d\n' {1..390} | tmux -S "$v" load-buffer -
-tmux -S "$v" paste-buffer -d -t '=one:'
-kill -TERM "$reader"
-kill -CONT "$reader"
-stopped=
-gone one
-[[ $(cat "$socket_dir/term") == clear ]] || fail "pending input after TERM"
-cmp "$socket_dir/tty-before" "$socket_dir/tty-after" || fail "raw mode after TERM"
-received fresh approved
-echo 'PASS  13 TERM discarded pending input and restored terminal settings'
+for sig in TERM HUP INT QUIT; do
+    tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+        'stty -g > "$4/before-$5"
+         "$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty &
+         echo $! > "$4/reader-$$"; wait "$!"
+         stty -g > "$4/after-$5"
+         if IFS= read -r -n 1 -t 1 byte; then echo leftover; else echo clear; fi > "$4/input-$5"' \
+        view "$bin" "$s" "$first" "$socket_dir" "$sig"
+    seen one FRESH
+    pause_one
+    printf 'probe-%03d\n' {1..390} | tmux -S "$v" load-buffer -
+    tmux -S "$v" paste-buffer -d -t '=one:'
+    kill -s "$sig" "$reader"
+    kill -CONT "$reader"
+    stopped=
+    gone one
+    [[ $(cat "$socket_dir/input-$sig") == clear ]] || fail "pending input after $sig"
+    cmp "$socket_dir/before-$sig" "$socket_dir/after-$sig" || fail "raw mode after $sig"
+    received fresh approved
+    echo "PASS  13 $sig discarded pending input and restored terminal settings"
+done
 
 # The program exits after one line but remain-on-exit keeps the dead pane.
 # An inert reader behind the view detects keys returned to the caller.

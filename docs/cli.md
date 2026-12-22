@@ -650,7 +650,7 @@ The view follows the pane's bracketed paste mode. When both the application and 
 
 The view binds to the same process identity as `snapshot` (PID and start time). It stops when that identity changes or becomes unavailable, including when a foreground job hands the terminal back to its shell. This check currently requires Linux. Where `snapshot` cannot identify a process, including macOS, `--own-window` refuses input.
 
-On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. SIGKILL cannot run cleanup. Bytes arriving after the view has exited belong to the calling terminal.
+Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. SIGKILL cannot run cleanup. The view reads ahead in 256-byte chunks (up to 16 KiB queued in the process), but a forced kill can still leave the terminal in raw mode and unread text in the caller's input queue. Bytes arriving after exit also go to the caller.
 
 The window must have exactly one live pane with input enabled. Set `synchronize-panes` to `off` on both the window and the pane. A pane override cannot opt a synchronized window back in. Splitting the window or enabling synchronization ends the view and discards pending input. Entering copy mode, replacing the pinned process or closing the pane also ends the view. A managed server still refuses interactive access. Operator access uses the original socket and session name. Rejoin explicitly with a fresh pin after a change.
 
