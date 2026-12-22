@@ -193,6 +193,27 @@ fn hidden_shortcuts_model_row(row: &str) -> bool {
         && matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh")
 }
 
+// A narrow terminal can wrap the default branch badge onto its own
+// line. Without a shortcuts hint, require a complete model/status row.
+fn wrapped_default_model(row: &str) -> bool {
+    let Some(model_row) = row.strip_suffix(" · Main") else {
+        return false;
+    };
+    let Some((prefix, effort)) = model_row.rsplit_once(" · ") else {
+        return false;
+    };
+    let Some((model, context)) = prefix.split_once(" · ") else {
+        return false;
+    };
+    let mut fields = context.split(" · ");
+    let Some(project) = fields.next() else {
+        return false;
+    };
+    hidden_shortcuts_model_row(&format!("{model} · {project} · {effort}"))
+        && !matches!(project, "queued" | "interrupt")
+        && fields.all(|field| footer_word(field) && !matches!(field, "queued" | "interrupt"))
+}
+
 // A row Codex draws while a turn is pending: a queued follow-up (`↳ …`) or a row with the
 // `esc to interrupt` hint, the markers `codex_active_footer` reads. The bare words "queued"
 // or "interrupt" in an answer are not such a row.
@@ -527,6 +548,19 @@ fn refine(
                     }
                 }
 
+                if pos == 3
+                    && tail[pos] == "› Ask Codex to do anything"
+                    && tail
+                        .get(4)
+                        .is_some_and(|s| s.starts_with("────") && s.chars().all(|c| c == '─'))
+                    && tail[2].starts_with("────")
+                    && tail[2].chars().all(|c| c == '─')
+                    && tail[0] == "[default]"
+                    && wrapped_default_model(tail[1])
+                    && !codex_turn_above(screen, pos + 1)
+                {
+                    return ("idle".into(), "codex_footer_ready".into());
+                }
                 // With shortcuts hidden the model row is the only footer row. Parse the whole
                 // row and refuse a queued or active turn above the composer.
                 if pos == 1
@@ -2318,4 +2352,61 @@ fn packet_multiline_draft_is_named() {
         .0,
         "idle"
     );
+}
+
+#[test]
+fn titled_claude_box_keeps_multiline_drafts_unavailable() {
+    for body in [
+        "❯ fix the parser\n  and add a test",
+        "❯\n  unfinished",
+        "❯ one\n  two\n  three",
+    ] {
+        let frame =
+            format!("✻ Finished\n Project summary ─\n{body}\n──────────\n  ? for shortcuts");
+        let styled = frame.replace("Project summary", "\x1b[36mProject summary\x1b[0m");
+        for screen in [&frame, &claude_capture::screen(&styled)] {
+            assert_eq!(
+                classify("claude", screen, "✳ ready"),
+                ("unknown".into(), "composer_has_text".into())
+            );
+        }
+    }
+    let empty = " Project summary ─\n❯\n──────────\n? for shortcuts";
+    assert_eq!(classify("claude", empty, "✳ ready").0, "idle");
+    assert_eq!(
+        classify(
+            "claude",
+            &format!("{empty}\nEnter to confirm · Esc to cancel"),
+            "✳ ready"
+        )
+        .0,
+        "blocked"
+    );
+}
+
+#[test]
+fn wrapped_default_codex_footer_requires_an_empty_box() {
+    let frame = "──────────\n› Ask Codex to do anything\n──────────\n  GPT-6.3-Astra high · ~/project · editor · GPT-6.3-Astra · high · Main\n  [default]";
+    for title in ["", "host"] {
+        assert_eq!(
+            classify("codex", frame, title),
+            ("idle".into(), "codex_footer_ready".into())
+        );
+    }
+    for changed in [
+        frame.replace("Ask Codex to do anything", "draft"),
+        frame.replace("[default]", "[other]"),
+        frame.replace("Main", "Other"),
+        frame.replace("GPT-6.3-Astra", "example"),
+        frame.replace(" · high ·", " · queued ·"),
+        frame.replacen("──────────", "text", 1),
+        format!("↳ pending\n{frame}"),
+        format!("• Working (12s • esc to interrupt)\n{frame}"),
+        format!("{frame}\nextra"),
+    ] {
+        assert_ne!(classify("codex", &changed, "host").0, "idle", "{changed}");
+    }
+    for title in ["Action Required", "⠋ project"] {
+        assert_ne!(classify("codex", frame, title).0, "idle");
+    }
 }
