@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sign releases with a key of their own. The installer of a release refuses a missing or wrong signature before it installs anything. [Check a download](docs/install.md#check-the-signature)
 - The one-command source installer now builds 0.9.0-alpha.4. [Remove KOVAN](docs/install.md#remove-kovan) lists every file of an installation and the records it leaves.
 - Let the hooks of Claude Code and Codex record what their agent does with `kovan hook`. It keeps numbers and fixed words on the pane, prints nothing and never stops the agent. [Events](docs/live-events.md)
 - Join that record with the screen in `kovan snapshot`: a turn, an open question and background work show where the screen alone does not know. Each fact is listed with its witness in `signals`. Without hooks nothing changes. [Rules](docs/live-events.md#screen-and-hook-together)

@@ -59,6 +59,16 @@ The [installer](../Install.command) checks the bundled tmux sources, fetches loc
 
 To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. Versions after 0.9.0-alpha.4 can continue an interrupted copy. Run the same installer again: it completes a file at its own target path when all bytes of that file equal the start of the file that belongs there. Every other different file is refused, an empty one too. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
 
+## Check the signature
+
+A release has a list of its files, `SHA256SUMS`, and the owner's signature of that list, `SHA256SUMS.sig`. Together they show that the files are the ones the owner released. Take the key from this repository and not from the place of the download. `ssh-keygen` is part of macOS; on Ubuntu it comes with `openssh-client`.
+
+<!-- release-key -->
+Releases are not signed yet. Until then a checksum shows a damaged download, not who made it.
+<!-- /release-key -->
+
+The `install.sh` of a release makes the same check before it installs anything. It cannot vouch for itself, so check it here first if you did not get it from this repository. The [source bootstrap](../install.sh) builds from a pinned revision and does not use the signature.
+
 ## Install a native archive
 
 Match the OS, processor and runtime libraries. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.

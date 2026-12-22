@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("Linux-x86_64", "Darwin-arm64")
 VERSION = re.search(r'^version = "([0-9][a-zA-Z0-9.+-]*)"$',
                     (ROOT / "Cargo.toml").read_text(), re.M)[1]
+# One line as `ssh-keygen -Y verify` reads it. Only the public half of the key.
+SIGNER = re.compile(r'kovan-release namespaces="kovan-release" ssh-ed25519 [A-Za-z0-9+/]+=*\n')
 BASE = f"https://github.com/umitkacar/KOVAN/releases/download/v{VERSION}"
 
 
@@ -119,11 +121,29 @@ end
 '''
 
 
+def release_signer():
+    path = ROOT / "release-signers"
+    require(path.exists(), "No release key: see scripts/release-key.py")
+    line = regular(path).decode()
+    require(SIGNER.fullmatch(line), "release-signers must hold one line with the public release key")
+    return line.strip()
+
+
+def installer(digests, signer):
+    shell = regular(ROOT / "scripts/bootstrap.sh").decode()
+    for mark, value in (("@VERSION@", VERSION), ("@LINUX@", digests["Linux-x86_64"]),
+                        ("@DARWIN@", digests["Darwin-arm64"]), ("@SIGNER@", signer)):
+        require(shell.count(mark) == 1, f"Expected one {mark} in bootstrap.sh")
+        shell = shell.replace(mark, value)
+    return shell
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives", type=Path)
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
+    signer = release_signer()
     digests, targets = {}, {}
     for target in TARGETS:
         digests[target], targets[target] = payload(args.archives, target)
@@ -136,9 +156,7 @@ def main():
     dest.mkdir(parents=True, exist_ok=False)
     npm(targets, dest)
     (dest / "kovan.rb").write_text(formula(digests))
-    shell = (ROOT / "scripts/bootstrap.sh").read_text().replace("@VERSION@", VERSION)
-    shell = shell.replace("@LINUX@", digests["Linux-x86_64"]).replace("@DARWIN@", digests["Darwin-arm64"])
-    (dest / "install.sh").write_text(shell)
+    (dest / "install.sh").write_text(installer(digests, signer))
     (dest / "install.sh").chmod(0o755)
     for name in names:
         data = regular(args.archives / name)
@@ -147,7 +165,7 @@ def main():
         (dest / (name + ".sha256")).write_text(f"{pins[name]}  {name}\n")
     manifest = "".join(f"{checksum(path.read_bytes())}  {path.name}\n" for path in sorted(dest.iterdir()))
     (dest / "SHA256SUMS").write_text(manifest)
-    print(f"KOVAN {VERSION} unsigned candidates in {dest}")
+    print(f"KOVAN {VERSION} unsigned candidates in {dest}. Next: bash scripts/sign-release.sh KEY {dest}")
 
 
 if __name__ == "__main__":

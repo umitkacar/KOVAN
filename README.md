@@ -80,6 +80,10 @@ kovan demo
 
 **Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon have passed installation checks. The Mac source build uses Homebrew. The native image uses macOS system libraries at runtime. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
 
+<!-- release-key -->
+Releases are not signed yet. Until then a checksum shows a damaged download, not who made it.
+<!-- /release-key -->
+
 **Try a check-up** · Run `kovan check-up --smoke` to exercise a private terminal without touching your sessions. Use `kovan doctor --json` to share a report without local paths. [Package channels and availability](docs/distribution.md)
 
 The installer builds the Rust client and its matching tmux 3.8a core under `~/.local`. It preserves existing files and shell profiles. For a separate version, choose a fresh prefix with `bash Install.command "$HOME/.local/kovan-09"`.
