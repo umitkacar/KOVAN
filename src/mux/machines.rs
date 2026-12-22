@@ -848,14 +848,11 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
-/// When nothing has changed for this long, one look in a second is enough. Each look starts a program, and many views stay
-/// open for hours beside an agent that waits. A key, and a new size of our terminal, wake the view at once.
-const RESTED: Duration = Duration::from_secs(10);
-const REST: Duration = Duration::from_secs(1);
 /// While only the program writes, twelve pictures in a second are enough for text. Behind a key it is FLOWING.
 const HANDS: Duration = Duration::from_secs(1);
 const WRITING: Duration = Duration::from_millis(80);
-/// Nobody sees our terminal. The first look when somebody does again comes at once.
+/// Nobody sees our terminal. Each look starts a program, and many views stay open for hours behind the one in front. The
+/// first look when somebody sees it again comes at once.
 const UNSEEN: Duration = Duration::from_secs(5);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
@@ -1211,12 +1208,20 @@ impl OwnWindow<'_> {
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
         let (tx, rx) = sync_channel(16 * 1024 / CHUNK);
-        // Another size of our terminal is an empty read. When the terminal is gone both threads end, and the channel with them.
-        let mut sizes = signal_hook::iterator::Signals::new([signal_hook::consts::SIGWINCH])?;
-        let (gone, resized) = (sizes.handle(), tx.clone());
+        // Another size of our terminal is an empty read, and so is the wish to stop: the view may rest for seconds. When the
+        // terminal is gone both threads end, and the channel with them.
+        let wakes = [
+            signal_hook::consts::SIGWINCH,
+            SIGTERM,
+            SIGHUP,
+            SIGINT,
+            SIGQUIT,
+        ];
+        let mut signals = signal_hook::iterator::Signals::new(wakes)?;
+        let (gone, woken) = (signals.handle(), tx.clone());
         thread::spawn(move || {
-            for _ in sizes.forever() {
-                if resized.send(Vec::new()).is_err() {
+            for _ in signals.forever() {
+                if woken.send(Vec::new()).is_err() {
                     break;
                 }
             }
@@ -1321,12 +1326,12 @@ impl OwnWindow<'_> {
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
-        // When somebody typed last, and when something has changed last: the picture, or that.
+        // When somebody typed last.
         let mut hands = looked;
-        let mut stirred = looked;
         let mut tries = 0;
         let mut past = Past::default();
         let mut typing = false;
+        let mut unseen = false;
         let mut fit = self.fit.then(|| Fit::new(Instant::now()));
         let lang = crate::i18n::Lang::from_env();
         loop {
@@ -1357,19 +1362,37 @@ impl OwnWindow<'_> {
                 typed.asked(marks);
             }
             match typed.next(wait) {
+                Ok(batch) if batch.kind == Kind::Unseen => {
+                    unseen = true;
+                    wait = UNSEEN;
+                    continue;
+                }
+                // Somebody who pulls at the edge of a window makes many sizes in a moment.
+                Ok(batch) if batch.kind == Kind::Woken => {
+                    self.check_subject()?;
+                    wait = wait.min(FLOWING.saturating_sub(looked.elapsed()).max(SOON));
+                    continue;
+                }
+                Ok(batch) if batch.kind == Kind::Seen => unseen = false,
                 Ok(mut batch) => {
                     hands = Instant::now();
-                    stirred = hands;
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     }
+                    // Who types is there, also when our terminal forgets to say so. What came meanwhile is not on the screen.
+                    let old = std::mem::take(&mut unseen) && {
+                        let next = self.look_at(&mut past, rows)?;
+                        looked = Instant::now();
+                        std::mem::replace(&mut frame, next) != frame
+                    };
                     let pane = (!frame.other_screen).then_some(frame.lengths);
                     let looking = past.below().is_some();
                     if batch.kind == Kind::Marked {
                         past.leave();
                     } else {
-                        let (first, view) = past.takes(&batch.bytes, pane, rows, screen.mouse());
+                        let (first, view) =
+                            past.takes(&batch.bytes, pane, rows, screen.mouse(), old);
                         typed.split(&mut batch, first);
                         if view {
                             // For the view alone. The picture of it is the next one.
@@ -1420,10 +1443,7 @@ impl OwnWindow<'_> {
             }
             let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
-            if next != frame {
-                stirred = looked;
-            }
-            wait = if typed.unseen() {
+            wait = if unseen {
                 UNSEEN
             } else if next != frame {
                 if hands.elapsed() < HANDS {
@@ -1431,10 +1451,8 @@ impl OwnWindow<'_> {
                 } else {
                     WRITING
                 }
-            } else if stirred.elapsed() < RESTED {
-                LONGEST.min(wait * 2)
             } else {
-                REST
+                LONGEST.min(wait * 2)
             };
             frame = next;
         }

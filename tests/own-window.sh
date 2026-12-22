@@ -881,7 +881,7 @@ echo 'PASS  25 a pane gets the size of the view that is used, while nobody else 
 dark=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s unseen -x 72 -y 20 -c "$socket_dir" 'stty raw -echo; printf ASK; exec cat > unseen')
 tty=$(tmux -S "$s" display-message -p -t "$dark" '#{pane_tty}')
 tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
-    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --last
 seen one ASK
 says() { tmux -S "$v" send-keys -t '=one:' -H 1b 5b "$1" 74; }
 shows() { tmux -S "$v" capture-pane -p -t '=one:' | grep -F "$1" >/dev/null; }
@@ -896,16 +896,35 @@ for _ in {1..20}; do
     sleep .05
 done
 shows DARK || fail "a view that is seen again shows the old picture"
+# A window may forget the word. Who types is there: when something has changed meanwhile the first key shows it and does
+# nothing else, because it could answer what was not on the screen. Otherwise it is for the program, as always.
 says 32
 sleep .3
-printf 'KEY' > "$tty"
+printf 'MENU' > "$tty"
 tmux -S "$v" send-keys -t '=one:' k
 for _ in {1..20}; do
-    if shows KEY; then break; fi
+    if shows MENU; then break; fi
     sleep .05
 done
-shows KEY || fail "a key did not wake a view that nobody sees"
-[[ $(cat "$socket_dir/unseen") == k ]] || fail "the pane got $(od -c "$socket_dir/unseen" | head -n 2)"
-tmux -S "$v" send-keys -t '=one:' C-]
+shows MENU || fail "a key did not wake a view that nobody sees"
+tmux -S "$v" send-keys -t '=one:' a
+says 32
+sleep .3
+tmux -S "$v" send-keys -t '=one:' b
+for _ in {1..20}; do
+    if [[ $(cat "$socket_dir/unseen") == ab ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/unseen") == ab ]] || fail "the pane got $(od -c "$socket_dir/unseen" | head -n 2)"
+# The wish to stop does not wait for the next look.
+says 32
+sleep .3
+view=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
+kill -s TERM "$view"
+for _ in {1..20}; do
+    if ! kill -s 0 "$view" 2>/dev/null; then break; fi
+    sleep .05
+done
+if kill -s 0 "$view" 2>/dev/null; then fail "a view that nobody sees goes on after TERM"; fi
 gone one
 echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'

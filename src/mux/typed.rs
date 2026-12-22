@@ -52,6 +52,11 @@ pub(super) enum Kind {
     Marked,
     /// Text behind a line end, or many letters: a paste without marks, or many keys at once.
     Lines,
+    /// No bytes. Our terminal says that nobody sees it any more, or that somebody does again.
+    Unseen,
+    Seen,
+    /// No bytes. Our terminal has another size, or the view shall end.
+    Woken,
 }
 
 #[derive(Debug, PartialEq)]
@@ -68,7 +73,7 @@ impl Batch {
     /// Whether this was made under another paste mode than the one of the pane now.
     pub(super) fn outdated(&self, marks_wanted: bool) -> bool {
         match self.kind {
-            Kind::Keys => false,
+            Kind::Keys | Kind::Unseen | Kind::Seen | Kind::Woken => false,
             // Marks that nobody wants any more would arrive as text.
             Kind::Marked => !marks_wanted,
             // Each line end would act as Enter in a program that wants marks to prevent just that.
@@ -108,9 +113,8 @@ pub(super) struct Typed {
     at_once: bool,
     /// How long we have waited since something came. The time in which we did something else is no silence.
     silent: Duration,
-    /// Whether our terminal says who sees it. None: it does not. Then whether nobody does, and whether it has just said it.
-    unseen: Option<bool>,
-    turned: bool,
+    /// Whether our terminal says who sees it.
+    sight: bool,
 }
 
 fn chance() -> u64 {
@@ -302,18 +306,13 @@ impl Typed {
             paste: false,
             at_once: false,
             silent: Duration::ZERO,
-            unseen: None,
-            turned: false,
+            sight: false,
         }
     }
 
     /// Our terminal says whether somebody sees it. Until its first word somebody does.
     pub(super) fn sight(&mut self) {
-        self.unseen = Some(false);
-    }
-
-    pub(super) fn unseen(&self) -> bool {
-        self.unseen == Some(true)
+        self.sight = true;
     }
 
     /// Whether the wheel made arrow keys on the other screen before we came.
@@ -357,15 +356,11 @@ impl Typed {
                 Ok(bytes) => Ok(bytes),
             };
             match read {
-                // Our terminal has another size: time to look.
-                Ok(bytes) if bytes.is_empty() => return Err(RecvTimeoutError::Timeout),
+                Ok(bytes) if bytes.is_empty() => return Ok(self.event(Kind::Woken)),
                 Ok(bytes) => {
                     self.at_once = std::mem::take(&mut self.silent) < QUIET;
                     self.held.extend(bytes);
                     self.sort();
-                    if std::mem::take(&mut self.turned) && self.ready.is_empty() {
-                        return Err(RecvTimeoutError::Timeout);
-                    }
                 }
                 // Our terminal is gone. What it sent last still counts.
                 Err(RecvTimeoutError::Disconnected) if holds => self.held_until = now,
@@ -518,17 +513,26 @@ impl Typed {
         }
     }
 
+    /// Not a key, but it has its place among them.
+    fn event(&self, kind: Kind) -> Batch {
+        Batch {
+            bytes: Vec::new(),
+            kind,
+            open: self.open,
+            marks: self.marks,
+        }
+    }
+
     /// Gives out what is read, as far as it can be judged.
     fn sort(&mut self) {
         let mut bytes = std::mem::take(&mut self.held);
         // The same bytes are text when no answer is due, or in the middle of a paste.
         loop {
             let due = self.given_up + self.wishes.len() > 0;
-            let sight = self.unseen.is_some();
             // Its words come before its first answer, and not again.
             let found = (0..bytes.len()).find_map(|at| {
                 let rest = &bytes[at..];
-                if sight && (rest.starts_with(SEEN) || rest.starts_with(UNSEEN)) {
+                if self.sight && (rest.starts_with(SEEN) || rest.starts_with(UNSEEN)) {
                     return Some((at, None, SEEN.len()));
                 }
                 let word = word(rest).filter(|_| due && !self.answers);
@@ -543,8 +547,12 @@ impl Typed {
             if self.open {
                 self.give(found);
             } else if found == SEEN || found == UNSEEN {
-                self.unseen = Some(found == UNSEEN);
-                self.turned = true;
+                let kind = if found == SEEN {
+                    Kind::Seen
+                } else {
+                    Kind::Unseen
+                };
+                self.ready.push_back(self.event(kind));
             } else if let Some((arrows, on)) = word {
                 if arrows {
                     self.arrows = on;
@@ -642,7 +650,7 @@ impl Typed {
 mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Sender};
-    use Kind::{Keys, Lines, Marked};
+    use Kind::{Keys, Lines, Marked, Seen, Unseen, Woken};
 
     const WAIT: Duration = Duration::from_secs(5);
     const SHORT: Duration = Duration::from_millis(60);
@@ -954,33 +962,31 @@ mod tests {
         let (terminal, mut typed) = Terminal::open();
         terminal.sends(UNSEEN);
         assert_eq!(got(&mut typed), (UNSEEN.to_vec(), Keys));
-        assert!(!typed.unseen());
         let (terminal, mut typed) = Terminal::open();
         typed.sight();
-        for (word, unseen) in [
-            (UNSEEN, true),
-            (SEEN, false),
-            (UNSEEN, true),
-            (UNSEEN, true),
-        ] {
+        for (word, kind) in [(UNSEEN, Unseen), (SEEN, Seen), (UNSEEN, Unseen)] {
             terminal.sends(word);
-            let begun = Instant::now();
-            assert_eq!(typed.next(WAIT), Err(RecvTimeoutError::Timeout));
-            assert!(typed.unseen() == unseen && begun.elapsed() < SHORT);
+            assert_eq!(got(&mut typed), (Vec::new(), kind));
         }
-        // Between keys, cut anywhere, and with the answer to a question. The keys arrive as they are.
+        // Between keys, cut anywhere, and with the answer to a question: each at its place, and the keys arrive as they are.
         for at in 1..SEEN.len() {
             typed.asked(true);
             terminal.sends(&[b"a\x1b", &SEEN[..at]].concat());
             terminal.sends(&[&SEEN[at..], b"b", ANSWER, UNSEEN, b"c"].concat());
-            let mut all = Vec::new();
-            while !all.ends_with(b"c") {
-                if let Ok(batch) = typed.next(WAIT) {
-                    all.extend(batch.bytes);
+            let (mut keys, mut row) = (Vec::new(), Vec::new());
+            while !keys.ends_with(b"c") {
+                let batch = typed.next(WAIT).unwrap();
+                keys.extend(batch.bytes);
+                if batch.kind != Keys {
+                    row.push((batch.kind, keys.clone()));
                 }
             }
-            assert_eq!(all, b"a\x1bbc", "{at}");
-            assert!(typed.unseen() && typed.marks);
+            assert_eq!(keys, b"a\x1bbc", "{at}");
+            assert_eq!(
+                row,
+                [(Seen, b"a\x1b".to_vec()), (Unseen, b"a\x1bb".to_vec())]
+            );
+            assert!(typed.marks);
         }
         // In the middle of a paste it is text.
         terminal.sends(b"\x1b[200~one\x1b[1ttwo\x1b[201~");
@@ -989,7 +995,6 @@ mod tests {
             all.extend(typed.next(WAIT).unwrap().bytes);
         }
         assert_eq!(all, b"\x1b[200~one\x1b[1ttwo\x1b[201~");
-        assert!(typed.unseen());
     }
 
     #[test]
@@ -997,9 +1002,7 @@ mod tests {
         let (terminal, mut typed) = Terminal::open();
         terminal.sends(b"\x1b[<64;1");
         terminal.sends(b"");
-        let begun = Instant::now();
-        assert_eq!(typed.next(WAIT), Err(RecvTimeoutError::Timeout));
-        assert!(begun.elapsed() < SHORT);
+        assert_eq!(got(&mut typed), (Vec::new(), Woken));
         // Half a key goes on waiting for its rest.
         terminal.sends(b";1M");
         assert_eq!(got(&mut typed), (b"\x1b[<64;1;1M".to_vec(), Keys));
