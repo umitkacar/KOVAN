@@ -475,10 +475,13 @@ Example: `kovan history --json`
 
 ```text
 kovan machines FILE [--json]
+kovan machines FILE --config --json
 kovan machines --help
 ```
 
 Queries every configured endpoint concurrently (each request has a 7-second deadline) and prints the panes of all sessions on each. Exit 1 if any machine is unavailable, after printing. The text form prints `NAME · online|unavailable` followed by `NAME/PIN SESSION LABEL STATE` lines. The first column is the target used by `transfer`. <!-- src/mux/machines.rs:337-386, 585-630 -->
+
+`--config --json` reads and checks the file in the same way, prints its entries and contacts nobody. A client that connects by itself needs no second parser for the file. [Fields](json-api.md#machines-file---config---json)
 
 `FILE` is TOML, a regular file under 64 KiB, with 1–16 `[[machine]]` tables:
 

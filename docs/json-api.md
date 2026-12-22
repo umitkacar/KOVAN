@@ -271,6 +271,21 @@ A pane is addressed across machines by a **Pin**, as an object or encoded as `SE
 
 The raw endpoint inventory (`kovan -L SERVER machine-inventory`) is `{"version": 1, "panes": [Row...]}` without `target`. It covers every session on that server.
 
+### `machines FILE --config --json`
+
+`{"version": 1, "machines": [Entry...]}`, in the order of the file. Nobody is contacted, so nothing here says that a machine can be reached. A file that `machines FILE` refuses is refused here with the same message, exit 1 and no JSON. <!-- src/mux/machines.rs -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | Unique in the file, ignoring case. A name that the user chose, and no proof of a machine. |
+| `colony` | string, optional | `ours` or `outside`. For display only. |
+| `ssh` | array, optional | The routes in the order of the file. The desk of KOVAN starts with the one that worked last. Absent: this computer. |
+| `program` | string, optional | Only with `ssh`: the program to run there, `kovan` if the file has none. |
+| `server` or `socket` | string | Exactly one of the two: the name for `-L`, `kovan` if the file has none, or the path for `-S`. |
+| `input`, `operator` | bool | `false` if the file has none. They allow this client to ask. The endpoint decides. |
+
+If `KOVAN_SSH_CONFIG` is set, KOVAN passes it to `ssh -F`. It is not part of the file and not in this document.
+
 ### `transfer`
 
 The caller sends a **Proposal** on the destination's stdin and prints the **Receipt** it gets back. <!-- src/mux/machines.rs:439-583 -->
