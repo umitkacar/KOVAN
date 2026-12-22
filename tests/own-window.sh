@@ -14,7 +14,7 @@ cleanup() {
     if [[ -n ${stopped:-} ]] && [[ $(ps -o ppid= -p "$stopped" | tr -d ' ') == "$parent" ]]; then
         kill -CONT "$stopped" 2>/dev/null || true
     fi
-    for name in one two three shared operator replaced; do
+    for name in one two three four shared operator replaced; do
         tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
     done
     tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
@@ -456,7 +456,7 @@ if command -v python3 >/dev/null; then
     # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
     here=$(cd "$(dirname "$0")" && pwd)
     ways=(key still lines signal gone mode display deaf between between-lines every slow-lines between-first-lines
-        no-marks no-word first-lines opened-lines passed-lines)
+        no-marks no-word first-lines opened-lines passed-lines last-lines)
     way() {
         local pane
         : > "$socket_dir/way-$1"
@@ -697,15 +697,16 @@ tmux -S "$s" split-window -h -d -t "$home" 'exec cat'
 gone three
 echo 'PASS  21 a view goes on beside the own sidebar of KOVAN, and ends with a real neighbour'
 
-# A view for a shell stays with its pane while programs come and go there. One on the other screen gets the wheel, and its
-# cursor keeps its shape. The view ends with the shell. An agent has no such view: what is typed for it would reach the
+# A view for a shell stays with its pane while programs come and go there. One on the other screen gets the arrow keys that a
+# terminal makes of the wheel, and its cursor keeps its shape. The view ends with the shell. An agent has no such view: what is typed for it would reach the
 # shell behind it. This shell knows three words and gives each program a job of its own, as an interactive one does.
 shell=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s prompt -x 72 -y 20 -c "$socket_dir" /bin/bash -m -c \
     'while printf "READY "; IFS= read -r line; do case $line in program) cat > inner ;; screen) (stty raw -echo; printf "\033[?1049h\033[2J\033[6 qOTHER"; head -c 12 > wheel; printf "\033[0 q\033[?1049l"; stty sane) ;; leave) exit ;; *) echo "GOT $line" ;; esac; done')
 if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --follow-pane 2>"$root/error"; then
     fail "accepted --follow-pane without a view of its own"
 fi
-grep -F 'needs --own-window' "$root/error"
+grep -F 'need --own-window' "$root/error"
+"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--last"]' >/dev/null || fail "the flags for a view are not named"
 word=0123456789abcdef0123456789abcdef
 tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
     "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --own-window --follow-pane --view "$word"
@@ -739,7 +740,22 @@ types -H 1b 5b 42 1b 5b 42 1b 5b 42 1b 5b 42
 types again Enter
 seen four 'GOT again'
 [[ $(od -An -c "$socket_dir/wheel" | tr -d ' \n') == '033[B033[B033[B033[B' ]] || fail "the wheel on the other screen: $(od -c "$socket_dir/wheel")"
-types leave Enter
-seen four 'closed or unavailable'
+# With this option tmux moves a client to another session when its own ends, and a shared one is refused. The next key
+# is there before the view can know that the shell has ended.
+tmux -S "$s" set-option -t '=prompt:' detach-on-destroy off
+if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive 2>"$root/error"; then fail "joined a session that would let go of the terminal"; fi
+grep -F 'detach-on-destroy off' "$root/error"
+[[ $(tmux -S "$s" show-options -v -t '=prompt:' detach-on-destroy) == off ]] || fail "the user's option was changed"
+types leave Enter s t r a y Enter
+# tmux adds a row about the dead pane and pushes the sentence up into the history.
+said() { tmux -S "$v" capture-pane -p -S - -t '=four:' | grep -cF 'kovan: the program in this pane has ended' || true; }
+for _ in {1..100}; do
+    if [[ $(said) == 1 ]]; then break; fi
+    sleep .05
+done
+[[ $(said) == 1 ]] || fail "the end of the shell was told as: $(tmux -S "$v" capture-pane -p -S - -t '=four:' | grep -F kovan:)"
 tmux -S "$v" kill-session -t '=four'
+while read -r pane; do
+    if tmux -S "$s" capture-pane -p -t "$pane" | grep -q stray; then fail "a key went to another session"; fi
+done < <(tmux -S "$s" list-panes -a -F '#{pane_id}')
 echo 'PASS  24 a view for a shell stays with its pane and ends with the shell'

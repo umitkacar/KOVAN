@@ -123,12 +123,25 @@ pub(super) struct Screen {
     /// Row and column, counted from one. None: hidden.
     cursor: Option<(usize, usize)>,
     shape: u8,
+    /// Whether our terminal may make arrow keys of the wheel.
+    arrows: bool,
 }
 
 impl Screen {
     /// On the other screen, which this view uses, many terminals make arrow keys of the wheel. The program in the pane
     /// would take them for a choice of the person. `reset` gives the old value back.
     pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007l";
+
+    /// A pager or an editor in a shell scrolls by the arrow keys that a terminal makes of the wheel on the other screen. An
+    /// agent has menus there, and they would move what is marked.
+    pub(super) fn arrows(&mut self, out: &mut impl Write, allowed: bool) -> io::Result<()> {
+        if self.arrows != allowed {
+            self.arrows = allowed;
+            write!(out, "\x1b[?1007{}", if allowed { 'h' } else { 'l' })?;
+            out.flush()?;
+        }
+        Ok(())
+    }
 
     /// Whether our terminal was asked to send what the mouse does. Then it is for the program.
     pub(super) fn mouse(&self) -> bool {
@@ -602,6 +615,17 @@ mod tests {
         ] {
             assert!(Frame::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_wheel_makes_arrow_keys_only_where_it_was_allowed() {
+        let mut screen = Screen::default();
+        let mut out = Vec::new();
+        for allowed in [false, true, true, false, false] {
+            screen.arrows(&mut out, allowed).unwrap();
+        }
+        assert_eq!(out, b"\x1b[?1007h\x1b[?1007l");
+        assert!(Screen::NO_ARROWS.ends_with("\x1b[?1007l"));
     }
 
     #[test]

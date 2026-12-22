@@ -664,7 +664,7 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 | `internal-machines FILE local\|mesh` | `desk --machines` | The machine rail. |
 | `machine-welcome` | `desk --machines` | Placeholder right pane. |
 | `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
-| `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. |
+| `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. Refuses a session whose `detach-on-destroy` is not `on`: tmux would move the terminal to another session at its end, and the next key with it. |
 | `machine-join PIN --interactive --own-window` | terminal | Open a private view of one pinned pane. Use `--operator` instead of `--interactive` when the original session has an operator keyboard grant. |
 | `machine-join PIN --interactive --own-window --follow-pane` | terminal | The same for a shell: the view stays with the pane while programs come and go in it. |
 | `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
@@ -684,7 +684,7 @@ The view follows the pane's bracketed paste mode. When both the application and 
 
 The view binds to the same process identity as `snapshot` (PID and start time). It stops when that identity changes or becomes unavailable, including when a foreground job hands the terminal back to its shell. This check currently requires Linux. Where `snapshot` cannot identify a process, including macOS, `--own-window` refuses input.
 
-With `--follow-pane` the view is bound to the pane and its first process alone, as a terminal is. Use it for a shell: programs come and go in the pane, and the view ends with the shell. **Do not use it for an agent.** When the agent ends, what you type for it reaches the shell behind it, and the shell runs it. `snapshot --views` lists such a view with the pane that it shows, and says nothing about the program that gets its keys: a window compares the `process` of the pane between two readings. On the other screen, as in `less` or `vim`, the wheel goes to the program.
+With `--follow-pane` the view is bound to the pane and its first process alone, as a terminal is. Use it for a shell: programs come and go in the pane, and the view ends with the shell. **Do not use it for an agent.** When the agent ends, what you type for it reaches the shell behind it, and the shell runs it. `snapshot --views` lists such a view with the pane that it shows, and says nothing about the program that gets its keys: a window compares the `process` of the pane between two readings. While a program has the other screen, as `less` and `vim` do, the terminal makes arrow keys of the wheel, and the program scrolls.
 
 Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. It asks the terminal where its cursor is, and discards everything up to the answer, up to the end of an open paste, and until nothing has come for a moment. This takes as long as the terminal sends, and a line on the screen says so. A terminal that never answers is done when nothing has come for 2 seconds.
 
@@ -698,9 +698,9 @@ A pause is no proof that a paste has ended, and a paste without markers has no e
 | Any text without that proof, however little, also when the view ends by itself or by TERM | asks |
 | The terminal does not answer any more | asks after 2 seconds |
 | A paste whose end marker has not come | waits for the marker |
-| Anything, in a view that a program has opened for itself, as KOVAN Desktop does | leaves at once: the terminal ends with it |
+| Anything, in a view with `--last`, or one that a program has opened for itself, as KOVAN Desktop does | leaves at once: the terminal ends with it |
 
-The last row holds for a view that was opened with `--view` and is the first program of its terminal, while none of `SSH_CONNECTION`, `SSH_TTY`, `TMUX`, `STY` and `ZELLIJ` says that its keys come from another terminal. The whole way has to end with the view. Do not give `--view` to a view that you start by hand over SSH or as the first program of a multiplexer's pane: a shell or a neighbour goes on reading there.
+With `--last` whoever starts the view says that nothing reads the terminal after it. Only the starter can know that: the whole way to the keyboard has to end with the view. Do not use it by hand over SSH or for the first program of a multiplexer's pane, where a shell or a neighbour goes on reading. Without `--last` the last row holds for a view that was opened with `--view` and is the first program of its terminal, while none of `SSH_CONNECTION`, `SSH_TTY`, `TMUX`, `STY` and `ZELLIJ` says that its keys come from another terminal.
 
 At the start the view asks your terminal for paste markers and whether it makes them now (`ESC [?2004$p`). A terminal that says no, or does not know this question, gives no proof, and there the view asks after any text. GNOME Terminal, tmux 3.8 and KOVAN Desktop answer it. No question can see past a program between the view and your terminal: a multiplexer that knows the markers answers for itself, also when the terminal around it makes none.
 

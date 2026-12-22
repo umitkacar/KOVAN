@@ -862,11 +862,20 @@ enum Ask<'a> {
 
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
+/// What `machine-join` takes for an own view on this system, for a program that opens one. It is named by `snapshot --views`.
+pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
+    &["--own-window", "--follow-pane", "--last"]
+} else {
+    &[]
+};
+
 struct OwnWindow<'a> {
     mux: &'a Mux,
     pin: &'a Pin,
     /// The program that gets the keys. None: whatever runs in the pane, as in a terminal.
     subject: Option<(u32, u64)>,
+    /// Who started this view says that nothing reads the terminal after it.
+    last: bool,
     stopping: Arc<AtomicBool>,
     /// The end mark of a paste is on its way. No wish to stop comes before it, however often it is said.
     closing: Cell<bool>,
@@ -955,8 +964,25 @@ impl OwnWindow<'_> {
         io::Error::other("--own-window requires synchronize-panes off on both window and pane")
     }
 
-    fn refused() -> io::Error {
-        io::Error::other("--own-window needs the original live, single-pane, unsynchronized target")
+    /// Why tmux refused. The picture and the keys share one condition, so its parts are asked for one by one.
+    fn refused(&self) -> io::Error {
+        self.check().err().unwrap_or_else(|| {
+            io::Error::other(
+                "--own-window needs the original live, single-pane, unsynchronized target",
+            )
+        })
+    }
+
+    /// The end of the program in the pane says more than the condition that failed by it.
+    fn ended(&self, why: io::Error) -> io::Error {
+        use rustix::process::{test_kill_process, Pid};
+        let pid = i32::try_from(self.pin.pid).ok().and_then(Pid::from_raw);
+        let gone = pid.is_none_or(|pid| test_kill_process(pid) == Err(rustix::io::Errno::SRCH));
+        if gone && why.kind() != io::ErrorKind::Interrupted {
+            io::Error::other("the program in this pane has ended")
+        } else {
+            why
+        }
     }
 
     fn too_late(kind: Kind) -> io::Error {
@@ -1036,7 +1062,7 @@ impl OwnWindow<'_> {
             Some(reply) => reply,
             None => {
                 thread::sleep(MARKED);
-                self.guarded(picture)?.ok_or_else(Self::refused)?
+                self.guarded(picture)?.ok_or_else(|| self.refused())?
             }
         };
         self.check_subject()?;
@@ -1094,7 +1120,9 @@ impl OwnWindow<'_> {
         let mut typed = Typed::new(rx);
         let mut out = io::stdout();
         let mut pasting = false;
-        let ended = self.watch(view, &mut out, &mut typed, &mut pasting);
+        let ended = self
+            .watch(view, &mut out, &mut typed, &mut pasting)
+            .map_err(|why| self.ended(why));
         if pasting {
             // The program waits for the end mark, and would take the next keys of somebody else as text. The same
             // conditions hold as for a key, but for the wish to stop.
@@ -1107,14 +1135,14 @@ impl OwnWindow<'_> {
         // reach the shell behind us, also when our display is gone.
         let _ = Screen::reset(&mut out);
         let lang = crate::i18n::Lang::from_env();
-        // Nobody is behind us when a program has opened this view for itself and the terminal ends with it: the view is the
+        // Nobody is behind us when whoever started this view says so, or when a program has opened it for itself: the view is the
         // first in it, and nothing passes the keys of another terminal on, where a shell may wait or a pane beside this one.
         let passed_on = ["SSH_CONNECTION", "SSH_TTY", "TMUX", "STY", "ZELLIJ"]
             .iter()
             .any(|name| std::env::var_os(name).is_some());
-        let alone = view.is_some()
-            && !passed_on
-            && rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
+        let first =
+            || rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
+        let alone = self.last || (view.is_some() && !passed_on && first());
         let sure = alone || typed.drain(&mut out, lang);
         drop(reset);
         if !sure {
@@ -1180,6 +1208,7 @@ impl OwnWindow<'_> {
             let size = terminal::size()?;
             // The last row says that this is the past.
             let rows = usize::from(size.1).saturating_sub(1);
+            screen.arrows(out, self.subject.is_none() && frame.other_screen)?;
             let marks = if let Some(below) = past.below() {
                 let note = crate::i18n::Msg::LookingBack.text(lang);
                 screen.show_past(out, &frame, (below, note), size)?
@@ -1228,7 +1257,7 @@ impl OwnWindow<'_> {
                         }
                         tries += 1;
                         if tries > 5 {
-                            return Err(Self::refused());
+                            return Err(self.refused());
                         }
                         if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
                             typed.asked(marks);
@@ -1310,7 +1339,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (mut own, mut follow, mut view) = (false, false, None);
+            let (mut own, mut follow, mut last, mut view) = (false, false, false, None);
             let mut rest = extra;
             while !rest.is_empty() {
                 rest = match rest {
@@ -1322,6 +1351,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                         follow = true;
                         rest
                     }
+                    ["--last", rest @ ..] if !last => {
+                        last = true;
+                        rest
+                    }
                     ["--view", word, rest @ ..] if view.is_none() => {
                         view = Some(*word);
                         rest
@@ -1329,8 +1362,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     _ => return Err(io::Error::other("invalid machine-join flags")),
                 };
             }
-            if follow && !own {
-                return Err(io::Error::other("--follow-pane needs --own-window"));
+            if (follow || last) && !own {
+                return Err(io::Error::other(
+                    "--follow-pane and --last need --own-window",
+                ));
             }
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
@@ -1368,6 +1403,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     stopping: Arc::new(AtomicBool::new(false)),
                     closing: Cell::new(false),
                     subject: subject.filter(|_| !follow),
+                    last,
                     socket: &socket,
                     operator_session,
                 }
@@ -1377,6 +1413,23 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             let version = mux.query(&["-N", "display-message", "-p", "#{version}"])?;
             if before_3_6(&version) {
                 return Err(too_old(&version, "3.6"));
+            }
+            // The word on this is the user's and holds for the whole session. tmux has none for one client.
+            let dest = p.dest();
+            let word = [
+                "-N",
+                "show-options",
+                "-Av",
+                "-t",
+                &dest,
+                "detach-on-destroy",
+            ];
+            let word = mux.query(&word)?;
+            if word != "on" {
+                return Err(io::Error::other(format!(
+                    "when this session ends tmux would move the terminal to another one, and the keys with it \
+                     (detach-on-destroy {word}); use --own-window, for a shell with --follow-pane"
+                )));
             }
             if let Some(word) = view {
                 p.reserve_view(word, None)?;
