@@ -17,7 +17,7 @@ The source installer is available in this repository. The package targets below 
 
 ## Install from source
 
-For 0.9.0-alpha.5, install the prerequisites below and run `bash Install.command` in this checkout. To reproduce the earlier version, use the [source bootstrap](../install.sh) to download the pinned alpha.4 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.5 at 58afa00a](https://github.com/umitkacar/KOVAN/commit/58afa00a81f07fb333d79bfa618c1d8a54274240), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh

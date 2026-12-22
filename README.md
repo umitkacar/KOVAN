@@ -46,12 +46,12 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | s
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
-**0.9.0-alpha.4** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+**0.9.0-alpha.5** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
 
-To try the **0.9.0-alpha.5** candidate, build the checkout in a separate directory.
+To build the current checkout instead, use a separate installation directory.
 
 ```sh
 git clone --depth 1 https://github.com/umitkacar/KOVAN.git
