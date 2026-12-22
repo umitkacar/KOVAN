@@ -7,7 +7,9 @@ use super::{
     inbox::clean,
     journal, lifecycle,
     paint::{Frame, Screen},
-    parse_rows, session_name,
+    parse_rows,
+    past::Past,
+    session_name,
     typed::{Kind, Typed, FIRST, PASTE_END},
     Mux,
 };
@@ -830,6 +832,15 @@ const LONGEST: Duration = Duration::from_millis(400);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
 
+/// What one request asks of tmux.
+#[derive(Clone, Copy)]
+enum Ask<'a> {
+    /// The screen, or these lines of the pane.
+    Picture(Option<(isize, isize)>),
+    /// Keys, and whether the program has to want paste marks for them.
+    Keys(&'a [u8], bool),
+}
+
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
 struct OwnWindow<'a> {
@@ -928,7 +939,7 @@ impl OwnWindow<'_> {
     // Only numeric pin fields, a validated operator session name and hex
     // bytes enter the command. No key material goes in the process arguments.
     // None: tmux refused, and nothing was sent.
-    fn guarded(&self, input: Option<(&[u8], bool)>) -> io::Result<Option<String>> {
+    fn guarded(&self, ask: Ask) -> io::Result<Option<String>> {
         let p = self.pin;
         let dest = p.dest();
         let mut fields = concat!(
@@ -947,24 +958,30 @@ impl OwnWindow<'_> {
             expected.push('.');
             expected.push_str(name);
         }
-        let action = if let Some((bytes, bracketed)) = input {
-            // Never forward an input batch under a different paste mode
-            // from the one advertised to the local terminal.
-            fields.push_str(".#{bracket_paste_flag}");
-            expected.push_str(if bracketed { ".1" } else { ".0" });
-            use std::fmt::Write;
-            let mut keys = format!("send-keys -t '{dest}' -H");
-            for byte in bytes {
-                write!(keys, " {byte:02x}").unwrap();
+        let action = match ask {
+            Ask::Keys(bytes, bracketed) => {
+                // Never forward an input batch under a different paste mode
+                // from the one advertised to the local terminal.
+                fields.push_str(".#{bracket_paste_flag}");
+                expected.push_str(if bracketed { ".1" } else { ".0" });
+                use std::fmt::Write;
+                let mut keys = format!("send-keys -t '{dest}' -H");
+                for byte in bytes {
+                    write!(keys, " {byte:02x}").unwrap();
+                }
+                format!("{keys} ; display-message -p ok")
             }
-            format!("{keys} ; display-message -p ok")
-        } else {
             // The window's own value of synchronize-panes is no part of the
             // condition above, so it is the first line of the answer.
-            format!(
-                "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}' ; capture-pane -e -N -p -t '{dest}'",
-                Frame::format()
-            )
+            Ask::Picture(lines) => {
+                let lines = lines
+                    .map(|(first, last)| format!(" -S {first} -E {last}"))
+                    .unwrap_or_default();
+                format!(
+                    "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}' ; capture-pane -e -N -p -t '{dest}'{lines}",
+                    Frame::format()
+                )
+            }
         };
         let request = format!("if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ display-message -p refused }}\n");
         self.check_subject()?;
@@ -975,17 +992,20 @@ impl OwnWindow<'_> {
         )?;
         match String::from_utf8_lossy(&reply) {
             reply if reply == "refused\n" => Ok(None),
-            reply if input.is_none() || reply == "ok\n" => Ok(Some(reply.into_owned())),
+            reply if matches!(ask, Ask::Picture(_)) || reply == "ok\n" => {
+                Ok(Some(reply.into_owned()))
+            }
             _ => Err(io::Error::other("unexpected answer from tmux")),
         }
     }
 
-    fn look(&self) -> io::Result<Frame> {
-        let reply = match self.guarded(None)? {
+    fn look(&self, lines: Option<(isize, isize)>) -> io::Result<Frame> {
+        let picture = Ask::Picture(lines);
+        let reply = match self.guarded(picture)? {
             Some(reply) => reply,
             None => {
                 thread::sleep(MARKED);
-                self.guarded(None)?.ok_or_else(Self::refused)?
+                self.guarded(picture)?.ok_or_else(Self::refused)?
             }
         };
         self.check_subject()?;
@@ -1049,7 +1069,7 @@ impl OwnWindow<'_> {
             // conditions hold as for a key, but for the wish to stop.
             self.stopping.store(false, Ordering::Relaxed);
             if self.check().is_ok() {
-                let _ = self.guarded(Some((PASTE_END, true)));
+                let _ = self.guarded(Ask::Keys(PASTE_END, true));
             }
         }
         // Our terminal may be in the middle of a paste too. What it still sends belongs to nobody, and must not
@@ -1076,6 +1096,22 @@ impl OwnWindow<'_> {
         ended
     }
 
+    /// The present, or the lines of the past that somebody looks at. The pane may write on meanwhile, and the same
+    /// lines have other numbers then.
+    fn look_at(&self, past: &mut Past, rows: usize) -> io::Result<Frame> {
+        for _ in 0..3 {
+            let Some(lines) = past.lines(rows) else { break };
+            let frame = self.look(Some(lines))?;
+            if frame.other_screen {
+                past.leave();
+            } else if !past.moved(frame.lengths, rows) {
+                return Ok(frame);
+            }
+        }
+        // It writes more quickly than anybody reads: one more try would not be better than the last one.
+        self.look(past.lines(rows))
+    }
+
     /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
     fn watch(
         &self,
@@ -1092,11 +1128,11 @@ impl OwnWindow<'_> {
             terminal::DisableLineWrap,
             cursor::Hide
         )?;
-        write!(out, "{FIRST}")?;
+        write!(out, "{}{FIRST}", Screen::WHEEL)?;
         out.flush()?;
         typed.asked(false);
         self.check()?;
-        let mut frame = self.look()?;
+        let mut frame = self.look(None)?;
         if let Some(word) = view {
             self.pin.reserve_view(word, Some(self.subject))?;
         }
@@ -1104,8 +1140,19 @@ impl OwnWindow<'_> {
         let mut wait = FLOWING;
         let mut looked = Instant::now();
         let mut tries = 0;
+        let mut past = Past::default();
+        let lang = crate::i18n::Lang::from_env();
         loop {
-            if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
+            let size = terminal::size()?;
+            // The last row says that this is the past.
+            let rows = usize::from(size.1).saturating_sub(1);
+            let marks = if let Some(below) = past.below() {
+                let note = crate::i18n::Msg::LookingBack.text(lang);
+                screen.show_past(out, &frame, &note.replace("{}", &below.to_string()), size)?
+            } else {
+                screen.show(out, &frame, size)?
+            };
+            if let Some(marks) = marks {
                 typed.asked(marks);
             }
             match typed.next(wait) {
@@ -1114,17 +1161,31 @@ impl OwnWindow<'_> {
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     }
+                    let wheel = !frame.wants_mouse();
+                    if batch.kind != Kind::Keys {
+                        past.leave();
+                    } else if !frame.other_screen
+                        && past.takes(&batch.bytes, frame.lengths, rows, wheel)
+                    {
+                        // For the view alone. The picture of it is the next one.
+                        frame = self.look_at(&mut past, rows)?;
+                        looked = Instant::now();
+                        wait = FLOWING;
+                        continue;
+                    }
                     self.check()?;
                     if batch.outdated(frame.bracketed()) {
                         return Err(Self::too_late(batch.kind));
                     }
-                    let input = Some((&batch.bytes[..], frame.bracketed()));
                     wait = SOON;
-                    if self.guarded(input)?.is_none() {
+                    if self
+                        .guarded(Ask::Keys(&batch.bytes, frame.bracketed()))?
+                        .is_none()
+                    {
                         // The look has every condition but the paste mode, so it ends the view when one of
                         // them fails. Otherwise the program changed that mode since our last look, as a prompt
                         // does at each line. Keys mean the same under both, so they go out again.
-                        frame = self.look()?;
+                        frame = self.look(None)?;
                         if batch.kind != Kind::Keys {
                             return Err(Self::too_late(batch.kind));
                         }
@@ -1147,7 +1208,7 @@ impl OwnWindow<'_> {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => (),
             }
-            let next = self.look()?;
+            let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
             wait = if next == frame {
                 LONGEST.min(wait * 2)

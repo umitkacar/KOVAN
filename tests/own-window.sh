@@ -24,6 +24,7 @@ cleanup() {
     for name in m1 m2 m3; do
         tmux -S "$socket_dir/$name" kill-session -t '=middle' 2>/dev/null || true
     done
+    tmux -S "$s" kill-session -t '=short' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
 }
@@ -520,6 +521,72 @@ leaves() { # begins with marks or without, whether it has to ask
 leaves h at-once
 leaves l asks
 echo 'PASS  23 typing by hand leaves at once where a paste would have marks, and asks where it would not'
+
+# Shift and Page Up look back, for this view alone. The lines stand still while the pane writes on. A key goes back to
+# the present and is sent, Escape goes back and is not.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; for n in $(seq 1 300); do printf "\033[32mline-%03d\033[0m\r\n" "$n"; done; printf ASK; : > seen-back; while c=$(head -c 1); do printf "%s" "$c" >> seen-back; if [ "$c" = w ]; then for n in $(seq 301 340); do printf "line-%03d\r\n" "$n"; done; fi; done'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+top() { tmux -S "$v" capture-pane -p -t '=one:' | head -n 1; }
+present=$(top)
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e 1b 5b 35 3b 32 7e
+seen one 'lines back'
+past=$(top)
+[[ $past == line-* && $present == line-* && $((10#${past#line-})) -lt $((10#${present#line-} - 20)) ]] || fail "looking back: $present, then $past"
+[[ $(tmux -S "$v" capture-pane -e -p -t '=one:' | head -n 1) == *$'\033[32m'* ]] || fail "the past has no colours"
+[[ $(tmux -S "$s" display-message -pt %0 '#{pane_in_mode}') == 0 ]] || fail "looking back moved the pane of everybody"
+tmux -S "$s" send-keys -t %0 w
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t %0 | grep -q line-340; then break; fi
+    sleep .05
+done
+sleep .6
+[[ $(top) == "$past" ]] || fail "the past moved while the pane wrote on: $past, then $(top)"
+tmux -S "$v" send-keys -t '=one:' -H 1b
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' k
+seen one line-340
+# The wheel, as GNOME Terminal sends it to a program on the other screen: four arrows at once. None of them may arrive.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 41 1b 5b 41 1b 5b 41 1b 5b 41
+seen one '4 lines back'
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 42 1b 5b 42 1b 5b 42
+seen one line-340
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/seen-back") == wk ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/seen-back") == wk ]] || fail "keys of looking back reached the program: $(od -c "$socket_dir/seen-back" | head -n 2)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+
+# At its limit tmux drops a tenth of the history at once. The lines that somebody looks at stay where they are.
+tmux -S "$s" set-option -g history-limit 100
+short=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s short -x 72 -y 20 -c "$socket_dir" \
+    'stty raw -echo; for n in $(seq 1 125); do printf "line-%03d\r\n" "$n"; done; printf ASK; head -c 1; for n in $(seq 126 160); do printf "line-%03d\r\n" "$n"; done; printf DONE; exec cat')
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t "$short" | grep -q ASK; then break; fi
+    sleep .05
+done
+first=$(pin "$short")
+start_one ASK
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e 1b 5b 35 3b 32 7e
+seen one 'lines back'
+past=$(top)
+tmux -S "$s" send-keys -t "$short" w
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t "$short" | grep -q DONE; then break; fi
+    sleep .05
+done
+sleep .6
+[[ $past == line-* && $(top) == "$past" ]] || fail "the past moved at the limit of the history: $past, then $(top)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+tmux -S "$s" kill-session -t '=short'
+echo 'PASS  20 looking back moves this view alone, and a key goes back to the present'
 
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
