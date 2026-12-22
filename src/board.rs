@@ -1,4 +1,5 @@
 //! A pane is a card. The lane tracks the task, independently of live agent state.
+use crate::i18n::{self, Lang};
 use std::io::{self, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -94,6 +95,7 @@ fn clean(text: &str) -> String {
 }
 
 pub fn summary(cards: &[Card]) -> String {
+    let lang = Lang::from_env();
     let mut text = String::from("KOVAN   /   TASK BOARD\n");
     for (i, lane) in LANES.iter().enumerate() {
         let group = cards.iter().filter(|c| c.column() == i);
@@ -106,7 +108,7 @@ pub fn summary(cards: &[Card]) -> String {
             let line = format!(
                 "  {}  [{}]  {}  ·  {} / {}",
                 card.id,
-                card.state,
+                i18n::pane_label(&card.state, lang, usize::MAX).unwrap_or(&card.state),
                 card.title(),
                 card.window,
                 card.name
@@ -189,6 +191,12 @@ impl Board {
     }
 
     fn render(&self, cols: u16, rows: u16) -> Vec<Line> {
+        let lang = Lang::from_env();
+        let label = |card: &Card, cells| {
+            i18n::pane_label(&card.state, lang, cells)
+                .map(str::to_owned)
+                .unwrap_or_else(|| card.state.to_uppercase())
+        };
         let w = usize::from(cols.clamp(1, 1024));
         let h = usize::from(rows.clamp(1, 512));
         let mut lines = vec![Line::default(); h];
@@ -280,7 +288,7 @@ impl Board {
                         0 => line.add(c.title(), body, INK, bg, true),
                         1 => line.add(&format!("{}  {}", c.id, c.name), body, MUTED, bg, false),
                         _ => line.add(
-                            &format!("● {}", c.state.to_uppercase()),
+                            &format!("● {}", label(c, body.saturating_sub(2))),
                             body,
                             c.color(),
                             bg,
@@ -308,7 +316,7 @@ impl Board {
                 let detail = format!(
                     " {}  {}  ·  {}  /  {}",
                     c.id,
-                    c.state.to_uppercase(),
+                    label(c, w.saturating_sub(c.id.len() + 4)),
                     c.window,
                     c.name
                 );
@@ -654,7 +662,11 @@ mod tests {
         let mut b = Board::default();
         let cards = vec![card("%5", "review")];
         let text = summary(&cards);
-        assert!(text.contains("REVIEW (1)\n  %5  [blocked]  Tune labels"));
+        let approval = match Lang::from_env() {
+            Lang::En => "APPROVAL",
+            Lang::Tr => "ONAY BEKLİYOR",
+        };
+        assert!(text.contains(&format!("REVIEW (1)\n  %5  [{approval}]  Tune labels")));
         b.refresh(Ok(cards));
         let screen = visible(&b, 80, 24).join("\n");
         for marker in [
@@ -663,7 +675,7 @@ mod tests {
             "REVIEW",
             "DONE",
             "Tune labels",
-            "BLOCKED",
+            approval,
             "%5",
             "Design",
         ] {

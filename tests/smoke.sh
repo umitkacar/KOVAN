@@ -66,7 +66,7 @@ wait_for_text "$side" 'Test agent'
     '#{window_panes} #{pane_active} #{pane_pid}') == "2 1 $pid" ]] || fail
 assert_agent
 [[ $(contents "$pane") == original-pane ]] || fail
-wait_for_text "$side" BLOCKED
+wait_for_text "$side" APPROVAL
 [[ $(tmux -L "$name" show-options -p -v -t "$side" remain-on-exit) == off ]] || fail
 [[ $(tmux -L "$name" show-options -w -v -t "$session" remain-on-exit) == on ]] || fail
 start=${EPOCHREALTIME:-}

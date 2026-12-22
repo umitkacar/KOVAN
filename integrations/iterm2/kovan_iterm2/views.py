@@ -34,7 +34,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from .plain import INVISIBLE
-from .state import Pane, parse_list
+from .state import Pane, display_state, parse_list
 
 __all__ = [
     "render_board",
@@ -476,7 +476,7 @@ def _focus_form(pane: Pane, action: str, *, card: bool = False,
         content = (
             '<span class="row">'
             f'<span class="pane-id">{pane_id}</span>'
-            f'<span class="badge">[{_html(pane.state)}]</span>'
+            f'<span class="badge">[{_html(display_state(pane.state))}]</span>'
             "</span>"
             f'<span class="title">{title}</span>'
             f'<span class="meta">· {window} / {_html(pane.name)}</span>'
@@ -774,7 +774,7 @@ def render_desk(snapshot: Any) -> str:
             sessions.setdefault(row.session, []).append(
                 f'<p class="pane"><span>{_html(row.name)}</span> '
                 f'<span class="state" style="color:{_state_color(row.state)}">'
-                f"{_html(row.state.upper() + mark)}</span></p>")
+                f"{_html(display_state(row.state).upper() + mark)}</span></p>")
         body = "".join(
             f'<section class="session"><h3>{_html(status.machine + " · " + session)}'
             f'{" ▶" if session == start else ""}</h3>{"".join(items)}</section>'
@@ -856,7 +856,7 @@ def _inbox_item(value: Any, index: int) -> str:
         f'style="--state: {color}">'
         '<div class="row">'
         f'<span class="title">{_html(title)}</span>'
-        f'<span class="badge">{_html(state)}</span>'
+        f'<span class="badge">{_html(display_state(state) if kind == "pane" else state)}</span>'
         "</div>"
         f'<div class="meta">{" · ".join(metadata)}</div>'
         "</article>"

@@ -33,6 +33,13 @@ if grep -q -e "$marker" -e '/claude/working' -e '"cat' "$dir/one.json" "$dir/two
 jq -e 'has("clients") | not' "$dir/one.json" >/dev/null || fail "unexpected client list"
 "$bin" -S "$one" snapshot --clients --json | jq -e '.clients == []' >/dev/null || fail "detached clients"
 # Names only on request, and never the running command.
+jq -e '.panes[0].synchronized == false' "$dir/one.json" >/dev/null || fail "sync default"
+tmux -S "$one" set-option -wt snap synchronize-panes on
+"$bin" -S "$one" snapshot --clients | jq -e '.panes[0].synchronized == true' >/dev/null || fail "window sync"
+tmux -S "$one" set-option -pt %0 synchronize-panes off
+"$bin" -S "$one" snapshot | jq -e '.panes[0].synchronized == false' >/dev/null || fail "local sync override"
+tmux -S "$one" set-option -put %0 synchronize-panes
+tmux -S "$one" set-option -wt snap synchronize-panes off
 "$bin" -S "$one" snapshot --names | jq -e --arg m "$marker" '.panes[0] | .name==$m and .session=="snap" and .window=="0 \($m)"' >/dev/null || fail "names"
 "$bin" -S "$two" snapshot --names | jq -e '.panes[0].name=="pane %0"' >/dev/null || fail "a command as a name"
 

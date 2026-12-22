@@ -66,11 +66,11 @@ macro_rules! catalog {
 }
 
 catalog! {
-    // Status words: 10 cells from 29 columns up.
+    // Full status words. The Turkish approval badge needs 13 cells.
     Working => "WORKING", "ÇALIŞIYOR";
-    Idle => "IDLE", "BOŞTA";
+    Idle => "STANDBY", "BEKLEMEDE";
     Background => "BACKGROUND", "ARKA PLAN";
-    Blocked => "BLOCKED", "BEKLİYOR";
+    Blocked => "APPROVAL", "ONAY BEKLİYOR";
     Waiting => "WAITING", "BEKLEMEDE";
     Done => "DONE", "BİTTİ";
     // #11: a session that missed the scan budget shows its last good read.
@@ -87,7 +87,10 @@ catalog! {
     // Status words for the 7-cell column below 29 columns.
     WorkingShort => "WORKING", "AKTİF";
     BackgroundShort => "BG", "ARKA";
-    BlockedShort => "BLOCKED", "ENGEL";
+    BlockedShort => "APPR", "ONAY";
+    IdleShort => "STANDBY", "BEKLEME";
+    BlockedTiny => "APP", "ONY";
+    IdleTiny => "STB", "BKL";
     WaitingShort => "WAIT", "BEKLE";
     UnreadShort => "UNREAD", "YENİ";
     UnknownShort => "UNKNOWN", "MEÇHUL";
@@ -120,7 +123,7 @@ catalog! {
     PickerKeys => " ↵ Start  Esc Cancel", " ↵ Başlat  Esc İptal";
     // Roster summary and empty states.
     SumWorking => "working", "aktif";
-    SumIdle => "idle", "boşta";
+    SumIdle => "standby", "beklemede";
     SumHelp => "need help", "bekleyen";
     JobsLine => " JOB  Background tasks:", " İŞ  Arka plan görevleri:";
     Loading => " Loading terminals…", " Paneller yükleniyor…";
@@ -150,10 +153,10 @@ catalog! {
         "  KOVAN   /   Makineler\r\n\r\n  Soldan bir terminal seç.\r\n\r\n  1–9    Makineye atla\r\n  ▾ / ▸  Makineyi daralt veya aç\r\n  c      Seçili makineyi daralt\r\n  C / a  Hepsini daralt / hepsini aç\r\n  /      Terminal ara\r\n  Enter  Seçileni aç\r\n  F9     Makine listesi\r\n  F10    Terminal\r\n  q      Listeden kapat\r\n\r\n  Host       Yerel\r\n  External   SSH\r\n  RO         Yalnız izleme\r\n\r\n  Listeden yakınlaştır\r\n  f   Uzak görünümü sığdır (GNOME)\r\n  −   Küçült    +   Büyüt\r\n  =   Sıfırla";
 }
 
-/// Status words by pane state: the 10-cell word, then the word for the 7-cell column.
+/// Status words by pane state: full and compact.
 pub(crate) const STATES: [(&str, Msg, Msg); 16] = [
     ("working", Msg::Working, Msg::WorkingShort),
-    ("idle", Msg::Idle, Msg::Idle),
+    ("idle", Msg::Idle, Msg::IdleShort),
     ("background", Msg::Background, Msg::BackgroundShort),
     ("blocked", Msg::Blocked, Msg::BlockedShort),
     ("waiting", Msg::Waiting, Msg::WaitingShort),
@@ -169,6 +172,19 @@ pub(crate) const STATES: [(&str, Msg, Msg); 16] = [
     ("approval", Msg::Approval, Msg::Approval),
     ("stale", Msg::Stale, Msg::Stale),
 ];
+
+/// Presentation only. Callers keep the original state for filtering and JSON.
+pub(crate) fn pane_label(state: &str, lang: Lang, cells: usize) -> Option<&'static str> {
+    let words = match state {
+        "blocked" => [Msg::Blocked, Msg::BlockedShort, Msg::BlockedTiny],
+        "idle" => [Msg::Idle, Msg::IdleShort, Msg::IdleTiny],
+        _ => return None,
+    };
+    words
+        .into_iter()
+        .map(|word| word.text(lang))
+        .find(|word| word.chars().count() <= cells)
+}
 
 /// The catalog key for a pane state. `None` for a state the catalog does not know.
 pub(crate) fn state(state: &str, roomy: bool) -> Option<Msg> {
@@ -190,16 +206,40 @@ mod tests {
     }
 
     #[test]
-    fn fixed_columns_hold_every_word_and_english_is_unchanged() {
+    fn display_names_leave_state_codes_unchanged() {
+        for (code, en, tr, compact_en, compact_tr) in [
+            ("blocked", "APPROVAL", "ONAY BEKLİYOR", "APPR", "ONAY"),
+            ("idle", "STANDBY", "BEKLEMEDE", "STANDBY", "BEKLEME"),
+        ] {
+            let full = state(code, true).unwrap();
+            let short = state(code, false).unwrap();
+            assert_eq!(full.text(Lang::En), en);
+            assert_eq!(full.text(Lang::Tr), tr);
+            assert_eq!(short.text(Lang::En), compact_en);
+            assert_eq!(short.text(Lang::Tr), compact_tr);
+        }
+        assert!(state("standby", true).is_none());
+    }
+
+    #[test]
+    fn fixed_columns_hold_every_word() {
         for (state, full, short) in STATES {
             let narrow = match state {
                 "background" => "BG".to_owned(),
+                "blocked" => "APPR".to_owned(),
+                "idle" => "STANDBY".to_owned(),
                 "waiting" => "WAIT".to_owned(),
                 _ => state.to_uppercase(),
             };
-            assert_eq!(full.text(Lang::En), state.to_uppercase());
+            let expected = match state {
+                "blocked" => "APPROVAL".to_owned(),
+                "idle" => "STANDBY".to_owned(),
+                _ => state.to_uppercase(),
+            };
+            assert_eq!(full.text(Lang::En), expected);
             assert_eq!(short.text(Lang::En), narrow);
-            assert!(full.text(Lang::Tr).chars().count() <= 10, "{state}");
+            let limit = if state == "blocked" { 13 } else { 10 };
+            assert!(full.text(Lang::Tr).chars().count() <= limit, "{state}");
             assert!(short.text(Lang::Tr).chars().count() <= 7, "{state}");
         }
         for lang in [Lang::En, Lang::Tr] {

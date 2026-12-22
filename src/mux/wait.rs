@@ -41,6 +41,7 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
                             | "working"
                             | "background"
                             | "waiting"
+                            | "paused"
                             | "blocked"
                             | "done"
                             | "down"
@@ -48,7 +49,7 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
                     ) || states.contains(&state)
                     {
                         return Err(invalid(
-                            "choose distinct states from idle, working, background, waiting, blocked, done, down, unknown",
+                            "choose distinct states from idle, working, background, waiting, paused, blocked, done, down, unknown",
                         ));
                     }
                     states.push(state);
@@ -97,7 +98,7 @@ struct Identity {
 }
 
 #[cfg(target_os = "linux")]
-fn start_ticks(pid: u32) -> Option<u64> {
+pub(super) fn start_ticks(pid: u32) -> Option<u64> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     // Field 2 is parenthesized and may contain spaces, ')' and non-UTF8 bytes.
     let end = stat.iter().rposition(|&b| b == b')')?;
@@ -163,6 +164,10 @@ fn remaining(end: Instant) -> io::Result<Duration> {
 
 // Preserve existing working matches. Refine only for explicitly requested modes.
 fn observed_state<'a>(states: &[&str], pane: &'a Pane) -> &'a str {
+    if pane.state == "blocked" && pane.detail == "pane_report_paused" && states.contains(&"paused")
+    {
+        return "paused";
+    }
     let mode = super::home::activity::label(&pane.state, pane.activity.work_mode);
     if states.contains(&mode) {
         mode
@@ -195,7 +200,16 @@ fn observe(
         None => args.push("-a"),
     }
     args.extend(["-f", &filter, "-F", &template]);
-    let read = || mux.query_with_timeout(&args, remaining(end)?);
+    // Both the initial read and the confirmation may outlast a single
+    // client. Keep the original deadline and any identity already pinned.
+    let read = || loop {
+        match mux.query_with_timeout(&args, remaining(end)?) {
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                thread::sleep(POLL.min(remaining(end)?));
+            }
+            result => return result,
+        }
+    };
     let mut pin: Option<Identity> = None;
     loop {
         let raw = read()?;
@@ -258,8 +272,7 @@ fn observe(
 fn wait_matched(observation: io::Result<()>, end: Instant) -> io::Result<bool> {
     match observation {
         Ok(()) => Ok(true),
-        // A tmux client has its own shorter deadline. Report an early
-        // client failure as an error, reserving 124 for the caller's budget.
+        // Only exhaustion of the caller's budget produces exit 124.
         Err(e) if e.kind() == io::ErrorKind::TimedOut && Instant::now() >= end => Ok(false),
         Err(e) => Err(e),
     }
@@ -280,15 +293,19 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
             serde_json::json!({"id":opts.id,"state":state,"detail":detail,"matched":matched,
             "timed_out":!matched,"elapsed_ms":start.elapsed().as_millis()})
         );
-    } else if matched {
-        println!("{} {}", opts.id, state);
-    } else if detail.is_empty() {
-        eprintln!("{} timed out (last observation: {state})", opts.id);
     } else {
-        eprintln!(
-            "{} timed out (last observation: {state}, {detail})",
-            opts.id
-        );
+        let label =
+            crate::i18n::pane_label(&state, crate::i18n::Lang::from_env(), 13).unwrap_or(&state);
+        if matched {
+            println!("{} {label}", opts.id);
+        } else if detail.is_empty() {
+            eprintln!("{} timed out (last observation: {label})", opts.id);
+        } else {
+            eprintln!(
+                "{} timed out (last observation: {label}, {detail})",
+                opts.id
+            );
+        }
     }
     Ok(if matched { 0 } else { 124 })
 }

@@ -1,4 +1,5 @@
 //! Local, read-only pane list. Only a click, Enter or Tab requests focus.
+use crate::i18n::{self, Lang};
 use crate::rail::fit;
 use crate::zoom;
 use std::io::{self, Write};
@@ -136,6 +137,7 @@ impl Layout {
 
 #[derive(Default)]
 struct List {
+    lang: Lang,
     rows: Vec<Row>,
     // Held only to detect transitions across read failures, never displayed.
     history: Vec<Row>,
@@ -549,7 +551,16 @@ impl List {
                     let (label, color) = if self.unseen.contains(&row.id) {
                         ("UNREAD", 182)
                     } else {
-                        row.badge()
+                        let (raw, color) = row.badge();
+                        let cells = if w < 14 {
+                            3
+                        } else {
+                            w.saturating_sub(10).max(7)
+                        };
+                        (
+                            i18n::pane_label(&row.state, self.lang, cells).unwrap_or(raw),
+                            color,
+                        )
                     };
                     let selected = i == self.selected;
                     let bg = if selected { SELECTED } else { NIGHT };
@@ -562,14 +573,15 @@ impl List {
                         put(&row.name, w, INK, bg, selected)?;
                     } else {
                         put(active, 1, BLUE, bg, true)?;
+                        let status = label.chars().count().max(7);
                         put(
                             &row.name,
-                            w - 11,
+                            w - status - 4,
                             if selected { GOLD } else { INK },
                             bg,
                             selected,
                         )?;
-                        put(&format!(" {label:>7} "), 9, color, bg, false)?;
+                        put(&format!(" {label:>status$} "), status + 2, color, bg, false)?;
                     }
                 } else if count == 0 && y == first {
                     let msg = if let Some(e) = &self.error {
@@ -815,7 +827,10 @@ pub fn run(
     terminal::enable_raw_mode()?;
     let _guard = Screen;
     execute!(output, EnterAlternateScreen, Hide, EnableMouseCapture)?;
-    let mut list = List::default();
+    let mut list = List {
+        lang: Lang::from_env(),
+        ..List::default()
+    };
     let mut activated = None;
     let updates = Updates::start(refresh, read_input)?;
     let wake = &updates.wake;
@@ -963,6 +978,31 @@ mod tests {
     }
     fn key(l: &mut List, code: KeyCode) -> Action {
         l.key(KeyEvent::new(code, KeyModifiers::NONE), 2)
+    }
+
+    #[test]
+    fn presentation_preserves_state_filters_in_both_languages() {
+        for (lang, wide, compact) in [
+            (Lang::En, ["APPROVAL", "STANDBY"], ["APP", "STB"]),
+            (Lang::Tr, ["ONAY BEKLİYOR", "BEKLEMEDE"], ["ONY", "BKL"]),
+        ] {
+            let mut list = List {
+                lang,
+                ..List::default()
+            };
+            list.replace(vec![row("%1", "blocked", false), row("%2", "idle", true)]);
+            for (i, state) in ["blocked", "idle"].iter().enumerate() {
+                list.query = state.to_string();
+                list.filter();
+                assert_eq!(list.visible, [i]);
+                for (cols, expected) in [(26, wide[i]), (12, compact[i])] {
+                    let mut frame = Vec::new();
+                    list.draw(&mut frame, Layout::new(cols, 1)).unwrap();
+                    assert!(String::from_utf8_lossy(&frame).contains(expected));
+                    assert_eq!(list.current().unwrap().state, *state);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1170,7 +1210,14 @@ mod tests {
         let mut frame = Vec::new();
         l.draw(&mut frame, size).unwrap();
         let text = String::from_utf8_lossy(&frame);
-        for marker in ["windows", "agents", "design-system", "BLOCKED", "WORKING"] {
+        for marker in [
+            "windows",
+            "agents",
+            "design-system",
+            "APPROVAL",
+            "WORKING",
+            "STANDBY",
+        ] {
             assert!(text.contains(marker));
         }
         assert!(matches!(

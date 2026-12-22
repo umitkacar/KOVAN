@@ -13,6 +13,8 @@ export KOVAN_LANGUAGE=en   # İngilizce arayüz
 
 Ayar yoksa sistem dili kullanılır: `LC_ALL`, `LC_MESSAGES` veya `LANG` Türkçeyse (`tr_TR.UTF-8` gibi) arayüz Türkçe açılır.
 
+Home ekranı ile `inbox` ve `wait` metin çıktılarında `blocked` için **ONAY BEKLİYOR**, `idle` için **BEKLEMEDE** gösterilir. Aramalarda, `--until` seçeneğinde ve JSON çıktısında `blocked` ve `idle` adları korunur. Çıkış kodları değişmez.
+
 ## Kurulum (Ubuntu ve macOS)
 
 ```sh
