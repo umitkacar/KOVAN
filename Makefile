@@ -27,6 +27,7 @@ KOVAN_BIN ?= $(OUT)/debug/kovan
 integration: core
 	bash tests/assertions.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor-path.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/temp-growth.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/smoke.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/start.sh
@@ -63,6 +64,7 @@ check: core check-vendor
 	cargo clippy --offline --locked --all-targets -- -D warnings
 	$(MAKE) check-core
 	bash tests/source-path.sh
+	bash tests/signature.sh
 	bash tests/core-links.sh
 
 PREFIX ?= $(HOME)/.local
@@ -87,6 +89,11 @@ dmg: package
 .PHONY: distribution
 distribution:
 	python3 -IB scripts/distribute.py "$(OUT)/dist" "$(OUT)/distribution"
+
+# The signed release from end to end, with made-up files and keys. Needs no build.
+.PHONY: check-signature
+check-signature:
+	bash tests/signature.sh
 
 demo: rust
 	"$(OUT)/release/kovan" demo

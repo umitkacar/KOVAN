@@ -46,12 +46,13 @@ cargo fetch --locked
 
 ```sh
 make distribution
+bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution   # the release owner
 bash tests/distribution.sh "$PWD/target/distribution"
 ```
 
-Use a fresh output folder for every assembly. The [assembler](../scripts/distribute.py) checks both native payload manifests, platform labels, notices, lockfiles, and outer checksums. It creates a self-contained npm tarball with both native pairs and no installation hooks, a Homebrew formula with archive hashes, a pinned shell installer, and a SHA-256 inventory. It never publishes. The test uses a local package with npm scripts and binary linking disabled, invokes its entry point, repeats the shell install, and refuses a corrupted archive. It requires Node 18+, npm and jq.
+Use a fresh output folder for every assembly. The [assembler](../scripts/distribute.py) checks both native payload manifests, platform labels, notices, lockfiles, and outer checksums. It creates a self-contained npm tarball with both native pairs and no installation hooks, a Homebrew formula with archive hashes, a pinned shell installer, and a SHA-256 inventory. It never publishes or signs. With the public release key in `release-signers` the installer demands a signature; without one it says that the release is not signed. The test uses a local package with npm scripts and binary linking disabled, invokes its entry point, repeats the shell install, and refuses a corrupted archive. It requires Node 18+, npm and jq.
 
-To install offline from a trusted and verified distribution directory with both the installer and native archive present, use an empty prefix:
+To install offline from a signed distribution directory with the installer, the native archive, `SHA256SUMS` and `SHA256SUMS.sig`, use an empty prefix:
 
 ```sh
 KOVAN_ARCHIVE_DIR="$PWD" KOVAN_PREFIX="$HOME/.local/kovan-preview" sh ./install.sh
@@ -62,5 +63,20 @@ KOVAN_ARCHIVE_DIR="$PWD" KOVAN_PREFIX="$HOME/.local/kovan-preview" sh ./install.
 
 1. Confirm the candidate revision, binary versions and target architectures. Test clean hosts, including an Apple Silicon Mac without developer dependencies.
 2. For public Mac distribution, sign the binaries with an authorized Developer ID identity before assembly (`bash scripts/sign-macos.sh "Developer ID Application: NAME (TEAMID)" NOTARY_PROFILE` on the release owner's Mac does this whole step in one run). Rebuild and verify the archive and DMG. Complete notarization and stapling, refresh the digest of the final image, then assemble again. A checksum alone does not establish publisher identity.
-3. Have the release owner sign the final SHA256SUMS separately. Verify the signature against a previously trusted release key, then verify every file. Never place signing credentials in the source tree.
+3. The release owner signs the final `SHA256SUMS` with `bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution`. The script first checks every file against the list, and it writes the signature only when it matches `release-signers`. Assemble and sign on one computer, one right after the other: the script cannot see that a folder was exchanged as a whole. Sign last: a file that changes afterwards needs a new assembly and a new signature. Then run `bash tests/distribution.sh "$PWD/target/distribution"`. Never place the private key in the source tree.
 4. Publish only approved assets for the exact version. Check the package name and ownership on npm before setting a public tag. Verify the tap formula against the downloaded archives. Test the public commands again from fresh environments before marking them available.
+
+## Release key
+
+The key signs releases of KOVAN and nothing else. The owner makes it once, with a passphrase, and keeps the private half:
+
+```sh
+ssh-keygen -t ed25519 -C "KOVAN release" -f ~/.ssh/kovan-release
+python3 -IB scripts/release-key.py set ~/.ssh/kovan-release.pub
+```
+
+The second command writes the public half into `release-signers`, the README and the install guide. `make check-signature` tests the whole chain with keys made for the test.
+
+Homebrew and npm do not check this signature. Say so in the guide when one of them is published.
+
+If the key is lost or stolen, make a new one, run the second command again and announce the new fingerprint. An SSH key has no revocation that reaches users by itself: a copy of the old installer goes on accepting the old key.
