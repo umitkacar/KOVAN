@@ -1057,12 +1057,15 @@ fn prompt_box_top_border_index(lines: &[&str]) -> Option<usize> {
     // A long title can leave only the trailing rule glyph. Accept that
     // shape only directly above a composer with a full lower rule.
     let bottom = lines.iter().rposition(|line| is_horizontal_rule(line))?;
-    // A selector below the last rule belongs to a newer prompt or dialog.
-    // Do not pair that rule with an earlier composer, titled or plain.
-    if lines[bottom + 1..]
-        .iter()
-        .any(|line| line.trim_start().starts_with('❯'))
-    {
+    // Only a numbered choice identifies a dialog here. Completion menus
+    // and status rows can also start with ❯ below a real draft.
+    if lines[bottom + 1..].iter().any(|line| {
+        line.trim_start().strip_prefix('❯').is_some_and(|rest| {
+            let rest = rest.trim_start();
+            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            digits.len() < rest.len() && digits.starts_with(". ")
+        })
+    }) {
         return None;
     }
     // Only blank or indented rows continue a draft. A flush-left answer

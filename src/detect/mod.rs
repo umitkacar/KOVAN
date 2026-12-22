@@ -2455,3 +2455,27 @@ fn edit_dialog_below_wrapped_prompt() {
 fn edit_dialog_below_indented_output() {
     assert_edit_dialog_after_prompt("❯ old question\n  ⎿  Running…");
 }
+
+#[test]
+fn claude_menu_below_box_preserves_draft() {
+    for top in ["──────────", " Project summary ─"] {
+        let frame = format!("{top}\n❯ /com\n──────────\n❯ /compact\n  /compare");
+        assert_eq!(
+            classify("claude", &frame, "✳ ready"),
+            ("unknown".into(), "composer_has_text".into()),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn claude_status_below_box_preserves_draft() {
+    for status in ["❯ project  main", "❯ main", "❯ . project", "❯ 1.project"] {
+        let frame = format!(" Project summary ─\n❯ unfinished\n──────────\n{status}");
+        assert_eq!(
+            classify("claude", &frame, "✳ ready"),
+            ("unknown".into(), "composer_has_text".into()),
+            "{frame}"
+        );
+    }
+}
