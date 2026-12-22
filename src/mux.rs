@@ -33,6 +33,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan -S PATH desk --operator --groups FILE  Use an authorized keyboard on a managed server
   kovan -S PATH desk --groups FILE --monitor   Read-only worker visibility
   kovan machines FILE [--json]         Live inventory from explicitly configured hosts
+  kovan machines FILE --config --json  The checked configuration, nobody is contacted
   kovan roster [--local] [--json]                Optional read-only mesh-list roster
   kovan desk --machines FILE [--mesh]  Monitor hosts, input requires input=true per host
   kovan flow PROJECT status          Agent freshness, capacity and task progress
@@ -83,6 +84,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan -S PATH desk --operator --groups FILE  Yönetilen sunucuda yetkili klavye
   kovan -S PATH desk --groups FILE --monitor   Salt okunur işçi görünümü
   kovan machines FILE [--json]         Açıkça yapılandırılmış makinelerin canlı envanteri
+  kovan machines FILE --config --json  Denetlenmiş yapılandırma, hiçbir makineye bağlanılmaz
   kovan roster [--local] [--json]                İsteğe bağlı, salt okunur mesh-list listesi
   kovan desk --machines FILE [--mesh]  Makineleri izle; yazmak için makine başına input=true
   kovan flow PROJECT status          Ajan tazeliği, kapasite ve görev ilerlemesi

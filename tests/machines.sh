@@ -106,6 +106,65 @@ SH
         : >"$TRACE"
         printf '[[machine]]\nname="Mac"\nssh=%s\n' "$1" >"$root/routes.toml"
     }
+    # The checked file as JSON: every default filled in, the order kept, and no route tried.
+    : >"$TRACE"
+    cat >"$root/config.toml" <<'TOML'
+[[machine]]
+name = "zeta"
+ssh = ["wired", "ops@wifi"]
+colony = "outside"
+input = true
+[[machine]]
+name = "Alpha"
+[[machine]]
+name = "beta"
+ssh = "tail"
+program = "/opt/k/bin/kovan"
+server = "work"
+operator = true
+[[machine]]
+name = "own"
+socket = "/run/own.sock"
+colony = "ours"
+TOML
+    for flags in "--config --json" "--json --config"; do
+        # shellcheck disable=SC2086
+        "$bin" machines "$root/config.toml" $flags >"$root/config.json"
+        jq -e '. == {version: 1, machines: [
+            {name: "zeta", colony: "outside", ssh: ["wired", "ops@wifi"], program: "kovan", server: "kovan", input: true, operator: false},
+            {name: "Alpha", server: "kovan", input: false, operator: false},
+            {name: "beta", ssh: ["tail"], program: "/opt/k/bin/kovan", server: "work", input: false, operator: true},
+            {name: "own", colony: "ours", socket: "/run/own.sock", input: false, operator: false}]}' "$root/config.json" >/dev/null || fail "$(cat "$root/config.json")"
+    done
+    # What is refused before a contact is refused here, with the same words and no JSON.
+    refused=0
+    while IFS= read -r body; do
+        printf '%b' "$body" >"$root/config.toml"
+        for flags in "--json" "--config --json"; do
+            rc=0
+            # shellcheck disable=SC2086
+            "$bin" machines "$root/config.toml" $flags >"$root/${flags// /}.out" 2>"$root/${flags// /}.err" || rc=$?
+            [[ $rc == 1 && ! -s $root/${flags// /}.out ]] || fail "accepted: $body"
+        done
+        cmp "$root/--json.err" "$root/--config--json.err" || fail "another message: $body"
+        refused=$((refused + 1))
+    done <<'CASES'
+[[machine]]\n
+machine = []\n
+[[machine]]\nname="a"\nunknown=1\n
+[[machine]]\nname="a"\n[[machine]]\nname="A"\nserver="b"\n
+[[machine]]\nname="a"\n[[machine]]\nname="b"\n
+[[machine]]\nname="a"\nssh=[]\n
+[[machine]]\nname="a"\nssh="-oProxyCommand=x"\n
+[[machine]]\nname="a"\nssh="h"\nprogram="/opt/../kovan"\n
+[[machine]]\nname="a"\nprogram="/opt/kovan"\n
+[[machine]]\nname="a"\nsocket="relative"\n
+[[machine]]\nname="a"\nsocket="/s"\nserver="b"\n
+CASES
+    [[ $refused == 11 ]] || fail "only $refused cases ran"
+    if "$bin" machines "$root/none.toml" --config --json >"$root/result.txt" 2>/dev/null || [[ -s $root/result.txt ]]; then fail "a missing file"; fi
+    if "$bin" machines "$root/config.toml" --config >/dev/null 2>&1; then fail "--config alone"; fi
+    [[ ! -s $TRACE ]] || fail "a machine was contacted: $(cat "$TRACE")"
     routes '["wired","wifi","tail"]'
     "$bin" machines "$root/routes.toml" --json >"$root/result.json"
     jq -e '.complete and .machines[0].online and .machines[0].route=="tail"' "$root/result.json" >/dev/null

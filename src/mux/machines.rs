@@ -113,6 +113,42 @@ struct Machine {
     operator: bool,
 }
 
+/// One checked entry of the file, with the values that KOVAN itself would use.
+#[derive(Serialize)]
+struct Configured<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    colony: Option<Colony>,
+    /// The routes in their order. Absent for a machine on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh: Option<&'a [String]>,
+    /// The program at the other end of the route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    program: Option<&'a str>,
+    /// Either a socket or a server name says which tmux server it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    socket: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<&'a str>,
+    input: bool,
+    operator: bool,
+}
+
+impl<'a> From<&'a Machine> for Configured<'a> {
+    fn from(m: &'a Machine) -> Self {
+        Self {
+            name: &m.name,
+            colony: m.colony,
+            ssh: m.ssh.as_ref().map(|routes| routes.aliases.as_slice()),
+            program: m.ssh.as_ref().map(|_| m.program()),
+            socket: m.socket.as_deref(),
+            server: m.socket.is_none().then(|| m.server()),
+            input: m.input,
+            operator: m.operator,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Colony {
@@ -459,6 +495,9 @@ fn check_target(mux: &Mux, pin: &Pin) -> io::Result<()> {
 }
 
 impl Machine {
+    fn program(&self) -> &str {
+        self.program.as_deref().unwrap_or("kovan")
+    }
     fn server(&self) -> &str {
         self.server.as_deref().unwrap_or("kovan")
     }
@@ -534,7 +573,7 @@ impl Machine {
                 c.arg("true");
                 return Ok(c);
             }
-            c.arg(self.program.as_deref().unwrap_or("kovan"));
+            c.arg(self.program());
             c
         } else {
             Command::new(env::current_exe()?)
@@ -689,6 +728,17 @@ struct Status {
     error: Option<String>,
     panes: Vec<Row>,
 }
+/// The file as it is, after the same checks as before a contact.
+fn configured(file: &str) -> io::Result<()> {
+    let machines = load(file)?;
+    let machines: Vec<Configured<'_>> = machines.iter().map(Configured::from).collect();
+    println!(
+        "{}",
+        serde_json::json!({"version": PROTOCOL, "machines": machines})
+    );
+    Ok(())
+}
+
 fn list(file: &str, json: bool) -> io::Result<()> {
     let machines = load(file)?;
     let rows = thread::scope(|s| {
@@ -751,12 +801,16 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         ("machine-flow", []) => flow::receive(mux),
         ("machines", ["--help" | "-h"]) => {
             println!(
-                "kovan machines FILE [--json]   Show configured endpoints and pane identities"
+                "kovan machines FILE [--json]   Show configured endpoints and pane identities\n\
+                 kovan machines FILE --config --json   Print the checked file, contact nobody"
             );
             Ok(())
         }
         ("machines", [file]) => list(file, false),
         ("machines", [file, "--json"]) => list(file, true),
+        ("machines", [file, "--config", "--json"] | [file, "--json", "--config"]) => {
+            configured(file)
+        }
         ("roster", ["--local"]) => roster::list_with_local(mux, false),
         ("roster", ["--local", "--json"] | ["--json", "--local"]) => {
             roster::list_with_local(mux, true)
