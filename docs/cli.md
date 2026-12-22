@@ -62,6 +62,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `start`, `demo` | Create or resume a managed session | — |
 | `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
 | `list` | Panes of one session | always JSON |
+| `snapshot` | Identity, state, reason and read time of every pane of a server | always JSON |
 | `preview` | Read the end of one pane | `--json` required |
 | `classify` | Classify a screen read from stdin | always JSON |
 | `report` | Publish a 30-second status for the calling pane | — |
@@ -229,6 +230,14 @@ Prints the non-sidebar panes of one session as one JSON array (there is no `--js
 $ kovan -L kovan -t studio list
 [{"pane_state":"unknown","codename":null,"job_count":null,"activity_status":"disabled","activity_observed_at":null,"state_source":"pane","state_reason":"terminal process","id":"%0","name":"bash %0","window":"0 work","agent":null,"kind":"terminal","state":"unknown","detail":"terminal process","active":true,"task":"","lane":""}]
 ```
+
+### `snapshot`
+
+```text
+kovan [-L NAME | -S SOCKET] snapshot [--names]
+```
+
+Prints one versioned JSON object for the whole server, for a client that draws agent states beside live terminals. Each pane carries its full identity (server, session, window, pane, and the process of the agent), its state with the reason, the time of the read and the age of the evidence, all from one pass. It changes nothing. `--names` adds the session, window and pane labels, which can hold any text; a task title, report text, command or screen line is never in it. The output is always JSON, `--json` is accepted. It does not take `-t SESSION`. A failure exits 1 without JSON. [Fields](json-api.md#snapshot) <!-- src/mux/snapshot.rs -->
 
 ### `preview`
 
