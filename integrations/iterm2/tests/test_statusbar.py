@@ -83,6 +83,18 @@ class Report(unittest.TestCase):
         edge = statusbar._report("1000/codex/idle", now_ms=1000 + statusbar.REPORT_EFFECT_MS)
         self.assertFalse(edge.endswith("(expired)"))                      # exactly 30 s is still the effect window
 
+    def test_malformed_numeric_report_is_shown_as_plain_text(self):
+        for stamp in ("²", "١٢٣"):
+            with self.subTest(length=len(stamp)):
+                raw = f"{stamp}/codex/idle"
+                self.assertIn(f"last report {raw}", statusbar.explain(pane(report=raw)))
+
+    def test_long_numeric_report_still_renders(self):
+        # Python's integer digit limit is configurable. Both the plain fallback
+        # and the out-of-range timestamp rendering must keep the supplied digits.
+        stamp = "9" * 5000
+        self.assertIn(stamp, statusbar.explain(pane(report=f"{stamp}/codex/idle")))
+
     def test_no_report_adds_nothing_and_an_odd_one_is_plain(self):
         self.assertNotIn("last report", statusbar.explain(pane(report=None)))
         self.assertIn("last report 99999999999999999999 x", statusbar.explain(pane(report="99999999999999999999 x")))

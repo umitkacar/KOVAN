@@ -80,29 +80,8 @@ fn tint(state: &str) -> u8 {
 }
 
 // Pad in terminal cells. Do not replay escapes, directional controls or pasted newlines.
-pub(crate) fn fit(text: &str, mut left: usize) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if left == 0 {
-            break;
-        }
-        let c = if c.is_control() || c.is_whitespace() {
-            ' '
-        } else {
-            c
-        };
-        let n = c.width().unwrap_or(0);
-        if n == 0 || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
-            continue;
-        }
-        if n > left {
-            break;
-        }
-        out.push(c);
-        left -= n;
-    }
-    out.push_str(&" ".repeat(left));
-    out
+pub(crate) fn fit(text: &str, width: usize) -> String {
+    crate::board::fit_cells(text, width, false)
 }
 
 #[derive(Clone, Copy)]
@@ -300,7 +279,7 @@ impl Rail {
     }
 
     fn rebuild(&mut self) {
-        let needle = self.query.to_lowercase();
+        let needle = i18n::search_text(&self.query);
         self.visible.clear();
         self.lines.clear();
         // Group in first-seen order. Duplicate labels and pane ids across
@@ -318,7 +297,7 @@ impl Rail {
             if !needle.is_empty()
                 && ![&item.group, &item.label, &item.state]
                     .iter()
-                    .any(|s| s.to_lowercase().contains(&needle))
+                    .any(|s| i18n::search_text(s).contains(&needle))
             {
                 continue;
             }
@@ -636,6 +615,8 @@ impl Rail {
                 } else {
                     let hint = if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
                         t(Msg::HintLocal)
+                    } else if self.current().is_some_and(|i| i.label.starts_with("? ")) {
+                        t(Msg::HintFeed)
                     } else if self.current().is_some_and(|i| i.label.ends_with(" ?")) {
                         t(Msg::HintComposer)
                     } else if !self.read_only && std::env::var_os("KOVAN_OBSERVER").is_some() {
@@ -1025,6 +1006,36 @@ mod tests {
     }
 
     #[test]
+    fn rail_search_matches_dotted_i() {
+        let mut rail = Rail::default();
+        rail.replace(Ok(vec![
+            item("İnceleme", "first", false),
+            item("Other", "second", true),
+        ]));
+        for query in ["ince", "İNCE", "I\u{307}nce"] {
+            rail.query = query.into();
+            rail.rebuild();
+            assert_eq!(rail.visible, [0], "{query}");
+        }
+    }
+
+    #[test]
+    fn selected_feed_marker_explains_unavailability() {
+        for (lang, hint) in [(Lang::En, "Feed unavailable"), (Lang::Tr, "Veri akışı yok")] {
+            let mut rail = Rail {
+                lang,
+                ..Rail::default()
+            };
+            let mut worker = item("Desk", "desk/1", true);
+            worker.label = "? worker".into();
+            rail.replace(Ok(vec![worker]));
+            let mut frame = Vec::new();
+            rail.draw(&mut frame, Layout::new(32, 8, false)).unwrap();
+            assert!(String::from_utf8_lossy(&frame).contains(hint));
+        }
+    }
+
+    #[test]
     fn section_lines_never_activate_or_renumber_a_machine() {
         let mut r = Rail::default();
         for (name, section) in [
@@ -1277,6 +1288,13 @@ mod tests {
         key(&mut r, KeyCode::Esc);
         assert_eq!(r.current().unwrap().key, "two");
         assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Quit));
+    }
+
+    #[test]
+    fn rail_fits_decomposed_labels_at_the_edge() {
+        assert_eq!(fit("I\u{307}stanbul", 1), "I\u{307}");
+        assert_eq!(fit("c\u{327}ay", 4), "c\u{327}ay ");
+        assert_eq!(fit("\u{301}x\u{200f}y", 2), "xy");
     }
 
     #[test]

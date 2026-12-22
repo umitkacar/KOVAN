@@ -1,6 +1,11 @@
 //! One message catalog for the user-visible text, in English and Turkish (#175).
 //! A call site names a key and never branches on the language.
 
+/// Match both spellings of dotted capital I without stripping unrelated accents.
+pub(crate) fn search_text(text: &str) -> String {
+    text.to_lowercase().replace("i\u{307}", "i")
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Lang {
     #[default]
@@ -106,6 +111,7 @@ catalog! {
     NavQuit => " ↵ Open q Quit", " ↵ Aç q Çık";
     NavOpen => " ↵ Open", " ↵ Aç";
     HintLocal => " ◇ Local · unregistered", " ◇ Yerel · kayıt dışı";
+    HintFeed => " ? Feed unavailable", " ? Veri akışı yok";
     HintComposer => " ? Composer unconfirmed", " ? Giriş doğrulanamadı";
     HintObserver => " Read only · F9 Menu · / Find", " Salt okunur · F9 Menü · / Ara";
     HintMonitor => " / Find   q Exit   Read only", " / Ara   q Çık   Salt okunur";

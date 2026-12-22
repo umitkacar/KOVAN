@@ -1,4 +1,5 @@
 //! Local, read-only pane list. Only a click, Enter or Tab requests focus.
+use crate::rail::fit;
 use crate::zoom;
 use std::io::{self, Write};
 use std::sync::{
@@ -86,7 +87,7 @@ impl Row {
                 self.badge().0,
             ]
             .iter()
-            .any(|s| s.to_lowercase().contains(needle))
+            .any(|s| crate::i18n::search_text(s).contains(needle))
     }
 }
 
@@ -102,32 +103,6 @@ impl Drop for Screen {
         );
         let _ = terminal::disable_raw_mode();
     }
-}
-
-// No pane-supplied escape codes, direction overrides or overflowing wide glyphs.
-fn fit(text: &str, mut cells: usize) -> String {
-    let mut out = String::new();
-    for ch in text.chars() {
-        if cells == 0 {
-            break;
-        }
-        let ch = if ch.is_control() || ch.is_whitespace() {
-            ' '
-        } else {
-            ch
-        };
-        let width = ch.width().unwrap_or(0);
-        if width == 0 || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
-            continue;
-        }
-        if width > cells {
-            break;
-        }
-        out.push(ch);
-        cells -= width;
-    }
-    out.push_str(&" ".repeat(cells));
-    out
 }
 
 #[derive(Clone, Copy)]
@@ -275,7 +250,7 @@ impl List {
     }
 
     fn filter(&mut self) {
-        let needle = self.query.to_lowercase();
+        let needle = crate::i18n::search_text(&self.query);
         self.visible = self
             .rows
             .iter()
@@ -582,7 +557,8 @@ impl List {
                     let active = if row.active { "▸" } else { " " };
                     put(mark, 1, GOLD, bg, true)?;
                     if w < 14 {
-                        put(&label[..3], 4, color, bg, true)?;
+                        put(label, 3, color, bg, true)?;
+                        put(" ", 1, color, bg, true)?;
                         put(&row.name, w, INK, bg, selected)?;
                     } else {
                         put(active, 1, BLUE, bg, true)?;
@@ -990,6 +966,32 @@ mod tests {
     }
 
     #[test]
+    fn narrow_background_badge_survives_resize() {
+        let mut list = List::default();
+        list.replace(vec![row("%1", "background", true)]);
+        for cols in [14, 13, 3, 1, 9] {
+            let mut frame = Vec::new();
+            list.draw(&mut frame, Layout::new(cols, 1)).unwrap();
+            if cols >= 3 {
+                assert!(String::from_utf8_lossy(&frame).contains("BG"));
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_search_matches_dotted_i() {
+        let mut list = List::default();
+        let mut target = row("%1", "working", false);
+        target.name = "İnceleme".into();
+        list.replace(vec![target, row("%2", "idle", true)]);
+        for query in ["ince", "İNCE", "I\u{307}nce"] {
+            list.query = query.into();
+            list.filter();
+            assert_eq!(list.visible, [0], "{query}");
+        }
+    }
+
+    #[test]
     fn keyboard_wakes_the_ui_while_a_scan_is_pending() {
         // Hold a scan in progress until the event channel has delivered a key.
         let (begin, ready) = mpsc::channel();
@@ -1197,6 +1199,13 @@ mod tests {
         assert!(list.unseen.contains("%2"));
         list.replace(vec![]);
         assert!(list.unseen.is_empty());
+    }
+
+    #[test]
+    fn sidebar_fits_decomposed_labels_at_the_edge() {
+        assert_eq!(fit("I\u{307}stanbul", 1), "I\u{307}");
+        assert_eq!(fit("c\u{327}ay", 4), "c\u{327}ay ");
+        assert_eq!(fit("\u{301}x\u{200f}y", 2), "xy");
     }
 
     #[test]
