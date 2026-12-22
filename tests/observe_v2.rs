@@ -176,3 +176,12 @@ fn attention_wins_over_a_running_watch() {
     data["snapshot"] = json!([{}, {}]);
     observe(&["--replay", "claude"], data, false);
 }
+
+#[test]
+fn hunt_positional_replay_cannot_claim_verification() {
+    let mut input = verified_replay();
+    for event in input["events"].as_array_mut().unwrap() {
+        *event = json!([event["attempt"], event["seq"], event["event"]]);
+    }
+    observe(&["--replay", "codex"], input, false);
+}
