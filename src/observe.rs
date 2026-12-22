@@ -1,7 +1,7 @@
 //! Opt-in evidence projection. No event authorizes work or writes to a pane.
 //! Only fixed labels leave this module, including on malformed input.
 use serde_json::{json, Value};
-use std::io::{self, IsTerminal, Read};
+use std::io::{self, IsTerminal, Read, Write};
 
 const LIMIT: u64 = 2 * 1024 * 1024;
 
@@ -52,7 +52,10 @@ pub enum Mode {
 }
 
 pub fn catalog() {
-    println!("{}", basic::catalog());
+    if let Err(error) = writeln!(io::stdout().lock(), "{}", basic::catalog()) {
+        let _ = writeln!(io::stderr().lock(), "kovan: {error}");
+        std::process::exit(1);
+    }
 }
 
 pub fn run(provider: &str, mode: Mode) -> io::Result<()> {
@@ -74,8 +77,7 @@ pub fn run(provider: &str, mode: Mode) -> io::Result<()> {
             basic::normalize(snapshot, Some(task))
         }
     };
-    println!("{}", result);
-    Ok(())
+    writeln!(io::stdout().lock(), "{result}")
 }
 
 #[cfg(test)]
