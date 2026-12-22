@@ -42,11 +42,11 @@ Use the returned attempt number. The first attempt is 1. Only a different review
 ### Say for which version
 
 ```sh
-kovan -L kovan flow studio result docs1 reader 1 ok "Install check passed" "checks/install.log" --subject 4f2a91c
-kovan -L kovan flow studio verify docs1 reviewer 1 --subject 4f2a91c
+kovan -L kovan flow studio result docs1 reader 1 ok "Install check passed" "checks/install.log" --subject "$(git rev-parse HEAD)"
+kovan -L kovan flow studio verify docs1 reviewer 1 --subject "$(git rev-parse HEAD)"
 ```
 
-`--subject` names the version of the work, in a word of your own. A review for another version is refused, and so is one that leaves the word out when the result has it. A result without a version cannot get one from the reviewer. If the work changes after the result, use a new task or a retry. Flow compares the two words and does not know what they mean. With git, a good word for a review is the patch ID of the change (`git diff-tree -p BASE TREE | git patch-id --stable`): it stays the same when something else lands first, and a commit or a tree does not.
+`--subject` names the version of the work, in a word of your own. A review for another version is refused, and so is one that leaves the word out when the result has it. A result without a version cannot get one from the reviewer. If the work changes after the result, use a new task or a retry. Flow compares the two words and does not know what they mean. With git, use the full commit of the head that was reviewed: it stays the same when something else lands first, and every new commit asks for a new review.
 
 `show` then has `"review":"subject"`. Without a version, also in a journal from before this option, it has `"review":"no version given"`, and the desk shows `REVIEWED` in place of `VERIFIED`.
 
