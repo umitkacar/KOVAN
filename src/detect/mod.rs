@@ -2428,3 +2428,30 @@ fn old_titled_prompt_does_not_hide_three_numbered_options() {
         ("blocked".into(), "bash_permission_prompt".into())
     );
 }
+
+#[cfg(test)]
+fn assert_edit_dialog_after_prompt(history: &str) {
+    for border in [" Project summary ─", "──────────────"] {
+        let frame = format!("{border}\n{history}\n──────────────\nDo you want to make this edit to a.rs?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend");
+        assert_eq!(
+            classify("claude", &frame, "✳ ready"),
+            ("blocked".into(), "legacy_no_prompt_blocker".into()),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn edit_dialog_directly_below_prompt() {
+    assert_edit_dialog_after_prompt("❯ old question\n");
+}
+
+#[test]
+fn edit_dialog_below_wrapped_prompt() {
+    assert_edit_dialog_after_prompt("❯ old question\n  continued");
+}
+
+#[test]
+fn edit_dialog_below_indented_output() {
+    assert_edit_dialog_after_prompt("❯ old question\n  ⎿  Running…");
+}
