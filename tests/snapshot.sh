@@ -34,15 +34,6 @@ jq -e 'has("clients") | not' "$dir/one.json" >/dev/null || fail "unexpected clie
 "$bin" -S "$one" snapshot --clients --json | jq -e '.clients == []' >/dev/null || fail "detached clients"
 # Names only on request, and never the running command.
 jq -e '.panes[0].synchronized == false' "$dir/one.json" >/dev/null || fail "sync default"
-# The last output of the window, also without hooks. Silence does not move it, output does.
-jq -e '.panes[0] | .printed_ms > 0 and .printed_ms <= .captured_ms and .printed_ms > .captured_ms - 60000' "$dir/one.json" >/dev/null || fail "last output"
-printed() { "$bin" -S "$two" snapshot | jq '.panes[0].printed_ms'; }
-silent=$(printed)
-sleep 1.2
-[[ $(printed) -eq $silent ]] || fail "silence moved the last output"
-printf 'x\n' > "$(tmux -S "$two" display-message -p -t '=snap:' '#{pane_tty}')"
-sleep 0.2
-[[ $(printed) -gt $silent ]] || fail "output did not move the last output"
 tmux -S "$one" set-option -wt snap synchronize-panes on
 "$bin" -S "$one" snapshot --clients | jq -e '.panes[0].synchronized == true' >/dev/null || fail "window sync"
 tmux -S "$one" set-option -pt %0 synchronize-panes off

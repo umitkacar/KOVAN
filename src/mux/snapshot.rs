@@ -165,16 +165,17 @@ struct Row {
     state_reason: String,
     active: bool,
     synchronized: bool,
-    /// The last output of the window, as tmux knows it: in whole seconds, and of all its panes.
+    /// The clock of tmux for the window, in whole seconds. An output of any of its panes moves it, and
+    /// so does selecting the window. It is not the time of the last output.
     #[serde(skip_serializing_if = "Option::is_none")]
-    printed_ms: Option<u64>,
+    window_activity_ms: Option<u64>,
     /// Each fact with its witness. Only where the agent's own hooks have recorded something.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     signals: Vec<join::Signal>,
 }
 
 /// The first word of the text that `witness` reads. A clock that was set back gives no time ahead.
-fn printed(text: &str, captured_ms: u64) -> Option<u64> {
+fn window_activity(text: &str, captured_ms: u64) -> Option<u64> {
     let seconds: u64 = text.split(' ').next()?.parse().ok()?;
     (seconds > 0).then(|| seconds.saturating_mul(1000).min(captured_ms))
 }
@@ -468,7 +469,7 @@ fn read(
             state_reason,
             active: pane.active,
             synchronized,
-            printed_ms: printed(rest, captured_ms),
+            window_activity_ms: window_activity(rest, captured_ms),
             signals,
         });
     }
@@ -612,7 +613,7 @@ mod tests {
             state_reason: "osc_title_working".into(),
             active: true,
             synchronized: false,
-            printed_ms: None,
+            window_activity_ms: None,
             signals: Vec::new(),
         }
     }
@@ -747,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn the_last_output_is_read_with_or_without_a_record() {
+    fn the_activity_of_the_window_is_read_with_or_without_a_record() {
         for (text, expected) in [
             ("7 2/5/claude", Some(7_000)),
             ("7 ", Some(7_000)),
@@ -757,7 +758,7 @@ mod tests {
             (" 2/5/claude", None),
             ("x ", None),
         ] {
-            assert_eq!(printed(text, 50_000), expected, "{text:?}");
+            assert_eq!(window_activity(text, 50_000), expected, "{text:?}");
         }
     }
 

@@ -76,8 +76,8 @@ Three traps:
 KOVAN gives three facts and no verdict:
 
 1. **What is open, and since when.** `signals` has a `tool` for each open tool of the turn, an `approval` or `waiting` for each question, `background` and `delegated`, each with its `at_ms`.
-2. **Whether something runs for it.** A `tool` has `processes`, the number of processes below the agent that began since the tool did, and `cpu_ms`, their processor time so far. Compare two readings: if `cpu_ms` grows, it works. A tool that needs no process, such as a web request of the agent itself, has 0. With two open tools the older one counts the processes of both. On macOS both members are absent.
-3. **Since when it is quiet.** `printed_ms` of the pane, with or without hooks.
+2. **Whether something runs below the agent since then.** A `tool` has `processes`, the number of processes below the agent that began since the tool did, and `cpu_ms`, their processor time so far. They are found by their time, not by the tool: with two open tools the same process counts for both, and a process that something else began in that time counts too. Compare two readings: if `cpu_ms` grows, something there works. A tool that needs no process, such as a web request of the agent itself, has 0. On macOS both members are absent.
+3. **Since when the window is quiet, at least.** `window_activity_ms` of the pane, with or without hooks. Nothing was printed after it. It is no proof that something was printed then: an output of a neighbour pane moves it, and so does a person who selects the window.
 
 Who can end it follows from the first one: a tool its process, a question the person, a delegated task the sub-agent. "Stalled" needs a deadline that somebody declared; KOVAN has none and does not use the word.
 
