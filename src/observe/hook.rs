@@ -599,14 +599,29 @@ mod tests {
         ];
         let start = (1, "UserPromptSubmit", json!({}));
         let end = (9, "Stop", json!({"background_tasks": []}));
-        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
             let mut events = vec![start.clone()];
             events.extend(order.map(|n| part[n].clone()));
             let r = play("claude", &events);
-            assert_eq!((r.asked, r.open.len()), (Some((Question::Approval, 4)), 2), "{order:?}");
+            assert_eq!(
+                (r.asked, r.open.len()),
+                (Some((Question::Approval, 4)), 2),
+                "{order:?}"
+            );
             events.insert(1 + order[0], end.clone());
             let r = play("claude", &events);
-            assert_eq!((r.asked, r.open.len(), r.signal), (None, 0, "done"), "{order:?}");
+            assert_eq!(
+                (r.asked, r.open.len(), r.signal),
+                (None, 0, "done"),
+                "{order:?}"
+            );
         }
     }
 
