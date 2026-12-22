@@ -29,6 +29,15 @@ seen() {
     done
     fail "view $1 did not show $2"
 }
+# The terminal echoes input before cat necessarily reads the line. Wait
+# for the complete receipt without sending the input a second time.
+received() {
+    for _ in {1..100}; do
+        if printf '%s\n' "$2" | cmp -s - "$root/$1"; then return 0; fi
+        sleep .05
+    done
+    fail "wrong receipt for $1"
+}
 gone() {
     for _ in {1..100}; do
         if ! tmux -S "$v" has-session -t "=$1" 2>/dev/null; then return 0; fi
@@ -87,11 +96,12 @@ seen shared FIRST
 tmux -S "$v" send-keys -t '=two:' beta Enter
 seen one alpha
 seen two beta
-[[ $(cat "$root/first") == alpha && $(cat "$root/second") == beta ]] || fail "crossed input"
+received first alpha
+received second beta
 tmux -S "$v" send-keys -t '=two:' -l 'İzmir; #{pane_id}'
 tmux -S "$v" send-keys -t '=two:' Enter
 seen two 'İzmir; #{pane_id}'
-[[ $(tail -1 "$root/second") == 'İzmir; #{pane_id}' ]] || fail "changed literal input"
+received second $'beta\nİzmir; #{pane_id}'
 [[ $(sizes) == "$before" ]] || fail "view resized a source window: $before -> $(sizes)"
 echo 'PASS  1,2,4 independent input, selection and size'
 [[ $(tmux -S "$s" list-sessions -F '#{session_name}') == studio ]] || fail "extra session"
@@ -183,7 +193,7 @@ tmux -S "$v" new-session -d -s operator /usr/bin/env -u TMUX -u TMUX_PANE KOVAN_
 seen operator FRESH
 tmux -S "$v" send-keys -t '=operator:' approved Enter
 seen operator approved
-[[ $(cat "$root/fresh") == approved ]] || fail "operator delivery"
+received fresh approved
 tmux -S "$s" rename-session -t '=studio' renamed
 gone operator
 tmux -S "$s" rename-session -t '=renamed' studio
