@@ -28,6 +28,8 @@ pub struct Card {
     pub name: String,
     pub window: String,
     pub state: String,
+    /// The open question is a permission. Display only.
+    pub permission: bool,
     pub task: String,
     pub lane: String,
 }
@@ -51,6 +53,10 @@ impl Card {
             "down" => CORAL,
             _ => MUTED,
         }
+    }
+
+    fn shown(&self) -> &str {
+        i18n::shown(&self.state, self.permission)
     }
 
     fn title(&self) -> &str {
@@ -108,7 +114,7 @@ pub fn summary(cards: &[Card]) -> String {
             let line = format!(
                 "  {}  [{}]  {}  ·  {} / {}",
                 card.id,
-                i18n::pane_label(&card.state, lang, usize::MAX).unwrap_or(&card.state),
+                i18n::pane_label(card.shown(), lang, usize::MAX).unwrap_or(&card.state),
                 card.title(),
                 card.window,
                 card.name
@@ -193,7 +199,7 @@ impl Board {
     fn render(&self, cols: u16, rows: u16) -> Vec<Line> {
         let lang = Lang::from_env();
         let label = |card: &Card, cells| {
-            i18n::pane_label(&card.state, lang, cells)
+            i18n::pane_label(card.shown(), lang, cells)
                 .map(str::to_owned)
                 .unwrap_or_else(|| card.state.to_uppercase())
         };
@@ -578,6 +584,7 @@ mod tests {
             window: "Design".into(),
             task: "Tune labels".into(),
             state: "blocked".into(),
+            permission: true,
             lane: lane.into(),
         }
     }

@@ -27,8 +27,8 @@ wait_line() {
 }
 wait_line READY
 for lang in en tr; do
-    expected=APPROVAL
-    if [[ $lang == tr ]]; then expected="ONAY BEKLİYOR"; fi
+    expected='NEEDS YOU'
+    if [[ $lang == tr ]]; then expected="SİZİ BEKLİYOR"; fi
     result=$(KOVAN_LANGUAGE="$lang" "$bin" -S "$socket" wait "$pane" --until blocked --timeout-ms 2000)
     [[ $result == "$pane $expected" ]] || fail "wait label: $result"
     rc=0
