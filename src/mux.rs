@@ -13,6 +13,7 @@ mod paint;
 mod preview;
 mod snapshot;
 mod tasks;
+mod typed;
 mod wait;
 mod workspace;
 use crate::{

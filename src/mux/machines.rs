@@ -7,7 +7,9 @@ use super::{
     inbox::clean,
     journal, lifecycle,
     paint::{Frame, Screen},
-    parse_rows, session_name, Mux,
+    parse_rows, session_name,
+    typed::{Kind, Typed},
+    Mux,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -821,46 +823,6 @@ const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
 
-/// Follows the marks of a bracketed paste through the batches, also when a mark is cut in two.
-#[derive(Default)]
-struct Paste {
-    tail: Vec<u8>,
-    open: bool,
-}
-
-/// What one batch from our terminal is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Batch {
-    /// Keys alone. They mean the same in every paste mode.
-    Keys,
-    /// A part of a paste between its marks. It was made while the pane wanted those marks.
-    Marked,
-    /// A line end between other bytes: a paste without marks, or many keys at once.
-    Lines,
-}
-
-impl Paste {
-    fn read(&mut self, bytes: &[u8]) -> Batch {
-        let mut marked = self.open;
-        self.tail.extend(bytes);
-        for part in self.tail.windows(6) {
-            match part {
-                b"\x1b[200~" => (self.open, marked) = (true, true),
-                b"\x1b[201~" => (self.open, marked) = (false, true),
-                _ => (),
-            }
-        }
-        self.tail.drain(..self.tail.len().saturating_sub(5));
-        match marked {
-            true => Batch::Marked,
-            false if bytes.len() > 1 && bytes.iter().any(|b| matches!(b, b'\r' | b'\n')) => {
-                Batch::Lines
-            }
-            false => Batch::Keys,
-        }
-    }
-}
-
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
 struct OwnWindow<'a> {
@@ -938,8 +900,13 @@ impl OwnWindow<'_> {
         io::Error::other("--own-window needs the original live, single-pane, unsynchronized target")
     }
 
-    fn pasted_too_late() -> io::Error {
-        io::Error::other("the program changed its paste mode under a paste; paste it again")
+    fn too_late(kind: Kind) -> io::Error {
+        io::Error::other(match kind {
+            Kind::Marked => "the program changed its paste mode under a paste; paste it again",
+            _ => {
+                "the program changed its paste mode while lines were on their way; send them again"
+            }
+        })
     }
 
     // Run the condition and its immediate branch on the same server queue.
@@ -1040,7 +1007,12 @@ impl OwnWindow<'_> {
         let _reset = Reset(saved);
         termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
         let mut out = io::stdout();
-        execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+        execute!(
+            out,
+            terminal::EnterAlternateScreen,
+            terminal::DisableLineWrap,
+            cursor::Hide
+        )?;
         self.check()?;
         let mut frame = self.look()?;
         if let Some(word) = view {
@@ -1060,40 +1032,43 @@ impl OwnWindow<'_> {
             }
         });
         let mut screen = Screen::default();
-        let mut paste = Paste::default();
+        let mut typed = Typed::new(rx);
         let mut wait = FLOWING;
         let mut looked = Instant::now();
         loop {
-            screen.show(&mut out, &frame, terminal::size()?)?;
-            match rx.recv_timeout(wait) {
-                Ok(bytes) => {
+            if screen.show(&mut out, &frame, terminal::size()?)? {
+                typed.asked();
+            }
+            match typed.next(wait) {
+                Ok(batch) => {
                     self.check_subject()?;
-                    if bytes.contains(&0x1d) {
+                    if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     } // Ctrl-]
-                    let batch = paste.read(&bytes);
                     let mut tries = 5;
                     loop {
                         self.check()?;
-                        // Marks that come after the program stopped asking for them would arrive as text.
-                        if batch == Batch::Marked && !frame.bracketed() {
-                            return Err(Self::pasted_too_late());
+                        if batch.outdated(frame.bracketed()) {
+                            return Err(Self::too_late(batch.kind));
                         }
-                        if self.guarded(Some((&bytes, frame.bracketed())))?.is_some() {
+                        let input = Some((&batch.bytes[..], frame.bracketed()));
+                        if self.guarded(input)?.is_some() {
                             break;
                         }
                         // The look has every condition but the paste mode, so it ends the view when one
                         // of them fails. Otherwise the program changed that mode since our last look, as a
                         // prompt does at each line. Keys mean the same under both. A paste does not.
                         frame = self.look()?;
-                        if batch != Batch::Keys {
-                            return Err(Self::pasted_too_late());
+                        if batch.kind != Kind::Keys {
+                            return Err(Self::too_late(batch.kind));
                         }
                         if tries == 0 {
                             return Err(Self::refused());
                         }
                         tries -= 1;
-                        screen.show(&mut out, &frame, terminal::size()?)?;
+                        if screen.show(&mut out, &frame, terminal::size()?)? {
+                            typed.asked();
+                        }
                     }
                     wait = SOON;
                     if looked.elapsed() < LONGEST {
@@ -1646,37 +1621,6 @@ fn exchange_with_timeout(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_batch_is_keys_a_marked_paste_or_lines() {
-        use super::Batch::{Keys, Lines, Marked};
-        let read = |batches: &[&[u8]]| {
-            let mut paste = super::Paste::default();
-            batches.iter().map(|b| paste.read(b)).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            read(&[
-                b"a",
-                b"\r",
-                b"\n",
-                b"\x1b[A",
-                "\u{11f}".as_bytes(),
-                b"\x1b",
-                b"ab"
-            ]),
-            [Keys; 7]
-        );
-        assert_eq!(read(&[b"a\rb", b"ls\n", b"x"]), [Lines, Lines, Keys]);
-        assert_eq!(
-            read(&[b"\x1b[200~one\n", b"\r", b"two\x1b[201~", b"\r"]),
-            [Marked, Marked, Marked, Keys]
-        );
-        // A mark that is cut in two, at its start and at its end.
-        assert_eq!(
-            read(&[b"k\x1b[2", b"00~one", b"\r", b"two\x1b[201", b"~", b"\r"]),
-            [Keys, Marked, Marked, Marked, Marked, Keys]
-        );
-    }
-
     use super::*;
     #[test]
     fn ssh_routes_share_preference_and_rate_limit_failback() {

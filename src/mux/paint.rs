@@ -1,7 +1,7 @@
 //! The picture of a pane, painted on our own terminal.
 //! Nothing that tmux captured goes out as it came in: colours and attributes are read as numbers
 //! and written anew, and every other control sequence is dropped.
-use super::inbox::clean_char;
+use super::{inbox::clean_char, typed::QUESTION};
 use std::io::{self, Write};
 use unicode_width::UnicodeWidthChar;
 
@@ -98,15 +98,17 @@ impl Screen {
         for (_, mode) in MODES {
             write!(out, "\x1b[?{mode}l")?;
         }
-        write!(out, "\x1b[0m")
+        // Rows of the view do not wrap, a shell's rows do.
+        write!(out, "\x1b[?7h\x1b[0m")
     }
 
+    /// True: our terminal was asked for paste marks, and has a question to answer when it obeys.
     pub(super) fn show(
         &mut self,
         out: &mut impl Write,
         frame: &Frame,
         size: (u16, u16),
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
         let top = frame.top(height);
         // A click names a row of our terminal. With rows cut off above, it would name another one of the pane.
@@ -115,10 +117,14 @@ impl Screen {
             modes[FIRST_MOUSE..].fill(false);
         }
         let mut new = Vec::new();
-        for ((_, mode), (old, now)) in MODES.iter().zip(self.modes.iter().zip(modes)) {
+        for ((_, mode), (old, now)) in MODES.iter().zip(self.modes.iter().zip(modes)).rev() {
             if *old != now {
                 write!(new, "\x1b[?{mode}{}", if now { 'h' } else { 'l' })?;
             }
+        }
+        let asks = modes[0] && !self.modes[0];
+        if asks {
+            write!(new, "{QUESTION}")?;
         }
         self.modes = modes;
         if self.size != size {
@@ -140,7 +146,7 @@ impl Screen {
         let cursor =
             (frame.visible && x < width && y - top < height).then_some((y - top + 1, x + 1));
         if new.is_empty() && cursor == self.cursor {
-            return Ok(());
+            return Ok(false);
         }
         self.cursor = cursor;
         write!(out, "\x1b[?25l")?;
@@ -148,7 +154,8 @@ impl Screen {
         if let Some((row, column)) = cursor {
             write!(out, "\x1b[{row};{column}H\x1b[?25h")?;
         }
-        out.flush()
+        out.flush()?;
+        Ok(asks)
     }
 }
 
@@ -385,6 +392,74 @@ mod tests {
     }
 
     #[test]
+    fn random_text_gives_letters_and_colours_only() {
+        const PARTS: [&str; 30] = [
+            "\x1b",
+            "\x1b[",
+            "\x1b]",
+            "\x1bP",
+            "\x1b(",
+            "\x1b\\",
+            "\x07",
+            "\u{9b}",
+            "\u{9d}",
+            "\u{90}",
+            "52;c;",
+            "38;5;",
+            "58:2::1:2:3",
+            "0",
+            "31",
+            "99999999999",
+            ";",
+            ":",
+            "?",
+            "m",
+            "H",
+            "\x0e",
+            "\x0f",
+            "\t",
+            "q",
+            " ",
+            "漢",
+            "e\u{301}",
+            "\u{202e}",
+            "\n",
+        ];
+        let mut seed = 7u64;
+        let mut next = |below: usize| {
+            // xorshift: the same texts in every run
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let text: String = (0..next(24)).map(|_| PARTS[next(PARTS.len())]).collect();
+            let width = next(12);
+            for row in rows(&text, next(3), 4, width) {
+                let mut cells = 0;
+                let mut chars = row.chars();
+                while let Some(ch) = chars.next() {
+                    if ch == '\x1b' {
+                        let rest: String = chars.by_ref().take_while(|c| *c != 'm').collect();
+                        assert!(rest.starts_with("[0"), "{text:?} gave {row:?}");
+                        assert!(
+                            rest[1..]
+                                .chars()
+                                .all(|c| c.is_ascii_digit() || matches!(c, ';' | ':')),
+                            "{text:?} gave {row:?}"
+                        );
+                    } else {
+                        assert_eq!(clean_char(ch), ch, "{text:?} gave {row:?}");
+                        cells += ch.width().unwrap_or(0);
+                    }
+                }
+                assert!(cells <= width, "{text:?} gave {row:?}");
+            }
+        }
+    }
+
+    #[test]
     fn lines_tabs_and_wide_letters_keep_their_cells() {
         assert_eq!(one("\x0elqk\x0fq", 9), "\x1b[0m┌─┐q");
         assert_eq!(one("a\tb\tc", 20), "\x1b[0ma       b       c");
@@ -447,7 +522,7 @@ mod tests {
         let first = show("1 0 1 1 1 0 0 0 0 0", "a  \nb\n", (4, 2));
         assert_eq!(
             first,
-            "\x1b[?25l\x1b[?2004h\x1b[?1h\x1b[0m\x1b[2J\
+            "\x1b[?25l\x1b[?1h\x1b[?2004h\x1b[5n\x1b[0m\x1b[2J\
              \x1b[1;1H\x1b[0m\x1b[2K\x1b[0ma\x1b[2;1H\x1b[0m\x1b[2K\x1b[0mb\x1b[1;2H\x1b[?25h"
         );
         assert_eq!(
@@ -472,11 +547,11 @@ mod tests {
         screen
             .show(&mut out, &frame(clicks, "a\nb\nc\nd"), (4, 4))
             .unwrap();
-        assert!(String::from_utf8_lossy(&out).starts_with("\x1b[?25l\x1b[?1000h\x1b[?1006h"));
+        assert!(String::from_utf8_lossy(&out).starts_with("\x1b[?25l\x1b[?1006h\x1b[?1000h"));
         out.clear();
         screen
             .show(&mut out, &frame(clicks, "a\nb\nc\nd"), (4, 2))
             .unwrap();
-        assert!(String::from_utf8_lossy(&out).starts_with("\x1b[?25l\x1b[?1000l\x1b[?1006l"));
+        assert!(String::from_utf8_lossy(&out).starts_with("\x1b[?25l\x1b[?1006l\x1b[?1000l"));
     }
 }

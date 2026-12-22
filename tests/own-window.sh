@@ -361,7 +361,55 @@ done
 [[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
-echo 'PASS  16 a waiting paste is refused under another paste mode, a key is not'
+# The view knows the new mode now, and the mark of a late paste comes in two parts. No byte of it may arrive.
+for cut in 1 2 3 4 5; do
+    changes_mode "cut-$cut"
+    kill -CONT "$reader"
+    stopped=
+    seen one OFF
+    mark=(1b 5b 32 30 30 7e)
+    tmux -S "$v" send-keys -t '=one:' -H "${mark[@]:0:cut}" ';' send-keys -t '=one:' -H "${mark[@]:cut}" 6f 6e 65 0a
+    gone one
+    [[ ! -s $socket_dir/cut-$cut ]] || fail "a part of a refused paste arrived, cut after $cut"
+done
+# Where the program wants marks, the same two parts arrive whole. Escape and an arrow arrive once each.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > cut-good'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 32 30
+sleep .2
+tmux -S "$v" send-keys -t '=one:' -H 30 7e 6f 6e 65 0a 1b 5b 32 30 31 7e
+sleep .1
+tmux -S "$v" send-keys -t '=one:' -H 1b
+sleep .2
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 41
+printf '\033[200~one\n\033[201~\033\033[A' > "$socket_dir/expected"
+for _ in {1..100}; do
+    if cmp -s "$socket_dir/expected" "$socket_dir/cut-good"; then break; fi
+    sleep .05
+done
+cmp "$socket_dir/expected" "$socket_dir/cut-good" || fail "a paste in two parts, Escape or an arrow"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  16 a waiting paste is refused under another paste mode, whole or in parts, a key is not'
+
+# The other way round, over a slow line: the program asks for marks, and lines come in that our terminal made
+# before it knew. Each line end would act as Enter. What it makes after its answer is new.
+if command -v python3 >/dev/null; then
+    for when in before after; do
+        tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+            "stty raw -echo; printf ASK; dd bs=1 count=1 of=/dev/null 2>/dev/null; printf '\\033[?2004hON'; exec cat > lines-$when"
+        seen shared ASK
+        first=$(pin %0)
+        python3 -I "$(dirname "$0")/slow_terminal.py" "$bin" "$s" "$first" "$when"
+    done
+    [[ ! -s $socket_dir/lines-before ]] || fail "lines made without marks arrived in a program that wants them"
+    cmp <(printf 'one\rtwo\r') "$socket_dir/lines-after" || fail "lines made after the answer"
+    echo 'PASS  17 lines from before the marks are refused, lines after them arrive'
+else
+    echo 'SKIP  17 python3 is missing'
+fi
 
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
