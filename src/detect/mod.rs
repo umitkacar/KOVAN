@@ -110,10 +110,12 @@ const AMP_APPROVAL_OPTIONS: [&str; 4] = [
 
 // An option row of the dialog: the phrase starts the line once a selection marker is removed, so
 // prose that only mentions an option does not count.
+fn amp_option_text(line: &str) -> &str {
+    line.trim_start_matches(|c: char| matches!(c, '>' | '❯' | '›' | '•' | '*') || c.is_whitespace())
+}
+
 fn amp_option_row(line: &str) -> bool {
-    let row = line.trim_start_matches(|c: char| {
-        matches!(c, '>' | '❯' | '›' | '•' | '*') || c.is_whitespace()
-    });
+    let row = amp_option_text(line);
     AMP_APPROVAL_OPTIONS.iter().any(|o| row.starts_with(o))
 }
 
@@ -147,7 +149,7 @@ fn amp_approval_live(screen: &str) -> bool {
                         | "waiting for approval"
                         | "confirm tool call"
                         | "invoke tool"
-                ) || s.starts_with("approve")
+                ) || amp_option_text(&s).starts_with("approve")
                     || s.starts_with("allow editing file:")
                     || s.starts_with("allow creating file:")
             }))
@@ -2244,4 +2246,28 @@ fn packet_shortcuts_never_clear_a_pending_turn() {
             );
         }
     }
+}
+
+#[test]
+fn packet_amp_selected_approval_is_blocked() {
+    for marker in ["❯", ">", "›", "•", "*"] {
+        assert_eq!(
+            classify(
+                "amp",
+                &format!("{marker} Approve\n  Deny with feedback"),
+                "project - amp - session"
+            )
+            .0,
+            "blocked"
+        );
+    }
+    assert_ne!(
+        classify(
+            "amp",
+            "Example: Approve\nDeny with feedback",
+            "project - amp - session"
+        )
+        .0,
+        "blocked"
+    );
 }
