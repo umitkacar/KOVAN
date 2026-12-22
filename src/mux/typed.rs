@@ -6,7 +6,7 @@ use std::{
     collections::{hash_map::RandomState, VecDeque},
     hash::BuildHasher,
     io::Write,
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -99,6 +99,11 @@ pub(super) struct Typed {
     /// Text came without marks and without that word. It can be a part of a paste, and nobody sees where such a paste
     /// ends, also when our terminal makes marks for the next one.
     loose: bool,
+    /// Whether the last text was a part of a paste without marks, and whether what is read now has come at once behind it.
+    paste: bool,
+    at_once: bool,
+    /// Since when nothing has come although we wait for it. The time in which we did something else is no silence.
+    silent: Option<Instant>,
 }
 
 fn chance() -> u64 {
@@ -204,6 +209,10 @@ fn word(bytes: &[u8]) -> Option<(bool, bool)> {
 /// How many letters are in these bytes, spaces and line ends among them. Keys with a name, control keys and reports of the
 /// mouse are no letters.
 fn letters(bytes: &[u8]) -> usize {
+    count(bytes, |_| true)
+}
+
+fn count(bytes: &[u8], wanted: fn(&u8) -> bool) -> usize {
     let mut count = 0;
     let mut at = 0;
     while at < bytes.len() {
@@ -220,13 +229,18 @@ fn letters(bytes: &[u8]) -> usize {
             [0x1b, ..] => 2,
             // Control keys, and the rest of a letter that takes more than one byte.
             [0..=8 | 11 | 12 | 14..=31 | 0x7f..=0xbf, ..] => 1,
-            _ => {
-                count += 1;
+            [byte, ..] => {
+                count += usize::from(wanted(byte));
                 1
             }
+            [] => 1,
         };
     }
     count
+}
+
+fn line_end(byte: &u8) -> bool {
+    matches!(byte, b'\r' | b'\n')
 }
 
 /// More than a hand types: a paste, or the first part of one, also when nobody has marked it.
@@ -237,21 +251,25 @@ pub(super) fn pasted(bytes: &[u8]) -> bool {
 /// Whether text goes on behind a line end. A few letters and Enter are no paste: a hand that types quickly, or a line that
 /// stands still for a moment, gives them in one read, and they mean the same as one by one.
 fn goes_on(bytes: &[u8]) -> bool {
-    let line_end = |b: &u8| matches!(b, b'\r' | b'\n');
-    let Some(at) = bytes.iter().position(line_end) else {
-        return false;
-    };
-    let behind = &bytes[at + 1..];
-    letters(behind) > behind.iter().filter(|b| line_end(b)).count()
+    let first = bytes.iter().position(line_end);
+    first.is_some_and(|at| count(&bytes[at + 1..], |byte| !line_end(byte)) > 0)
 }
 
-fn kind(bytes: &[u8], marked: bool) -> Kind {
-    if marked {
-        Kind::Marked
-    } else if goes_on(bytes) || pasted(bytes) {
+fn kind(bytes: &[u8]) -> Kind {
+    if goes_on(bytes) || pasted(bytes) {
         Kind::Lines
     } else {
         Kind::Keys
+    }
+}
+
+/// The last part of a paste can be as short as something typed, and its Enter would run it. `follows`: these bytes came at
+/// once behind another part of a paste without marks.
+fn kind_behind(bytes: &[u8], follows: bool) -> Kind {
+    if follows && bytes.iter().any(line_end) {
+        Kind::Lines
+    } else {
+        kind(bytes)
     }
 }
 
@@ -274,6 +292,9 @@ impl Typed {
             arrows: false,
             proven: false,
             loose: false,
+            paste: false,
+            at_once: false,
+            silent: None,
         }
     }
 
@@ -308,8 +329,20 @@ impl Typed {
                 continue;
             }
             let until = if holds { end.min(self.held_until) } else { end };
-            match self.from.recv_timeout(until.saturating_duration_since(now)) {
+            let read = match self.from.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    self.silent.get_or_insert(now);
+                    self.from.recv_timeout(until.saturating_duration_since(now))
+                }
+                Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+                Ok(bytes) => Ok(bytes),
+            };
+            match read {
                 Ok(bytes) => {
+                    self.at_once = self
+                        .silent
+                        .take()
+                        .is_none_or(|since| since.elapsed() < QUIET);
                     self.held.extend(bytes);
                     self.sort();
                 }
@@ -451,10 +484,12 @@ impl Typed {
     /// Keeps the first bytes of a batch without marks. The others come next, as if they had been read later.
     pub(super) fn split(&mut self, batch: &mut Batch, first: usize) {
         if first < batch.bytes.len() {
+            // It was no paste by itself, but by what came before it. That holds for each part.
+            let follows = batch.kind == Kind::Lines && kind(&batch.bytes) == Kind::Keys;
             let bytes = batch.bytes.split_off(first);
-            batch.kind = kind(&batch.bytes, false);
+            batch.kind = kind_behind(&batch.bytes, follows);
             self.ready.push_front(Batch {
-                kind: kind(&bytes, false),
+                kind: kind_behind(&bytes, follows),
                 bytes,
                 ..*batch
             });
@@ -553,9 +588,18 @@ impl Typed {
         }
         self.tail
             .drain(..self.tail.len().saturating_sub(PASTE_START.len() - 1));
+        let follows = self.paste && self.at_once;
+        let kind = if marked {
+            Kind::Marked
+        } else {
+            kind_behind(bytes, follows)
+        };
+        self.paste = kind == Kind::Lines || (follows && kind == Kind::Keys);
+        // What else is in the same read has come with this.
+        self.at_once = true;
         self.ready.push_back(Batch {
             bytes: bytes.to_vec(),
-            kind: kind(bytes, marked),
+            kind,
             open: self.open,
             marks: self.marks,
         });
@@ -598,6 +642,11 @@ mod tests {
         (batch.bytes, batch.kind)
     }
 
+    /// Nothing comes for a moment, and the view waits all the time.
+    fn rest(typed: &mut Typed) {
+        assert_eq!(typed.next(QUIET), Err(RecvTimeoutError::Timeout));
+    }
+
     #[test]
     fn a_batch_is_keys_a_marked_paste_or_lines() {
         let (terminal, mut typed) = Terminal::open();
@@ -624,21 +673,72 @@ mod tests {
         ] {
             terminal.sends(bytes);
             assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
+            if kind == Lines {
+                rest(&mut typed);
+            }
         }
+    }
+
+    #[test]
+    fn the_last_part_of_a_paste_is_no_typing() {
+        let long = [b'a'; 256];
+        for (parts, kinds) in [
+            (vec![&b"reboot\r"[..]], vec![Lines]),
+            (vec![b"reb", b"oot\r"], vec![Keys, Lines]),
+            (vec![b"\r"], vec![Lines]),
+            // Somebody has pressed an arrow at the same moment. It is a key, and what comes behind it is still the paste.
+            (vec![b"\x1b[A", b"x\r"], vec![Keys, Lines]),
+        ] {
+            let (terminal, mut typed) = Terminal::open();
+            terminal.sends(&long);
+            for part in &parts {
+                terminal.sends(part);
+            }
+            assert_eq!(got(&mut typed).1, Lines);
+            // It waits for us while we do something else, for longer than a hand rests.
+            std::thread::sleep(QUIET + SHORT);
+            for (part, kind) in parts.iter().zip(kinds) {
+                assert_eq!(got(&mut typed), (part.to_vec(), kind));
+            }
+            // After a rest it is somebody who types.
+            rest(&mut typed);
+            terminal.sends(b"ls\r");
+            assert_eq!(got(&mut typed), (b"ls\r".to_vec(), Keys));
+            terminal.sends(b"cd\r");
+            assert_eq!(got(&mut typed), (b"cd\r".to_vec(), Keys));
+        }
+        // The view takes something out of the middle of it. Each part is judged as before.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(&long);
+        terminal.sends(b"reb\x1b[<64;1;1Moot\r");
+        assert_eq!(got(&mut typed).1, Lines);
+        let mut batch = typed.next(WAIT).unwrap();
+        typed.split(&mut batch, 3);
+        assert_eq!((&batch.bytes[..], batch.kind), (&b"reb"[..], Keys));
+        let mut batch = typed.next(WAIT).unwrap();
+        typed.split(&mut batch, 10);
+        assert_eq!(got(&mut typed), (b"oot\r".to_vec(), Lines));
+        // Behind a paste with marks somebody types again at once.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\x1b[200~one\rtwo\r\x1b[201~q\r");
+        assert_eq!(got(&mut typed).1, Marked);
+        assert_eq!(got(&mut typed), (b"q\r".to_vec(), Keys));
     }
 
     #[test]
     fn a_long_paste_is_known_by_its_first_part() {
         // The reader gives out 256 bytes at most, so the line end can be in the next part, or alone.
-        assert_eq!(kind(&[b'a'; 256], false), Lines);
-        assert_eq!(kind(&[b'a'; HAND], false), Keys);
+        assert_eq!(kind(&[b'a'; 256]), Lines);
+        assert_eq!(kind(&[b'a'; HAND]), Keys);
         // Many reports of the mouse in one read, new and old, and a row of arrows are keys.
-        assert_eq!(kind(&b"\x1b[<35;120;40M".repeat(19), false), Keys);
-        assert_eq!(kind(&b"\x1b[M #!".repeat(42), false), Keys);
-        assert_eq!(kind(&b"\x1b[A\x1bOB".repeat(40), false), Keys);
+        assert_eq!(kind(&b"\x1b[<35;120;40M".repeat(19)), Keys);
+        assert_eq!(kind(&b"\x1b[M #!".repeat(42)), Keys);
+        assert_eq!(kind(&b"\x1b[A\x1bOB".repeat(40)), Keys);
         // Alt and Enter are one key, also while an answer is on its way.
-        assert_eq!(kind(b"\x1b\r", false), Keys);
-        assert_eq!(kind(b"\x1b\rx", false), Lines);
+        assert_eq!(kind(b"\x1b\r"), Keys);
+        assert_eq!(kind(b"\x1b\rx"), Lines);
+        assert_eq!(kind(b"one\r\x1b\ra\r"), Lines);
+        assert_eq!(kind(b"one\r\x1b\r\r"), Keys);
     }
 
     #[test]
@@ -655,6 +755,7 @@ mod tests {
         // Our terminal was told, and has not answered yet. A key is never outdated.
         typed.asked(true);
         assert!(next(b"one\rtwo\r", &mut typed).outdated(true));
+        rest(&mut typed);
         assert!(!next(b"\r", &mut typed).outdated(true));
         // The answer goes to nobody. What came before it is old, what comes behind it is new.
         let old = next(b"one\rtwo\r\x1b[0na\rb", &mut typed);
