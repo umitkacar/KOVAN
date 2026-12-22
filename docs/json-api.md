@@ -30,6 +30,7 @@ unknown fields never imply readiness. See [provider semantics](agent-state-v2.md
 | --- | --- | --- |
 | `list`, `classify`, `inbox`, `wait`, `home --json` | none | Covered by the KOVAN release version (`kovan --version`). |
 | Handoff records (`handoff`, `accept`, `cancel`, `restore`, `history`, `handoffs.json`) | none | The optional `transfer` member exists only on records created by `transfer`. |
+| `snapshot` | `version: 1` | A change that removes a field or its meaning raises the version. Read an unknown version as no data. |
 | `machines --json`, endpoint inventory, transfer proposal | `version: 1` | Endpoints refuse an inventory or proposal with any other version. <!-- src/mux/machines.rs:21, 309-311, 534 --> |
 | `flow --via` exchange | `version: 1` | Checked by the caller. <!-- src/mux/machines/flow.rs:781-819 --> |
 | Flow ledger | file name `flow-v1.json` | Internal storage, not an API. |
@@ -69,6 +70,28 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
   "state_source":"background","state_reason":"active_background_jobs","id":"%0","name":"cat %0","window":"0 work",
   "agent":null,"kind":"terminal","state":"working","detail":"terminal process","active":true,"task":"Write docs","lane":""}]
 ```
+
+## `snapshot`
+
+`kovan [-L|-S] snapshot` prints one object for the whole tmux server: who is in each pane, in which state, why, and when that was read. It is for a client that draws states beside live terminals. It reads only, and takes no `-t SESSION`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1. |
+| `captured_ms` | integer | Start of the pass. Nothing in the document was read before it. |
+| `finished_ms` | integer | End of the pass. |
+| `skipped` | integer | Panes that ended or changed their identity during the pass. They are not in `panes`: treat a pane you know that is missing as unknown, never as idle. |
+| `panes` | array | One object per non-sidebar pane, as below. |
+
+| Pane field | Type | Meaning |
+| --- | --- | --- |
+| `pin` | Pin object | The [pin](#pin): `server`, `started`, `session`, `window`, `pane`, `pid`. Use all six as the key. `%N` alone is given out again after a server restart, and another process can start in the same pane. |
+| `captured_ms` | integer | The `captured_ms` of the document, repeated so that a row can travel alone. Take the age from it. It is a wall-clock time: measure the age of a row you hold with a monotonic clock of your own. |
+| `session`, `window`, `name` | string | Labels for display, with control and bidirectional characters replaced. Never part of the key. |
+| `agent`, `kind`, `state`, `pane_state`, `state_source`, `state_reason`, `active` | | As in [`list`](#list). |
+| `work_mode` | string | Only with `state: working`: `background` or `waiting`, as in `list`. |
+
+The identities are read before and after the screens. A pane that differs is left out, so a state is never tied to a process it was not read from. The document holds no task title, report text or screen line. On a failure the command exits 1 and prints no JSON: keep the old reading and let its age grow. <!-- src/mux/snapshot.rs -->
 
 ## `preview`
 
