@@ -79,6 +79,8 @@ With `--clients`, the root also contains `clients`, an array of `{client_pid, cr
 
 Match only the tmux client process on that server. A local SSH process ID cannot identify a remote client. Discard unmatched clients and changed bindings. Recheck after a focus switch and expire old samples. Matching endpoints cannot detect a switch away and back during the interval. This observation never authorizes input.
 
+Each pane reports `synchronized`, a Boolean for the effective tmux `synchronize-panes` option, including pane overrides. A changed value between the two samples drops the row and its client bindings. A terminal targeting one agent must withhold input if this flag is true, absent on an older producer, or stale. Even a fresh false value cannot guarantee that a later keystroke will reach only that agent.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | integer | 1. |
