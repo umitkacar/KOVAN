@@ -1,5 +1,4 @@
 //! Looking back in a pane, for one view alone. tmux's own copy mode would move everybody who looks at the pane.
-use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -10,13 +9,6 @@ enum Step {
     Newest,
 }
 use Step::{Lines, Newest, Oldest, Pages};
-
-impl Step {
-    /// Not away from the present.
-    fn forward(&self) -> bool {
-        matches!(self, Newest | Lines(..=0) | Pages(..=0))
-    }
-}
 
 /// These two are always for the view. No program gets them from an ordinary terminal, which keeps them for itself.
 const ALWAYS: [(&[u8], Step); 2] = [(b"\x1b[5;2~", Pages(1)), (b"\x1b[6;2~", Pages(-1))];
@@ -39,8 +31,6 @@ const LOOKING: [(&[u8], Step); 14] = [
 ];
 /// One notch of the wheel.
 const NOTCH: isize = 3;
-/// A key that is held to come back does not stop at the last line. So long it goes on belonging to the view.
-const HELD: Duration = Duration::from_millis(300);
 
 /// What a pane holds: the lines above the screen, and the screen itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -57,8 +47,6 @@ pub(super) struct Past {
     /// How many lines lie below the last one that is shown.
     below: Option<usize>,
     pane: Lengths,
-    /// The last step towards the present.
-    forward: Option<Instant>,
 }
 
 impl Past {
@@ -81,19 +69,16 @@ impl Past {
             return keys.is_empty();
         };
         let looking = self.below.is_some();
-        let held = !looking && self.forward.is_some_and(|at| at.elapsed() < HELD);
         let steps = match turned {
             Some(lines) if keys.is_empty() => Some(vec![Lines(lines)]),
-            _ => steps(keys, looking)
-                .or_else(|| steps(keys, held).filter(|steps| steps.iter().all(Step::forward))),
+            _ => steps(keys, looking),
         };
         let Some(steps) = steps else {
-            // The present comes back first.
-            return self.below.take().is_some() && !goes_on(keys);
+            // The present comes back, and the key is not sent. It could answer something that is not on the screen: Enter
+            // confirms what is marked in a menu, one letter can be the whole answer, Escape stops an agent. Ctrl-C
+            // means the same everywhere.
+            return self.below.take().is_some() && keys != b"\x03";
         };
-        if looking || held {
-            self.forward = steps.iter().all(Step::forward).then(Instant::now);
-        }
         self.pane = pane;
         let most = (pane.above + pane.screen).saturating_sub(rows);
         let mut below = self.below.unwrap_or(0);
@@ -150,13 +135,6 @@ fn steps(keys: &[u8], looking: bool) -> Option<Vec<Step>> {
         rest = &rest[key.len()..];
     }
     (!steps.is_empty()).then_some(steps)
-}
-
-/// Whether keys that end the look into the past are sent. Text and Ctrl-C mean the same wherever somebody looks. Enter, the
-/// space bar, the arrows and Escape act on what is marked or runs at the present, and that is not on the screen.
-fn goes_on(keys: &[u8]) -> bool {
-    let text = |b: &u8| *b >= b' ' && *b != 0x7f;
-    keys == b"\x03" || (keys.iter().all(text) && keys.iter().any(|b| *b != b' '))
 }
 
 /// Takes the reports of the wheel out of these keys and says how many lines they turn, up is positive. None: there was none.
@@ -249,31 +227,45 @@ mod tests {
     }
 
     #[test]
-    fn what_acts_on_something_marked_only_goes_back() {
-        for (keys, stays) in [
-            (&b"a"[..], false),
-            ("ü".as_bytes(), false),
-            (b"fix it", false),
-            (b"\x03", false),
-            // A menu may have come up since. What is marked there would be confirmed or moved unseen.
-            (b"\r", true),
-            (b"\n", true),
-            (b" ", true),
-            (b"\t", true),
-            (b"\x1b[C", true),
-            (b"\x1b[Z", true),
-            (b"\x1bb", true),
-            (b"\x7f", true),
-            (b"yes\r", true),
-            // Sent on, it would stop an agent in its work.
-            (b"\x1b", true),
+    fn what_is_not_on_the_screen_is_not_answered() {
+        // Enter confirms what is marked, a letter or a digit can be the whole answer, and Escape stops an agent.
+        for keys in [
+            &b"\r"[..],
+            b"\n",
+            b" ",
+            b"\t",
+            b"\x1b",
+            b"y",
+            b"1",
+            "ü".as_bytes(),
+            b"yes\r",
+            b"\x1b[C",
+            b"\x1b[Z",
+            b"\x1bb",
+            b"\x7f",
         ] {
             let mut past = Past::default();
             assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
-            assert_eq!(past.takes_all(keys, PANE, 20, false), stays, "{keys:?}");
+            assert!(past.takes_all(keys, PANE, 20, false), "{keys:?}");
             assert_eq!(past.below(), None);
-            // The next one is for the program again.
+            // Pressed again, at once or later, it is for the program.
             assert!(!past.takes_all(keys, PANE, 20, false), "{keys:?}");
+        }
+        let mut past = Past::default();
+        assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
+        assert!(!past.takes_all(b"\x03", PANE, 20, false) && past.below().is_none());
+    }
+
+    #[test]
+    fn at_the_present_no_key_is_lost() {
+        // Somebody reads what an approval is about, comes back, and answers quickly.
+        for back in [&b"\x1b[6;2~"[..], b"\x1b[F", b"\x1b", b"k"] {
+            let mut past = Past::default();
+            assert!(past.takes_all(b"\x1b[5;2~", PANE, 20, false));
+            assert!(past.takes_all(back, PANE, 20, false) && past.below().is_none());
+            for key in [&b"\x1b[B"[..], b"\x1b[B", b"\x1b[A", b"\r", b"y"] {
+                assert!(!past.takes_all(key, PANE, 20, false), "{key:?}");
+            }
         }
     }
 
@@ -342,25 +334,6 @@ mod tests {
             assert!(!past.takes(&mut keys, pane, 20, true));
             assert_eq!(keys, b"\x1b[<64;1;1M");
         }
-    }
-
-    #[test]
-    fn a_key_that_is_held_to_come_back_stops_at_the_present() {
-        let mut past = Past::default();
-        assert!(past.takes_all(b"\x1b[<64;1;1M", PANE, 20, false));
-        for _ in 0..12 {
-            assert!(past.takes_all(b"\x1b[B", PANE, 20, false));
-        }
-        assert_eq!(past.below(), None);
-        // Another key is no held one, and after a rest it is a new one.
-        assert!(
-            !past.takes_all(b"\x1b[A", PANE, 20, false) && !past.takes_all(b"\r", PANE, 20, false)
-        );
-        std::thread::sleep(HELD);
-        assert!(!past.takes_all(b"\x1b[B", PANE, 20, false));
-        // At the present nobody comes back from anywhere.
-        assert!(past.takes_all(b"\x1b[6;2~", PANE, 20, false));
-        assert!(!past.takes_all(b"\x1b[B", PANE, 20, false));
     }
 
     #[test]

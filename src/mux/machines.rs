@@ -10,7 +10,7 @@ use super::{
     parse_rows,
     past::Past,
     session_name,
-    typed::{Kind, Typed, FIRST, PASTE_END},
+    typed::{pasted, Kind, Typed, FIRST, PASTE_END},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -1162,7 +1162,8 @@ impl OwnWindow<'_> {
                         return Ok(());
                     }
                     let pane = (!frame.other_screen).then_some(frame.lengths);
-                    if batch.kind == Kind::Marked {
+                    if batch.kind == Kind::Marked || pasted(&batch.bytes) {
+                        // Whole or not at all: the rest of a paste would begin in the middle of a line.
                         past.leave();
                     } else if past.takes(&mut batch.bytes, pane, rows, screen.mouse()) {
                         // For the view alone. The picture of it is the next one.

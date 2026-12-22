@@ -193,13 +193,18 @@ fn letters(bytes: &[u8]) -> usize {
     count
 }
 
+/// More than a hand types: a paste, or the first part of one, also when nobody has marked it.
+pub(super) fn pasted(bytes: &[u8]) -> bool {
+    letters(bytes) > HAND
+}
+
 fn kind(bytes: &[u8], marked: bool) -> Kind {
     let line_end = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
     // Alt and Enter are two bytes and one key.
     let one_key = bytes.len() == 1 || matches!(bytes, [0x1b, _]);
     if marked {
         Kind::Marked
-    } else if (line_end && !one_key) || letters(bytes) > HAND {
+    } else if (line_end && !one_key) || pasted(bytes) {
         Kind::Lines
     } else {
         Kind::Keys
