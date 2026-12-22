@@ -80,29 +80,8 @@ fn tint(state: &str) -> u8 {
 }
 
 // Pad in terminal cells. Do not replay escapes, directional controls or pasted newlines.
-pub(crate) fn fit(text: &str, mut left: usize) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        if left == 0 {
-            break;
-        }
-        let c = if c.is_control() || c.is_whitespace() {
-            ' '
-        } else {
-            c
-        };
-        let n = c.width().unwrap_or(0);
-        if n == 0 || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
-            continue;
-        }
-        if n > left {
-            break;
-        }
-        out.push(c);
-        left -= n;
-    }
-    out.push_str(&" ".repeat(left));
-    out
+pub(crate) fn fit(text: &str, width: usize) -> String {
+    crate::board::fit_cells(text, width, false)
 }
 
 #[derive(Clone, Copy)]
@@ -1277,6 +1256,13 @@ mod tests {
         key(&mut r, KeyCode::Esc);
         assert_eq!(r.current().unwrap().key, "two");
         assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Quit));
+    }
+
+    #[test]
+    fn rail_fits_decomposed_labels_at_the_edge() {
+        assert_eq!(fit("I\u{307}stanbul", 1), "I\u{307}");
+        assert_eq!(fit("c\u{327}ay", 4), "c\u{327}ay ");
+        assert_eq!(fit("\u{301}x\u{200f}y", 2), "xy");
     }
 
     #[test]
