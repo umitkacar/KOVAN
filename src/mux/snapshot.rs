@@ -222,8 +222,12 @@ fn pane_sample(raw: &str) -> io::Result<(Pin, bool)> {
 
 fn read(mux: &Mux, names: bool, clients: bool, views: bool) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
-    let initial = views.then(views::sample).transpose()?;
-    let clients_before = (clients || views).then(|| read_clients(mux)).transpose()?;
+    // An unavailable view ledger must withhold all correlations, even if
+    // only the second sample fails. Pane observation remains independent.
+    let initial = views.then(views::sample).and_then(Result::ok);
+    let clients_before = (clients || initial.is_some())
+        .then(|| read_clients(mux))
+        .transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
     let format = format!("{identity}\x1f{}", super::PANE_FORMAT);
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
@@ -275,16 +279,15 @@ fn read(mux: &Mux, names: bool, clients: bool, views: bool) -> io::Result<Snapsh
         Some(before) => Some(stable_clients(before, read_clients(mux)?, &panes)),
         None => None,
     };
-    let views = initial
-        .map(|before| -> io::Result<_> {
-            Ok(views::settle(
-                before,
-                &views::sample()?,
-                stable.as_deref().unwrap_or_default(),
-                &panes,
-            ))
-        })
-        .transpose()?;
+    let views = initial.and_then(|before| {
+        let after = views::sample().ok()?;
+        Some(views::settle(
+            before,
+            &after,
+            stable.as_deref().unwrap_or_default(),
+            &panes,
+        ))
+    });
     Ok(Snapshot {
         version: VERSION,
         captured_ms,

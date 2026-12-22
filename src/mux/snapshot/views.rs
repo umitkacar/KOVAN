@@ -108,11 +108,23 @@ fn load(dir: &Path) -> io::Result<Vec<Lease>> {
     Ok(rows)
 }
 
+// A suspended terminal still owns the word but cannot show fresh output.
+// Treat an unknown process state as unavailable to readers, not as release.
+fn updating(pid: u32) -> bool {
+    let Ok(stat) = fs::read(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(end) = stat.iter().rposition(|&b| b == b')') else {
+        return false;
+    };
+    matches!(stat.get(end + 2), Some(b'R' | b'S'))
+}
+
 pub(super) fn sample() -> io::Result<Vec<Lease>> {
     let mut rows = load(&journal::directory()?)?;
     if !rows.is_empty() {
         let boot = boot()?;
-        rows.retain(|r| live(r, &boot));
+        rows.retain(|r| live(r, &boot) && updating(r.owner));
     }
     Ok(rows)
 }
