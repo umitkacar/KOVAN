@@ -522,8 +522,8 @@ leaves h at-once
 leaves l asks
 echo 'PASS  23 typing by hand leaves at once where a paste would have marks, and asks where it would not'
 
-# Shift and Page Up look back, for this view alone. The lines stand still while the pane writes on. A key goes back to
-# the present and is sent, Escape goes back and is not.
+# Shift and Page Up look back, for this view alone. The lines stand still while the pane writes on. Text goes back to
+# the present and is sent. What acts on something that is marked there, as Enter does, only goes back.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
     'stty raw -echo; for n in $(seq 1 300); do printf "\033[32mline-%03d\033[0m\r\n" "$n"; done; printf ASK; : > seen-back; while c=$(head -c 1); do printf "%s" "$c" >> seen-back; if [ "$c" = w ]; then for n in $(seq 301 340); do printf "line-%03d\r\n" "$n"; done; fi; done'
 seen shared ASK
@@ -550,16 +550,35 @@ tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
 seen one 'lines back'
 tmux -S "$v" send-keys -t '=one:' k
 seen one line-340
-# The wheel, as GNOME Terminal sends it to a program on the other screen: four arrows at once. None of them may arrive.
-tmux -S "$v" send-keys -t '=one:' -H 1b 5b 41 1b 5b 41 1b 5b 41 1b 5b 41
-seen one '4 lines back'
-tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 42 1b 5b 42 1b 5b 42
+# The wheel comes as reports that no key can make, three lines each. Down at the present it does nothing.
+for up in 6 9; do
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d
+    if [[ $up == 6 ]]; then tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d; fi
+    seen one "$up lines back"
+done
+for _ in 1 2 3 4 5; do tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 35 3b 35 3b 35 4d; done
 seen one line-340
+# Enter, the space bar and an arrow only go back. A key that is held to come back stops at the present.
+for key in Enter Space Right; do
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+    seen one 'lines back'
+    tmux -S "$v" send-keys -t '=one:' "$key"
+    seen one line-340
+done
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d
+seen one '3 lines back'
+tmux -S "$v" send-keys -t '=one:' Down Down Down Down Down Down Down Down
+seen one line-340
+sleep .5
+# Three arrows of a hand that a slow line delivers in one piece, and Enter behind: a menu has to see each of them.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 42 1b 5b 42
+tmux -S "$v" send-keys -t '=one:' -H 0d
+got=$'wk\033[B\033[B\033[B\r'
 for _ in {1..100}; do
-    if [[ $(cat "$socket_dir/seen-back") == wk ]]; then break; fi
+    if [[ $(cat "$socket_dir/seen-back") == "$got" ]]; then break; fi
     sleep .05
 done
-[[ $(cat "$socket_dir/seen-back") == wk ]] || fail "keys of looking back reached the program: $(od -c "$socket_dir/seen-back" | head -n 2)"
+[[ $(cat "$socket_dir/seen-back") == "$got" ]] || fail "what the program got: $(od -c "$socket_dir/seen-back" | head -n 3)"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 

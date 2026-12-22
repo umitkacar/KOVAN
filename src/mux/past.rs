@@ -1,4 +1,5 @@
 //! Looking back in a pane, for one view alone. tmux's own copy mode would move everybody who looks at the pane.
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
@@ -9,6 +10,13 @@ enum Step {
     Newest,
 }
 use Step::{Lines, Newest, Oldest, Pages};
+
+impl Step {
+    /// Not away from the present.
+    fn forward(&self) -> bool {
+        matches!(self, Newest | Lines(..=0) | Pages(..=0))
+    }
+}
 
 /// These two are always for the view. No program gets them from an ordinary terminal, which keeps them for itself.
 const ALWAYS: [(&[u8], Step); 2] = [(b"\x1b[5;2~", Pages(1)), (b"\x1b[6;2~", Pages(-1))];
@@ -31,6 +39,8 @@ const LOOKING: [(&[u8], Step); 14] = [
 ];
 /// One notch of the wheel.
 const NOTCH: isize = 3;
+/// A key that is held to come back does not stop at the last line. So long it goes on belonging to the view.
+const HELD: Duration = Duration::from_millis(300);
 
 /// What a pane holds: the lines above the screen, and the screen itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,6 +57,8 @@ pub(super) struct Past {
     /// How many lines lie below the last one that is shown.
     below: Option<usize>,
     pane: Lengths,
+    /// The last step towards the present.
+    forward: Option<Instant>,
 }
 
 impl Past {
@@ -54,18 +66,23 @@ impl Past {
         self.below
     }
 
-    /// Whether these keys were meant for the view. `wheel`: the program has not asked for the mouse.
-    pub(super) fn takes(&mut self, keys: &[u8], pane: Lengths, rows: usize, wheel: bool) -> bool {
+    /// Whether these keys were meant for the view. `mouse`: our terminal sends what the mouse does for the program.
+    pub(super) fn takes(&mut self, keys: &[u8], pane: Lengths, rows: usize, mouse: bool) -> bool {
         let looking = self.below.is_some();
+        let held = !looking && self.forward.is_some_and(|at| at.elapsed() < HELD);
         // The wheel is no key. Where it has nothing to show it does nothing, and types nothing either.
-        let steps = match turned(keys, wheel || looking) {
-            Some(lines) => vec![Lines(lines)],
-            None => match steps(keys, looking) {
-                Some(steps) => steps,
-                // Escape alone goes back to the present. Sent on, it would stop an agent in its work.
-                None => return self.below.take().is_some() && keys == b"\x1b",
-            },
+        let steps = wheel(keys)
+            .filter(|_| !mouse)
+            .map(|lines| vec![Lines(lines)])
+            .or_else(|| steps(keys, looking))
+            .or_else(|| steps(keys, held).filter(|steps| steps.iter().all(Step::forward)));
+        let Some(steps) = steps else {
+            // The present comes back first.
+            return self.below.take().is_some() && !goes_on(keys);
         };
+        if looking || held {
+            self.forward = steps.iter().all(Step::forward).then(Instant::now);
+        }
         self.pane = pane;
         let most = (pane.above + pane.screen).saturating_sub(rows);
         let mut below = self.below.unwrap_or(0);
@@ -124,22 +141,20 @@ fn steps(keys: &[u8], looking: bool) -> Option<Vec<Step>> {
     (!steps.is_empty()).then_some(steps)
 }
 
-/// How many lines the wheel was turned, up is positive, when nothing else is in this read.
-fn turned(keys: &[u8], mouse: bool) -> Option<isize> {
-    // On the other screen, which this view uses, a terminal makes arrow keys of the wheel, three or more in one read. No
-    // hand types that.
-    let arrow = keys.get(..3)?;
-    let up = match arrow {
-        b"\x1b[A" | b"\x1bOA" => 1,
-        b"\x1b[B" | b"\x1bOB" => -1,
-        _ => return reported(keys).filter(|_| mouse),
-    };
-    let count = keys.len() / 3;
-    (count > 2 && keys.chunks(3).all(|key| key == arrow)).then_some(up * count as isize)
+/// Whether keys that end the look into the past are sent. Text and Ctrl-C mean the same wherever somebody looks. Enter, the
+/// space bar, the arrows and Escape act on what is marked or runs at the present, and that is not on the screen.
+fn goes_on(keys: &[u8]) -> bool {
+    let text = |b: &u8| *b >= b' ' && *b != 0x7f;
+    keys == b"\x03" || (keys.iter().all(text) && keys.iter().any(|b| *b != b' '))
 }
 
-/// The same from reports of the mouse in their new form: `ESC [ < 64 ; column ; row M`, and 65 for down.
-fn reported(keys: &[u8]) -> Option<isize> {
+/// How many lines the wheel was turned, up is positive, when nothing else is in this read. It comes as reports of the mouse,
+/// `ESC [ < 64 ; column ; row M`, and 65 for down. Arrow keys are never the wheel, however many come at once: a line that
+/// stands still for a moment delivers those of a hand like that, too.
+fn wheel(keys: &[u8]) -> Option<isize> {
+    if keys.is_empty() {
+        return None;
+    }
     let mut lines = 0;
     let mut rest = keys;
     while !rest.is_empty() {
@@ -187,69 +202,105 @@ mod tests {
             b"\x1b[5;2~a",
             b"\x1b[<64;1;1Ma",
         ] {
-            assert!(!past.takes(keys, PANE, 20, true), "{keys:?}");
+            assert!(!past.takes(keys, PANE, 20, false), "{keys:?}");
             assert_eq!(past.below(), None);
         }
-        assert!(past.takes(b"\x1b[5;2~", PANE, 20, true));
+        assert!(past.takes(b"\x1b[5;2~", PANE, 20, false));
         assert_eq!((past.below(), past.lines(20)), (Some(19), Some((1, 20))));
-        assert!(past.takes(b"\x1b[5~\x1b[A\x1b[A", PANE, 20, true));
+        assert!(past.takes(b"\x1b[5~\x1b[A\x1b[A", PANE, 20, false));
         assert_eq!((past.below(), past.lines(20)), (Some(40), Some((-20, -1))));
         // The oldest line stays at the top.
-        assert!(past.takes(b"\x1b[H", PANE, 20, true) && past.takes(b"\x1b[5;2~", PANE, 20, true));
+        assert!(past.takes(b"\x1b[H", PANE, 20, false));
+        assert!(past.takes(b"\x1b[5;2~", PANE, 20, false));
         assert_eq!(
             (past.below(), past.lines(20)),
             (Some(120), Some((-100, -81)))
         );
-        assert!(past.takes(b"\x1b[F", PANE, 20, true));
+        assert!(past.takes(b"\x1b[F", PANE, 20, false));
         assert_eq!((past.below(), past.lines(20)), (None, None));
     }
 
     #[test]
-    fn a_key_goes_back_to_the_present_and_only_escape_stays_here() {
+    fn what_acts_on_something_marked_only_goes_back() {
         for (keys, stays) in [
             (&b"a"[..], false),
-            (b"\r", false),
-            (b"\x1b[C", false),
-            (b"\x1bb", false),
+            ("ü".as_bytes(), false),
+            (b"fix it", false),
+            (b"\x03", false),
+            // A menu may have come up since. What is marked there would be confirmed or moved unseen.
+            (b"\r", true),
+            (b"\n", true),
+            (b" ", true),
+            (b"\t", true),
+            (b"\x1b[C", true),
+            (b"\x1b[Z", true),
+            (b"\x1bb", true),
+            (b"\x7f", true),
+            (b"yes\r", true),
+            // Sent on, it would stop an agent in its work.
             (b"\x1b", true),
         ] {
             let mut past = Past::default();
-            assert!(past.takes(b"\x1b[5;2~", PANE, 20, true));
-            assert_eq!(past.takes(keys, PANE, 20, true), stays, "{keys:?}");
+            assert!(past.takes(b"\x1b[5;2~", PANE, 20, false));
+            assert_eq!(past.takes(keys, PANE, 20, false), stays, "{keys:?}");
             assert_eq!(past.below(), None);
+            // The next one is for the program again.
+            assert!(!past.takes(keys, PANE, 20, false), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn arrow_keys_are_never_the_wheel() {
+        // A line that stood still delivers many at once, and Enter behind them. A menu has to see each of them.
+        for arrow in [b"\x1b[A", b"\x1b[B", b"\x1bOA", b"\x1bOB"] {
+            for count in 1..=12 {
+                let mut past = Past::default();
+                assert!(!past.takes(&arrow.repeat(count), PANE, 20, false));
+                assert!(!past.takes(b"\r", PANE, 20, false) && past.below().is_none());
+            }
         }
     }
 
     #[test]
     fn the_wheel_is_for_the_view_and_never_types() {
         let mut past = Past::default();
-        // The program has asked for the mouse: the report is its own.
-        assert!(!past.takes(b"\x1b[<64;10;5M", PANE, 20, false));
-        assert!(past.takes(b"\x1b[<64;10;5M\x1b[<64;10;5M", PANE, 20, true));
+        // Our terminal sends the mouse for the program: the report is its own.
+        assert!(!past.takes(b"\x1b[<64;10;5M", PANE, 20, true));
+        assert!(past.takes(b"\x1b[<64;10;5M\x1b[<64;10;5M", PANE, 20, false));
         assert_eq!(past.below(), Some(6));
-        // The same wheel as four arrow keys at once, up and down. GNOME Terminal does that.
-        assert!(past.takes(&b"\x1b[A".repeat(4), PANE, 20, true));
-        assert_eq!(past.below(), Some(10));
-        assert!(past.takes(&b"\x1bOB".repeat(8), PANE, 20, true));
-        assert_eq!(past.below(), Some(2));
+        assert!(past.takes(b"\x1b[<65;10;5M", PANE, 20, false));
+        assert_eq!(past.below(), Some(3));
         // At the present there is nothing below, and no key for the program either.
-        for down in [
-            &b"\x1b[<65;10;5M"[..],
-            b"\x1b[B\x1b[B\x1b[B",
-            b"\x1b[<65;9;9M",
-        ] {
-            assert!(past.takes(down, PANE, 20, true));
+        for _ in 0..3 {
+            assert!(past.takes(b"\x1b[<65;10;5M", PANE, 20, false));
             assert_eq!(past.below(), None);
         }
         // A click is no turn, and a report without its end neither.
-        assert_eq!(turned(b"\x1b[<0;10;5M", true), None);
-        assert_eq!(turned(b"\x1b[<64;10;5", true), None);
+        assert_eq!(wheel(b"\x1b[<0;10;5M"), None);
+        assert_eq!(wheel(b"\x1b[<64;10;5"), None);
+    }
+
+    #[test]
+    fn a_key_that_is_held_to_come_back_stops_at_the_present() {
+        let mut past = Past::default();
+        assert!(past.takes(b"\x1b[<64;1;1M", PANE, 20, false));
+        for _ in 0..12 {
+            assert!(past.takes(b"\x1b[B", PANE, 20, false));
+        }
+        assert_eq!(past.below(), None);
+        // Another key is no held one, and after a rest it is a new one.
+        assert!(!past.takes(b"\x1b[A", PANE, 20, false) && !past.takes(b"\r", PANE, 20, false));
+        std::thread::sleep(HELD);
+        assert!(!past.takes(b"\x1b[B", PANE, 20, false));
+        // At the present nobody comes back from anywhere.
+        assert!(past.takes(b"\x1b[6;2~", PANE, 20, false));
+        assert!(!past.takes(b"\x1b[B", PANE, 20, false));
     }
 
     #[test]
     fn the_lines_stay_while_the_pane_writes_on() {
         let mut past = Past::default();
-        assert!(past.takes(b"\x1b[5;2~", PANE, 20, true));
+        assert!(past.takes(b"\x1b[5;2~", PANE, 20, false));
         let shown = past.lines(20).unwrap();
         assert!(!past.moved(PANE, 20));
         let more = pane(107, 40);
@@ -278,10 +329,10 @@ mod tests {
     #[test]
     fn nothing_above_is_nothing_to_look_back_to() {
         let mut past = Past::default();
-        assert!(past.takes(b"\x1b[5;2~", pane(0, 20), 20, true));
+        assert!(past.takes(b"\x1b[5;2~", pane(0, 20), 20, false));
         assert_eq!(past.below(), None);
         // A pane that is higher than the view has lines above it on its own screen.
-        assert!(past.takes(b"\x1b[5;2~", pane(0, 40), 20, true));
+        assert!(past.takes(b"\x1b[5;2~", pane(0, 40), 20, false));
         assert_eq!(past.lines(20), Some((1, 20)));
         assert!(!past.moved(pane(0, 40), 20));
         assert_eq!(past.lines(20), Some((1, 20)));

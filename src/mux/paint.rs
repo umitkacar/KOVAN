@@ -78,11 +78,6 @@ impl Frame {
         self.modes[0]
     }
 
-    /// Whether the program asked for the mouse.
-    pub(super) fn wants_mouse(&self) -> bool {
-        self.modes[FIRST_MOUSE..].contains(&true)
-    }
-
     /// The first row to show when the pane is higher than our terminal: its end, but never without the cursor.
     fn top(&self, height: usize) -> usize {
         let last = self
@@ -109,9 +104,14 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-    /// The view takes the wheel, as the arrow keys that a terminal makes of it on the other screen. Many do that by
-    /// themselves. A window that shows this view knows by it that it can look back. The old value is kept.
-    pub(super) const WHEEL: &str = "\x1b[?1007s\x1b[?1007h";
+    /// On the other screen, which this view uses, many terminals make arrow keys of the wheel. The program in the pane
+    /// would take them for a choice of the person. `reset` gives the old value back.
+    pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007l";
+
+    /// Whether our terminal was asked to send what the mouse does. Then it is for the program.
+    pub(super) fn mouse(&self) -> bool {
+        self.modes[FIRST_MOUSE..].contains(&true)
+    }
 
     /// Leaves the terminal as a shell expects it.
     pub(super) fn reset(out: &mut impl Write) -> io::Result<()> {

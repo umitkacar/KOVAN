@@ -1128,7 +1128,7 @@ impl OwnWindow<'_> {
             terminal::DisableLineWrap,
             cursor::Hide
         )?;
-        write!(out, "{}{FIRST}", Screen::WHEEL)?;
+        write!(out, "{}{FIRST}", Screen::NO_ARROWS)?;
         out.flush()?;
         typed.asked(false);
         self.check()?;
@@ -1161,11 +1161,10 @@ impl OwnWindow<'_> {
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     }
-                    let wheel = !frame.wants_mouse();
-                    if batch.kind != Kind::Keys {
+                    if batch.kind == Kind::Marked {
                         past.leave();
                     } else if !frame.other_screen
-                        && past.takes(&batch.bytes, frame.lengths, rows, wheel)
+                        && past.takes(&batch.bytes, frame.lengths, rows, screen.mouse())
                     {
                         // For the view alone. The picture of it is the next one.
                         frame = self.look_at(&mut past, rows)?;
