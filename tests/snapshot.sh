@@ -17,7 +17,7 @@ tmux -S "$one" set-option -pt %0 @kovan-report "$(date +%s)000/claude/working"
 
 before=$(date +%s)000
 "$bin" -S "$one" snapshot > "$dir/one.json"
-"$bin" -S "$two" snapshot > "$dir/two.json"
+"$bin" -S "$two" snapshot --json > "$dir/two.json"
 jq -e --argjson before "$before" '
     .version==1 and .captured_ms>=$before and .finished_ms>=.captured_ms and .skipped==0 and (.panes|length)==1 and
     (.panes[0] | .state=="working" and .agent=="claude" and .state_source=="report" and .state_reason=="pane_report"

@@ -1357,7 +1357,7 @@ pub fn run() -> io::Result<()> {
         }
         ["open"] => mux.open()?,
         ["list"] => println!("{}", serde_json::to_string(&mux.list()?)?),
-        ["snapshot"] => snapshot::run(&mux)?,
+        ["snapshot"] | ["snapshot", "--json"] => snapshot::run(&mux)?,
         ["preview", rest @ ..] => preview::run(&mux, rest)?,
         ["sidebar", origin] if mux.anchor.as_deref().is_some_and(|a| valid_id(a, '%')) => {
             let (sid, wid) = origin
