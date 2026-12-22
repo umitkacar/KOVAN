@@ -2,7 +2,9 @@
 //! Keys mean the same in every paste mode. A paste does not, so each batch knows whether our terminal made
 //! paste marks at that time.
 use std::{
-    collections::VecDeque,
+    collections::{hash_map::RandomState, VecDeque},
+    hash::BuildHasher,
+    io::Write,
     sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
@@ -16,6 +18,11 @@ pub(super) const QUESTION: &str = "\x1b[5n";
 const ANSWER: &[u8] = b"\x1b[0n";
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
+/// On the way out: the moment without a byte that ends it, the first pause before we ask again, and how long a
+/// terminal may be silent that did answer before.
+const QUIET: Duration = Duration::from_millis(100);
+const STILL: Duration = Duration::from_millis(500);
+const GONE: Duration = Duration::from_secs(30);
 /// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
 const CUT: Duration = Duration::from_secs(1);
 /// More letters than a hand types between two reads. A long paste comes in parts, and the first part may hold
@@ -69,6 +76,20 @@ pub(super) struct Typed {
     wishes: VecDeque<bool>,
     given_up: usize,
     asked: Instant,
+    /// Whether our terminal has ever answered.
+    answers: bool,
+}
+
+/// Puts the cursor somewhere by chance and asks where it is. The answer: a text would have to hold every one there is.
+fn place(out: &mut impl Write) -> Option<Vec<u8>> {
+    let (columns, rows) = crossterm::terminal::size().unwrap_or((80, 24));
+    let chance = RandomState::new().hash_one(QUESTION);
+    // An answer from the first row could be a key with a name.
+    let row = rows.min(2 + (chance % u64::from(rows.max(2) - 1)) as u16);
+    let column = 1 + ((chance >> 32) % u64::from(columns.max(1))) as u16;
+    write!(out, "\x1b[{row};{column}H\x1b[6n").ok()?;
+    out.flush().ok()?;
+    Some(format!("\x1b[{row};{column}R").into_bytes())
 }
 
 /// The length of the first part of a mark or an answer at the end of these bytes.
@@ -133,6 +154,7 @@ impl Typed {
             wishes: VecDeque::new(),
             given_up: 0,
             asked: now,
+            answers: false,
         }
     }
 
@@ -174,6 +196,73 @@ impl Typed {
         }
     }
 
+    /// Throws away what our terminal still sends when the view ends. The rest of a paste would reach the next
+    /// program in the terminal, and a shell would run its lines.
+    ///
+    /// What comes before the answer to a question is from before. A tmux between us and the terminal answers for
+    /// itself, though, while the paste is still on its way to it. So no paste may be open either, and nothing may
+    /// come for a moment. As long as something comes, this goes on, and `note` says so.
+    /// False: a terminal that did answer, or has a paste open, has been silent for long.
+    pub(super) fn drain(mut self, out: &mut impl Write, note: &str) -> bool {
+        let begun = Instant::now();
+        let (mut last, mut told) = (begun, false);
+        let (mut quiet, mut pause) = (QUIET, STILL);
+        let mut answer = place(out);
+        let mut answered = false;
+        let mut seen = std::mem::take(&mut self.tail);
+        let mut bytes = std::mem::take(&mut self.held);
+        loop {
+            for byte in bytes {
+                if answered {
+                    // Somebody between us has answered, or a hand types on.
+                    quiet = STILL;
+                }
+                seen.push(byte);
+                if seen.ends_with(PASTE_START) {
+                    self.open = true;
+                } else if seen.ends_with(PASTE_END) {
+                    self.open = false;
+                } else if answer.as_ref().is_some_and(|answer| seen.ends_with(answer)) {
+                    (answered, answer) = (true, None);
+                }
+                if seen.len() > 64 {
+                    seen.drain(..32);
+                }
+            }
+            let over = answered && !self.open;
+            // Nobody to ask: only a silence can say that it is over.
+            let deaf = !answered && !self.open && (answer.is_none() || !self.answers);
+            if !told && begun.elapsed() >= SILENT {
+                told = true;
+                let _ = write!(out, "\x1b[999;1H\x1b[2K\x1b[0;7m {note} \x1b[0m")
+                    .and_then(|()| out.flush());
+            }
+            let wait = match (over, deaf) {
+                (true, _) => quiet,
+                (_, true) => SILENT,
+                _ => pause,
+            };
+            bytes = match self.from.recv_timeout(wait) {
+                Ok(bytes) => {
+                    last = Instant::now();
+                    bytes
+                }
+                // Our terminal is gone, or it has come to its end.
+                Err(RecvTimeoutError::Disconnected) => return true,
+                Err(RecvTimeoutError::Timeout) if over || deaf => return true,
+                Err(RecvTimeoutError::Timeout) if last.elapsed() >= GONE => return false,
+                Err(RecvTimeoutError::Timeout) => {
+                    // Only the last question counts, so that no answer is on its way when we leave.
+                    if !answered {
+                        answer = place(out);
+                    }
+                    pause *= 2;
+                    Vec::new()
+                }
+            };
+        }
+    }
+
     /// Takes a batch of keys back that tmux refused, because the program had changed its paste mode.
     /// One byte of a mark looks like the Escape key. The answer to the wish that went out since then says which
     /// of the two it was.
@@ -198,10 +287,13 @@ impl Typed {
             self.give(&bytes[..at]);
             if self.open {
                 self.give(ANSWER);
-            } else if self.given_up > 0 {
-                self.given_up -= 1;
-            } else if let Some(marks) = self.wishes.pop_front() {
-                self.marks = marks;
+            } else {
+                self.answers = true;
+                if self.given_up > 0 {
+                    self.given_up -= 1;
+                } else if let Some(marks) = self.wishes.pop_front() {
+                    self.marks = marks;
+                }
             }
             bytes.drain(..at + ANSWER.len());
         }
@@ -423,6 +515,88 @@ mod tests {
             terminal.sends(bytes);
             assert_eq!(typed.next(WAIT).unwrap().open, open);
         }
+    }
+
+    /// Our side of a terminal that says where its cursor is, or keeps that to itself.
+    struct Asked {
+        answers: Option<Sender<Vec<u8>>>,
+        written: Vec<u8>,
+    }
+
+    impl Write for Asked {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.written.extend(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            let text = String::from_utf8(std::mem::take(&mut self.written)).unwrap();
+            if let Some(place) = text.strip_suffix("H\x1b[6n") {
+                if let Some(answers) = &self.answers {
+                    answers.send(format!("{place}R").into_bytes()).unwrap();
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// How long the way out takes.
+    fn drained(typed: Typed, answers: Option<&Terminal>) -> Duration {
+        let begun = Instant::now();
+        let mut out = Asked {
+            answers: answers.map(|terminal| terminal.0.clone()),
+            written: Vec::new(),
+        };
+        assert!(typed.drain(&mut out, "note"));
+        begun.elapsed()
+    }
+
+    #[test]
+    fn on_the_way_out_everything_up_to_the_answer_is_thrown_away() {
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
+        for _ in 0..300 {
+            terminal.sends(b"echo line\r\x1b[0n\x1b[7;7R");
+        }
+        let time = drained(typed, Some(&terminal));
+        assert!((QUIET..STILL).contains(&time), "{time:?}");
+        assert!(terminal.0.send(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn an_early_answer_does_not_end_a_paste() {
+        // A tmux between us and the terminal answers at once, while the paste is still on its way to it.
+        for (start, end) in [(PASTE_START, PASTE_END), (b"", b"")] {
+            let (terminal, typed) = Terminal::open();
+            terminal.sends(start);
+            let writer = terminal.0.clone();
+            let paste = std::thread::spawn(move || {
+                for part in [&b"one\r"[..], b"two\r", b"three\r", end] {
+                    std::thread::sleep(QUIET * 3 / 4);
+                    writer.send(part.to_vec()).unwrap();
+                }
+            });
+            let time = drained(typed, Some(&terminal));
+            paste.join().unwrap();
+            assert!(time > QUIET * 3, "{time:?}");
+        }
+    }
+
+    #[test]
+    fn a_silence_ends_it_only_for_a_terminal_that_never_answers() {
+        let (terminal, typed) = Terminal::open();
+        terminal.sends(b"text");
+        assert!((SILENT..SILENT * 2).contains(&drained(typed, None)));
+        // This one did answer before. It stands still for longer than that, and is closed then.
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
+        terminal.sends(ANSWER);
+        assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
+        let closes = std::thread::spawn(move || {
+            std::thread::sleep(SILENT * 3 / 2);
+            drop(terminal);
+        });
+        assert!(drained(typed, None) >= SILENT * 3 / 2);
+        closes.join().unwrap();
     }
 
     #[test]

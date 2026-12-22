@@ -80,6 +80,8 @@ catalog! {
     Unread => "UNREAD", "OKUNMADI";
     Unknown => "UNKNOWN", "BELİRSİZ";
     Offline => "OFFLINE", "ÇEVRİMDIŞI";
+    // On the way out of an own view, while a long paste is still coming in.
+    StillSending => "Your terminal is still sending. KOVAN throws it away and ends when it is over.", "Terminaliniz hâlâ gönderiyor. KOVAN gelenleri atıyor ve bitince kapanacak.";
     Shell => "SHELL", "TERM";
     Following => "FOLLOWING", "İZLİYOR";
     Partial => "PARTIAL", "KISMİ";

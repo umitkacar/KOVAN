@@ -980,7 +980,7 @@ impl OwnWindow<'_> {
     fn run(&self, view: Option<&str>) -> io::Result<()> {
         use crossterm::{cursor, execute, terminal};
         use std::io::IsTerminal;
-        use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+        use std::sync::mpsc::sync_channel;
         self.check()?;
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(io::Error::other("--own-window requires a terminal"));
@@ -1007,20 +1007,8 @@ impl OwnWindow<'_> {
         let saved = termios::tcgetattr(io::stdin())?;
         let mut raw = saved.clone();
         raw.make_raw();
-        let _reset = Reset(saved);
+        let reset = Reset(saved);
         termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
-        let mut out = io::stdout();
-        execute!(
-            out,
-            terminal::EnterAlternateScreen,
-            terminal::DisableLineWrap,
-            cursor::Hide
-        )?;
-        self.check()?;
-        let mut frame = self.look()?;
-        if let Some(word) = view {
-            self.pin.reserve_view(word, Some(self.subject))?;
-        }
         // Read ahead while tmux checks a batch. SIGKILL discards bytes
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
@@ -1034,25 +1022,65 @@ impl OwnWindow<'_> {
                 }
             }
         });
-        let mut screen = Screen::default();
         let mut typed = Typed::new(rx);
+        let mut out = io::stdout();
+        let mut pasting = false;
+        let ended = self.watch(view, &mut out, &mut typed, &mut pasting);
+        if pasting {
+            // The program waits for the end mark, and would take the next keys of somebody else as text. The same
+            // conditions hold as for a key, but for the wish to stop.
+            self.stopping.store(false, Ordering::Relaxed);
+            if self.check().is_ok() {
+                let _ = self.guarded(Some((PASTE_END, true)));
+            }
+        }
+        // Our terminal may be in the middle of a paste too. What it still sends belongs to nobody, and must not
+        // reach the shell behind us, also when our display is gone.
+        let _ = Screen::reset(&mut out);
+        let lang = crate::i18n::Lang::from_env();
+        let done = typed.drain(&mut out, crate::i18n::Msg::StillSending.text(lang));
+        drop(reset);
+        if !done {
+            eprintln!(
+                "kovan: your terminal fell silent in the middle of its input; the rest reaches the next program"
+            );
+        }
+        ended
+    }
+
+    /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
+    fn watch(
+        &self,
+        view: Option<&str>,
+        out: &mut io::Stdout,
+        typed: &mut Typed,
+        pasting: &mut bool,
+    ) -> io::Result<()> {
+        use crossterm::{cursor, execute, terminal};
+        use std::sync::mpsc::RecvTimeoutError;
+        execute!(
+            out,
+            terminal::EnterAlternateScreen,
+            terminal::DisableLineWrap,
+            cursor::Hide
+        )?;
+        self.check()?;
+        let mut frame = self.look()?;
+        if let Some(word) = view {
+            self.pin.reserve_view(word, Some(self.subject))?;
+        }
+        let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
         let mut tries = 0;
-        let mut pasting = false;
         loop {
-            if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
+            if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
                 typed.asked(marks);
             }
             match typed.next(wait) {
                 Ok(batch) => {
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
-                        // Ctrl-] in the middle of a paste: the program waits for the end mark, and would take
-                        // the next keys of somebody else as text. The same conditions hold as for a key.
-                        if pasting && self.check().is_ok() {
-                            let _ = self.guarded(Some((PASTE_END, true)));
-                        }
                         return Ok(());
                     }
                     self.check()?;
@@ -1073,14 +1101,14 @@ impl OwnWindow<'_> {
                         if tries > 5 {
                             return Err(Self::refused());
                         }
-                        if let Some(marks) = screen.show(&mut out, &frame, terminal::size()?)? {
+                        if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
                             typed.asked(marks);
                         }
                         typed.again(batch);
                         continue;
                     }
                     tries = 0;
-                    pasting = batch.open;
+                    *pasting = batch.open;
                     if looked.elapsed() < LONGEST {
                         continue;
                     }
