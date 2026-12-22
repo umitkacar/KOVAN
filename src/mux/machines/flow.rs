@@ -149,7 +149,31 @@ impl Job {
         matches!(self.state, Running | Accepted) && at.saturating_sub(self.heartbeat_ms) >= LEASE
     }
     fn tick(&mut self, at: u64) {
-        if self.overdue(at) {
+        // Each retry has its own event log. Seeing an offer neither renews
+        // its lease nor clears an alert already delivered to the origin.
+        if matches!(self.state, Recorded | Seen) {
+            let offer = self
+                .events
+                .iter()
+                .rev()
+                .find(|e| matches!(e.kind.as_str(), "recorded" | "unopened"));
+            if let Some(event) = offer {
+                let age = at.saturating_sub(event.at_ms);
+                if event.kind == "recorded" && age >= LEASE {
+                    self.event(
+                        at,
+                        "unopened",
+                        "system",
+                        &self.origin.clone(),
+                        &format!(
+                            "Offer to {} still unaccepted after {} seconds. Slot held.",
+                            self.worker,
+                            age / 1000
+                        ),
+                    );
+                }
+            }
+        } else if self.overdue(at) {
             self.state = Uncertain;
             self.event(
                 at,
@@ -1362,14 +1386,17 @@ mod tests {
         assert_eq!(job.events.last().unwrap().kind, "late_result");
         assert!(!job.holds_slot());
     }
-    fn two_tasks() -> Store {
-        let reader = Worker {
+    fn reader() -> Worker {
+        Worker {
             project: "studio".into(),
             name: "reader".into(),
             skill: "review".into(),
             pin: Pin::parse("7.2.3.4.5.6").unwrap(),
             enabled: true,
-        };
+        }
+    }
+    fn two_tasks() -> Store {
+        let reader = reader();
         let mut assigned = Job::new("studio", "docs", "author", "review", "Docs", 1);
         assigned.assign(&reader, 2);
         let mut db = Store::default();
@@ -1378,6 +1405,113 @@ mod tests {
             .push(Job::new("studio", "notes", "author", "review", "Notes", 1));
         db
     }
+    #[test]
+    fn unopened_recorded_offer_alerts_once() {
+        check_unopened(Recorded);
+    }
+    #[test]
+    fn unopened_seen_offer_alerts_once() {
+        check_unopened(Seen);
+    }
+    fn check_unopened(state: State) {
+        let mut db = two_tasks();
+        let worker = reader();
+        if state == Seen {
+            db.jobs[0]
+                .advance("seen", "reader", "1", &[], LEASE)
+                .unwrap();
+        }
+        let count = db.jobs[0].events.len();
+        db.jobs[0].tick(LEASE + 1);
+        assert_eq!(db.jobs[0].events.len(), count);
+        db.jobs[0].tick(LEASE + 2);
+        assert_eq!(db.jobs[0].events.len(), count + 1);
+        let alert = db.jobs[0].events.last().unwrap();
+        assert_eq!(alert.kind, "unopened");
+        assert_eq!(alert.actor, "system");
+        assert_eq!(alert.to, "author");
+        assert_eq!(alert.at_ms, LEASE + 2);
+        assert_eq!(db.jobs[0].state, state);
+        assert!(!db.available(&worker));
+        assert_eq!(db.jobs[1].state, Waiting);
+        let mut restored: Store = serde_json::from_value(json!(db)).unwrap();
+        restored.jobs[0].tick(2 * LEASE + 2);
+        assert_eq!(restored.jobs[0].events.len(), count + 1);
+        if state == Recorded {
+            restored.jobs[0]
+                .advance("seen", "reader", "1", &[], 2 * LEASE + 3)
+                .unwrap();
+        }
+        restored.jobs[0].tick(3 * LEASE + 4);
+        let mail = restored.mail("studio", "author", 3 * LEASE + 4);
+        assert_eq!(
+            mail["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["event"]["kind"] == "unopened")
+                .count(),
+            1
+        );
+        restored.jobs[0]
+            .advance("accept", "reader", "1", &[], 3 * LEASE + 5)
+            .unwrap();
+        assert_eq!(restored.jobs[0].state, Accepted);
+    }
+
+    #[test]
+    fn unopened_lease_starts_at_assignment_and_restarts_only_for_a_new_attempt() {
+        let mut db = two_tasks();
+        let mut retry = db.jobs.pop().unwrap();
+        retry.attempt = 2;
+        retry.previous = Some("docs".into());
+        let worker = reader();
+        let original = &mut db.jobs[0];
+        original.tick(LEASE + 3);
+        original
+            .advance("decline", "reader", "1", &[], LEASE + 4)
+            .unwrap();
+        assert!(!original.holds_slot());
+        retry.tick(2 * LEASE);
+        retry.assign(&worker, 2 * LEASE);
+        retry.tick(3 * LEASE - 1);
+        assert_eq!(retry.events.len(), 2);
+        retry.tick(3 * LEASE);
+        retry
+            .advance("cancel", "author", "2", &[], 3 * LEASE + 1)
+            .unwrap();
+        assert!(!retry.holds_slot());
+        db.jobs.push(retry);
+        let mail = db.mail("studio", "author", 4 * LEASE);
+        let attempts: Vec<_> = mail["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["event"]["kind"] == "unopened")
+            .map(|e| e["attempt"].as_u64().unwrap())
+            .collect();
+        assert_eq!(attempts, [1, 2]);
+    }
+
+    #[test]
+    fn unopened_does_not_replace_stall_or_time_out_questions() {
+        let mut job = accepted();
+        job.tick(LEASE + 2);
+        assert_eq!(job.state, Accepted);
+        job.tick(LEASE + 4);
+        assert_eq!(job.events.last().unwrap().kind, "stalled");
+        assert!(job.events.iter().all(|e| e.kind != "unopened"));
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        job.advance("ask", "reader", "1", &["Which file?"], 6)
+            .unwrap();
+        let count = job.events.len();
+        job.tick(10 * LEASE);
+        assert_eq!(job.events.len(), count);
+        assert_eq!(job.state, NeedsInput);
+        assert!(job.holds_slot());
+    }
+
     fn no_live_panes() -> Scan {
         Scan {
             at: 0,
