@@ -55,14 +55,21 @@ agent=$(tmux -S "$socket" display-message -p -t %0 '#{pane_pid}')
 [[ $(field 7) == "$(jq -r '.panes[0].process|"\(.pid).\(.started)"' "$dir/snap.json")" ]] || fail "another process than snapshot"
 
 send claude '{"hook_event_name":"PreToolUse","tool_name":"PLANTED","tool_use_id":"PLANTED","tool_input":{"command":"PLANTED"}}'
-[[ $(field 4) == executing && $(field 9) != - ]] || fail "$(record)"
+[[ $(field 4) == executing && $(field 12) != - ]] || fail "$(record)"
 send claude '{"hook_event_name":"PermissionRequest","tool_name":"PLANTED"}'
-[[ $(field 8) == a* ]] || fail "$(record)"
+[[ $(field 10) == a* ]] || fail "$(record)"
 send claude '{"hook_event_name":"PostToolUse","tool_use_id":"PLANTED","tool_response":"PLANTED"}'
-[[ $(field 8) == - && $(field 9) == - ]] || fail "$(record)"
+[[ $(field 10) == - && $(field 12) == - ]] || fail "$(record)"
 send claude '{"hook_event_name":"Stop","last_assistant_message":"PLANTED","background_tasks":[{"type":"shell","command":"PLANTED"}]}'
 [[ $(field 4)/$(field 5) == done/1 ]] || fail "$(record)"
 tmux -S "$socket" show-options -p -t %0 | grep PLANTED && fail "private text on the pane"
+
+# A sub-agent asks beside the main turn.
+send claude '{"hook_event_name":"PermissionRequest","agent_id":"PLANTED"}'
+send claude '{"hook_event_name":"UserPromptSubmit"}'
+[[ $(field 10) == - && $(field 11) != - ]] || fail "$(record)"
+send claude '{"hook_event_name":"PostToolUse","agent_id":"PLANTED","tool_use_id":"PLANTED"}'
+[[ $(field 11) == - ]] || fail "$(record)"
 
 # What is not understood changes nothing, says nothing and exits 0.
 before=$(record)
@@ -82,9 +89,9 @@ do_in_agent "mkfifo $dir/never; exec 9<>$dir/never; s=\$(date +%s%3N); \"\$kovan
 # Many hooks at once: each tool that ended is closed, whatever the order.
 send claude '{"hook_event_name":"UserPromptSubmit"}'
 do_in_agent "for i in 1 2 3 4 5 6; do echo '{\"hook_event_name\":\"PreToolUse\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude & done; wait"
-[[ $(field 9 | tr '+' '\n' | wc -l) -eq 6 ]] || fail "lost an update: $(record)"
+[[ $(field 12 | tr '+' '\n' | wc -l) -eq 6 ]] || fail "lost an update: $(record)"
 do_in_agent "for i in 1 2 3 4 5; do echo '{\"hook_event_name\":\"PostToolUse\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude & done; wait"
-[[ $(field 9 | tr '+' '\n' | wc -l) -eq 1 ]] || fail "lost an update: $(record)"
+[[ $(field 12 | tr '+' '\n' | wc -l) -eq 1 ]] || fail "lost an update: $(record)"
 
 # A call from outside the agent, or without a pane, records nothing.
 before=$(record)
@@ -106,7 +113,7 @@ tmux -S "$socket" send-keys -t hook "$dir/bin/claude $dir/agent.sh '$bin' $dir/i
 wait || true
 count=100
 send claude '{"hook_event_name":"UserPromptSubmit"}'
-[[ $(field 7) != "$old" && $(field 8) == - ]] || fail "$(record)"
+[[ $(field 7) != "$old" && $(field 10) == - ]] || fail "$(record)"
 
 # The settings are printed, and nothing else happens.
 for provider in claude codex; do

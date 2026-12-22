@@ -17,7 +17,7 @@ Codex runs a new or changed hook only after you trusted it with `/hooks`.
 
 ## The record
 
-`@kovan-hook` on the pane, ten fields without the leading version: time of the event, provider, signal, background tasks, watches, agent process with its start, open question, open tools. An open tool is a short hash of its call and a time. There is no prompt, answer, tool name, command, path or provider ID in it.
+`@kovan-hook` on the pane has twelve fields, separated by `/`: version, time of the event that decided the signal, provider, signal, background tasks, watches, agent process with its start, last turn boundary, last clearing of tools, open question of the main turn, open question of a sub-agent, open tools. An empty field is `-`. An open tool is a short hash of its call and a time. There is no prompt, answer, tool name, command, path or provider ID in it.
 
 The record belongs to one agent process. Another agent in the same shell starts with an empty one.
 
@@ -42,13 +42,14 @@ Measured on Linux with Claude Code 2.1.354 and Codex 0.179.0, in 19 short scenar
 Three traps:
 
 - **There is no event for the answer to a permission.** The question closes with the end of the last open tool, with the end of the turn or with the next prompt. Until then the screen has to say whether it is still there.
-- **`SubagentStop` also comes without a sub-agent**, about a second after an ordinary `Stop`. It is not used. Of a sub-agent only a permission request is used.
+- **`SubagentStop` also comes without a sub-agent**, about a second after an ordinary `Stop`. It is not used. Of a sub-agent only a permission request is used, and the end of its next tool, which closes that request. The main turn goes on beside it and does not close it.
 - **Codex does not report the end of a command that it left running.** Such a command stays open in the record.
 
 ## Limits
 
 - One document of at most 4 MiB. One call ends after 200 ms at the latest. An event that is lost this way is not repeated.
 - At most 16 open tools; the oldest is dropped.
-- Hooks can overtake each other. An older event closes or opens its own tool and decides nothing else.
+- Hooks can overtake each other. Each part of the record has its own time: an event of an earlier turn opens no question and no tool, and an older question does not replace a newer one.
+- Do not add `"async": true` to the hook. Both programs wait for a hook before they go on, and that keeps the start of a tool before its end.
 - Linux only: on macOS KOVAN does not name the agent process yet, so nothing is recorded.
 - Not tested: an API error, a tool that runs for minutes, a refusal by its menu entry, sub-agents in Codex, automatic compaction.
