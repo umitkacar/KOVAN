@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # One holder for a key: private server, three panes, no agents. The claims are a trial and not in the help.
 set -euo pipefail
+# The journals that this script puts back have to be private, as KOVAN writes them.
+umask 077
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 root=$(mktemp -d "${TMPDIR:-/tmp}/kv-claims.XXXXXX")
