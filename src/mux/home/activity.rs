@@ -103,6 +103,11 @@ impl Feed {
         }
     }
 
+    /// Counts from before this server started belong to another life of its windows.
+    pub(in crate::mux) fn drop_before(&mut self, started: u64) {
+        self.activity = self.activity.take().filter(|a| a.observed_at > started);
+    }
+
     /// A reading for a screen that was read. A failed read goes through `reading_for`.
     #[cfg(test)]
     pub(in crate::mux) fn reading(

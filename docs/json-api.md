@@ -73,25 +73,29 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 
 ## `snapshot`
 
-`kovan [-L|-S] snapshot` prints one object for the whole tmux server: who is in each pane, in which state, why, and when that was read. It is for a client that draws states beside live terminals. It reads only, and takes no `-t SESSION`.
+`kovan [-L|-S] snapshot [--names]` prints one object for the whole tmux server: who is in each pane, in which state, why, and when that was read. It is for a client that draws states beside live terminals. It reads only, and takes no `-t SESSION`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | integer | 1. |
-| `captured_ms` | integer | Start of the pass. Nothing in the document was read before it. |
+| `captured_ms` | integer | Start of the pass. KOVAN read nothing in the document before it. |
 | `finished_ms` | integer | End of the pass. |
 | `skipped` | integer | Panes that ended or changed their identity during the pass. They are not in `panes`: treat a pane you know that is missing as unknown, never as idle. |
 | `panes` | array | One object per non-sidebar pane, as below. |
 
 | Pane field | Type | Meaning |
 | --- | --- | --- |
-| `pin` | Pin object | The [pin](#pin): `server`, `started`, `session`, `window`, `pane`, `pid`. Use all six as the key. `%N` alone is given out again after a server restart, and another process can start in the same pane. |
-| `captured_ms` | integer | The `captured_ms` of the document, repeated so that a row can travel alone. Take the age from it. It is a wall-clock time: measure the age of a row you hold with a monotonic clock of your own. |
-| `session`, `window`, `name` | string | Labels for display, with control and bidirectional characters replaced. Never part of the key. |
+| `pin` | Pin object | The [pin](#pin): `server`, `started`, `session`, `window`, `pane`, `pid`. `%N` alone is given out again after a server restart. `pid` is 0 only in a pane that is `down`. |
+| `process` | object or null | `pid` and `started` of the agent, or of the foreground job when no agent is recognised. A pane often runs a shell that outlives its agents, so two agents started one after the other share the pin and differ here. `started` counts clock ticks since boot: compare it, do not read it as a time. Null in a `down` pane, on macOS for now, and when the answer is not certain. |
+| `captured_ms` | integer | The `captured_ms` of the document, repeated so that a row can travel alone. It is a wall-clock time: measure the age of a row you hold with a monotonic clock of your own. |
+| `evidence_ms` | integer | The oldest evidence the state rests on. It equals `captured_ms` for a state read from the screen. A `kovan report` or an activity file counts for up to 30 seconds, so there it is the time of the report or of the file. `captured_ms - evidence_ms` is how old the state already was when it was read. |
+| `session`, `window`, `name` | string | Only with `--names`: labels for display, with control and bidirectional characters replaced. People and programs put any text into them. Never part of the key. `name` is `@kovan-name`, otherwise `AGENT %N` or `pane %N`, never a command. |
 | `agent`, `kind`, `state`, `pane_state`, `state_source`, `state_reason`, `active` | | As in [`list`](#list). |
 | `work_mode` | string | Only with `state: working`: `background` or `waiting`, as in `list`. |
 
-The identities are read before and after the screens. A pane that differs is left out, so a state is never tied to a process it was not read from. The document holds no task title, report text or screen line. On a failure the command exits 1 and prints no JSON: keep the old reading and let its age grow. <!-- src/mux/snapshot.rs -->
+The key of a subject is `pin` and `process` together. When `process` is null, do not carry a state over from one reading to the next.
+
+The identities are read before and after the screens. A pane that differs is left out, so a state is never tied to a process it was not read from. Without `--names` the document holds no text of a person or a program. It never holds a task title, report text, command or screen line. On a failure the command exits 1 and prints no JSON: keep the old reading and let its age grow. <!-- src/mux/snapshot.rs -->
 
 ## `preview`
 

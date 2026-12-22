@@ -54,6 +54,20 @@ pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
     native_claude(pane_pid, name)
 }
 
+/// The process a reading of this pane is about: its number and its start in clock ticks since boot.
+/// A shell outlives the agents started from it, so the pane process alone cannot tell two agents
+/// apart. This is the agent when it is found, otherwise the leader of the foreground job.
+/// None where the system does not say (macOS for now) or the answer is not certain.
+pub fn subject(pane_pid: u32) -> Option<(u32, u64)> {
+    #[cfg(target_os = "linux")]
+    return linux::subject(pane_pid);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pane_pid;
+        None
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{fs, io::Read};
@@ -235,6 +249,18 @@ mod linux {
     }
 
     pub(super) fn lookup(pid: u32) -> Option<&'static str> {
+        find(pid).map(|(kind, _)| kind)
+    }
+
+    pub(super) fn subject(pid: u32) -> Option<(u32, u64)> {
+        let found = match find(pid) {
+            Some((_, agent)) => agent,
+            None => process(process(pid)?.foreground)?,
+        };
+        Some((found.pid, found.started))
+    }
+
+    fn find(pid: u32) -> Option<(&'static str, Process)> {
         let pane = process(pid)?;
         let leader = process(pane.foreground)?;
         let chain = shell_chain(&pane, &leader, process)?;
@@ -261,7 +287,7 @@ mod linux {
                 {
                     return None;
                 }
-                return Some(kind);
+                return Some((kind, path.pop()?));
             }
             if node(&parent.name) || !wrapper(&child) {
                 return None;
