@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # One request to tmux reads the screens of all agents, whatever happens to one of them meanwhile.
+# KOVAN_PLAIN_TMUX names the folder of another tmux, for example of Ubuntu's 3.4: then the server is one of those.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
@@ -7,13 +8,14 @@ dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-screens.XXXXXX")
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 export HOME="$dir" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$dir/state"
 one="$dir/s"
+real=$(command -v tmux)
+if [[ -n ${KOVAN_PLAIN_TMUX:-} ]]; then PATH="$KOVAN_PLAIN_TMUX:$PATH"; fi
 trap 'if [[ -S $one ]]; then tmux -S "$one" kill-session -t "=snap" 2>/dev/null || true; fi' EXIT
 tmux -S "$one" -f /dev/null new-session -d -s snap -n plain -x 100 -y 30 /bin/cat
 
 # A core of our own counts the requests, and closes a pane behind the list and before the screens.
 mkdir -p "$dir/app/bin" "$dir/app/lib/kovan"
 cp -p "$bin" "$dir/app/bin/kovan"
-real=$(command -v tmux)
 cat > "$dir/app/lib/kovan/tmux" <<CORE
 #!/bin/sh
 printf '%s\n' "\$*" >> '$dir/requests'
@@ -54,4 +56,4 @@ reads 0 1 0
 # A server that does not take the request: each screen by itself.
 touch "$dir/old"
 reads 0 1 3
-echo "PASS  one request reads all screens, and a pane that ends meanwhile mixes nothing up"
+echo "PASS  one request reads all screens of tmux $(tmux -S "$one" display-message -p '#{version}'), and a pane that ends meanwhile mixes nothing up"
