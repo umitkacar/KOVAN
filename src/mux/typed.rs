@@ -152,6 +152,14 @@ fn tell(out: &mut impl Write, text: &str) {
 /// How many bytes at the end of these are the beginning of something that has not come whole yet: a key with a name, a mark,
 /// an answer, a report of the mouse, or a letter of more than one byte. Escape alone is the beginning of one, or a key.
 fn cut(bytes: &[u8]) -> usize {
+    // The old report of the mouse has three bytes behind it. In a large terminal they look like parts of letters.
+    if let Some(at) = bytes.windows(3).rposition(|part| part == b"\x1b[M") {
+        match bytes.len() - at {
+            3..=5 => return bytes.len() - at,
+            6 => return 0,
+            _ => (),
+        }
+    }
     let rest = |b: &u8| matches!(b, 0x80..=0xbf);
     let known = bytes.iter().rev().take_while(|b| rest(b)).count();
     let (before, last) = bytes.split_at(bytes.len() - known);
@@ -171,8 +179,6 @@ fn cut(bytes: &[u8]) -> usize {
     };
     let whole = match &bytes[at + 1..] {
         [] | [b'O'] => false,
-        // The old report of the mouse has three bytes behind it.
-        [b'[', b'M', rest @ ..] => rest.len() >= 3,
         // Numbers and signs, and then the letter or `~` that ends it.
         [b'[', rest @ ..] => rest.len() > 30 || rest.iter().any(|b| !matches!(b, b' '..=b'?')),
         _ => true,
@@ -812,6 +818,8 @@ mod tests {
         for key in [
             &b"\x1b[<64;120;40M"[..],
             b"\x1b[MCy1",
+            b"\x1b[M \xc5\xc5",
+            b"\x1b[M \xe4\x1b",
             b"\x1b[6;2~",
             b"\x1b[A",
             b"\x1bOA",
@@ -839,6 +847,8 @@ mod tests {
             "aü".as_bytes(),
             b"\xbf",
             b"\xe4bc",
+            b"\x1b[M \xc5\xc5",
+            b"\x1b[M \xc5\xc5a",
         ] {
             assert_eq!(cut(whole), 0, "{whole:?}");
         }
