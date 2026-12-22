@@ -17,7 +17,7 @@ The source installer is available in this repository. The package targets below 
 
 ## Install from source
 
-After installing the prerequisites below, use the [source bootstrap](../install.sh) to download the pinned alpha.3 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, use the [source bootstrap](../install.sh) to download the pinned alpha.4 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
@@ -57,7 +57,7 @@ bash Install.command
 
 The [installer](../Install.command) checks the bundled tmux sources, fetches locked Rust dependencies, builds the pair and installs it under `~/.local`. With a populated cache, use `CARGO_NET_OFFLINE=true bash Install.command`. If you want the short command in the current shell, run `export PATH="$HOME/.local/bin:$PATH"`. No shell files are edited.
 
-To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. Installation refuses conflicting files. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
+To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. Versions after 0.9.0-alpha.4 can continue an interrupted copy. Run the same installer again: it completes a file at its own target path when all bytes of that file equal the start of the file that belongs there. Every other different file is refused, an empty one too. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
 
 ## Install a native archive
 
@@ -85,6 +85,41 @@ sha256sum -c "$file.sha256" &&
 ```
 
 APT manages `/usr/bin/kovan`, `/usr/lib/kovan/tmux` and notices in `/usr/share/doc/kovan`. A previous user install earlier on PATH can take precedence. Check with `command -v kovan`. The package leaves the system tmux command alone.
+
+## Remove KOVAN
+
+KOVAN has no background service and does not edit your shell profile. Removing it means closing its sessions and deleting its files.
+
+1. **Finish your work.** Closing a session ends the agents and shells in it. `kovan start` and `kovan demo` each use a tmux server of their own, named `kovan` and `kovan-demo`. See what is still open:
+
+   ```sh
+   core="$HOME/.local/lib/kovan/tmux"   # Ubuntu package: /usr/lib/kovan/tmux
+   "$core" -L kovan list-sessions
+   "$core" -L kovan-demo list-sessions
+   ```
+
+   `error connecting to` or `no server running on` means that nothing is open there. A demo that you left with **Ctrl-b d** is still open. Close what is listed:
+
+   ```sh
+   "$core" -L kovan kill-server
+   "$core" -L kovan-demo kill-server
+   ```
+
+   Do this before step 2, because step 2 deletes the program it needs. Sessions you opened with your own tmux are not affected. Close a KOVAN sidebar there with **q**.
+
+2. **Delete the program.** For the default prefix these are all its files. With another prefix, replace `~/.local`.
+
+   | Path | Contents |
+   | --- | --- |
+   | `~/.local/bin/kovan` | The client |
+   | `~/.local/lib/kovan/` | The tmux core, and `machine-operator.toml` or `activity.toml` if you created them |
+   | `~/.local/share/doc/kovan/` | Licenses and notices |
+
+   The source installer keeps an existing copy and may have added `~/.local/kovan-REVISION/`. That folder holds one complete installation. For the Ubuntu package run `sudo apt remove kovan` instead. On macOS with the iTerm2 preview, first run its own [uninstall command](iterm2.md). It takes the AutoLaunch entry away.
+
+3. **Decide about your records.** `~/.local/state/kovan/` (or `$XDG_STATE_HOME/kovan/`) holds handoff notes, Flow records and saved workspace layouts with folder paths and window names. An upgrade needs them. Delete the folder only if you no longer want them.
+
+4. **Clear what is left over.** The installers keep their download in a folder named `kovan-install.*` or `kovan-source.*` in your temporary directory. `~/.cache/kovan/` holds only empty lock folders.
 
 ## Build and verify packages
 

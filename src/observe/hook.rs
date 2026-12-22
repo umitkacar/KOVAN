@@ -350,6 +350,10 @@ fn counted(doc: &Value) -> Option<Tasks> {
 /// None for an event that says nothing about the state, or that this version does not know.
 pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
     let name = doc["hook_event_name"].as_str()?;
+    let permission_kind = || match doc["tool_name"].as_str() {
+        Some("AskUserQuestion" | "request_user_input") => Question::Input,
+        _ => Question::Approval,
+    };
     let base = Event {
         tool: tool(doc),
         ..Event::default()
@@ -362,7 +366,7 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
         };
         return match name {
             "PermissionRequest" => Some(Event {
-                asks: Some(Question::Approval),
+                asks: Some(permission_kind()),
                 ..base
             }),
             "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => Some(Event {
@@ -408,7 +412,7 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
             ..base
         },
         "PermissionRequest" => Event {
-            asks: Some(Question::Approval),
+            asks: Some(permission_kind()),
             ..base
         },
         "PostToolUse" | "PostToolUseFailure" => Event {
@@ -565,6 +569,9 @@ fn questions(record: &mut Record, event: Event, at_ms: u64) {
 }
 
 #[cfg(test)]
+mod orders;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -704,6 +711,34 @@ mod tests {
             let mut events = asked.to_vec();
             events.push((4, name, more));
             assert_eq!(open(&play("claude", &events)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn permission_request_preserves_the_kind_of_question() {
+        for (provider, name, expected) in [
+            ("claude", "AskUserQuestion", Question::Input),
+            ("codex", "request_user_input", Question::Input),
+            ("claude", "ExitPlanMode", Question::Approval),
+        ] {
+            let request = json!({"tool_name": name, "tool_input": {"questions": [1]}});
+            let mut start = request.clone();
+            start["tool_use_id"] = json!("q");
+            let events = [
+                (7700, "PreToolUse", start),
+                (8100, "PermissionRequest", request.clone()),
+            ];
+            assert_eq!(
+                open(&play(provider, &events)),
+                [(None, expected, 8100)],
+                "{name}"
+            );
+            let child = sub_agent("child", request);
+            assert_eq!(
+                open(&play(provider, &[(8100, "PermissionRequest", child)])),
+                [(Some(id("child")), expected, 8100)],
+                "{name}"
+            );
         }
     }
 

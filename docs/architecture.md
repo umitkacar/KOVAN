@@ -106,7 +106,7 @@ Two locations hold files. Nothing else is written outside tmux.
 
 | Path | Contents |
 | --- | --- |
-| `$XDG_STATE_HOME/kovan/` if that variable is an absolute path, else `$HOME/.local/state/kovan/` | `handoffs.json` (handoff journal) and `flow-v1.json` (Flow ledger) <!-- src/mux/journal.rs:65-77, src/mux/machines/flow.rs:276-311 --> |
+| `$XDG_STATE_HOME/kovan/` if that variable is an absolute path, else `$HOME/.local/state/kovan/` | `handoffs.json` (handoff journal), `flow-v1.json` (Flow ledger) and `workspace-v1-*.json` ([layout checkpoints](workspace-recovery.md)) <!-- src/mux/journal.rs:65-77, src/mux/machines/flow.rs:276-311 --> |
 | `$XDG_RUNTIME_DIR/kovan/` if absolute, else `$HOME/.cache/kovan/` | An empty directory used as a launch lock for sidebars and sessions (4-second wait), and one `desk-PID` lock directory per tmux server with an open desk <!-- src/mux.rs:395-419 --> |
 
 KOVAN only reads the optional activity feed (`KOVAN_ACTIVITY_FILE`, or `lib/kovan/activity.toml` under the installation prefix and the JSON file it names). It never writes either.

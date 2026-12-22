@@ -28,8 +28,9 @@ Pencere başlığı sağdaki paneli adlandırır (ör. `KOVAN • Desk — studi
 | --- | --- |
 | ÇALIŞIYOR | Tur canlı |
 | ARKA PLAN | Tur bitti, arka planda iş veya izleyici sürüyor |
-| BOŞTA | Hazır, yeni iş bekliyor |
-| BEKLİYOR | Onay veya seçim formu açık |
+| BEKLEMEDE | Hazır, yeni iş bekliyor |
+| ASKIDA | Ajan devam etmek için bir yanıt veya başka bir görevin sonucunu bekliyor |
+| ONAY BEKLİYOR | Onay veya seçim formu açık |
 | BİTTİ | Tur sonucu verdi |
 | SHELL | Ajan değil, kabuk |
 

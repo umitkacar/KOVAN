@@ -1,0 +1,250 @@
+//! Optional per-launch correlation. No word is written to disk, sent to tmux,
+//! or treated as permission to type. The record is private to one local user.
+use super::{Pin, Row};
+use crate::mux::{journal, lifecycle};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    fs::{self, DirBuilder},
+    io,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::Path,
+};
+
+const FILE: &str = "views-v1.json";
+const MAX: usize = 256;
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Lease {
+    word_hash: String,
+    created_s: u64,
+    owner: u32,
+    start: u64,
+    boot: String,
+    target: Pin,
+    // An independent view stays on the initial pane and foreground job.
+    // A shared client follows the actual tmux client across focus changes.
+    job: Option<(u32, u64)>,
+}
+
+#[derive(Serialize, Debug)]
+pub(super) struct View {
+    word_hash: String,
+    created_s: u64,
+    pin: Pin,
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn hex(s: &str) -> bool {
+    s.bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn boot() -> io::Result<String> {
+    let value = fs::read("/proc/sys/kernel/random/boot_id")?;
+    Ok(digest(&value))
+}
+
+#[cfg(target_os = "linux")]
+fn started(pid: u32) -> Option<u64> {
+    crate::mux::wait::start_ticks(pid)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn started(_: u32) -> Option<u64> {
+    None
+}
+
+fn live(row: &Lease, boot: &str) -> bool {
+    row.boot == boot
+        && fs::metadata(format!("/proc/{}/exe", row.owner)).is_ok()
+        && started(row.owner) == Some(row.start)
+}
+
+fn private(path: &Path, directory: bool) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+        Ok(m)
+            if (if directory {
+                m.is_dir()
+            } else {
+                m.is_file() && m.nlink() == 1 && m.len() <= 256 * 1024
+            }) && m.mode() & 0o077 == 0
+                && m.uid() == rustix::process::geteuid().as_raw() =>
+        {
+            Ok(true)
+        }
+        _ => Err(io::Error::other("expected private view storage")),
+    }
+}
+
+fn load(dir: &Path) -> io::Result<Vec<Lease>> {
+    let file = dir.join(FILE);
+    if !private(dir, true)? || !private(&file, false)? {
+        return Ok(vec![]);
+    }
+    let rows: Vec<Lease> = serde_json::from_slice(&fs::read(file)?)?;
+    let mut hashes = HashSet::new();
+    if rows.len() > MAX
+        || rows.iter().any(|r| {
+            r.word_hash.len() != 64
+                || !hex(&r.word_hash)
+                || !hashes.insert(&r.word_hash)
+                || r.created_s == 0
+                || r.owner == 0
+                || r.start == 0
+                || r.boot.len() != 64
+                || !hex(&r.boot)
+        })
+    {
+        return Err(io::Error::other("invalid view ledger"));
+    }
+    Ok(rows)
+}
+
+// A suspended terminal still owns the word but cannot show fresh output.
+// Treat an unknown process state as unavailable to readers, not as release.
+fn updating(pid: u32) -> bool {
+    let Ok(stat) = fs::read(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(end) = stat.iter().rposition(|&b| b == b')') else {
+        return false;
+    };
+    matches!(stat.get(end + 2), Some(b'R' | b'S'))
+}
+
+pub(super) fn sample() -> io::Result<Vec<Lease>> {
+    let mut rows = load(&journal::directory()?)?;
+    if !rows.is_empty() {
+        let boot = boot()?;
+        rows.retain(|r| live(r, &boot) && updating(r.owner));
+    }
+    Ok(rows)
+}
+
+pub(in crate::mux) fn reserve(word: &str, pin: &str, job: Option<(u32, u64)>) -> io::Result<()> {
+    if !(32..=64).contains(&word.len()) || !hex(word) {
+        return Err(io::Error::other(
+            "expected a fresh 32 to 64 character lowercase hexadecimal view id",
+        ));
+    }
+    let target = Pin::parse(pin)?;
+    let owner = std::process::id();
+    let start = started(owner).ok_or_else(|| io::Error::other("view lifetime unavailable"))?;
+    let boot = boot()?;
+    let word_hash = digest(word.as_bytes());
+    let dir = journal::directory()?;
+    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    if !private(&dir, true)? {
+        return Err(io::Error::other("missing view directory"));
+    }
+    let lock = journal::lock_state(&dir)?;
+    let mut rows = load(&dir)?;
+    rows.retain(|r| live(r, &boot));
+    if rows.len() >= MAX || rows.iter().any(|r| r.word_hash == word_hash) {
+        return Err(io::Error::other("duplicate or too many active views"));
+    }
+    rows.push(Lease {
+        word_hash,
+        owner,
+        start,
+        boot,
+        target,
+        job,
+        created_s: lifecycle::now() / 1000,
+    });
+    journal::replace_file(
+        &dir,
+        &format!(".view-{owner}-{}", lifecycle::now()),
+        FILE,
+        |f| {
+            serde_json::to_writer(f, &rows)?;
+            Ok(())
+        },
+    )?;
+    lock.sync_all()
+}
+
+pub(super) fn settle(
+    before: Vec<Lease>,
+    after: &[Lease],
+    clients: &[super::Client],
+    panes: &[Row],
+) -> Vec<View> {
+    before
+        .into_iter()
+        .filter_map(|r| {
+            if !after.contains(&r) {
+                return None;
+            }
+            let pin = match r.job {
+                Some(job) => {
+                    let row = panes.iter().find(|p| p.pin == r.target)?;
+                    let process = row.process.as_ref()?;
+                    if (process.pid, process.started) != job
+                        || row.synchronized
+                        || row.state == "down"
+                    {
+                        return None;
+                    }
+                    &row.pin
+                }
+                None => {
+                    let client = clients.iter().find(|c| c.client_pid == r.owner)?;
+                    if (client.pin.server, client.pin.started)
+                        != (r.target.server, r.target.started)
+                    {
+                        return None;
+                    }
+                    &client.pin
+                }
+            };
+            Some(View {
+                word_hash: r.word_hash,
+                created_s: r.created_s,
+                pin: pin.clone(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::row;
+    use super::*;
+
+    #[test]
+    fn independent_views_need_two_identical_readings_and_one_live_subject() {
+        let text = "10 1700000000 $0 @0 %0 500";
+        let view = || Lease {
+            word_hash: "b".repeat(64),
+            created_s: 10,
+            owner: 8,
+            start: 10,
+            boot: "a".repeat(64),
+            target: Pin::parse(text).unwrap(),
+            job: Some((600, 70)),
+        };
+        let mut pane = row(text);
+        let seen = |p: &Row| settle(vec![view()], &[view()], &[], std::slice::from_ref(p)).len();
+        assert_eq!(seen(&pane), 1);
+        let mut changed = view();
+        changed.start += 1;
+        assert!(settle(vec![view()], &[changed], &[], std::slice::from_ref(&pane)).is_empty());
+        assert!(settle(vec![view()], &[], &[], std::slice::from_ref(&pane)).is_empty());
+        pane.synchronized = true;
+        assert_eq!(seen(&pane), 0);
+        pane.synchronized = false;
+        pane.process.as_mut().unwrap().started += 1;
+        assert_eq!(seen(&pane), 0);
+        pane.process = None;
+        assert_eq!(seen(&pane), 0);
+    }
+}

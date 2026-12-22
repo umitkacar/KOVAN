@@ -323,11 +323,14 @@ impl Report {
         }
         writeln!(
             out,
-            "{} working   ·   {} {}   ·   {} unknown   ·   * active pane",
+            "{} {}   ·   {} {}   ·   {} {}   ·   * {}",
             self.working,
+            crate::i18n::Msg::InboxWorking.text(lang),
             self.idle,
             crate::i18n::Msg::Idle.text(lang),
-            self.unknown
+            self.unknown,
+            crate::i18n::Msg::InboxUnknown.text(lang),
+            crate::i18n::Msg::ActivePane.text(lang)
         )
     }
 }
@@ -450,6 +453,42 @@ mod tests {
             report: None,
             read_status: ReadStatus::Ok,
         }
+    }
+
+    #[test]
+    fn inbox_summary_uses_one_language_and_keeps_json_counts() {
+        use crate::i18n::Lang;
+        let mut report = Report::default();
+        for (id, state) in [
+            ("%1", "working"),
+            ("%2", "idle"),
+            ("%3", "unknown"),
+            ("%4", "unknown"),
+        ] {
+            report.add_pane("studio", pane(id, state));
+        }
+        report.finish();
+        for (lang, expected) in [
+            (
+                Lang::Tr,
+                "1 ÇALIŞIYOR   ·   1 BEKLEMEDE   ·   2 BELİRSİZ   ·   * etkin panel",
+            ),
+            (
+                Lang::En,
+                "1 working   ·   1 STANDBY   ·   2 unknown   ·   * active pane",
+            ),
+        ] {
+            let mut out = Vec::new();
+            report.render_in(&mut out, lang).unwrap();
+            assert_eq!(
+                String::from_utf8(out).unwrap().lines().last(),
+                Some(expected)
+            );
+        }
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["working"], 1);
+        assert_eq!(json["idle"], 1);
+        assert_eq!(json["unknown"], 2);
     }
 
     #[test]

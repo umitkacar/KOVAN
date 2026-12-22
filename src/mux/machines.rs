@@ -26,6 +26,8 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 /// accepts 1..=PROTOCOL, but serde and the field rules still apply to old rows, so a bump that adds a
 /// required field or tightens a rule needs a migration of stored records (#62 follow-up).
 pub(super) const PROTOCOL: u8 = 1;
+/// The document of `machines FILE --config --json`. It does not follow the transfer protocol.
+const CONFIG_VERSION: u8 = 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -116,6 +118,42 @@ struct Machine {
     operator: bool,
 }
 
+/// One checked entry of the file, with the values that KOVAN itself would use.
+#[derive(Serialize)]
+struct Configured<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    colony: Option<Colony>,
+    /// The routes in their order. Absent for a machine on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ssh: Option<&'a [String]>,
+    /// The program at the other end of the route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    program: Option<&'a str>,
+    /// Either a socket or a server name says which tmux server it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    socket: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    server: Option<&'a str>,
+    input: bool,
+    operator: bool,
+}
+
+impl<'a> From<&'a Machine> for Configured<'a> {
+    fn from(m: &'a Machine) -> Self {
+        Self {
+            name: &m.name,
+            colony: m.colony,
+            ssh: m.ssh.as_ref().map(|routes| routes.aliases.as_slice()),
+            program: m.ssh.as_ref().map(|_| m.program()),
+            socket: m.socket.as_deref(),
+            server: m.socket.is_none().then(|| m.server()),
+            input: m.input,
+            operator: m.operator,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Colony {
@@ -125,7 +163,7 @@ enum Colony {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Operator {
+pub(super) struct Operator {
     socket: String,
     keyboard: bool,
     sessions: Vec<String>,
@@ -148,7 +186,7 @@ impl Operator {
         Self::read()?.checked(true)
     }
     /// Inventory only: a `keyboard = false` grant may still name sessions and teams.
-    fn load_labels() -> io::Result<Self> {
+    pub(super) fn load_labels() -> io::Result<Self> {
         Self::read()?.checked(false)
     }
     fn read() -> io::Result<Self> {
@@ -182,8 +220,11 @@ impl Operator {
         }
         Ok(self)
     }
+    pub(super) fn is_for(&self, socket: &str) -> bool {
+        self.socket == socket
+    }
     /// Inventory scope only: which rows a grant names. Input stays behind `permits`.
-    fn lists(&self, socket: &str, session: &str) -> bool {
+    pub(super) fn lists(&self, socket: &str, session: &str) -> bool {
         self.socket == socket && self.sessions.iter().any(|s| s == session)
     }
     fn permits(&self, socket: &str, session: &str) -> bool {
@@ -305,6 +346,13 @@ impl Pin {
     }
     fn id(&self) -> String {
         format!("%{}", self.pane)
+    }
+    fn reserve_view(&self, word: &str, job: Option<(u32, u64)>) -> io::Result<()> {
+        let identity = format!(
+            "{} {} ${} @{} %{} {}",
+            self.server, self.started, self.session, self.window, self.pane, self.pid
+        );
+        super::snapshot::views::reserve(word, &identity, job)
     }
     pub(super) fn dest(&self) -> String {
         format!("${}:@{}.%{}", self.session, self.window, self.pane)
@@ -462,6 +510,9 @@ fn check_target(mux: &Mux, pin: &Pin) -> io::Result<()> {
 }
 
 impl Machine {
+    fn program(&self) -> &str {
+        self.program.as_deref().unwrap_or("kovan")
+    }
     fn server(&self) -> &str {
         self.server.as_deref().unwrap_or("kovan")
     }
@@ -537,7 +588,7 @@ impl Machine {
                 c.arg("true");
                 return Ok(c);
             }
-            c.arg(self.program.as_deref().unwrap_or("kovan"));
+            c.arg(self.program());
             c
         } else {
             Command::new(env::current_exe()?)
@@ -692,6 +743,17 @@ struct Status {
     error: Option<String>,
     panes: Vec<Row>,
 }
+/// The file as it is, after the same checks as before a contact.
+fn configured(file: &str) -> io::Result<()> {
+    let machines = load(file)?;
+    let machines: Vec<Configured<'_>> = machines.iter().map(Configured::from).collect();
+    println!(
+        "{}",
+        serde_json::json!({"version": CONFIG_VERSION, "machines": machines})
+    );
+    Ok(())
+}
+
 fn list(file: &str, json: bool) -> io::Result<()> {
     let machines = load(file)?;
     let rows = thread::scope(|s| {
@@ -879,7 +941,7 @@ impl OwnWindow<'_> {
         ))
     }
 
-    fn run(&self) -> io::Result<()> {
+    fn run(&self, view: Option<&str>) -> io::Result<()> {
         use crossterm::{
             cursor,
             event::{DisableBracketedPaste, EnableBracketedPaste},
@@ -923,6 +985,9 @@ impl OwnWindow<'_> {
         execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
         self.check()?;
         let mut frame = self.guarded(None)?;
+        if let Some(word) = view {
+            self.pin.reserve_view(word, Some(self.subject))?;
+        }
         // Read ahead while tmux checks a batch. SIGKILL discards bytes
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
@@ -1014,12 +1079,16 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         ("machine-flow", []) => flow::receive(mux),
         ("machines", ["--help" | "-h"]) => {
             println!(
-                "kovan machines FILE [--json]   Show configured endpoints and pane identities"
+                "kovan machines FILE [--json]   Show configured endpoints and pane identities\n\
+                 kovan machines FILE --config --json   Print the checked file, contact nobody"
             );
             Ok(())
         }
         ("machines", [file]) => list(file, false),
         ("machines", [file, "--json"]) => list(file, true),
+        ("machines", [file, "--config", "--json"] | [file, "--json", "--config"]) => {
+            configured(file)
+        }
         ("roster", ["--local"]) => roster::list_with_local(mux, false),
         ("roster", ["--local", "--json"] | ["--json", "--local"]) => {
             roster::list_with_local(mux, true)
@@ -1055,9 +1124,16 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         }
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
-        ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..])
-            if matches!(extra, [] | ["--own-window"]) =>
-        {
+        ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
+            let (own, view) = match extra {
+                [] => (false, None),
+                ["--own-window"] => (true, None),
+                ["--view", word] => (false, Some(*word)),
+                ["--own-window", "--view", word] | ["--view", word, "--own-window"] => {
+                    (true, Some(*word))
+                }
+                _ => return Err(io::Error::other("invalid machine-join flags")),
+            };
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
             let mut operator_session = None;
@@ -1081,7 +1157,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             } else if super::home::desk::managed(&socket) {
                 return Err(io::Error::other("managed machine is monitor only"));
             }
-            if !extra.is_empty() {
+            if own {
                 return OwnWindow {
                     mux,
                     pin: &p,
@@ -1092,7 +1168,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     socket: &socket,
                     operator_session,
                 }
-                .run();
+                .run(view);
+            }
+            if let Some(word) = view {
+                p.reserve_view(word, None)?;
             }
             Err(Command::new(crate::core_path())
                 .args(&mux.socket)

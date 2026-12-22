@@ -73,11 +73,17 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 
 ## `snapshot`
 
-`kovan [-L|-S] snapshot [--names] [--clients]` prints one object for the whole tmux server. It reads only and takes no `-t SESSION`.
+`kovan [-L|-S] snapshot [--names] [--clients] [--views] [--operator]` prints one object for the whole tmux server, or with `--operator` for the sessions of the installed grant. It reads only and takes no `-t SESSION`.
 
 With `--clients`, the root also contains `clients`, an array of `{client_pid, created_s, pin}`. Each row describes a tmux client whose PID, creation time (Unix seconds) and active pane pin matched before and after the read. The pin must also occur in `panes`. A detached server returns an empty array. Without the flag the field is absent.
 
 Match only the tmux client process on that server. A local SSH process ID cannot identify a remote client. Discard unmatched clients and changed bindings. Recheck after a focus switch and expire old samples. Matching endpoints cannot detect a switch away and back during the interval. This observation never authorizes input.
+
+On Linux, `snapshot --views` also returns `views`, an array of `{word_hash, created_s, pin}`. For each launch generate a new random string of 32 to 64 lowercase hexadecimal characters and append `--view WORD` to `machine-join PIN --interactive` or its operator form, with or without `--own-window`. Compare the lowercase SHA-256 of the **ASCII text**, without a newline. The registration time is in Unix seconds. Discard missing, ambiguous, stale or mismatched bindings. Use the same account and local state root for both commands.
+
+If either sample cannot read the ledger, the entire `views` member is absent and the panes remain available. Refuse keyboard input in this case. A stopped view keeps its word but is omitted until it resumes. Never reuse a word after reconnecting.
+
+A shared view follows its actual client across window switches. An independent view requires the same pane and foreground process. Registrations must survive both samples. A switch away and back can still be missed. A match is only a correlation hint. Check the host identity and operator grant separately and recheck the live target before input. A word is visible in process arguments and may appear in shell history. Never use a password or other secret. KOVAN stores only its digest and numeric binding data with a boot fingerprint in the private `views-v1.json` ledger. At most 256 active registrations share one local state directory. A later registration compacts dead entries. Snapshot reads neither create nor modify that directory. Without Linux process start evidence registration fails closed.
 
 Each pane reports `synchronized`, a Boolean for the effective tmux `synchronize-panes` option, including pane overrides. A changed value between the two samples drops the row and its client bindings. A terminal targeting one agent must withhold input if this flag is true, absent on an older producer, or stale. Even a fresh false value cannot guarantee that a later keystroke will reach only that agent.
 
@@ -87,6 +93,7 @@ Each pane reports `synchronized`, a Boolean for the effective tmux `synchronize-
 | `captured_ms` | integer | Start of the pass. KOVAN read nothing in the document before it. |
 | `finished_ms` | integer | End of the pass. |
 | `skipped` | integer | Panes that ended or changed their identity during the pass. They are not in `panes`: treat a pane you know that is missing as unknown, never as idle. |
+| `limited` | bool, optional | Only with `--operator`, and then `true`: panes and clients of other sessions may exist and are counted nowhere, also not in `skipped`. The name of a session is judged at the beginning and at the end of the pass, and at each look at the panes and at the clients. What was not granted at one of the looks that a member rests on is not in it, `views` included. The grant is a filter for a trusted client. It cannot hide anything from somebody who can use the tmux socket. |
 | `panes` | array | One object per non-sidebar pane, as below. |
 
 | Pane field | Type | Meaning |
@@ -286,6 +293,21 @@ A pane is addressed across machines by a **Pin**, as an object or encoded as `SE
 | `target` | string | `MACHINE/ENCODED_PIN`, the value `transfer` expects. Omitted in the raw endpoint inventory. |
 
 The raw endpoint inventory (`kovan -L SERVER machine-inventory`) is `{"version": 1, "panes": [Row...]}` without `target`. It covers every session on that server.
+
+### `machines FILE --config --json`
+
+`{"version": 1, "machines": [Entry...]}`, in the order of the file. Nobody is contacted, so nothing here says that a machine can be reached. A file that `machines FILE` refuses is refused here with the same message, exit 1 and no JSON. <!-- src/mux/machines.rs -->
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | Unique in the file, ignoring case. A name that the user chose, and no proof of a machine. |
+| `colony` | string, optional | `ours` or `outside`. For display only. |
+| `ssh` | array, optional | The routes in the order of the file. The desk of KOVAN starts with the one that worked last. Absent: this computer. |
+| `program` | string, optional | Only with `ssh`: the program to run there, `kovan` if the file has none. |
+| `server` or `socket` | string | Exactly one of the two: the name for `-L`, `kovan` if the file has none, or the path for `-S`. |
+| `input`, `operator` | bool | `false` if the file has none. They allow this client to ask. The endpoint decides. |
+
+If `KOVAN_SSH_CONFIG` is set, KOVAN passes it to `ssh -F`. It is not part of the file and not in this document.
 
 ### `transfer`
 

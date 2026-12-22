@@ -35,6 +35,8 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/join.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/timeline.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot_operator.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/views.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/move-recovery.sh
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/experience.py
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py

@@ -36,6 +36,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan -S PATH desk --operator --groups FILE  Use an authorized keyboard on a managed server
   kovan -S PATH desk --groups FILE --monitor   Read-only worker visibility
   kovan machines FILE [--json]         Live inventory from explicitly configured hosts
+  kovan machines FILE --config --json  The checked configuration, nobody is contacted
   kovan roster [--local] [--json]                Optional read-only mesh-list roster
   kovan desk --machines FILE [--mesh]  Monitor hosts, input requires input=true per host
   kovan flow PROJECT status          Agent freshness, capacity and task progress
@@ -52,7 +53,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Focus the next blocked or done pane
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
-  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients]  Pane state and optional client bindings as JSON
+  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Pane state and optional client bindings as JSON
   kovan [-L NAME | -S SOCKET] timeline PIN    What one agent did since it began, from its own hooks
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Read the last lines (default 40, maximum 500)
   kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
@@ -75,6 +76,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan history [ID] [--notes] [--json]  Local handoff history, notes hidden by default
   kovan restore ID %TO                 Copy recorded task into an empty pane
   kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
+  kovan checkpoints [--clean [--apply]]   Inspect automatic saves, preview cleanup or apply it
   kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
   kovan doctor [--json] [--smoke]       Check the install. Alias: check-up
   kovan --version
@@ -89,6 +91,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan -S PATH desk --operator --groups FILE  Yönetilen sunucuda yetkili klavye
   kovan -S PATH desk --groups FILE --monitor   Salt okunur işçi görünümü
   kovan machines FILE [--json]         Açıkça yapılandırılmış makinelerin canlı envanteri
+  kovan machines FILE --config --json  Denetlenmiş yapılandırma, hiçbir makineye bağlanılmaz
   kovan roster [--local] [--json]                İsteğe bağlı, salt okunur mesh-list listesi
   kovan desk --machines FILE [--mesh]  Makineleri izle; yazmak için makine başına input=true
   kovan flow PROJECT status          Ajan tazeliği, kapasite ve görev ilerlemesi
@@ -105,7 +108,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Sıradaki bekleyen veya bitmiş panele odaklan
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
-  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
+  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
   kovan [-L NAME | -S SOCKET] timeline PIN    Bir ajanın başladığından beri ne yaptığı, kendi kancalarından
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Son satırları oku (varsayılan 40, en çok 500)
   kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
@@ -128,6 +131,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan history [ID] [--notes] [--json]  Yerel devir geçmişi, notlar varsayılan olarak gizli
   kovan restore ID %TO                 Kayıtlı görevi boş bir panele kopyala
   kovan -L SERVER -t SESSION save-workspace NAME   Özel bir düzen noktası kaydet
+  kovan checkpoints [--clean [--apply]]   Otomatik kayıtları incele, temizliği göster veya uygula
   kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
   kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
   kovan --version
@@ -518,8 +522,10 @@ impl Mux {
         // The split runs only if no pane of the window is a sidebar, by option or by the
         // command it was started with (an opener that has not marked its pane yet). The words
         // are quoted for tmux's own parser; a path it could not quote is refused.
+        // An existing server may have inherited a different environment.
+        let checkpoints = if workspace::disabled() { "off" } else { "on" };
         let split = format!(
-            "split-window -bfhdP -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
+            "split-window -bfhdP -e KOVAN_CHECKPOINTS={checkpoints} -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
             tmux_quote(&win),
             tmux_quote(exe),
             tmux_quote(&win)
@@ -1298,6 +1304,7 @@ pub fn run() -> io::Result<()> {
         ["launch", agent, dir, task] if mux.socket.is_empty() && mux.anchor.is_none() => {
             launch::run(agent, dir, task)?
         }
+        ["checkpoints", flags @ ..] if mux.socket.is_empty() => workspace::checkpoints(flags)?,
         ["save-workspace", name] => workspace::save(&mux, name)?,
         ["recover-workspace", name, session] => workspace::recover(&mux, name, session)?,
         ["desk", "--machines", file] if mux.socket.is_empty() && mux.anchor.is_none() => {
@@ -1427,7 +1434,9 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
-            let mut saver = workspace::Instance::of(&mux, sid)
+            let mut saver = (!workspace::disabled())
+                .then(|| workspace::Instance::of(&mux, sid))
+                .flatten()
                 .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
             let exit = sidebar::run(
                 move || {
