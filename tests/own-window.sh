@@ -52,6 +52,14 @@ tmux -S "$s" -f /dev/null new-session -d -s studio -n first -x 100 -y 30 -c "$ro
 tmux -S "$s" new-window -d -t studio:1 -n second -c "$root" 'echo SECOND; exec cat > second'
 first=$(pin %0)
 second=$(pin %1)
+if [[ $(uname -s) != Linux ]]; then
+    if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then
+        fail "accepted an unverifiable foreground identity"
+    fi
+    grep -F 'foreground identity unavailable' "$root/error"
+    echo 'PASS  own-window refuses a missing process identity'
+    exit 0
+fi
 tmux -S "$v" -f /dev/null new-session -d -s shared -x 100 -y 30 /usr/bin/env -u TMUX -u TMUX_PANE tmux -S "$s" attach-session -t studio
 seen shared FIRST
 # Let the shared client size both windows (including its status row)
@@ -68,7 +76,7 @@ start_one() {
     tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
         '"$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty & echo $! > "$4/reader-$$"; wait "$!"' \
         view "$bin" "$s" "$first" "$socket_dir"
-    seen one FIRST
+    seen one "${1:-FIRST}"
 }
 pause_one() {
     parent=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
@@ -217,6 +225,27 @@ gone one
 seen shared FRESH
 echo 'PASS  6 normal detach leaves the shared terminal running'
 
+# Queue input just before termination, with an inert reader as the caller.
+tmux -S "$v" new-session -d -s one /usr/bin/env -u TMUX -u TMUX_PANE /bin/bash -c \
+    'stty -g > "$4/tty-before"
+     "$1" -S "$2" machine-join "$3" --interactive --own-window </dev/tty &
+     echo $! > "$4/reader-$$"; wait "$!"
+     stty -g > "$4/tty-after"
+     if IFS= read -r -n 1 -t 1 byte; then echo leftover; else echo clear; fi > "$4/term"' \
+    view "$bin" "$s" "$first" "$socket_dir"
+seen one FRESH
+pause_one
+printf 'probe-%03d\n' {1..390} | tmux -S "$v" load-buffer -
+tmux -S "$v" paste-buffer -d -t '=one:'
+kill -TERM "$reader"
+kill -CONT "$reader"
+stopped=
+gone one
+[[ $(cat "$socket_dir/term") == clear ]] || fail "pending input after TERM"
+cmp "$socket_dir/tty-before" "$socket_dir/tty-after" || fail "raw mode after TERM"
+received fresh approved
+echo 'PASS  13 TERM discarded pending input and restored terminal settings'
+
 # The program exits after one line but remain-on-exit keeps the dead pane.
 # An inert reader behind the view detects keys returned to the caller.
 tmux -S "$s" set-option -w -t studio:0 remain-on-exit on
@@ -234,3 +263,52 @@ gone one
 [[ $(tmux -S "$s" display-message -p -t %0 '#{pane_dead}') == 1 ]] || fail "expected retained dead pane"
 [[ $(cat "$socket_dir/input") == clear ]] || fail "pending input returned to caller"
 echo 'PASS  9 a retained dead pane also ends the view'
+
+# A bracket-aware receiver must see a multiline paste as a single block,
+# including when the bytes span multiple input batches.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; printf "PLAIN"; IFS= read -r line; printf "\033[?2004hPASTE"; exec cat > paste'
+seen shared PLAIN
+first=$(pin %0)
+start_one PLAIN
+[[ $(tmux -S "$v" display-message -pt '=one:' '#{bracket_paste_flag}') == 0 ]] || fail "early paste mode"
+tmux -S "$v" send-keys -t '=one:' C-j
+seen shared PASTE
+seen one PASTE
+[[ $(tmux -S "$v" display-message -pt '=one:' '#{bracket_paste_flag}') == 1 ]] || fail "missing paste mode"
+printf 'part-%02d\n' {1..50} > "$socket_dir/prompt"
+{ printf '\033[200~'; cat "$socket_dir/prompt"; printf '\033[201~'; } > "$socket_dir/expected"
+tmux -S "$v" load-buffer "$socket_dir/prompt"
+tmux -S "$v" paste-buffer -d -p -r -t '=one:'
+for _ in {1..100}; do
+    if cmp -s "$socket_dir/expected" "$socket_dir/paste"; then break; fi
+    sleep .05
+done
+cmp "$socket_dir/expected" "$socket_dir/paste" || fail "missing bracketed paste boundary"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  12 multiline input arrived as one bracketed paste'
+
+# The pane and its shell survive, but a foreground job exits with input
+# pending in the view. The returning shell reads inert data, never commands.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \
+    'echo JOB; cat > job; echo BACK; while IFS= read -r data; do echo "$data" >>caller; done'
+seen shared JOB
+first=$(pin %0)
+for _ in {1..100}; do
+    if [[ $(tmux -S "$s" display-message -p -t %0 '#{pane_current_command}') == cat ]]; then break; fi
+    sleep .05
+done
+"$bin" -S "$s" snapshot > "$socket_dir/before"
+jq -e '.panes[0] | .process.pid > 0 and .process.pid != .pin.pid' "$socket_dir/before" >/dev/null
+start_one JOB
+pause_one
+tmux -S "$s" send-keys -t %0 C-d
+seen shared BACK
+[[ $(pin %0) == "$first" ]] || fail "shell changed"
+"$bin" -S "$s" snapshot > "$socket_dir/after"
+jq -es '.[0].panes[0].process != .[1].panes[0].process and
+    .[1].panes[0].process.pid == .[1].panes[0].pin.pid' "$socket_dir/before" "$socket_dir/after" >/dev/null
+queue_and_resume "job change"
+[[ ! -s $socket_dir/caller ]] || fail "input reached the returning shell"
+echo 'PASS  11 same pane and shell, changed foreground job refused'

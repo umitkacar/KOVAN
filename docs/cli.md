@@ -646,7 +646,11 @@ Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six n
 
 The independent view shows plain text, clipped to the terminal width and following the cursor row. It polls the source and forwards keyboard bytes directly to the pinned pane. It creates no source session or attached client, changes no selection or size, and offers no tmux prefix commands or scrollback. Another client can change windows without redirecting this keyboard.
 
-Avoid multiline pastes. This view does not negotiate bracketed paste, so a program can treat each pasted newline as Enter. The view discards unread input on normal teardown. Text arriving after it exits goes to the calling terminal.
+The view follows the pane's bracketed paste mode. When both the application and your terminal support it, pasted lines arrive inside one pair of paste markers. Otherwise each newline can act as Enter. A change of paste mode during forwarding stops the view.
+
+The view binds to the same process identity as `snapshot` (PID and start time). It stops when that identity changes or becomes unavailable, including when a foreground job hands the terminal back to its shell. This check currently requires Linux. Where `snapshot` cannot identify a process, including macOS, `--own-window` refuses input.
+
+On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. SIGKILL cannot run cleanup. Bytes arriving after the view has exited belong to the calling terminal.
 
 The window must have exactly one live pane with input enabled. Set `synchronize-panes` to `off` on both the window and the pane. A pane override cannot opt a synchronized window back in. Splitting the window or enabling synchronization ends the view and discards pending input. Entering copy mode, replacing the pinned process or closing the pane also ends the view. A managed server still refuses interactive access. Operator access uses the original socket and session name. Rejoin explicitly with a fresh pin after a change.
 

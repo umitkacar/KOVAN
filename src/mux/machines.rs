@@ -750,11 +750,46 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 struct OwnWindow<'a> {
     mux: &'a Mux,
     pin: &'a Pin,
+    subject: (u32, u64),
     socket: &'a str,
     operator_session: Option<String>,
 }
 
+// A machine-join is the lifetime of this process. A catchable termination
+// must unwind the terminal guard instead of returning raw input to a shell.
+static VIEW_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn watch_view_termination() -> io::Result<()> {
+    use rustix::process::Signal;
+    unsafe extern "C" {
+        fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+    }
+    extern "C" fn stop(_: i32) {
+        VIEW_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    for sig in [Signal::TERM, Signal::HUP, Signal::INT, Signal::QUIT] {
+        // SAFETY: the handler lives for the process and only sets an atomic
+        // flag. The old handler is never called. SIG_ERR is (void *) -1.
+        if unsafe { signal(sig.as_raw(), stop) } == usize::MAX {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 impl OwnWindow<'_> {
+    fn check_subject(&self) -> io::Result<()> {
+        if VIEW_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if crate::detect::launcher::subject(self.pin.pid) != Some(self.subject) {
+            return Err(io::Error::other(
+                "own-window foreground process changed or unavailable",
+            ));
+        }
+        Ok(())
+    }
+
     fn check(&self) -> io::Result<()> {
         check_target(self.mux, self.pin)?;
         self.check_window()?;
@@ -805,7 +840,7 @@ impl OwnWindow<'_> {
     // Run the condition and its immediate branch on the same server queue.
     // Only numeric pin fields, a validated operator session name and hex
     // bytes enter the command. No key material goes in the process arguments.
-    fn guarded(&self, input: Option<&[u8]>) -> io::Result<String> {
+    fn guarded(&self, input: Option<(&[u8], bool)>) -> io::Result<String> {
         let p = self.pin;
         let dest = p.dest();
         let mut fields = concat!(
@@ -824,7 +859,11 @@ impl OwnWindow<'_> {
             expected.push('.');
             expected.push_str(name);
         }
-        let action = if let Some(bytes) = input {
+        let action = if let Some((bytes, bracketed)) = input {
+            // Never forward an input batch under a different paste mode
+            // from the one advertised to the local terminal.
+            fields.push_str(".#{bracket_paste_flag}");
+            expected.push_str(if bracketed { ".1" } else { ".0" });
             use std::fmt::Write;
             let mut keys = format!("send-keys -t '{dest}' -H");
             for byte in bytes {
@@ -833,10 +872,11 @@ impl OwnWindow<'_> {
             format!("{keys} ; display-message -p ok")
         } else {
             format!(
-                "display-message -p -t '{dest}' 'ok #{{cursor_y}}' ; capture-pane -p -t '{dest}'"
+                "display-message -p -t '{dest}' 'ok #{{cursor_y}} #{{bracket_paste_flag}}' ; capture-pane -p -t '{dest}'"
             )
         };
         let request = format!("if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ display-message -p refused }}\n");
+        self.check_subject()?;
         let reply = exchange_with_timeout(
             self.mux.client(&["-N", "source-file", "-"]),
             Some(request.into_bytes()),
@@ -847,6 +887,7 @@ impl OwnWindow<'_> {
             return Ok(String::new());
         }
         if input.is_none() {
+            self.check_subject()?;
             if let Some(frame) = reply.strip_prefix("ok ") {
                 return Ok(frame.to_owned());
             }
@@ -857,26 +898,40 @@ impl OwnWindow<'_> {
     }
 
     fn run(&self) -> io::Result<()> {
-        use crossterm::{cursor, execute, terminal};
+        use crossterm::{
+            cursor,
+            event::{DisableBracketedPaste, EnableBracketedPaste},
+            execute, terminal,
+        };
         use std::io::IsTerminal;
         use std::sync::mpsc::{sync_channel, RecvTimeoutError};
         self.check()?;
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(io::Error::other("--own-window requires a terminal"));
         }
-        struct Reset;
+        use rustix::termios::{self, OptionalActions};
+        struct Reset(termios::Termios);
         impl Drop for Reset {
             fn drop(&mut self) {
-                let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
-                // The pane can disappear in the middle of a paste. Discard
-                // pending input before returning the terminal to its caller.
-                let _ =
-                    rustix::termios::tcflush(io::stdin(), rustix::termios::QueueSelector::IFlush);
-                let _ = terminal::disable_raw_mode();
+                let _ = execute!(
+                    io::stdout(),
+                    DisableBracketedPaste,
+                    cursor::Show,
+                    terminal::LeaveAlternateScreen
+                );
+                // Restore and discard unread input in the same tty operation.
+                if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.0).is_err() {
+                    let _ = termios::tcflush(io::stdin(), termios::QueueSelector::IFlush);
+                    let _ = termios::tcsetattr(io::stdin(), OptionalActions::Now, &self.0);
+                }
             }
         }
-        terminal::enable_raw_mode()?;
-        let _reset = Reset;
+        watch_view_termination()?;
+        let saved = termios::tcgetattr(io::stdin())?;
+        let mut raw = saved.clone();
+        raw.make_raw();
+        let _reset = Reset(saved);
+        termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
         let mut out = io::stdout();
         execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
         self.check()?;
@@ -892,15 +947,32 @@ impl OwnWindow<'_> {
             }
         });
         let mut previous = None;
+        let mut paste_mode = None;
         loop {
             let size = terminal::size()?;
+            let (metadata, text) = frame
+                .split_once('\n')
+                .ok_or_else(|| io::Error::other("missing pane cursor"))?;
+            let (cursor_y, paste) = metadata
+                .split_once(' ')
+                .ok_or_else(|| io::Error::other("missing pane paste mode"))?;
+            let bracketed = match paste {
+                "1" => true,
+                "0" => false,
+                _ => return Err(io::Error::other("invalid pane paste mode")),
+            };
+            if paste_mode != Some(bracketed) {
+                if bracketed {
+                    execute!(out, EnableBracketedPaste)?;
+                } else {
+                    execute!(out, DisableBracketedPaste)?;
+                }
+                paste_mode = Some(bracketed);
+            }
             if previous
                 .as_ref()
                 .is_none_or(|(old, dimensions)| *old != frame || *dimensions != size)
             {
-                let (cursor_y, text) = frame
-                    .split_once('\n')
-                    .ok_or_else(|| io::Error::other("missing pane cursor"))?;
                 let y = cursor_y.parse::<u16>().map_err(io::Error::other)?;
                 let top = y.saturating_add(1).saturating_sub(size.1);
                 crossterm::queue!(
@@ -930,11 +1002,12 @@ impl OwnWindow<'_> {
             previous = Some((frame, size));
             match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(bytes) => {
+                    self.check_subject()?;
                     if bytes.contains(&0x1d) {
                         return Ok(());
                     } // Ctrl-]
                     self.check()?;
-                    self.guarded(Some(&bytes))?;
+                    self.guarded(Some((&bytes, bracketed)))?;
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => (),
@@ -1022,6 +1095,9 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                 return OwnWindow {
                     mux,
                     pin: &p,
+                    subject: crate::detect::launcher::subject(p.pid).ok_or_else(|| {
+                        io::Error::other("own-window foreground identity unavailable")
+                    })?,
                     socket: &socket,
                     operator_session,
                 }
