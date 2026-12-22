@@ -155,8 +155,8 @@ These are independent products. Versions and surfaces can differ.
 Use one attempt per input and exactly one snapshot row. Supply an opaque
 attempt ID of 1–128 bytes and 1–256 events with the same ID, consecutively
 numbered from 1. The caller must correlate the snapshot, work revision, test
-run, reviewer, watch lease and child identity before replay. Use a new attempt
-when the revision changes. The engine does not authenticate receipts, assess
+run, reviewer, watch lease and child identity before replay. When the revision
+changes, use a new attempt or send `changed`. The engine does not authenticate receipts, assess
 their age or check reviewer independence. A successful replay validates only
 the supplied order. It does not change the live sidebar or authorize dispatch.
 
@@ -168,6 +168,21 @@ the supplied order. It does not change the live sidebar or authorize dispatch.
 | Test | `test_started` → `test_passed` or `test_failed` |
 | Review | `review_started` → `review_passed` or `review_failed` |
 | Join | `verified` after both passes, no outstanding watch or child |
+| Another version | `changed` or `moved` at any time after `started` and before the end |
+
+`changed` says that the work itself is another one: a test and a review that run
+or have passed no longer count, and both can start again. `moved` says that only
+the base is another one, on which the work lands. It takes the test away and
+leaves the review. `verified` is refused until the missing checks have passed.
+
+A test or a review may carry `subject`, an opaque word of 1–128 bytes without
+control characters, the same at its start and at its end. The late answer to a
+check that was overtaken is then accepted and counts for nothing, and the output
+has `test_subject` and `review_subject` of the present checks. Without subjects
+a late answer cannot be told from the answer to the check that runs now.
+With git, `git merge-tree --write-tree BASE HEAD` before the merge gives the tree
+that a test is about, and `git patch-id --stable` of that change a word for a
+review, which stays the same when only the base moves. KOVAN runs neither.
 
 Testing and review may overlap. A failed check ends the attempt. Pending
 branches in a failed trace describe the last recorded state. Invalid transitions,
