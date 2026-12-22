@@ -20,7 +20,9 @@ cleanup() {
     tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
     for name in "${ways[@]:-}"; do
         tmux -S "$s" kill-session -t "=way-$name" 2>/dev/null || true
-        tmux -S "$socket_dir/middle-$name" kill-session -t '=middle' 2>/dev/null || true
+    done
+    for name in m1 m2 m3; do
+        tmux -S "$socket_dir/$name" kill-session -t '=middle' 2>/dev/null || true
     done
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
@@ -450,7 +452,8 @@ if command -v python3 >/dev/null; then
     # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
     # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
     here=$(cd "$(dirname "$0")" && pwd)
-    ways=(key still lines signal gone mode display deaf between between-lines every slow-lines between-first-lines)
+    ways=(key still lines signal gone mode display deaf between between-lines every slow-lines between-first-lines
+        no-marks no-word first-lines opened-lines)
     way() {
         local pane
         : > "$socket_dir/way-$1"

@@ -8,7 +8,7 @@ use super::{
     journal, lifecycle,
     paint::{Frame, Screen},
     parse_rows, session_name,
-    typed::{Kind, Typed, PASTE_END},
+    typed::{Kind, Typed, FIRST, PASTE_END},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -1056,7 +1056,11 @@ impl OwnWindow<'_> {
         // reach the shell behind us, also when our display is gone.
         let _ = Screen::reset(&mut out);
         let lang = crate::i18n::Lang::from_env();
-        let sure = typed.drain(&mut out, lang);
+        // Nobody is behind us when a program has opened this view for itself, and it is the first in its terminal: the
+        // terminal ends with it. The word alone can come from a shell, and the first in a pane of tmux has neighbours.
+        let alone = view.is_some()
+            && rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
+        let sure = alone || typed.drain(&mut out, lang);
         drop(reset);
         if !sure {
             // The terminal may be gone, so this must not fail.
@@ -1084,6 +1088,9 @@ impl OwnWindow<'_> {
             terminal::DisableLineWrap,
             cursor::Hide
         )?;
+        write!(out, "{FIRST}")?;
+        out.flush()?;
+        typed.asked(false);
         self.check()?;
         let mut frame = self.look()?;
         if let Some(word) = view {

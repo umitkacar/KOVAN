@@ -686,11 +686,14 @@ A pause is no proof that a paste has ended, and a paste without markers has no e
 | What came last | On the way out |
 | --- | --- |
 | Nothing, or only keys with a name, control keys and the mouse | leaves |
-| Text, all of it while the program wants paste markers and your terminal has confirmed that it makes them | leaves |
+| Text, all of it while the program wants paste markers and your terminal has said that it makes them | leaves |
 | A paste between its markers, and nothing behind its end | leaves |
 | Any text without that proof, however little, also when the view ends by itself or by TERM | asks |
 | The terminal does not answer any more | asks after 2 seconds |
 | A paste whose end marker has not come | waits for the marker |
+| Anything, in a view that was opened with `--view` and is the first program of its terminal, as in KOVAN Desktop | leaves at once: the terminal ends with it, so nobody is behind it |
+
+At the start the view asks your terminal for paste markers and whether it makes them now (`ESC [?2004$p`). A terminal that says no, or does not know this question, gives no proof, and there the view asks after any text. GNOME Terminal, tmux 3.8 and KOVAN Desktop answer it. No question can see past a program between the view and your terminal: a multiplexer that knows the markers answers for itself, also when the terminal around it makes none.
 
 It asks in the last row: `Type 4821 to leave`. The digits are new each time. They count after half a second in which nothing else has come, and any other key clears them. Without them the view leaves when nothing at all has come for 30 seconds. What comes after that reaches the program behind the view, and a shell runs it line by line. A script that sends TERM behind text has to close the terminal, wait, or use KILL. Paste a large text into the program's own window, not into this view.
 

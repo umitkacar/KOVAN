@@ -17,6 +17,11 @@ line by line. RECEIVED is the file of the program in the pane. HOW:
   every     the text holds every answer that one question can have, and an end mark, and the line stands still there
   slow-lines      a terminal that pastes slowly, 16 letters each 125 ms, without marks, and answers between two parts
   between-first-lines   as between-lines, but Ctrl-] stands behind the first 100 letters
+  no-marks  as slow-lines, and the program wants marks: this terminal says that it does not know them
+  no-word   the program wants marks, and between stands something that answers at once and does not know them. It says nothing
+            about them. Ctrl-] stands behind the first 100 letters, then the line stands still
+  first-lines    text without marks, and no shell: the view is the first program of this terminal
+  opened-lines   the same with a word, as KOVAN Desktop opens it. The terminal ends with the view, so nothing is asked
 
 Nobody can see the end of a paste without marks. When one was cut, the view shows a code, and a person types it here when
 everything has been written. Before that the view may not leave.
@@ -51,18 +56,28 @@ if sys.argv[1] == "program":
 
 kovan, socket, pin, how, received = sys.argv[1:6]
 folder = os.path.dirname(received)
-behind, replaced, middle = (os.path.join(folder, f"{name}-{how}") for name in ("behind", "replaced", "middle"))
+behind, replaced = (os.path.join(folder, f"{name}-{how}") for name in ("behind", "replaced"))
+# The path of a socket may have 107 bytes. The driver ends these servers by the same names.
+middle = os.path.join(folder, {"between": "m1", "between-lines": "m2", "between-first-lines": "m3"}.get(how, "none"))
 env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
-marked = not how.endswith("lines")
-asked = re.compile(rb"\x1b\[5n|\x1b\[(\d+);(\d+)H\x1b\[6n")
+marked = not how.endswith("lines") and not how.startswith("no-")
+slow = how in ("slow-lines", "no-marks")
+at_once = slow or how == "no-word"
+asked = re.compile(rb"\x1b\[5n|(\x1b\[\?2004\$p)|\x1b\[(\d+);(\d+)H\x1b\[6n")
+# Whether this terminal makes paste marks now. It is asked right behind the wish for them.
+word = {"no-marks": b"\x1b[?2004;0$y", "no-word": b""}.get(how, b"\x1b[?2004;1$y")
 wants = re.compile(rb"Type (\d{4}) to leave")
-needs_code = how.endswith("lines") or how == "every"
-stands = 1.5 if how in ("still", "lines", "between-lines", "between-first-lines", "every") else 0
-key_at = {"slow-lines": 160, "between-first-lines": 100}.get(how, 2048)
+needs_code = how != "opened-lines" and (not marked or how == "every")
+alone = how in ("first-lines", "opened-lines")
+stands = 1.5 if how in ("still", "lines", "between-lines", "between-first-lines", "every", "no-word") else 0
+key_at = {"slow-lines": 160, "no-marks": 160, "between-first-lines": 100, "no-word": 100}.get(how, 2048)
 ROWS, COLUMNS = 20, 72
 SIZE = struct.pack("HHHH", ROWS, COLUMNS, 0, 0)
 
 command = [kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"]
+if how in ("lines", "opened-lines"):
+    # Behind a shell the word alone changes nothing.
+    command += ["--view", "%032x" % os.getpid()]
 screen = None
 if how == "display":
     screen, slave = os.openpty()
@@ -73,7 +88,8 @@ file=$1; shift
 if [ -n "${DISPLAY_OF_VIEW:-}" ]; then "$@" > "$DISPLAY_OF_VIEW"; else "$@"; fi
 stty raw -echo; : > "$file.ready"; timeout --foreground 1.5 cat > "$file"; stty sane; : > "$file.done"
 """
-command = ["bash", "-c", script, "next", behind, *command]
+if not alone:
+    command = ["bash", "-c", script, "next", behind, *command]
 if how.startswith("between"):
     command = ["tmux", "-S", middle, "-f", "/dev/null", "new-session", "-s", "middle", "-x", "72", "-y", "20", *command]
 child, fd = pty.fork()
@@ -82,6 +98,7 @@ if child == 0:
 fcntl.ioctl(fd, termios.TIOCSWINSZ, SIZE)
 os.set_blocking(fd, False)
 seen, at, waiting, sent, halt = b"", 0, b"", 0, 0
+reason, code = None, None
 started = time.monotonic()
 
 
@@ -100,21 +117,25 @@ def step(writes=True, seconds=0.05):
         try:
             seen += os.read(one, 65536)
         except OSError:
+            if alone and reason and (code is not None) == needs_code:
+                print(f"way out, {how}: {time.monotonic() - reason:.1f} s, and the terminal has ended with the view")
+                sys.exit()
             if not os.path.exists(behind + ".done"):
                 stop("the terminal closed")
             return
     for question in asked.finditer(seen, at):
         at = question.end()
-        answer = b"\x1b[%b;%bR" % question.groups() if question.group(1) else b"\x1b[0n"
-        if how == "slow-lines":
+        mode, row, column = question.groups()
+        answer = word if mode else b"\x1b[%b;%bR" % (row, column) if row else b"\x1b[0n"
+        if at_once:
             os.write(fd, answer)
-            writes = False
+            writes = writes and not slow
         elif how != "deaf":
             waiting += answer
-    if how == "slow-lines" and not writes:
+    if slow and not writes:
         time.sleep(0.125)
     elif writable:
-        size = 16 if how == "slow-lines" else 512
+        size = 16 if slow else 512
         if sent < halt:
             size = min(size, halt - sent)
         try:
@@ -122,7 +143,7 @@ def step(writes=True, seconds=0.05):
         except BlockingIOError:
             return
         waiting, sent = waiting[size:], sent + size
-        if how == "slow-lines":
+        if slow:
             time.sleep(0.125)
 
 
@@ -140,7 +161,7 @@ def content(path):
 while b"ASK" not in seen or waiting:
     step()
 wait(0.3)
-many = 40 if how == "slow-lines" else 4000
+many = 40 if slow else 4000
 body = b"".join(b"echo line-%d%b\r" % (n, b"" if n % 50 else b" \x1b[0n\x1b[7;7R") for n in range(many))
 if marked:
     body = b"\x1b[200~" + body + b"\x1b[201~"
@@ -152,9 +173,9 @@ if how == "every":
     places = b"".join(b"\x1b[%d;%dR" % (r, c) for r in range(1, ROWS + 1) for c in range(1, COLUMNS + 1))
     body = body[:halt] + places + b"\x1b[201~" + body[halt:]
     halt += len(places) + 6
-elif how in ("between-lines", "between-first-lines"):
+elif how in ("between-lines", "between-first-lines", "no-word"):
     halt = key_at + 1
-whole, reason, stood, code = len(body), None, False, None
+whole, stood = len(body), False
 waiting, sent = body, 0
 while not os.path.exists(behind + ".ready"):
     step()

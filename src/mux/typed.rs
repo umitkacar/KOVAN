@@ -17,6 +17,18 @@ pub(super) const PASTE_END: &[u8] = b"\x1b[201~";
 /// it under the new one.
 pub(super) const QUESTION: &str = "\x1b[5n";
 const ANSWER: &[u8] = b"\x1b[0n";
+/// Asked once, before the first picture: make paste marks, do you make them now, leave them, and the question. A terminal
+/// passes over a mode that it does not know, and answers the question all the same. Some show a letter of what they do not
+/// know, and the first picture clears it.
+pub(super) const FIRST: &str = "\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[5n";
+/// Its word on that: not known, on, off, always on, always off.
+const WORDS: [&[u8]; 5] = [
+    b"\x1b[?2004;0$y",
+    b"\x1b[?2004;1$y",
+    b"\x1b[?2004;2$y",
+    b"\x1b[?2004;3$y",
+    b"\x1b[?2004;4$y",
+];
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
 /// On the way out: the moment without a byte that ends it, the first pause before we ask again, and how long a
@@ -79,7 +91,9 @@ pub(super) struct Typed {
     asked: Instant,
     /// Whether our terminal has ever answered.
     answers: bool,
-    /// Whether our terminal has said that it makes marks now. Text without them is typed by hand then.
+    /// Whether it has said that it makes marks when it is asked to.
+    obeys: bool,
+    /// Whether it makes marks now, by its own word. Text without them is typed by hand then.
     proven: bool,
     /// Text came without marks and without that word. It can be a part of a paste, and nobody sees where such a paste
     /// ends, also when our terminal makes marks for the next one.
@@ -139,9 +153,10 @@ fn cut(bytes: &[u8]) -> usize {
     let begins = |n: &usize| {
         [PASTE_START, PASTE_END, ANSWER]
             .iter()
+            .chain(&WORDS)
             .any(|mark| *n < mark.len() && bytes.ends_with(&mark[..*n]))
     };
-    (1..PASTE_START.len()).rev().find(begins).unwrap_or(0)
+    (1..WORDS[0].len()).rev().find(begins).unwrap_or(0)
 }
 
 /// How many letters are in these bytes, spaces and line ends among them. Keys with a name, control keys and reports of the
@@ -200,6 +215,7 @@ impl Typed {
             given_up: 0,
             asked: now,
             answers: false,
+            obeys: false,
             proven: false,
             loose: false,
         }
@@ -288,7 +304,7 @@ impl Typed {
             }
             // Our terminal makes no marks from here on.
             doubt |= letters(&keys) > 0;
-            if keys.ends_with(b"R") && letters(&keys) == 0 {
+            if matches!(keys.last(), Some(b'R' | b'n' | b'y')) && letters(&keys) == 0 {
                 // A late answer of our terminal is no key.
                 keys.clear();
             }
@@ -371,22 +387,31 @@ impl Typed {
         let mut bytes = std::mem::take(&mut self.held);
         // The same bytes are text when no answer is due, or in the middle of a paste.
         while self.given_up + self.wishes.len() > 0 {
-            let Some(at) = bytes.windows(ANSWER.len()).position(|part| part == ANSWER) else {
+            // Its word comes before its first answer, and not again.
+            let words = if self.answers { &[][..] } else { &WORDS[..] };
+            let found = (0..bytes.len()).find_map(|at| {
+                let mut due = words.iter().chain([&ANSWER]);
+                due.find(|one| bytes[at..].starts_with(one))
+                    .map(|one| (at, *one))
+            });
+            let Some((at, found)) = found else {
                 break;
             };
             self.give(&bytes[..at]);
             if self.open {
-                self.give(ANSWER);
+                self.give(found);
+            } else if found != ANSWER {
+                self.obeys = found == WORDS[1] || found == WORDS[3];
             } else {
                 self.answers = true;
                 if self.given_up > 0 {
                     self.given_up -= 1;
                 } else if let Some(marks) = self.wishes.pop_front() {
                     self.marks = marks;
-                    self.proven = marks && self.wishes.is_empty();
+                    self.proven = self.obeys && marks && self.wishes.is_empty();
                 }
             }
-            bytes.drain(..at + ANSWER.len());
+            bytes.drain(..at + found.len());
         }
         let cut = cut(&bytes);
         let waits = !self.wishes.is_empty();
@@ -605,6 +630,37 @@ mod tests {
     }
 
     #[test]
+    fn its_word_on_the_marks_reaches_nobody() {
+        for at in 1..WORDS[1].len() {
+            let (terminal, mut typed) = Terminal::open();
+            typed.asked(true);
+            terminal.sends(b"a");
+            assert_eq!(got(&mut typed), (b"a".to_vec(), Keys));
+            terminal.sends(&WORDS[1][..at]);
+            assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout), "{at}");
+            terminal.sends(&WORDS[1][at..]);
+            terminal.sends(b"b");
+            assert_eq!(got(&mut typed), (b"b".to_vec(), Keys), "{at}");
+            assert!(typed.obeys && !typed.proven);
+        }
+        // In the middle of a paste it is text, and says nothing. Behind the first answer it is no word any more.
+        let (terminal, mut typed) = Terminal::open();
+        typed.asked(true);
+        let paste = [PASTE_START, WORDS[1], PASTE_END].concat();
+        terminal.sends(&paste);
+        let mut all = Vec::new();
+        while all.len() < paste.len() {
+            all.extend(typed.next(WAIT).unwrap().bytes);
+        }
+        assert!(all == paste && !typed.obeys);
+        terminal.sends(ANSWER);
+        typed.asked(true);
+        terminal.sends(WORDS[1]);
+        assert_eq!(got(&mut typed).0, WORDS[1]);
+        assert!(!typed.obeys);
+    }
+
+    #[test]
     fn a_batch_knows_whether_its_paste_goes_on() {
         let (terminal, mut typed) = Terminal::open();
         for (bytes, open) in [
@@ -750,14 +806,27 @@ mod tests {
             while typed.next(SHORT).is_ok() {}
             assert_eq!(typed.loose, doubt, "{reads:?}");
         }
-        // A terminal that has said that it makes marks: there a letter is typed by hand.
-        let (terminal, mut typed) = Terminal::open();
-        typed.asked(true);
-        terminal.sends(ANSWER);
-        terminal.sends(b"by hand");
-        while typed.next(SHORT).is_ok() {}
-        let (time, asked) = drained(typed, &terminal, true);
-        assert!(time < STILL && !asked, "{time:?} {asked}");
+        // A terminal that has said that it makes marks: there a letter is typed by hand. One that only answers may have
+        // passed over the wish.
+        for (word, sure) in WORDS
+            .into_iter()
+            .zip([false, true, false, true, false])
+            .chain([(&b""[..], false)])
+        {
+            let (terminal, mut typed) = Terminal::open();
+            typed.asked(false);
+            typed.asked(true);
+            terminal.sends(word);
+            terminal.sends(ANSWER);
+            terminal.sends(ANSWER);
+            terminal.sends(b"by hand");
+            assert_eq!(got(&mut typed), (b"by hand".to_vec(), Keys));
+            assert_eq!(typed.loose, !sure, "{word:?}");
+            if sure {
+                let (time, asked) = drained(typed, &terminal, true);
+                assert!(time < STILL && !asked, "{time:?} {asked}");
+            }
+        }
         // Text from before its answer can be the beginning of a slow paste, and what comes behind the answer the rest of it.
         // After the wish to leave the marks there is no such word either.
         for wishes in [&[true][..], &[true, false]] {
