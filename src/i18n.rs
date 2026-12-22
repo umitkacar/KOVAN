@@ -111,6 +111,7 @@ catalog! {
     NavQuit => " ↵ Open q Quit", " ↵ Aç q Çık";
     NavOpen => " ↵ Open", " ↵ Aç";
     HintLocal => " ◇ Local · unregistered", " ◇ Yerel · kayıt dışı";
+    HintFeed => " ? Feed unavailable", " ? Veri akışı yok";
     HintComposer => " ? Composer unconfirmed", " ? Giriş doğrulanamadı";
     HintObserver => " Read only · F9 Menu · / Find", " Salt okunur · F9 Menü · / Ara";
     HintMonitor => " / Find   q Exit   Read only", " / Ara   q Çık   Salt okunur";

@@ -615,6 +615,8 @@ impl Rail {
                 } else {
                     let hint = if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
                         t(Msg::HintLocal)
+                    } else if self.current().is_some_and(|i| i.label.starts_with("? ")) {
+                        t(Msg::HintFeed)
                     } else if self.current().is_some_and(|i| i.label.ends_with(" ?")) {
                         t(Msg::HintComposer)
                     } else if !self.read_only && std::env::var_os("KOVAN_OBSERVER").is_some() {
@@ -1014,6 +1016,22 @@ mod tests {
             rail.query = query.into();
             rail.rebuild();
             assert_eq!(rail.visible, [0], "{query}");
+        }
+    }
+
+    #[test]
+    fn selected_feed_marker_explains_unavailability() {
+        for (lang, hint) in [(Lang::En, "Feed unavailable"), (Lang::Tr, "Veri akışı yok")] {
+            let mut rail = Rail {
+                lang,
+                ..Rail::default()
+            };
+            let mut worker = item("Desk", "desk/1", true);
+            worker.label = "? worker".into();
+            rail.replace(Ok(vec![worker]));
+            let mut frame = Vec::new();
+            rail.draw(&mut frame, Layout::new(32, 8, false)).unwrap();
+            assert!(String::from_utf8_lossy(&frame).contains(hint));
         }
     }
 
