@@ -4,10 +4,11 @@
 //! A client that joined the two would join two moments, so this read carries both.
 use super::{
     home::activity::{Feed, WorkMode},
+    hook,
     inbox::clean,
-    lifecycle, Kind, Mux,
+    join, lifecycle, Kind, Mux,
 };
-use crate::detect::launcher;
+use crate::{detect::launcher, observe::hook::Record};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -105,6 +106,19 @@ struct Row {
     state_reason: String,
     active: bool,
     synchronized: bool,
+    /// Each fact with its witness. Only where the agent's own hooks have recorded something.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    signals: Vec<join::Signal>,
+}
+
+/// The record of the agent's hooks and the last output of the window, in one text after the pin:
+/// `SECONDS RECORD`.
+fn witness(text: &str, process: Option<Process>, reading: join::Reading) -> Option<(u64, Record)> {
+    let (printed_s, record) = text.split_once(' ')?;
+    let record = Record::parse(record)?;
+    let process = process?;
+    (record.process == (process.pid, process.started) && reading.accepts(&record))
+        .then_some((printed_s.parse().unwrap_or(u64::MAX), record))
 }
 
 #[derive(Debug, Serialize)]
@@ -219,12 +233,26 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
     let clients_before = clients.then(|| read_clients(mux)).transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
-    let format = format!("{identity}\x1f{}", super::PANE_FORMAT);
+    let format = format!(
+        "{identity} #{{window_activity}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
+        hook::OPTION,
+        super::PANE_FORMAT
+    );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
+    let reading = join::Reading {
+        captured_ms,
+        wall_ms: lifecycle::now(),
+        boot_ms: hook::since_boot(),
+    };
     let mut feed = Feed::load();
     let mut rows = Vec::new();
     for (prefix, entry) in super::parse_rows(&raw, true)? {
-        let (pin, synchronized) = pane_sample(prefix)?;
+        let (identity, rest) = prefix
+            .match_indices(' ')
+            .nth(6)
+            .map(|(at, _)| (&prefix[..at], &prefix[at + 1..]))
+            .ok_or_else(|| io::Error::other("invalid pane identity"))?;
+        let (pin, synchronized) = pane_sample(identity)?;
         let process = process(&pin);
         feed.drop_before(pin.started);
         let pane = mux.classify_entry(&entry, captured_ms, Duration::from_secs(2), &feed);
@@ -232,6 +260,30 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
             .activity
             .activity_observed_at
             .filter(|_| pane.activity.activity_status == "fresh");
+        let mut state = pane.state;
+        let mut work_mode = pane.activity.work_mode;
+        let mut state_source = pane.activity.state_source;
+        let mut state_reason = clean(&pane.activity.state_reason);
+        let mut signals = Vec::new();
+        let mut evidence_ms = evidence(entry.report, counted, captured_ms);
+        if let Some((printed_s, record)) = witness(rest, process, reading) {
+            let screen = join::Screen {
+                state: &state,
+                mode: work_mode,
+                // tmux gives whole seconds, and other panes were read since it did.
+                still_ms: captured_ms
+                    .saturating_sub(printed_s.saturating_add(1).saturating_mul(1000)),
+            };
+            signals = join::signals(screen, &record, reading);
+            let verdict = join::join(screen, &record, reading, || hook::below(record.process.0));
+            if let Some(verdict) = verdict {
+                state = verdict.state.into();
+                work_mode = verdict.mode;
+                state_source = "hook";
+                state_reason = verdict.reason.into();
+                evidence_ms = reading.wall(verdict.at_ms);
+            }
+        }
         let names = names.then(|| Names {
             session: clean(entry.session_name),
             window: clean(&pane.window),
@@ -246,17 +298,18 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
             pin,
             process,
             captured_ms,
-            evidence_ms: evidence(entry.report, counted, captured_ms),
+            evidence_ms,
             names,
             agent: pane.agent,
             kind: pane.kind,
-            state: pane.state,
-            work_mode: pane.activity.work_mode,
+            state,
+            work_mode,
             pane_state: pane.activity.pane_state,
-            state_source: pane.activity.state_source,
-            state_reason: clean(&pane.activity.state_reason),
+            state_source,
+            state_reason,
             active: pane.active,
             synchronized,
+            signals,
         });
     }
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &identity])?;
@@ -329,6 +382,7 @@ mod tests {
             state_reason: "osc_title_working".into(),
             active: true,
             synchronized: false,
+            signals: Vec::new(),
         }
     }
 

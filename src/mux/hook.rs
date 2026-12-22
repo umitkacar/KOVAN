@@ -1,0 +1,272 @@
+//! `kovan hook claude|codex`: called by the agent's own hooks, inside its pane.
+//!
+//! An agent waits for its hooks. So this command prints nothing, exits 0 whatever it reads, and ends
+//! after a fixed time. A fault here may cost a state; it never costs the agent a turn.
+use super::Mux;
+use crate::{
+    detect::launcher,
+    observe::hook::{apply, event, provider, Process, Record},
+};
+use serde_json::{json, Value};
+use std::{
+    io::{self, Read},
+    thread,
+    time::Duration,
+};
+
+/// A hook document can hold the whole output of a tool. A larger one is ignored.
+const LIMIT: u64 = 4 * 1024 * 1024;
+const TIME: Duration = Duration::from_millis(200);
+pub(super) const OPTION: &str = "@kovan-hook";
+
+const CLAUDE: [&str; 14] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PermissionDenied",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "SubagentStop",
+    "Stop",
+    "StopFailure",
+    "Interrupt",
+    "PreCompact",
+    "PostCompact",
+    "SessionEnd",
+];
+const CODEX: [&str; 11] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PostToolUse",
+    "SubagentStop",
+    "Stop",
+    "Interrupt",
+    "PreCompact",
+    "PostCompact",
+    "SessionEnd",
+];
+
+/// Milliseconds since the computer was started, sleep included. No change of the wall clock moves
+/// it, so a clock that was set back cannot make every later event look old.
+pub(super) fn since_boot() -> u64 {
+    #[cfg(target_os = "linux")]
+    let id = rustix::time::ClockId::Boottime;
+    #[cfg(not(target_os = "linux"))]
+    let id = rustix::time::ClockId::Monotonic;
+    let at = rustix::time::clock_gettime(id);
+    at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000
+}
+
+pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
+    match args {
+        ["--print", name] if provider(name).is_some() => print(name),
+        [name] => {
+            let Some(kind) = provider(name) else {
+                return Err(usage());
+            };
+            let at_ms = since_boot();
+            thread::spawn(|| {
+                thread::sleep(TIME);
+                std::process::exit(0);
+            });
+            let _ = record(mux, kind, at_ms);
+            Ok(())
+        }
+        _ => Err(usage()),
+    }
+}
+
+fn usage() -> io::Error {
+    io::Error::other("use kovan hook claude|codex, or kovan hook --print claude|codex")
+}
+
+/// The lines a person would add. Nothing is written anywhere.
+fn print(name: &str) -> io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let exe = exe
+        .to_str()
+        .filter(|path| !path.contains(['\'', '\n']))
+        .ok_or_else(|| io::Error::other("the path of kovan cannot be quoted"))?;
+    let entry = json!([{"hooks": [{"type": "command", "command": format!("'{exe}' hook {name}"), "timeout": 2}]}]);
+    let events: &[&str] = if name == "claude" { &CLAUDE } else { &CODEX };
+    let hooks: serde_json::Map<String, Value> = events
+        .iter()
+        .map(|event| ((*event).to_owned(), entry.clone()))
+        .collect();
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"hooks": hooks}))?
+    );
+    Ok(())
+}
+
+fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
+    let mut bytes = Vec::new();
+    let mut stdin = io::stdin().lock();
+    (&mut stdin).take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT {
+        // Read on to the end, or the agent would write into a closed pipe.
+        let _ = io::copy(&mut stdin, &mut io::sink());
+        return None;
+    }
+    let event = event(kind, &serde_json::from_slice(&bytes).ok()?)?;
+    let pane = mux.caller().ok()?;
+    let format = format!("#{{pane_pid}} #{{{OPTION}}}");
+    let answer = mux
+        .query(&["display-message", "-p", "-t", pane, &format])
+        .ok()?;
+    let (pane_pid, stored) = answer.trim_end_matches('\n').split_once(' ')?;
+    let process = agent(pane_pid.parse().ok()?)?;
+    let mut stored = stored.to_owned();
+    // Each round that fails is one in which another hook got its own event in. TIME ends the rest.
+    loop {
+        let mut old = Record::parse(&stored);
+        // Codex reports no end of a command that it left running, so its process is looked for once
+        // in a turn.
+        if let Some(old) = old
+            .as_mut()
+            .filter(|old| event.turns && old.process == process && old.left_commands())
+        {
+            if let Some(starts) = below(process.0) {
+                old.forget_ended(&starts);
+            }
+        }
+        let next = apply(old, event, at_ms, kind, process).text();
+        if next == stored {
+            return Some(());
+        }
+        stored = swap(mux, pane, &stored, &next)?;
+        if stored == next {
+            return Some(());
+        }
+    }
+}
+
+/// Two hooks can run at once. The server compares and sets in one step, and says what is there now.
+fn swap(mux: &Mux, pane: &str, old: &str, new: &str) -> Option<String> {
+    let safe = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b"/.+-".contains(&b))
+    };
+    if !safe(new) {
+        return None;
+    }
+    // Foreign text in the option cannot go into a format. It is replaced as it stands.
+    let same = if safe(old) {
+        format!("#{{==:#{{{OPTION}}},{old}}}")
+    } else {
+        "1".into()
+    };
+    let set = format!("set-option -p -t {pane} {OPTION} '{new}'");
+    let show = format!("#{{{OPTION}}}");
+    mux.query(&[
+        "if-shell",
+        "-F",
+        "-t",
+        pane,
+        &same,
+        &set,
+        ";",
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        &show,
+    ])
+    .ok()
+    .map(|text| text.trim_end_matches('\n').to_owned())
+}
+
+/// The agent process that `snapshot` names for this pane, if it is one of our ancestors. A hook
+/// that somebody runs from elsewhere speaks for no agent, and an agent that this one started as a
+/// tool speaks for itself: its `Stop` must not close a question of the outer one.
+fn agent(pane_pid: u32) -> Option<Process> {
+    let subject = launcher::subject(pane_pid)?;
+    let mut pid = std::process::id();
+    for _ in 0..16 {
+        pid = parent(pid)?;
+        if pid == subject.0 {
+            return Some(subject);
+        }
+        if pid <= 1 || pid == pane_pid || is_agent(pid) {
+            return None;
+        }
+    }
+    None
+}
+
+/// When the processes below `pid` started, on the clock of the record. None when they cannot all be
+/// seen.
+#[cfg(target_os = "linux")]
+pub(super) fn below(pid: u32) -> Option<Vec<u64>> {
+    const LIMIT: usize = 512;
+    let mut found = Vec::new();
+    let mut next = vec![pid];
+    while let Some(pid) = next.pop() {
+        let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+            continue; // it has just ended
+        };
+        for task in tasks {
+            let Ok(children) =
+                task.and_then(|t| std::fs::read_to_string(t.path().join("children")))
+            else {
+                continue;
+            };
+            for child in children.split_ascii_whitespace() {
+                let child: u32 = child.parse().ok()?;
+                if found.len() == LIMIT {
+                    return None;
+                }
+                // Linux gives this in hundredths of a second on each machine KOVAN runs on.
+                if let Some(ticks) = stat(child, 19).filter(|_| stat_letter(child) != Some('Z')) {
+                    found.push(ticks * 10);
+                    next.push(child);
+                }
+            }
+        }
+    }
+    Some(found)
+}
+#[cfg(not(target_os = "linux"))]
+pub(super) fn below(_: u32) -> Option<Vec<u64>> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+use launcher::is_agent;
+#[cfg(not(target_os = "linux"))]
+fn is_agent(_: u32) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn parent(pid: u32) -> Option<u32> {
+    stat(pid, 1)?.try_into().ok()
+}
+
+/// The fields of /proc/PID/stat after the name. The name may hold spaces and parentheses itself.
+#[cfg(target_os = "linux")]
+fn stat_fields(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    Some(stat.rsplit_once(')')?.1.to_owned())
+}
+#[cfg(target_os = "linux")]
+fn stat(pid: u32, field: usize) -> Option<u64> {
+    stat_fields(pid)?
+        .split_ascii_whitespace()
+        .nth(field)?
+        .parse()
+        .ok()
+}
+#[cfg(target_os = "linux")]
+fn stat_letter(pid: u32) -> Option<char> {
+    stat_fields(pid)?.trim_start().chars().next()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn parent(_: u32) -> Option<u32> {
+    None
+}

@@ -68,6 +68,16 @@ pub fn subject(pane_pid: u32) -> Option<(u32, u64)> {
     }
 }
 
+/// Whether this process is an agent itself, by its name. Unlike the reading of a pane it needs no
+/// terminal: an agent starts the programs of its tools without one.
+#[cfg(target_os = "linux")]
+pub fn is_agent(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| {
+        let name = name.trim_end_matches('\n');
+        linux::agent(name).is_some() || native_claude(pid, name).is_some()
+    })
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{fs, io::Read};
@@ -106,7 +116,7 @@ mod linux {
         supported(&p.name) || shell_executable(p.pid)
     }
 
-    fn agent(name: &str) -> Option<&'static str> {
+    pub(super) fn agent(name: &str) -> Option<&'static str> {
         // The kernel truncates comm to 15 bytes. Match only exact known
         // names, never a broad prefix such as codex-* or claude-*.
         match name {
