@@ -2187,6 +2187,110 @@ fn live_codex_tip_below_current_turn() {
     assert_eq!(classify("codex", clear, "").0, "idle");
 }
 
+#[cfg(test)]
+mod shell_summary_cases {
+    use super::classify;
+
+    const SUMMARY: &str = "✻ Brewed for 32s · done 7:05 am · 2 shells still running";
+    const GOAL: &str = "                         ◎ /goal active (2h)";
+    const RECAP: &str =
+        "※ Recap: the sample build finished. The next step is\n  to review the generated report.";
+    const QUESTION: &str =
+        "● How is Claude doing this session? (optional)\n  1: Bad   2: Fine   3: Good   0: Dismiss";
+    const BOX: &str = "────────────────────────────\n❯ \n────────────────────────────\n  project\n  ⏵⏵ accept edits on · 2 shells · ← 5 agents · ↓ to manage";
+
+    fn screen(rows: &str) -> String {
+        format!("● Prepared the sample.\n{SUMMARY}\n{rows}\n{BOX}")
+    }
+
+    fn assert_background(rows: &str) {
+        assert_eq!(
+            classify("claude", &screen(rows), "✳ project"),
+            ("working".into(), "background_footer_working".into())
+        );
+    }
+
+    #[test]
+    fn goal() {
+        assert_background(GOAL);
+    }
+
+    #[test]
+    fn wrapped_recap() {
+        assert_background(RECAP);
+        assert_background("※ recap: prepared a sample\n※ recap: checked the result");
+    }
+
+    #[test]
+    fn feedback_question() {
+        assert_background(QUESTION);
+        assert_background(QUESTION.strip_prefix("● ").unwrap());
+        assert_background("How is Claude doing this session?");
+        assert_background(&format!("{QUESTION}\n{GOAL}"));
+    }
+
+    #[test]
+    fn all_three() {
+        assert_background(&format!("{GOAL}\n\n{RECAP}\n{QUESTION}"));
+    }
+
+    #[test]
+    fn older_turn_and_uncorroborated_footer_keep_the_prompt_decision() {
+        for frame in [
+            format!("{GOAL}\n{BOX}"),
+            screen(&format!("✻ Finished in 1s\n{GOAL}")),
+            screen(&format!("✻ Finished · 1 shell still running\n{RECAP}")),
+            screen(&format!("❯ next request\n● New response\n{GOAL}")),
+            screen(&format!("● New response\n{QUESTION}")),
+            screen(&format!(
+                "● How is Claude doing this session? is a quote\n{GOAL}"
+            )),
+            screen(&format!("{RECAP}\n  ✻ Finished in 1s\n{GOAL}")),
+            screen(&format!("{RECAP}\n  ● A new response\n{GOAL}")),
+            screen(&format!("  orphan continuation\n{GOAL}")),
+            screen("1: Bad   2: Fine   3: Good   0: Dismiss"),
+            screen("unrelated output"),
+            screen(GOAL).replace("2 shells · ←", "12 shells · ←"),
+        ] {
+            assert_eq!(
+                classify("claude", &frame, "✳ project"),
+                ("idle".into(), "live_prompt_box".into()),
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_summary_above_a_goal_is_not_current() {
+        let quoted = format!("● Example text\n  {SUMMARY}");
+        let classify_box =
+            |gap| classify("claude", &format!("{quoted}\n{gap}\n{BOX}"), "✳ project").1;
+        assert_eq!(classify_box(GOAL), "live_prompt_box");
+        // Preserve the pre-existing decision immediately beside the box.
+        assert_eq!(classify_box(""), "background_footer_working");
+    }
+
+    #[test]
+    fn active_approval_and_draft_still_win() {
+        let frame = screen(&format!("{GOAL}\n{RECAP}\n{QUESTION}"));
+        let approval = format!(
+            "{frame}\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm · Esc to cancel"
+        );
+        assert_eq!(classify("claude", &approval, "✳ project").0, "blocked");
+        let approval_footer = frame.replace("  project\n", "Enter to confirm · Esc to cancel\n");
+        assert_eq!(classify("claude", &approval_footer, "").0, "blocked");
+        assert_eq!(
+            classify(
+                "claude",
+                &frame.replace("❯ ", "❯ pending input"),
+                "✳ project"
+            )
+            .1,
+            "composer_has_text"
+        );
+    }
+}
+
 #[test]
 fn live_claude_running_shell_count() {
     let frame = "✻ Finished · 3 shells still running\n─────────\n❯\n─────────\n  session\n  ⏵⏵ accept edits on · 3 shells · ← 2 agents · ↓ to manage";
