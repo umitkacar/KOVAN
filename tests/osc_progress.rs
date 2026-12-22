@@ -284,7 +284,7 @@ fn claude_live_shell_summary_survives_status_rows() {
     let sequence = concat!(
         "✻ Finished · 2 shells still running\\n",
         "※ Recap: the build finished and the sample\\n  report is ready.\\n",
-        "How is Claude doing this session?\\n  1: Bad   2: Fine   3: Good   0: Dismiss\\n",
+        "● How is Claude doing this session? (optional)\\n  1: Bad   2: Fine   3: Good   0: Dismiss\\n",
         "                    ◎ /goal active (2h)\\n",
         "──────────────\\n❯ \\n──────────────\\n",
         "  project\\n  ⏵⏵ accept edits on · 2 shells · ↓ to manage\\n"

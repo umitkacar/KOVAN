@@ -1034,15 +1034,23 @@ pub(super) fn running_shells(screen: &str) -> bool {
     // must belong to a recap, and survey answers must have their question.
     let mut needs_recap = false;
     let mut needs_question = false;
-    for raw in rows {
+    for (distance, raw) in rows.enumerate() {
         let line = raw.trim_start();
-        if line.starts_with("How is Claude doing this session?") && !needs_recap {
+        // A response bullet is a boundary except on the feedback prompt.
+        let question = line.strip_prefix("● ").unwrap_or(line);
+        if matches!(
+            question,
+            "How is Claude doing this session?" | "How is Claude doing this session? (optional)"
+        ) && !needs_recap
+        {
             needs_question = false;
         } else if needs_question {
             return false;
         } else if line.starts_with("※ Recap:") || line.starts_with("※ recap:") {
             needs_recap = false;
-        } else if let Some(count) = summary.captures(line) {
+        // Keep the adjacent case unchanged. Across status rows require a
+        // column-zero summary, so an indented quote cannot supply evidence.
+        } else if let Some(count) = summary.captures(if distance == 0 { line } else { raw }) {
             return !needs_recap && footer.split('·').any(|part| part.trim() == &count[1]);
         } else if line.starts_with("◎ /goal ") && !needs_recap {
             continue;

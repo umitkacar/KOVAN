@@ -2196,7 +2196,7 @@ mod shell_summary_cases {
     const RECAP: &str =
         "※ Recap: the sample build finished. The next step is\n  to review the generated report.";
     const QUESTION: &str =
-        "How is Claude doing this session? (optional)\n  1: Bad   2: Fine   3: Good   0: Dismiss";
+        "● How is Claude doing this session? (optional)\n  1: Bad   2: Fine   3: Good   0: Dismiss";
     const BOX: &str = "────────────────────────────\n❯ \n────────────────────────────\n  project\n  ⏵⏵ accept edits on · 2 shells · ← 5 agents · ↓ to manage";
 
     fn screen(rows: &str) -> String {
@@ -2224,7 +2224,9 @@ mod shell_summary_cases {
     #[test]
     fn feedback_question() {
         assert_background(QUESTION);
+        assert_background(QUESTION.strip_prefix("● ").unwrap());
         assert_background("How is Claude doing this session?");
+        assert_background(&format!("{QUESTION}\n{GOAL}"));
     }
 
     #[test]
@@ -2240,6 +2242,9 @@ mod shell_summary_cases {
             screen(&format!("✻ Finished · 1 shell still running\n{RECAP}")),
             screen(&format!("❯ next request\n● New response\n{GOAL}")),
             screen(&format!("● New response\n{QUESTION}")),
+            screen(&format!(
+                "● How is Claude doing this session? is a quote\n{GOAL}"
+            )),
             screen(&format!("{RECAP}\n  ✻ Finished in 1s\n{GOAL}")),
             screen(&format!("{RECAP}\n  ● A new response\n{GOAL}")),
             screen(&format!("  orphan continuation\n{GOAL}")),
@@ -2253,6 +2258,16 @@ mod shell_summary_cases {
                 "{frame}"
             );
         }
+    }
+
+    #[test]
+    fn quoted_summary_above_a_goal_is_not_current() {
+        let quoted = format!("● Example text\n  {SUMMARY}");
+        let classify_box =
+            |gap| classify("claude", &format!("{quoted}\n{gap}\n{BOX}"), "✳ project").1;
+        assert_eq!(classify_box(GOAL), "live_prompt_box");
+        // Preserve the pre-existing decision immediately beside the box.
+        assert_eq!(classify_box(""), "background_footer_working");
     }
 
     #[test]
