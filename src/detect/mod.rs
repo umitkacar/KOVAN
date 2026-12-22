@@ -2410,3 +2410,72 @@ fn wrapped_default_codex_footer_requires_an_empty_box() {
         assert_ne!(classify("codex", frame, title).0, "idle");
     }
 }
+
+#[test]
+fn old_titled_prompt_does_not_hide_an_edit_confirmation() {
+    let screen = " Project summary ─\n❯ old question\n● Edit\n──────────────\nDo you want to make this edit to a.rs?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend";
+    assert_eq!(
+        classify("claude", screen, "✳ ready"),
+        ("blocked".into(), "legacy_no_prompt_blocker".into())
+    );
+}
+
+#[test]
+fn old_titled_prompt_does_not_hide_three_numbered_options() {
+    let screen = " Project summary ─\n❯ old question\n  continued\n● Bash command\n──────────────\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again for this command\n  3. No\n\nEsc to cancel · Tab to amend";
+    assert_eq!(
+        classify("claude", screen, "✳ ready"),
+        ("blocked".into(), "bash_permission_prompt".into())
+    );
+}
+
+#[cfg(test)]
+fn assert_edit_dialog_after_prompt(history: &str) {
+    for border in [" Project summary ─", "──────────────"] {
+        let frame = format!("{border}\n{history}\n──────────────\nDo you want to make this edit to a.rs?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend");
+        assert_eq!(
+            classify("claude", &frame, "✳ ready"),
+            ("blocked".into(), "legacy_no_prompt_blocker".into()),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn edit_dialog_directly_below_prompt() {
+    assert_edit_dialog_after_prompt("❯ old question\n");
+}
+
+#[test]
+fn edit_dialog_below_wrapped_prompt() {
+    assert_edit_dialog_after_prompt("❯ old question\n  continued");
+}
+
+#[test]
+fn edit_dialog_below_indented_output() {
+    assert_edit_dialog_after_prompt("❯ old question\n  ⎿  Running…");
+}
+
+#[test]
+fn claude_menu_below_box_preserves_draft() {
+    for top in ["──────────", " Project summary ─"] {
+        let frame = format!("{top}\n❯ /com\n──────────\n❯ /compact\n  /compare");
+        assert_eq!(
+            classify("claude", &frame, "✳ ready"),
+            ("unknown".into(), "composer_has_text".into()),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn claude_status_below_box_preserves_draft() {
+    for status in ["❯ project  main", "❯ main", "❯ . project", "❯ 1.project"] {
+        let frame = format!(" Project summary ─\n❯ unfinished\n──────────\n{status}");
+        assert_eq!(
+            classify("claude", &frame, "✳ ready"),
+            ("unknown".into(), "composer_has_text".into()),
+            "{frame}"
+        );
+    }
+}
