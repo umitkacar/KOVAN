@@ -17,7 +17,7 @@ The source installer is available in this repository. The package targets below 
 
 ## Install from source
 
-After installing the prerequisites below, use the [source bootstrap](../install.sh) to download the pinned alpha.3 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, use the [source bootstrap](../install.sh) to download the pinned alpha.4 source, check the archive SHA-256 and install it under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
@@ -85,6 +85,33 @@ sha256sum -c "$file.sha256" &&
 ```
 
 APT manages `/usr/bin/kovan`, `/usr/lib/kovan/tmux` and notices in `/usr/share/doc/kovan`. A previous user install earlier on PATH can take precedence. Check with `command -v kovan`. The package leaves the system tmux command alone.
+
+## Remove KOVAN
+
+KOVAN has no background service and does not edit your shell profile. Removing it means closing its sessions and deleting its files.
+
+1. **Finish your work.** Closing a session ends the agents and shells in it. `kovan start` uses its own tmux server named `kovan`. List its sessions, then close it:
+
+   ```sh
+   "$HOME/.local/lib/kovan/tmux" -L kovan list-sessions
+   "$HOME/.local/lib/kovan/tmux" -L kovan kill-server
+   ```
+
+   Sessions you opened with your own tmux are not affected. Close a KOVAN sidebar there with **q**. Leave the demo with **q** as well.
+
+2. **Delete the program.** For the default prefix these are all its files. With another prefix, replace `~/.local`.
+
+   | Path | Contents |
+   | --- | --- |
+   | `~/.local/bin/kovan` | The client |
+   | `~/.local/lib/kovan/` | The tmux core, and `machine-operator.toml` or `activity.toml` if you created them |
+   | `~/.local/share/doc/kovan/` | Licenses and notices |
+
+   The source installer keeps an existing copy and may have added `~/.local/kovan-REVISION/`. That folder holds one complete installation. For the Ubuntu package run `sudo apt remove kovan` instead.
+
+3. **Decide about your records.** `~/.local/state/kovan/` (or `$XDG_STATE_HOME/kovan/`) holds handoff notes, Flow records and saved workspace layouts with folder paths and window names. An upgrade needs them. Delete the folder only if you no longer want them.
+
+4. **Clear what is left over.** The installers keep their download in a folder named `kovan-install.*` or `kovan-source.*` in your temporary directory. `~/.cache/kovan/` holds only empty lock folders.
 
 ## Build and verify packages
 

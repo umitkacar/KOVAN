@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The one-command source installer now builds 0.9.0-alpha.4. [Remove KOVAN](docs/install.md#remove-kovan) lists every file of an installation and the records it leaves.
 - Read identity, state, reason and capture time of every pane in one versioned call with `kovan snapshot`. A pane that changes during the read is left out instead of getting the state of another process. [Fields](docs/json-api.md#snapshot)
 
 ## 0.9.0-alpha.4 · distribution candidate
