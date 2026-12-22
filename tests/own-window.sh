@@ -19,6 +19,7 @@ cleanup() {
     done
     tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=prompt' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=wide' 2>/dev/null || true
     for name in "${ways[@]:-}"; do
         tmux -S "$s" kill-session -t "=way-$name" 2>/dev/null || true
     done
@@ -759,3 +760,18 @@ while read -r pane; do
     if tmux -S "$s" capture-pane -p -t "$pane" | grep -q stray; then fail "a key went to another session"; fi
 done < <(tmux -S "$s" list-panes -a -F '#{pane_id}')
 echo 'PASS  24 a view for a shell stays with its pane and ends with the shell'
+# A view that is narrower than the pane moves to the side with the cursor, and back.
+wide=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s wide -x 140 -y 24 -c "$socket_dir" 'printf WIDE; exec cat > wide')
+tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$wide")" --interactive --own-window
+seen four WIDE
+tmux -S "$v" send-keys -t '=four:' -l "$(printf 'n%03d' {1..30})"
+seen four n030
+if tmux -S "$v" capture-pane -p -t '=four:' | grep -q WIDE; then fail "the view did not move to the side"; fi
+[[ $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_x}') == $((124 - 68)) ]] ||
+    fail "the cursor stands in column $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_x}')"
+tmux -S "$v" send-keys -t '=four:' C-u
+seen four WIDE
+tmux -S "$v" send-keys -t '=four:' C-]
+gone four
+echo 'PASS  22 a narrow view follows the cursor to the side'

@@ -43,6 +43,8 @@ pub(super) struct Frame {
     /// How many lines the pane holds, and whether a program has the other screen, which keeps none.
     pub lengths: Lengths,
     pub other_screen: bool,
+    /// How many columns the pane has.
+    wide: usize,
     modes: [bool; MODES.len()],
     text: String,
 }
@@ -57,7 +59,7 @@ impl Frame {
         format!(
             "#{{cursor_x}} #{{cursor_y}} #{{?cursor_flag,1,0}} #{{cursor_shape}} #{{cursor_blinking}} \
              #{{history_size}} #{{pane_height}} \
-             #{{history_added}} #{{?alternate_on,1,0}} #{{{}}} {}",
+             #{{history_added}} #{{?alternate_on,1,0}} #{{pane_width}} #{{{}}} {}",
             MODES[0].0,
             modes.join(" ")
         )
@@ -68,7 +70,7 @@ impl Frame {
         let bad = || io::Error::other("unexpected answer about the pane");
         let (line, text) = reply.split_once('\n').ok_or_else(bad)?;
         let words: Vec<_> = line.split(' ').collect();
-        let [x, y, visible, name, blinks, above, screen, added, other, flags @ ..] =
+        let [x, y, visible, name, blinks, above, screen, added, other, wide, flags @ ..] =
             words.as_slice()
         else {
             return Err(bad());
@@ -90,6 +92,7 @@ impl Frame {
                 added: added.parse().ok(),
             },
             other_screen: flag(other)?,
+            wide: number(wide)?,
             modes: modes.try_into().map_err(|_| bad())?,
             text: text.to_owned(),
         })
@@ -111,6 +114,17 @@ impl Frame {
         (last.max(self.cursor.1) + 1)
             .saturating_sub(height)
             .min(self.cursor.1)
+    }
+
+    /// The first column to show when the pane is wider than our terminal: a cursor that can be seen stays in sight. It
+    /// moves by a third of the width, not with each letter.
+    fn left(&self, width: usize) -> usize {
+        if !self.visible {
+            return 0;
+        }
+        let step = (width / 3).max(1);
+        let beyond = (self.cursor.0 + 1).saturating_sub(width);
+        (beyond.div_ceil(step) * step).min(self.wide.saturating_sub(width))
     }
 }
 
@@ -170,13 +184,13 @@ impl Screen {
         size: (u16, u16),
     ) -> io::Result<Option<bool>> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
-        let top = frame.top(height);
-        // A click names a row of our terminal. With rows cut off above, it would name another one of the pane.
+        let (top, left) = (frame.top(height), frame.left(width));
+        // A click names a cell of our terminal. With rows or columns cut off before it, that is another one of the pane.
         let mut modes = frame.modes;
-        if top > 0 {
+        if top > 0 || left > 0 {
             modes[FIRST_MOUSE..].fill(false);
         }
-        let (x, y) = frame.cursor;
+        let (x, y) = (frame.cursor.0 - left, frame.cursor.1);
         // After the last column tmux counts one further, and our terminal waits on the last one.
         let x = if x == width { x.saturating_sub(1) } else { x };
         let cursor =
@@ -185,7 +199,7 @@ impl Screen {
         self.put(
             out,
             modes,
-            rows(&frame.text, top, height, width),
+            rows(&frame.text, (top, left), height, width),
             cursor,
             size,
         )
@@ -203,11 +217,15 @@ impl Screen {
         let (width, height) = (usize::from(size.0), usize::from(size.1).saturating_sub(1));
         let mut modes = frame.modes;
         modes[FIRST_MOUSE..].fill(false);
-        let top = if below == 0 { frame.top(height) } else { 0 };
-        let mut rows = rows(&frame.text, top, height, width);
+        let (top, left) = if below == 0 {
+            (frame.top(height), frame.left(width))
+        } else {
+            (0, 0)
+        };
+        let mut rows = rows(&frame.text, (top, left), height, width);
         rows.resize(height, String::new());
         let note = note.replace("{}", &below.to_string());
-        rows.push(Pen::default().row(&format!("\x1b[7m {note} \x1b[0m"), width));
+        rows.push(Pen::default().row(&format!("\x1b[7m {note} \x1b[0m"), 0, width));
         self.put(out, modes, rows, None, size)
     }
 
@@ -322,19 +340,19 @@ struct Pen {
     drawing: bool,
 }
 
-/// The rows `top..top + height`, each one complete in itself and at most `width` cells wide.
-fn rows(text: &str, top: usize, height: usize, width: usize) -> Vec<String> {
+/// The rows `top..top + height`, each one complete in itself, and of each the cells `left..left + width`.
+fn rows(text: &str, (top, left): (usize, usize), height: usize, width: usize) -> Vec<String> {
     let mut pen = Pen::default();
     let all: Vec<_> = text
         .lines()
         .take(top + height)
-        .map(|line| pen.row(line, width))
+        .map(|line| pen.row(line, left, width))
         .collect();
     all.into_iter().skip(top).collect()
 }
 
 impl Pen {
-    fn row(&mut self, line: &str, width: usize) -> String {
+    fn row(&mut self, line: &str, left: usize, width: usize) -> String {
         let mut out = String::new();
         let mut written = None;
         let mut column = 0;
@@ -349,21 +367,28 @@ impl Pen {
                 _ if full => (),
                 _ => {
                     let (ch, times, cells) = if ch == '\t' {
-                        (' ', (8 - column % 8).min(width - column), 1)
+                        (' ', 8 - column % 8, 1)
                     } else {
                         let ch = clean_char(if self.drawing { line_drawing(ch) } else { ch });
                         (ch, 1, ch.width().unwrap_or(0))
                     };
-                    if column + times * cells > width {
-                        full = true;
-                        continue;
+                    for _ in 0..times {
+                        let end = column + cells;
+                        full = end > left + width;
+                        if full {
+                            break;
+                        }
+                        // An accent has no cell of its own and goes with the letter before it.
+                        if end > left || left == 0 {
+                            if written.as_ref() != Some(&self.style) {
+                                self.style.write(&mut out);
+                                written = Some(self.style.clone());
+                            }
+                            // Of a wide letter that begins outside only a blank is left.
+                            out.push(if column < left { ' ' } else { ch });
+                        }
+                        column = end;
                     }
-                    if written.as_ref() != Some(&self.style) {
-                        self.style.write(&mut out);
-                        written = Some(self.style.clone());
-                    }
-                    out.extend(std::iter::repeat_n(ch, times));
-                    column += times * cells;
                 }
             }
         }
@@ -446,7 +471,7 @@ mod tests {
     use super::*;
 
     fn one(line: &str, width: usize) -> String {
-        rows(line, 0, 1, width).remove(0)
+        rows(line, (0, 0), 1, width).remove(0)
     }
 
     /// `meta`: the cursor, whether it is seen, and the modes. The lengths of the pane do not matter here.
@@ -454,7 +479,7 @@ mod tests {
         let words: Vec<_> = meta.split(' ').collect();
         let line = [
             &words[..3],
-            &["default", "0", "0", "40", "7", "0"],
+            &["default", "0", "0", "40", "7", "0", "1"],
             &words[3..],
         ]
         .concat()
@@ -481,7 +506,10 @@ mod tests {
     #[test]
     fn a_colour_goes_on_in_the_next_row_also_from_rows_that_are_not_shown() {
         let text = "\x1b[41mabove, and a tail that is cut\x1b[1m\nred\n\x1b[0mplain";
-        assert_eq!(rows(text, 1, 5, 10), ["\x1b[0;1;41mred", "\x1b[0mplain"]);
+        assert_eq!(
+            rows(text, (1, 0), 5, 10),
+            ["\x1b[0;1;41mred", "\x1b[0mplain"]
+        );
     }
 
     #[test]
@@ -552,7 +580,7 @@ mod tests {
         for _ in 0..20_000 {
             let text: String = (0..next(24)).map(|_| PARTS[next(PARTS.len())]).collect();
             let width = next(12);
-            for row in rows(&text, next(3), 4, width) {
+            for row in rows(&text, (next(3), next(9)), 4, width) {
                 let mut cells = 0;
                 let mut chars = row.chars();
                 while let Some(ch) = chars.next() {
@@ -598,22 +626,22 @@ mod tests {
 
     #[test]
     fn an_answer_is_read_or_refused() {
-        assert_eq!(Frame::format().split(' ').count(), 9 + MODES.len());
+        assert_eq!(Frame::format().split(' ').count(), 10 + MODES.len());
         let good = frame("3 1 1 1 0 0 0 0 0 0", "a\nb");
         assert!(good.bracketed() && good.visible && good.cursor == (3, 1));
         assert_eq!(good.lengths.added, Some(7));
         // An older tmux does not know the counter and the shape of the cursor, and leaves their places empty.
-        let older = Frame::parse("3 1 1   5 40  0 1 0 0 0 0 0 0\na").unwrap();
+        let older = Frame::parse("3 1 1   5 40  0 80 1 0 0 0 0 0 0\na").unwrap();
         assert!(older.lengths.added.is_none() && older.lengths.above == 5 && older.shape == 0);
         for bad in [
             "",
             "ok",
-            "3 1 1 bar 0 0 40 7 0 1 0 0 0 0 0\n",
-            "3 1 1 bar 0 0 40 7 0  0 0 0 0 0 0\n",
-            "3 1 1 bar 0 0 40 7 0 2 0 0 0 0 0 0\n",
-            "x 1 1 bar 0 0 40 7 0 1 0 0 0 0 0 0\n",
-            "3 1 1 bar 0  40 7 0 1 0 0 0 0 0 0\n",
-            "3 1 1 bar 0 0 40 7 - 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 1 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80  0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 2 0 0 0 0 0 0\n",
+            "x 1 1 bar 0 0 40 7 0 80 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0  40 7 0 80 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 - 80 1 0 0 0 0 0 0\n",
         ] {
             assert!(Frame::parse(bad).is_err(), "{bad:?}");
         }
@@ -635,7 +663,7 @@ mod tests {
         let mut screen = Screen::default();
         let mut show = |name: &str| {
             let mut out = Vec::new();
-            let frame = Frame::parse(&format!("0 0 1 {name} 0 40 7 0 0 0 0 0 0 0 0\na")).unwrap();
+            let frame = Frame::parse(&format!("0 0 1 {name} 0 40 7 0 1 0 0 0 0 0 0 0\na")).unwrap();
             screen.show(&mut out, &frame, (4, 1)).unwrap();
             String::from_utf8(out).unwrap()
         };
@@ -649,6 +677,52 @@ mod tests {
         let mut out = Vec::new();
         Screen::reset(&mut out, false).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("\x1b[0 q"));
+    }
+
+    #[test]
+    fn a_narrow_terminal_follows_the_cursor_to_the_side() {
+        // Thirty columns of a pane with fifty. The view moves by ten, and not beyond the last column.
+        let left = |x: usize, wide, seen: bool| {
+            Frame {
+                wide,
+                visible: seen,
+                ..frame(&format!("{x} 0 1 0 0 0 0 0 0 0"), "")
+            }
+            .left(30)
+        };
+        for (x, first) in [
+            (0, 0),
+            (29, 0),
+            (30, 10),
+            (39, 10),
+            (40, 20),
+            (49, 20),
+            (50, 20),
+        ] {
+            assert_eq!(left(x, 50, true), first, "{x}");
+        }
+        assert_eq!((left(30, 30, true), left(45, 50, false)), (0, 0));
+        // A row that is cut before and behind. The first half of a wide letter, a tab, an accent at the edge.
+        let cut = |line: &str, left| Pen::default().row(line, left, 4);
+        assert_eq!(cut("abcdefgh", 2), "\x1b[0mcdef");
+        assert_eq!(cut("a\u{4e2d}bcdef", 2), "\x1b[0m bcd");
+        assert_eq!(cut("a\tbcd", 6), "\x1b[0m  bc");
+        assert_eq!(cut("abe\u{301}cd", 3), "\x1b[0mcd");
+        assert_eq!(cut("\x1b[31mabcdefgh", 6), "\x1b[0;31mgh");
+        // The cursor stands where its letter is, and the mouse is off.
+        let mut screen = Screen::default();
+        let mut out = Vec::new();
+        let seen = Frame {
+            wide: 50,
+            ..frame("44 0 1 0 0 1 0 0 0 1", &"0123456789".repeat(5))
+        };
+        screen.show(&mut out, &seen, (30, 2)).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("\x1b[1;1H\x1b[0m\x1b[2K\x1b[0m012345678901234567890123456789"));
+        assert!(
+            out.ends_with("\x1b[1;25H\x1b[?25h") && !out.contains("\x1b[?1000h"),
+            "{out:?}"
+        );
     }
 
     #[test]
