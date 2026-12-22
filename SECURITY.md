@@ -12,11 +12,12 @@ Layout checkpoints contain plaintext directory paths, window names and task
 labels. Keep the state directory private to your account and local to one
 machine. The cleanup command checks process IDs on the machine running it.
 Set `KOVAN_CHECKPOINTS=off` before starting a sidebar to disable automatic
-saving. This leaves existing files and manual saves intact.
+saving. Manual saves still work. This switch does not disable the existing
+retention rules for the current socket.
 
 `kovan checkpoints` reports aggregate age, count and size without revealing
-paths. `kovan checkpoints --clean` previews cleanup. Only
-`kovan checkpoints --clean --apply` removes eligible automatic files.
+paths. `kovan checkpoints --clean` previews cleanup across sockets. Only
+`kovan checkpoints --clean --apply` runs that cross-socket cleanup.
 The command skips links, directories, files owned by others and manual
 checkpoints. It requires a stopped server and an age over seven days for a
 completed layout or over one hour for a partial write. See the

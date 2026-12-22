@@ -198,7 +198,7 @@ fn no_directory_created_and_public_storage_refused() {
 }
 
 #[test]
-fn start_and_recovery_leave_earlier_layouts_in_place() {
+fn start_prunes_only_its_socket_and_recovery_retires_its_source() {
     let root = private();
     let dir = root.0.join("kovan");
     let first = Server::start(&root.0, "prior");
@@ -222,7 +222,6 @@ fn start_and_recovery_leave_earlier_layouts_in_place() {
         assert!(std::time::Instant::now() < deadline, "no automatic save");
         std::thread::sleep(Duration::from_millis(50));
     };
-    let bytes = fs::read(&saved).unwrap();
     let name = saved
         .file_stem()
         .unwrap()
@@ -232,19 +231,34 @@ fn start_and_recovery_leave_earlier_layouts_in_place() {
         .unwrap();
     let hash = name.split('-').nth(1).unwrap();
     drop(first);
-    let mut keep = Vec::new();
+    let mut earlier = Vec::new();
     for start in 1..=5 {
-        keep.push(make(
+        earlier.push(make(
             &dir,
             &format!("workspace-v1-auto-{hash}-{start}-123-studio.json"),
             8 * 86400,
         ));
     }
-    keep.push(make(
+    let stale_partial = make(
         &dir,
         &format!("workspace-v1-auto-{hash}-1-123-studio.456.tmp"),
         7200,
-    ));
+    );
+    let other = if hash == "00000000" {
+        "ffffffff"
+    } else {
+        "00000000"
+    };
+    let other_saved = make(
+        &dir,
+        &format!("workspace-v1-auto-{other}-1-123-studio.json"),
+        8 * 86400,
+    );
+    let other_partial = make(
+        &dir,
+        &format!("workspace-v1-auto-{other}-1-123-studio.456.tmp"),
+        7200,
+    );
     let next = Server(root.0.join("prior"));
     checked(
         command(&root.0)
@@ -252,16 +266,20 @@ fn start_and_recovery_leave_earlier_layouts_in_place() {
             .arg(&next.0)
             .args(["start", "--detach", "studio"]),
     );
-    for file in keep {
-        assert!(file.exists(), "pruned at start: {file:?}");
-    }
+    // The actual checkpoint plus the two most recent fixtures survive.
+    assert!(saved.exists());
+    assert!(earlier[..3].iter().all(|path| !path.exists()));
+    assert!(earlier[3..].iter().all(|path| path.exists()));
+    assert!(!stale_partial.exists());
+    assert!(other_saved.exists() && other_partial.exists());
     let recovery = Server(root.0.join("fresh"));
     checked(command(&root.0).arg("-S").arg(&recovery.0).args([
         "recover-workspace",
         name,
         "studio",
     ]));
-    assert_eq!(fs::read(&saved).unwrap(), bytes);
+    assert!(!saved.exists());
+    assert!(other_saved.exists() && other_partial.exists());
 }
 
 #[test]

@@ -1038,7 +1038,7 @@ impl Mux {
                 earlier = workspace::Instance::of(&self, &sid);
             }
         }
-        // Detached starts can show the hint immediately.
+        // Read in both cases: this reading is also where old checkpoints are pruned.
         let hint = earlier
             .as_ref()
             .map(workspace::Instance::hint)
@@ -1149,7 +1149,7 @@ impl Mux {
             .env_remove("TMUX_PANE")
             .status();
         // #12: the attached screen would have covered the hint, so it is shown here, once, and
-        // read again so the ages are current.
+        // read again: its ages are current and a checkpoint recovered meanwhile is not named.
         if let Some(instance) = &earlier {
             for line in instance.hint() {
                 eprintln!("{line}");

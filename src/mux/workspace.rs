@@ -13,6 +13,9 @@ use std::{
 
 /// #12: the automatic checkpoint is replaced at most this often.
 const AUTO_EVERY: Duration = Duration::from_secs(30);
+/// #12: checkpoints of this many earlier servers per socket are kept; older ones are removed
+/// only once they are also older than AUTO_KEEP_AGE.
+const AUTO_KEEP: usize = 3;
 const AUTO_KEEP_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const PARTIAL_KEEP_AGE: Duration = Duration::from_secs(3600);
 
@@ -20,16 +23,14 @@ pub(super) fn disabled() -> bool {
     std::env::var_os("KOVAN_CHECKPOINTS").as_deref() == Some(std::ffi::OsStr::new("off"))
 }
 
-struct Automatic<'a> {
-    name: &'a str,
-    start: u64,
+struct Automatic {
     server: Pid,
     partial: bool,
 }
 
 // Accept only the two leaf forms written by store, including the writer PID
 // before .tmp. The PID in the middle identifies the tmux server in both cases.
-fn automatic(file: &str) -> Option<Automatic<'_>> {
+fn automatic(file: &str) -> Option<Automatic> {
     fn pid(s: &str) -> Option<Pid> {
         let n: i32 = s.parse().ok()?;
         if n <= 0 || n.to_string() != s {
@@ -61,12 +62,7 @@ fn automatic(file: &str) -> Option<Automatic<'_>> {
     if start == 0 || start.to_string() != stamp || fields.next()?.is_empty() {
         return None;
     }
-    Some(Automatic {
-        name,
-        start,
-        server,
-        partial,
-    })
+    Some(Automatic { server, partial })
 }
 
 fn owned_file(st: &Stat) -> bool {
@@ -82,7 +78,7 @@ fn private_dir(meta: &fs::Metadata) -> io::Result<()> {
     )
 }
 
-fn eligible(entry: &Automatic<'_>, age: Duration) -> bool {
+fn eligible(entry: &Automatic, age: Duration) -> bool {
     let limit = if entry.partial {
         PARTIAL_KEEP_AGE
     } else {
@@ -436,37 +432,94 @@ impl Instance {
         format!("{}{}{tag}", self.own, &clean[..keep])
     }
 
-    /// Start hints are read-only, including for old or incomplete snapshots.
+    /// Checkpoints of earlier servers on this socket, newest server first (by START, then by
+    /// file time). Checkpoints of servers beyond the AUTO_KEEP newest that are also older than
+    /// AUTO_KEEP_AGE, and partial files older than an hour, are removed best-effort: one
+    /// regular file at a time, only names this socket's servers write, never a directory.
     pub(super) fn previous(&self) -> io::Result<Vec<(String, Duration)>> {
-        let dir = journal::directory()?;
-        private_dir(&fs::symlink_metadata(&dir)?)?;
-        let mut found = Vec::new();
+        let dir = path(&self.server, "probe")?
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| io::Error::other("no state directory"))?;
+        let mut found: Vec<(u64, SystemTime, String, PathBuf)> = vec![];
+        let mut stale = vec![];
         for entry in fs::read_dir(&dir)?.flatten() {
-            let leaf = entry.file_name();
-            let Some(auto) = leaf.to_str().and_then(automatic) else {
+            let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if auto.partial
-                || !auto.name.starts_with(&self.prefix)
-                || auto.name.starts_with(&self.own)
-            {
+            let Some(name) = file
+                .strip_prefix("workspace-v1-")
+                .filter(|n| n.starts_with(&self.prefix))
+            else {
                 continue;
-            }
+            };
             let Ok(meta) = fs::symlink_metadata(entry.path()) else {
                 continue;
             };
             let Ok(modified) = meta.modified() else {
                 continue;
             };
-            if meta.is_file() {
-                found.push((auto.start, modified, auto.name.to_owned()));
+            let age = modified.elapsed().unwrap_or_default();
+            if !meta.is_file() {
+                continue;
+            }
+            if name.ends_with(".tmp") {
+                if age > Duration::from_secs(3600) {
+                    stale.push(entry.path());
+                }
+                continue;
+            }
+            let Some(name) = name.strip_suffix(".json") else {
+                continue;
+            };
+            let mut parts = name[self.prefix.len()..].splitn(3, '-');
+            let (Some(start), Some(pid), Some(_)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if start.parse::<u64>().is_err()
+                || pid.parse::<u32>().is_err()
+                || session_name(name).is_err()
+            {
+                continue;
+            }
+            if !name.starts_with(&self.own) {
+                let server = format!("{}{start}-{pid}-", self.prefix);
+                found.push((start.parse().unwrap_or(0), modified, server, entry.path()));
             }
         }
-        found.sort_unstable_by_key(|(start, modified, _)| std::cmp::Reverse((*start, *modified)));
-        Ok(found
-            .into_iter()
-            .map(|(_, modified, name)| (name, modified.elapsed().unwrap_or_default()))
-            .collect())
+        // Order servers by START, then by their newest file (PIDs are not chronological).
+        let mut servers: Vec<(u64, SystemTime, String)> = vec![];
+        for (start, modified, server, _) in &found {
+            match servers.iter_mut().find(|s| &s.2 == server) {
+                Some(s) => s.1 = s.1.max(*modified),
+                None => servers.push((*start, *modified, server.clone())),
+            }
+        }
+        servers.sort_unstable_by_key(|s| std::cmp::Reverse((s.0, s.1)));
+        let keep: Vec<&String> = servers.iter().take(AUTO_KEEP).map(|s| &s.2).collect();
+        let mut names = vec![];
+        for server in servers.iter().map(|s| &s.2) {
+            for (_, modified, owner, file) in found.iter().filter(|f| &f.2 == server) {
+                let name = file
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_prefix("workspace-v1-"))
+                    .and_then(|n| n.strip_suffix(".json"))
+                    .unwrap_or_default()
+                    .to_owned();
+                let old = modified.elapsed().unwrap_or_default() > AUTO_KEEP_AGE;
+                if keep.contains(&owner) || !old {
+                    names.push((name, modified.elapsed().unwrap_or_default()));
+                } else {
+                    stale.push(file.clone());
+                }
+            }
+        }
+        for file in stale {
+            let _ = fs::remove_file(file);
+        }
+        Ok(names)
     }
 
     /// The session name to checkpoint when `window` holds the session's first sidebar (one
@@ -503,6 +556,18 @@ impl Instance {
     /// was read from. An empty or partial answer is never this server.
     fn is_own(&self, id: &str) -> bool {
         format!("{}{id}", self.prefix) == self.own
+    }
+
+    /// Whether a session of this server now checkpoints under `name`. A failed query counts
+    /// as claimed: a file is removed only when it is known to belong to no session.
+    fn claimed(&self, name: &str) -> bool {
+        match self
+            .server
+            .query(&["list-sessions", "-F", "#{session_name}"])
+        {
+            Ok(sessions) => sessions.lines().any(|s| self.name(s) == name),
+            Err(_) => true,
+        }
     }
 
     /// #12: the start hint: every kept earlier server's checkpoints with their age, or nothing.
@@ -571,18 +636,24 @@ impl AutoCheckpoint {
         let name = self.instance.name(&session);
         let (_, data) = snapshot(&self.instance.server)?;
         let file = path(&self.instance.server, &name)?;
-        store(&mut self.saved, &file, name, data)
+        let instance = &self.instance;
+        store(&mut self.saved, &file, name, data, |old| {
+            instance.claimed(old)
+        })
     }
 }
 
 /// #12: keep `file` equal to `data` and remember it in `saved`. Nothing is written while the
-/// remembered name and bytes are unchanged and the file is still there.
-/// A renamed session leaves the previous layout available for explicit cleanup.
+/// remembered name and bytes are unchanged and the file is still there. A file that went
+/// missing (a recovery retired it, or another session's rename removed it) is written again.
+/// After a session rename the file under the old name is removed, unless `claimed` reports
+/// that a session checkpoints under that name now: a new session may have taken it.
 fn store(
     saved: &mut Option<(String, Vec<u8>)>,
     file: &Path,
     name: String,
     data: Vec<u8>,
+    claimed: impl FnOnce(&str) -> bool,
 ) -> io::Result<bool> {
     let present = fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file());
     if present
@@ -593,13 +664,12 @@ fn store(
         return Ok(false);
     }
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-    // Never retire a partial file left by a different writer on create_new failure.
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
     let written = (|| {
+        let mut output = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
         output.write_all(&data)?;
         output.sync_all()?;
         fs::rename(&tmp, file)?;
@@ -609,6 +679,11 @@ fn store(
         let _ = fs::remove_file(&tmp);
     }
     written?;
+    if let Some((old, _)) = saved.take().filter(|(old, _)| old != &name) {
+        if !claimed(old.as_str()) {
+            let _ = fs::remove_file(file.with_file_name(format!("workspace-v1-{old}.json")));
+        }
+    }
     *saved = Some((name, data));
     Ok(true)
 }
@@ -672,6 +747,12 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         "Restored {} windows in {session}. Shells only. Reopen agents manually.",
         windows.len()
     );
+    if name.starts_with("auto-") {
+        // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
+        if fs::remove_file(path(mux, name)?).is_ok() {
+            println!("The automatic checkpoint {name} is retired.");
+        }
+    }
     Ok(())
 }
 
@@ -827,10 +908,6 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         dir
     }
-    fn put(dir: &Path, saved: &mut Option<(String, Vec<u8>)>, name: &str, data: &[u8]) -> bool {
-        let file = dir.join(format!("workspace-v1-{name}.json"));
-        store(saved, &file, name.to_owned(), data.to_vec()).unwrap()
-    }
     #[test]
     fn cleanup_requires_owner_regular_type_and_single_link() {
         let dir = scratch("metadata");
@@ -871,17 +948,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_writer_collision_preserves_an_existing_partial() {
-        let dir = scratch("existing-partial");
-        let file = dir.join("workspace-v1-auto-abcdef12-100-1234-x.json");
-        let partial = file.with_extension(format!("{}.tmp", std::process::id()));
-        fs::write(&partial, b"earlier partial").unwrap();
-        assert!(store(&mut None, &file, "auto-abcdef12-100-1234-x".into(), vec![1]).is_err());
-        assert_eq!(fs::read(&partial).unwrap(), b"earlier partial");
-        fs::remove_dir_all(&dir).unwrap();
+    fn put(
+        dir: &Path,
+        saved: &mut Option<(String, Vec<u8>)>,
+        name: &str,
+        data: &[u8],
+        taken: &str,
+    ) -> bool {
+        let file = dir.join(format!("workspace-v1-{name}.json"));
+        store(saved, &file, name.to_owned(), data.to_vec(), |old| {
+            old == taken
+        })
+        .unwrap()
     }
-
     #[test]
     fn a_rename_keeps_the_checkpoint_of_a_session_that_took_the_old_name() {
         let dir = scratch("rename");
@@ -889,14 +968,14 @@ mod tests {
         // "main" is checkpointed and renamed to "work"; a new session "main" writes before
         // the renamed session's next tick.
         let (mut renamed, mut newcomer) = (None, None);
-        assert!(put(&dir, &mut renamed, "x-main", b"one"));
-        assert!(put(&dir, &mut newcomer, "x-main", b"two"));
-        assert!(put(&dir, &mut renamed, "x-work", b"one"));
+        assert!(put(&dir, &mut renamed, "x-main", b"one", ""));
+        assert!(put(&dir, &mut newcomer, "x-main", b"two", ""));
+        assert!(put(&dir, &mut renamed, "x-work", b"one", "x-main"));
         assert_eq!(fs::read(at("x-main")).unwrap(), b"two".to_vec());
         assert_eq!(fs::read(at("x-work")).unwrap(), b"one".to_vec());
-        // Only explicit cleanup can discard even an unclaimed layout.
-        assert!(put(&dir, &mut renamed, "x-next", b"one"));
-        assert!(at("x-work").exists() && at("x-main").exists());
+        // A name that no session holds any more is cleaned up.
+        assert!(put(&dir, &mut renamed, "x-next", b"one", ""));
+        assert!(!at("x-work").exists() && at("x-main").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
@@ -904,12 +983,12 @@ mod tests {
         let dir = scratch("heal");
         let file = dir.join("workspace-v1-x-main.json");
         let mut saved = None;
-        assert!(put(&dir, &mut saved, "x-main", b"one"));
-        assert!(!put(&dir, &mut saved, "x-main", b"one"));
-        assert!(put(&dir, &mut saved, "x-main", b"two"));
-        // The user moved the file of a live session: the next tick writes it again.
+        assert!(put(&dir, &mut saved, "x-main", b"one", ""));
+        assert!(!put(&dir, &mut saved, "x-main", b"one", ""));
+        assert!(put(&dir, &mut saved, "x-main", b"two", ""));
+        // A recovery retired the file of a live session: the next tick writes it again.
         fs::remove_file(&file).unwrap();
-        assert!(put(&dir, &mut saved, "x-main", b"two"));
+        assert!(put(&dir, &mut saved, "x-main", b"two", ""));
         assert_eq!(fs::read(&file).unwrap(), b"two".to_vec());
         // Only the checkpoint is left: no partial file.
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
