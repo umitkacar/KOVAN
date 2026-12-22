@@ -750,7 +750,7 @@ impl Home {
             for (j, &(i, pidx)) in rows.iter().skip(self.offset).take(height).enumerate() {
                 let s = &self.data[i];
                 let p = &s.panes[pidx];
-                let (state, tint) = badge(p);
+                let (state, tint) = if s.stale { ("STALE", HONEY) } else { badge(p) };
                 let y = j + 3;
                 let selected = j + self.offset == self.selected;
                 let bg = if selected { HOT } else { NIGHT };
@@ -1546,6 +1546,21 @@ mod tests {
 
     fn drawn(view: &mut Home) -> String {
         String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn home_marks_cached_panes_stale_until_the_next_read() {
+        let mut view = Home::default();
+        let mut cached = space("default", "$1", "local");
+        cached.stale = true;
+        view.replace(vec![cached]);
+        let screen = drawn(&mut view);
+        assert!(screen.contains("STALE"));
+        assert!(!screen.contains("● idle"));
+        view.replace(vec![space("default", "$1", "local")]);
+        let screen = drawn(&mut view);
+        assert!(!screen.contains("STALE"));
+        assert!(screen.contains("● idle"));
     }
 
     #[test]
