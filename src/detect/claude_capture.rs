@@ -8,45 +8,6 @@ pub(super) struct Capture {
     pub retry: bool,
 }
 
-fn sgr() -> &'static Regex {
-    static SGR: OnceLock<Regex> = OnceLock::new();
-    SGR.get_or_init(|| Regex::new(r"\x1b\[[0-9;:]*m").unwrap())
-}
-
-fn api_error(line: &str) -> bool {
-    static ERROR: OnceLock<Regex> = OnceLock::new();
-    ERROR
-        .get_or_init(|| Regex::new(r"^∷ API Error: [45][0-9]{2}(?:\s|$)").unwrap())
-        .is_match(line.trim_start())
-}
-
-/// Bundled tmux capture-pane -F marks a soft wrap with W on the preceding
-/// row. Join only the error: other rules need the original physical rows.
-pub(crate) fn join_error_rows(capture: &str) -> Option<String> {
-    let mut screen = String::with_capacity(capture.len());
-    let mut continuing = false;
-    for row in capture.lines() {
-        let (flags, text) = row.split_once(' ')?;
-        screen.push_str(text);
-        continuing = flags.contains('W') && (continuing || api_error(&sgr().replace_all(text, "")));
-        if !continuing {
-            screen.push('\n');
-        }
-    }
-    screen.truncate(screen.trim_end_matches('\n').len());
-    Some(screen)
-}
-
-#[test]
-fn join_only_soft_wrapped_provider_errors() {
-    let error = "\x1b[31m∷ API Error: 500\x1b[0m mes";
-    let capture = format!("W answer\n- continued\nWX {error}\nW sa\n- ge\n- \nX ✻ Worked for 3s");
-    assert_eq!(
-        join_error_rows(&capture).unwrap(),
-        format!("answer\ncontinued\n{error}sage\n\n✻ Worked for 3s")
-    );
-}
-
 pub(super) fn screen(styled: &str) -> Capture {
     // capture-pane -e also decorates links. Keep the label, never the URI.
     static LINK: OnceLock<Regex> = OnceLock::new();
@@ -54,7 +15,8 @@ pub(super) fn screen(styled: &str) -> Capture {
         Regex::new(r"\x1b\]8;[^\x1b\x07\r\n;]*;[^\x1b\x07\r\n]*(?:\x1b\\|\x07)").unwrap()
     });
     let styled = links.replace_all(styled, "");
-    let sgr = sgr();
+    static SGR: OnceLock<Regex> = OnceLock::new();
+    let sgr = SGR.get_or_init(|| Regex::new(r"\x1b\[[0-9;:]*m").unwrap());
     let mut rows: Vec<_> = styled
         .split('\n')
         .map(|line| sgr.replace_all(line, ""))
@@ -83,8 +45,16 @@ pub(super) fn screen(styled: &str) -> Capture {
             let body = rows[end - 1].split_once('❯').unwrap().1.trim_start();
             const RETRY: &str = "Send a message to try again";
             if body.starts_with(RETRY) {
-                retry =
-                    body == RETRY && retry_border && end >= 3 && retry_hint(&rows[end - 3], raw);
+                // Claude wraps its own error text. Cross only continuations
+                // with two spaces followed immediately by a letter.
+                let above = rows[..end - 2].iter().rev().find(|line| {
+                    !line
+                        .strip_prefix("  ")
+                        .is_some_and(|rest| rest.starts_with(char::is_alphabetic))
+                });
+                retry = body == RETRY
+                    && retry_border
+                    && above.is_some_and(|line| retry_hint(line, raw));
             } else if faint_hint(raw, sgr) {
                 rows[end - 1] = "❯".into();
             }
@@ -97,6 +67,8 @@ pub(super) fn screen(styled: &str) -> Capture {
 }
 
 fn retry_hint(above: &str, raw: &str) -> bool {
+    static ERROR: OnceLock<Regex> = OnceLock::new();
+    let error = ERROR.get_or_init(|| Regex::new(r"^∷ API Error: [45][0-9]{2}(?:\s|$)").unwrap());
     // The cursor may invert just the initial S. The rest must be faint.
     static HINT: OnceLock<Regex> = OnceLock::new();
     let hint = HINT.get_or_init(|| {
@@ -105,7 +77,7 @@ fn retry_hint(above: &str, raw: &str) -> bool {
         )
         .unwrap()
     });
-    api_error(above) && hint.is_match(raw)
+    error.is_match(above.trim_start()) && hint.is_match(raw)
 }
 
 fn faint_hint(row: &str, sgr: &Regex) -> bool {

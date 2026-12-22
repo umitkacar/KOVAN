@@ -834,12 +834,8 @@ impl Mux {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
             cache::detect(self, entry, kind, || {
                 if kind == "claude" {
-                    self.query_with_timeout(
-                        &["capture-pane", "-p", "-e", "-F", "-t", &target],
-                        timeout,
-                    )
-                    .ok()
-                    .and_then(|screen| detect::claude_capture::join_error_rows(&screen))
+                    self.query_with_timeout(&["capture-pane", "-p", "-e", "-t", &target], timeout)
+                        .ok()
                 } else {
                     self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
                         .ok()

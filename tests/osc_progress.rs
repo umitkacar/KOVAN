@@ -316,12 +316,18 @@ fn claude_live_shell_summary_survives_status_rows() {
 
 #[test]
 fn claude_retry_hint_in_list_and_inbox() {
-    for (width, rows) in [("40", 3), ("80", 2), ("96", 2), ("200", 1)] {
-        check_retry_hint(width, rows);
+    // Claude writes newlines and indents the continuations itself.
+    for (width, error) in [
+        ("40", "∷ API Error: 500 This is a server-side\n  issue, usually temporary — try again\n  in a moment. Request ID: example."),
+        ("80", "∷ API Error: 500 This is a server-side issue, usually temporary — try again\n  in a moment. Request ID: example."),
+        ("96", "∷ API Error: 500 This is a server-side issue, usually temporary — try again in a moment.\n  Request ID: example."),
+        ("200", "∷ API Error: 500 This is a server-side issue, usually temporary — try again in a moment. Request ID: example."),
+    ] {
+        check_retry_hint(width, error);
     }
 }
 
-fn check_retry_hint(width: &str, expected_rows: usize) {
+fn check_retry_hint(width: &str, error: &str) {
     let Some(server) = Server::start() else {
         return;
     };
@@ -335,7 +341,6 @@ fn check_retry_hint(width: &str, expected_rows: usize) {
         "-x",
         width,
     ];
-    let error = "∷ API Error: 500 This is a server-side issue, usually temporary — try again in a moment. Request ID: example-12345.";
     let mut expected = Vec::new();
     let failed = ("last_turn_failed", "turn failed");
     let draft = ("composer_has_text", "unsent input");
@@ -372,11 +377,7 @@ fn check_retry_hint(width: &str, expected_rows: usize) {
             assert!(Instant::now() < deadline, "missing box at {width}: {text}");
             thread::sleep(Duration::from_millis(20));
         };
-        let error_rows = screen
-            .lines()
-            .take_while(|s| !s.starts_with("────"))
-            .count();
-        assert_eq!(error_rows, expected_rows, "{screen}");
+        assert_eq!(screen.split_once("\n────").unwrap().0, error, "{screen}");
         expected.push((id, detail, item));
     }
     let rows = server.list();

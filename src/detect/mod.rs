@@ -3,7 +3,7 @@
 // Kovan changes: normalize names without inspecting processes, omit agents
 // without bundled screen rules, classify only the supplied tmux snapshot.
 
-pub(crate) mod claude_capture;
+mod claude_capture;
 pub mod launcher;
 mod manifest;
 mod startup;
@@ -2492,6 +2492,28 @@ fn claude_retry_hint_needs_the_error_box_and_style() {
         );
     }
     let error = "∷ API Error: 500";
+    let wrapped = format!("{error} temporary\n  issue, try again\n  in a moment.");
+    assert_eq!(
+        classify("claude", &frame(&wrapped, hint), "").1,
+        "last_turn_failed"
+    );
+    for boundary in [
+        "",
+        " ● Answer",
+        "  ✻ Worked for 1s",
+        "  ❯ input",
+        "────",
+        " next",
+        "   next",
+        "  123",
+    ] {
+        let screen = frame(&format!("{wrapped}\n{boundary}\n  more text"), hint);
+        assert_eq!(
+            classify("claude", &screen, "").1,
+            "composer_has_text",
+            "{screen:?}"
+        );
+    }
     for screen in [
         frame(error, "Send a message to try again"),
         frame(error, "Send a message to try again later"),
