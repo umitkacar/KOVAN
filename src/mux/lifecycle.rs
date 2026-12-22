@@ -18,17 +18,9 @@ pub(super) fn now() -> u64 {
         .as_millis() as u64
 }
 
-// When report itself is the foreground job of an interactive shell, bind
-// to the pane shell that regains the terminal as the short-lived CLI exits.
 #[cfg(target_os = "linux")]
-fn subject(pane: u32) -> Option<String> {
+fn process_key(pane: u32, pid: u32, started: u64) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
-    let (pid, started) = crate::detect::launcher::subject(pane)?;
-    let (pid, started) = if pid == std::process::id() && pid != pane {
-        (pane, super::wait::start_ticks(pane)?)
-    } else {
-        (pid, started)
-    };
     // An exec can change the program without changing its PID or start time.
     let image = std::fs::metadata(format!("/proc/{pid}/exe")).ok()?;
     Some(format!(
@@ -38,12 +30,34 @@ fn subject(pane: u32) -> Option<String> {
     ))
 }
 
+#[cfg(target_os = "linux")]
+fn subject(pane: u32) -> Option<(u32, String)> {
+    let (pid, started) = crate::detect::launcher::subject(pane)?;
+    Some((pid, process_key(pane, pid, started)?))
+}
+
+// An interactive command or a script can exit immediately after reporting.
+// Its foreground group leader's parent regains the terminal, which may
+// be a nested shell rather than the process that started the pane.
+#[cfg(target_os = "linux")]
+fn returning_owner(pane: u32, pid: u32) -> Option<String> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let end = stat.iter().rposition(|&b| b == b')')?;
+    let mut fields = std::str::from_utf8(&stat[end + 1..])
+        .ok()?
+        .split_ascii_whitespace();
+    let parent: u32 = fields.nth(1)?.parse().ok()?;
+    let foreground: u32 = fields.nth(3)?.parse().ok()?;
+    if pid != foreground || pid == pane {
+        return None;
+    }
+    process_key(pane, parent, super::wait::start_ticks(parent)?)
+}
+
 #[cfg(not(target_os = "linux"))]
-fn subject(pane: u32) -> Option<String> {
-    // No Linux start ticks here. Use the foreground process group in
-    // addition to the pane PID so a shell's next job cannot inherit it.
+fn ps_id(pid: u32, field: &str) -> Option<u32> {
     let output = std::process::Command::new("/bin/ps")
-        .args(["-p", &pane.to_string(), "-o", "tpgid="])
+        .args(["-p", &pid.to_string(), "-o", field])
         .output()
         .ok()?;
     let group = std::str::from_utf8(&output.stdout)
@@ -54,12 +68,22 @@ fn subject(pane: u32) -> Option<String> {
     if !output.status.success() || group == 0 {
         return None;
     }
-    let group = if group == std::process::id() {
-        pane
-    } else {
-        group
-    };
-    Some(format!("{pane}:{group}"))
+    Some(group)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn subject(pane: u32) -> Option<(u32, String)> {
+    let group = ps_id(pane, "tpgid=")?;
+    Some((group, format!("{pane}:{group}")))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn returning_owner(pane: u32, group: u32) -> Option<String> {
+    if pane == group {
+        return None;
+    }
+    let parent = ps_id(group, "ppid=")?;
+    Some(format!("{pane}:{}", ps_id(parent, "pgid=")?))
 }
 
 pub(super) fn current_report<'a>(record: &'a str, binding: &str, pane: u32) -> &'a str {
@@ -68,7 +92,12 @@ pub(super) fn current_report<'a>(record: &'a str, binding: &str, pane: u32) -> &
         return record;
     }
     match binding.split_once('/') {
-        Some((owner, value)) if value == record && subject(pane).as_deref() == Some(owner) => {
+        Some((owners, value))
+            if value == record
+                && subject(pane).is_some_and(|(_, current)| {
+                    owners.split(',').any(|owner| owner == current)
+                }) =>
+        {
             record
         }
         _ => "",
@@ -154,11 +183,15 @@ impl Mux {
             ));
         }
         let pid = self.query(&["display-message", "-p", "-t", id, "#{pane_pid}"])?;
-        let owner = pid
+        let pane = pid
             .parse()
-            .ok()
-            .and_then(subject)
-            .ok_or_else(|| io::Error::other("cannot identify the pane process"))?;
+            .map_err(|_| io::Error::other("invalid pane PID"))?;
+        let (job, mut owner) =
+            subject(pane).ok_or_else(|| io::Error::other("cannot identify the pane process"))?;
+        if let Some(parent) = returning_owner(pane, job) {
+            owner.push(',');
+            owner.push_str(&parent);
+        }
         let binding = format!("{owner}/{record}");
         self.query(&[
             "set-option",

@@ -109,9 +109,50 @@ if [[ $(uname) == Linux ]]; then
     done
     [[ $(tmux -S "$socket" display-message -pt "$pane" '#{pane_current_command}') == sleep ]] || fail "sleep did not start"
     "$bin" -S "$socket" list | jq -e --arg p "$pane" '
-        any(.[]; .id==$p and .state!="blocked" and .state_source!="report")' >/dev/null || fail "new job inherited report"
+        any(.[]; .id==$p and .state=="unknown" and .state_source!="report")' >/dev/null || fail "new job inherited report"
     "$bin" -S "$socket" snapshot | jq -e --argjson p "${pane#%}" '
         any(.panes[]; .pin.pane==$p and .state_source!="report" and .captured_ms==.evidence_ms)' >/dev/null ||
         fail "snapshot retained stale evidence"
 fi
-echo 'PASS  pane report, process binding, waiting, paused, focus, clearing, expiration and caller scope'
+# Job control gives each command its own foreground group. A shell builtin
+# keeps the returning shell in the foreground while the report is read.
+inner='set -m
+"$1" report codex done || exit 1
+echo NESTED
+read -r line'
+pane=$(tmux -S "$socket" new-window -d -P -F '#{pane_id}' /bin/sh -c '
+    set -m
+    /bin/sh -c "$1" inner "$2"
+    :
+' outer "$inner" "$bin")
+wait_line NESTED
+lost=0
+check_done() {
+    "$bin" -S "$socket" list | jq -e --arg p "$pane" '
+        any(.[]; .id==$p and .state=="done" and .detail=="pane_report")' >/dev/null ||
+        { echo "lost report: $1" >&2; lost=1; }
+}
+check_done nested
+printf '%s\n' '"$1" report codex done' > "$dir/report-last.sh"
+pane=$(tmux -S "$socket" new-window -d -P -F '#{pane_id}' /bin/sh -c '
+    set -m
+    /bin/sh "$1" "$2" || exit 1
+    echo RETURNED
+    set +m
+    tmux wait-for next-job
+    set -m
+    sleep 300
+    :
+' outer "$dir/report-last.sh" "$bin")
+wait_line RETURNED
+check_done script
+tmux -S "$socket" wait-for -S next-job
+for _ in {1..100}; do
+    [[ $(tmux -S "$socket" display-message -pt "$pane" '#{pane_current_command}') == sleep ]] && break
+    sleep .05
+done
+[[ $(tmux -S "$socket" display-message -pt "$pane" '#{pane_current_command}') == sleep ]] || fail "next job did not start"
+"$bin" -S "$socket" list | jq -e --arg p "$pane" '
+    any(.[]; .id==$p and .state=="unknown" and .state_source!="report")' >/dev/null || fail "next job inherited script report"
+[[ $lost == 0 ]] || fail "returning shell lost a successful report"
+echo 'PASS  pane report, nested shell, script exit, process binding, waiting, paused, focus, clearing, expiration and caller scope'
