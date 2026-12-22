@@ -73,7 +73,7 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 
 ## `snapshot`
 
-`kovan [-L|-S] snapshot [--names] [--clients]` prints one object for the whole tmux server. It reads only and takes no `-t SESSION`.
+`kovan [-L|-S] snapshot [--names] [--clients] [--views] [--operator]` prints one object for the whole tmux server, or with `--operator` for the sessions of the installed grant. It reads only and takes no `-t SESSION`.
 
 With `--clients`, the root also contains `clients`, an array of `{client_pid, created_s, pin}`. Each row describes a tmux client whose PID, creation time (Unix seconds) and active pane pin matched before and after the read. The pin must also occur in `panes`. A detached server returns an empty array. Without the flag the field is absent.
 
@@ -93,6 +93,7 @@ Each pane reports `synchronized`, a Boolean for the effective tmux `synchronize-
 | `captured_ms` | integer | Start of the pass. KOVAN read nothing in the document before it. |
 | `finished_ms` | integer | End of the pass. |
 | `skipped` | integer | Panes that ended or changed their identity during the pass. They are not in `panes`: treat a pane you know that is missing as unknown, never as idle. |
+| `limited` | bool, optional | Only with `--operator`, and then `true`: panes and clients of other sessions may exist and are counted nowhere, also not in `skipped`. The name of a session is judged at the beginning and at the end of the pass, and at each look at the panes and at the clients. What was not granted at one of the looks that a member rests on is not in it, `views` included. The grant is a filter for a trusted client. It cannot hide anything from somebody who can use the tmux socket. |
 | `panes` | array | One object per non-sidebar pane, as below. |
 
 | Pane field | Type | Meaning |
