@@ -1106,8 +1106,10 @@ impl OwnWindow<'_> {
             let Some(lines) = past.lines(rows) else { break };
             let frame = self.look(Some(lines))?;
             if frame.other_screen {
-                past.leave();
-            } else if !past.moved(frame.lengths, rows) {
+                past.gone();
+                break;
+            }
+            if !past.moved(frame.lengths, rows) {
                 return Ok(frame);
             }
         }
@@ -1151,7 +1153,7 @@ impl OwnWindow<'_> {
             let rows = usize::from(size.1).saturating_sub(1);
             let marks = if let Some(below) = past.below() {
                 let note = crate::i18n::Msg::LookingBack.text(lang);
-                screen.show_past(out, &frame, &note.replace("{}", &below.to_string()), size)?
+                screen.show_past(out, &frame, (below, note), size)?
             } else {
                 screen.show(out, &frame, size)?
             };

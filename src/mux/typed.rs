@@ -172,6 +172,8 @@ fn cut(bytes: &[u8]) -> usize {
     };
     let whole = match &bytes[at + 1..] {
         [] | [b'O'] => false,
+        // The old report of the mouse has three bytes behind it.
+        [b'[', b'M', rest @ ..] => rest.len() >= 3,
         // Numbers and signs, and then the letter or `~` that ends it.
         [b'[', rest @ ..] => rest.len() > 30 || rest.iter().any(|b| !matches!(b, b' '..=b'?')),
         _ => true,
@@ -752,6 +754,7 @@ mod tests {
     fn half_a_key_waits_for_its_rest() {
         for key in [
             &b"\x1b[<64;120;40M"[..],
+            b"\x1b[MCy1",
             b"\x1b[6;2~",
             b"\x1b[A",
             b"\x1bOA",

@@ -46,7 +46,8 @@ pub(super) struct Lengths {
 /// Where a view looks. `None`: at the present.
 #[derive(Debug, Default)]
 pub(super) struct Past {
-    /// How many lines lie below the last one that is shown.
+    /// How many lines lie below the last one that is shown. 0: the past went away by itself, because the program cleared it
+    /// or took the other screen. The present is shown, and the next key still only comes back: nobody has seen it yet.
     below: Option<usize>,
     pane: Lengths,
 }
@@ -75,12 +76,10 @@ impl Past {
                 break;
             }
             view = step.is_some();
-            match (step, pane) {
-                (Some(step), Some(pane)) => self.go(step, pane, rows),
+            match step {
+                Some(step) => self.go(step, pane, rows),
                 // What is for the program goes to the present.
-                (None, _) => self.below = None,
-                // The wheel, and nothing to look back to.
-                (Some(_), None) => (),
+                None => self.below = None,
             }
             at += length;
         }
@@ -96,22 +95,26 @@ impl Past {
         };
         // The wheel is no key. Where it has nothing to show it does nothing, and types nothing either.
         let turned = wheel(key).filter(|_| !mouse).map(Lines);
-        if turned.is_some() || !history {
+        if turned.is_some() {
             return turned;
         }
-        let always = named(&ALWAYS);
-        if always.is_some() || self.below.is_none() {
-            return always;
+        if self.below.is_none() {
+            return named(&ALWAYS).filter(|_| history);
+        }
+        // Something the mouse did for the program was on its way when somebody began to look back. It is no key.
+        if key.starts_with(b"\x1b[<") || key.starts_with(b"\x1b[M") {
+            return Some(Lines(0));
         }
         // Any other key only comes back to the present. It could answer something that is not on the screen: Enter confirms
         // what is marked in a menu, one letter can be the whole answer, Escape stops an agent. Ctrl-C means the same
         // everywhere. A paste goes whole: its rest would begin in the middle of a line.
-        named(&LOOKING).or_else(|| (key != b"\x03" && !pasted(keys)).then_some(Newest))
+        let known = named(&ALWAYS).or_else(|| named(&LOOKING));
+        known.or_else(|| (key != b"\x03" && !pasted(keys)).then_some(Newest))
     }
 
-    fn go(&mut self, step: Step, pane: Lengths, rows: usize) {
-        self.pane = pane;
-        let most = (pane.above + pane.screen).saturating_sub(rows);
+    fn go(&mut self, step: Step, pane: Option<Lengths>, rows: usize) {
+        self.pane = pane.unwrap_or(self.pane);
+        let most = pane.map_or(0, |pane| (pane.above + pane.screen).saturating_sub(rows));
         let below = self.below.unwrap_or(0);
         let below = match step {
             Lines(n) => below.saturating_add_signed(n),
@@ -119,7 +122,14 @@ impl Past {
             Oldest => most,
             Newest => 0,
         };
-        self.below = Some(below.min(most)).filter(|below| *below > 0);
+        // Upwards never leads to the present, also when nothing is above any more.
+        let up = matches!(step, Lines(0..) | Pages(0..) | Oldest) && self.below.is_some();
+        self.below = Some(below.min(most)).filter(|below| up || *below > 0);
+    }
+
+    /// There is nothing to look back to any more, and nobody has pressed a key.
+    pub(super) fn gone(&mut self) {
+        self.below = self.below.map(|_| 0);
     }
 
     pub(super) fn leave(&mut self) {
@@ -127,8 +137,10 @@ impl Past {
     }
 
     /// The first and the last line to ask tmux for. Line 0 is the first one of the screen, those above are negative.
+    /// None: the present.
     pub(super) fn lines(&self, rows: usize) -> Option<(isize, isize)> {
-        let last = self.pane.screen as isize - 1 - self.below? as isize;
+        let below = self.below.filter(|below| *below > 0)?;
+        let last = self.pane.screen as isize - 1 - below as isize;
         let first = (last + 1 - rows as isize).max(-(self.pane.above as isize));
         Some((first, last))
     }
@@ -143,8 +155,7 @@ impl Past {
                 // At its limit tmux drops the oldest lines, and nobody can say how many are new.
                 _ => is.saturating_sub(was),
             };
-            let below = (below + new).min(is.saturating_sub(rows));
-            self.below = (below > 0).then_some(below);
+            self.below = Some((below + new).min(is.saturating_sub(rows)));
         }
         self.pane = pane;
         other
@@ -159,6 +170,8 @@ fn key(bytes: &[u8]) -> usize {
         1 + rest.take_while(|b| matches!(b, 0x80..=0xbf)).count()
     };
     let length = match bytes {
+        // The old report of the mouse has three bytes behind it.
+        [0x1b, b'[', b'M', ..] => 6,
         [0x1b, b'[', rest @ ..] => {
             let end = rest.iter().position(|b| matches!(b, 0x40..=0x7e));
             2 + end.map_or(rest.len(), |end| end + 1)
@@ -409,6 +422,7 @@ mod tests {
             (b"a\x1b[1;", vec![1, 4]),
             (b"\x1bO", vec![2]),
             (b"\x1b[<64;1;1M\x1b[<65;1;1M", vec![10, 10]),
+            (b"\x1b[MCy1a", vec![6, 1]),
         ] {
             let (mut at, mut found) = (0, Vec::new());
             while at < bytes.len() {
@@ -477,11 +491,144 @@ mod tests {
         };
         assert!(past.moved(counted(90, u32::MAX), 20) && past.moved(counted(84, 2), 20));
         assert_eq!(past.below(), Some(below + 3));
-        // The history is cleared: at most the oldest line that is left, and with nothing above it the present.
+        // The history is cleared: at most the oldest line that is left.
         assert!(past.moved(pane(0, 40), 20));
         assert_eq!((past.below(), past.lines(20)), (Some(20), Some((0, 19))));
-        assert!(past.moved(pane(0, 20), 20));
-        assert_eq!(past.below(), None);
+    }
+
+    #[test]
+    fn the_past_goes_away_and_the_next_key_still_only_comes_back() {
+        const CLEARED: Lengths = pane(0, 20);
+        // The program clears its history, or it takes the other screen. A menu may stand there now.
+        for pane in [Some(CLEARED), None] {
+            let away = || {
+                let mut past = looking();
+                match pane {
+                    Some(pane) => assert!(past.moved(pane, 20)),
+                    None => past.gone(),
+                }
+                assert_eq!(past.below(), Some(0));
+                past
+            };
+            for key in [&b"\r"[..], b"y", b"\x1b", b" ", b"\x1b[C"] {
+                let mut past = away();
+                assert!(past.read(key, pane, false).is_empty(), "{key:?} {pane:?}");
+                assert_eq!(past.below(), None);
+                assert_eq!(past.read(key, pane, false), key);
+            }
+            assert_eq!(away().read(b"\x03", pane, false), b"\x03");
+            // Somebody who goes on reading upwards has not come back.
+            let mut past = away();
+            for key in [
+                &b"\x1b[A"[..],
+                b"\x1b[5~",
+                BEGIN,
+                b"\x1b[H",
+                UP,
+                b"\x1b[<35;1;1M",
+                b"\x1b[M C!",
+            ] {
+                assert!(past.read(key, pane, false).is_empty(), "{key:?} {pane:?}");
+                assert_eq!(
+                    (past.below(), past.lines(20)),
+                    (Some(0), None),
+                    "{key:?} {pane:?}"
+                );
+            }
+            // Downwards has, and at the present all of them are for the program again.
+            assert!(past.read(b"\x1b[B", pane, false).is_empty() && past.below().is_none());
+            assert_eq!(past.read(b"\x1b[B", pane, false), b"\x1b[B");
+        }
+        // There is history again, and the same key goes on from here.
+        let mut past = looking();
+        past.gone();
+        assert!(past.read(BEGIN, Some(PANE), false).is_empty() && past.below() == Some(19));
+    }
+
+    /// Whatever the pane does meanwhile, only a key brings somebody back to the present, and that key does nothing else.
+    #[test]
+    fn nothing_but_a_key_leads_to_the_present() {
+        let keys: [&[u8]; 18] = [
+            BEGIN,
+            BEGIN,
+            BEGIN,
+            UP,
+            UP,
+            DOWN,
+            b"\x1b[6;2~",
+            b"\x1b[5~",
+            b"\x1b[A",
+            b"\x1b[B",
+            b"\x1b[H",
+            b"\x1b[F",
+            b"\r",
+            b"\x1b",
+            b"y",
+            b"\x03",
+            b"\x1b[<35;3;4M",
+            b"\x1b[MCy1",
+        ];
+        let still: [&[u8]; 6] = [
+            BEGIN,
+            UP,
+            b"\x1b[5~",
+            b"\x1b[A",
+            b"\x1b[H",
+            b"\x1b[<35;3;4M",
+        ];
+        let panes = [
+            Some(PANE),
+            Some(pane(103, 40)),
+            Some(pane(0, 40)),
+            Some(pane(0, 12)),
+            None,
+        ];
+        let mut seed = 7u64;
+        let mut chance = |below: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % below
+        };
+        let (mut past, mut pane, mut away) = (Past::default(), panes[0], 0);
+        for _ in 0..200_000 {
+            let was = past.below().is_some();
+            if chance(4) == 0 {
+                pane = panes[chance(panes.len())];
+                match pane {
+                    Some(pane) => drop(past.moved(pane, 20)),
+                    None => past.gone(),
+                }
+                assert_eq!(past.below().is_some(), was, "{pane:?}");
+                away += usize::from(past.below() == Some(0));
+                continue;
+            }
+            let key = keys[chance(keys.len())];
+            let program = past.read(key, pane, false);
+            if was && key != b"\x03" {
+                assert!(program.is_empty(), "{key:?} {pane:?}");
+            }
+            if was && still.contains(&key) {
+                assert!(past.below().is_some(), "{key:?} {pane:?}");
+            }
+        }
+        assert!(away > 1000);
+    }
+
+    #[test]
+    fn what_the_mouse_did_before_is_no_key() {
+        for report in [
+            &b"\x1b[<35;20;7M"[..],
+            b"\x1b[<0;20;7m",
+            b"\x1b[MCy1",
+            b"\x1b[M #\xff",
+        ] {
+            let mut past = looking();
+            assert!(past.keys(report).is_empty(), "{report:?}");
+            assert_eq!(past.below(), Some(19));
+            // At the present it is for the program that has asked for it.
+            assert_eq!(Past::default().read(report, Some(PANE), true), report);
+        }
     }
 
     #[test]

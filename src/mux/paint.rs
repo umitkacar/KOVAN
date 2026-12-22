@@ -151,18 +151,21 @@ impl Screen {
     }
 
     /// Lines from the past of the pane, and a last row that says so. The mouse is free, to mark and copy text.
+    /// `below`: how many lines are below these. 0: the frame is the present, because nothing is left of the past.
     pub(super) fn show_past(
         &mut self,
         out: &mut impl Write,
         frame: &Frame,
-        note: &str,
+        (below, note): (usize, &str),
         size: (u16, u16),
     ) -> io::Result<Option<bool>> {
-        let (width, height) = (usize::from(size.0), usize::from(size.1));
+        let (width, height) = (usize::from(size.0), usize::from(size.1).saturating_sub(1));
         let mut modes = frame.modes;
         modes[FIRST_MOUSE..].fill(false);
-        let mut rows = rows(&frame.text, 0, height.saturating_sub(1), width);
-        rows.resize(height.saturating_sub(1), String::new());
+        let top = if below == 0 { frame.top(height) } else { 0 };
+        let mut rows = rows(&frame.text, top, height, width);
+        rows.resize(height, String::new());
+        let note = note.replace("{}", &below.to_string());
         rows.push(Pen::default().row(&format!("\x1b[7m {note} \x1b[0m"), width));
         self.put(out, modes, rows, None, size)
     }
@@ -609,13 +612,25 @@ mod tests {
         let mut out = Vec::new();
         let seen = frame("1 0 1 1 0 1 0 0 0 1", "\x1b[31mold\nolder\n");
         screen
-            .show_past(&mut out, &seen, "2 back", (12, 4))
+            .show_past(&mut out, &seen, (2, "{} back"), (12, 4))
             .unwrap();
         let out = String::from_utf8(out).unwrap();
         assert!(out.contains("\x1b[1;1H\x1b[0m\x1b[2K\x1b[0;31mold"));
         assert!(out.contains("\x1b[4;1H\x1b[0m\x1b[2K\x1b[0;7m 2 back "));
         // No cursor, and the mouse is not asked for: it marks text here.
         assert!(!out.contains("\x1b[?25h") && !out.contains("\x1b[?1000h"));
+        // Nothing is left of the past: the rows with the cursor, as the present shows them.
+        let mut out = Vec::new();
+        let seen = frame("1 4 1 1 0 1 0 0 0 1", "one\ntwo\nthree\nfour\nfive\n");
+        Screen::default()
+            .show_past(&mut out, &seen, (0, "{} back"), (12, 4))
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("\x1b[1;1H\x1b[0m\x1b[2K\x1b[0mthree"),
+            "{out:?}"
+        );
+        assert!(out.contains("\x1b[4;1H\x1b[0m\x1b[2K\x1b[0;7m 0 back "));
     }
 
     #[test]

@@ -35,6 +35,7 @@ seen() {
         if tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | grep -F "$2" >/dev/null; then return 0; fi
         sleep .05
     done
+    tmux -S "$v" capture-pane -p -t "=$1:" >&2 || true
     fail "view $1 did not show $2"
 }
 # The terminal echoes input before cat necessarily reads the line. Wait
@@ -590,6 +591,35 @@ done
 [[ $(cat "$socket_dir/seen-back") == "$got" ]] || fail "what the program got: $(od -c "$socket_dir/seen-back" | head -n 3)"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
+
+# The program clears its history while somebody looks back, as Claude Code does, or takes the other screen, and shows a menu.
+# Enter was meant for the text that was there. It only comes back, and the second one answers.
+for how in '\033[2J\033[3J\033[H' '\033[?1049h\033[2J\033[H'; do
+    tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+        "stty raw -echo; for n in \$(seq 1 120); do printf 'line-%03d\r\n' \$n; done; printf ASK; head -c 1 > away; printf '${how}MENU'; exec cat > away"
+    seen shared ASK
+    first=$(pin %0)
+    start_one ASK
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+    seen one 'lines back'
+    tmux -S "$s" send-keys -t %0 w
+    seen one MENU
+    seen one 'lines back'
+    tmux -S "$v" send-keys -t '=one:' Enter
+    for _ in {1..100}; do
+        if ! tmux -S "$v" capture-pane -p -t '=one:' | grep -F 'lines back' >/dev/null; then break; fi
+        sleep .05
+    done
+    [[ ! -s $socket_dir/away ]] || fail "a key for the past answered: $(od -c "$socket_dir/away" | head -n 1)"
+    tmux -S "$v" send-keys -t '=one:' Enter
+    for _ in {1..100}; do
+        if [[ -s $socket_dir/away ]]; then break; fi
+        sleep .05
+    done
+    [[ $(od -An -c "$socket_dir/away" | tr -d ' \n') == '\r' ]] || fail "the second Enter did not arrive"
+    tmux -S "$v" send-keys -t '=one:' C-]
+    gone one
+done
 
 # At its limit tmux drops a tenth of the history at once. The lines that somebody looks at stay where they are.
 tmux -S "$s" set-option -g history-limit 100
