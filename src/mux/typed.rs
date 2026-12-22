@@ -263,17 +263,22 @@ impl Typed {
         let mut seen = std::mem::take(&mut self.tail);
         let mut bytes = std::mem::take(&mut self.held);
         loop {
-            let marked = self.open;
+            // What came outside of a paste, and whether a part of one came too.
+            let (mut keys, mut paste) = (Vec::new(), self.open);
             for &byte in &bytes {
                 if answered {
                     // Somebody between us has answered, or a hand types on.
                     quiet = STILL;
                 }
                 seen.push(byte);
+                if !self.open {
+                    keys.push(byte);
+                }
                 if seen.ends_with(PASTE_START) {
-                    self.open = true;
+                    (self.open, paste) = (true, true);
+                    keys.truncate(keys.len().saturating_sub(PASTE_START.len()));
                 } else if seen.ends_with(PASTE_END) {
-                    self.open = false;
+                    (self.open, paste) = (false, true);
                 } else if answer.as_ref().is_some_and(|answer| seen.ends_with(answer)) {
                     (answered, answer) = (true, None);
                 }
@@ -281,18 +286,20 @@ impl Typed {
                     seen.drain(..64);
                 }
             }
-            // Late answers of our terminal say nothing here, and what stands in a paste is typed by nobody.
-            let answers = bytes.ends_with(b"R") && letters(&bytes) == 0;
-            let keys = if marked || self.open || answers {
-                &[]
-            } else {
-                &bytes[..]
-            };
             // Our terminal makes no marks from here on.
-            doubt |= letters(keys) > 0;
+            doubt |= letters(&keys) > 0;
+            if keys.ends_with(b"R") && letters(&keys) == 0 {
+                // A late answer of our terminal is no key.
+                keys.clear();
+            }
+            if paste {
+                // Nobody types a paste, and it ends what somebody had begun to type.
+                said.clear();
+                keys.clear();
+            }
             let by_hand = code
                 .as_ref()
-                .is_some_and(|code| says(code, &mut said, keys, rested));
+                .is_some_and(|code| says(code, &mut said, &keys, rested));
             let over = answered && !self.open;
             // Nobody to ask: only a silence can say that it is over.
             let deaf = !answered && !self.open && (answer.is_none() || !self.answers);
@@ -399,22 +406,27 @@ impl Typed {
             return;
         }
         let mut marked = self.open;
+        let known = self.tail.len();
         self.tail.extend(bytes);
-        for part in self.tail.windows(PASTE_START.len()) {
+        // Where the text without marks begins in it.
+        let mut behind = known;
+        for (at, part) in self.tail.windows(PASTE_START.len()).enumerate() {
             if part == PASTE_START {
                 (self.open, marked) = (true, true);
             } else if part == PASTE_END {
                 (self.open, marked) = (false, true);
+                behind = at + PASTE_END.len();
             }
         }
-        self.tail
-            .drain(..self.tail.len().saturating_sub(PASTE_START.len() - 1));
         if marked {
             // Everything comes in order. What came before a paste with marks is over.
             self.loose = false;
-        } else if !self.proven && letters(bytes) > 0 {
+        }
+        if !self.open && !self.proven && letters(&self.tail[behind..]) > 0 {
             self.loose = true;
         }
+        self.tail
+            .drain(..self.tail.len().saturating_sub(PASTE_START.len() - 1));
         self.ready.push_back(Batch {
             bytes: bytes.to_vec(),
             kind: kind(bytes, marked),
@@ -613,6 +625,18 @@ mod tests {
         answers: bool,
         written: Vec<u8>,
         code: bool,
+        /// What the person does when the code is asked for: each thing after its own rest.
+        types: fn(&str) -> Vec<(Duration, String)>,
+    }
+
+    const REST: Duration = Duration::from_millis(600);
+
+    /// A slip of the finger, and then the code.
+    fn a_slip(code: &str) -> Vec<(Duration, String)> {
+        let mut all = vec![(REST, "x".to_owned())];
+        all.push((REST, code[..1].to_owned()));
+        all.extend(code[1..].chars().map(|c| (Duration::ZERO, c.to_string())));
+        all
     }
 
     impl Write for Asked {
@@ -628,14 +652,11 @@ mod tests {
             }
             if let Some((_, code)) = text.split_once("Type ") {
                 self.code = true;
-                let (to, code) = (self.to.clone(), code[..4].to_owned());
+                let (to, all) = (self.to.clone(), (self.types)(&code[..4]));
                 std::thread::spawn(move || {
-                    // A slip of the finger first. The code counts only after a rest.
-                    for keys in ["x", &code] {
-                        std::thread::sleep(STILL * 6 / 5);
-                        for key in keys.bytes() {
-                            let _ = to.send(vec![key]);
-                        }
+                    for (rest, keys) in all {
+                        std::thread::sleep(rest);
+                        let _ = to.send(keys.into_bytes());
                     }
                 });
             }
@@ -645,12 +666,22 @@ mod tests {
 
     /// How long the way out takes, and whether it needed the code.
     fn drained(typed: Typed, terminal: &Terminal, answers: bool) -> (Duration, bool) {
+        drained_by(typed, terminal, answers, a_slip)
+    }
+
+    fn drained_by(
+        typed: Typed,
+        terminal: &Terminal,
+        answers: bool,
+        types: fn(&str) -> Vec<(Duration, String)>,
+    ) -> (Duration, bool) {
         let begun = Instant::now();
         let mut out = Asked {
             to: terminal.0.clone(),
             answers,
             written: Vec::new(),
             code: false,
+            types,
         };
         assert!(typed.drain(&mut out, Lang::En));
         (begun.elapsed(), out.code)
@@ -708,6 +739,9 @@ mod tests {
                 false,
             ),
             (vec![PASTE_START, PASTE_END, b"x"], true),
+            (vec![b"\x1b[200~one\r\x1b[201~x"], true),
+            (vec![b"\x1b[200~one\r\x1b[201~\x1b[A"], false),
+            (vec![b"x\x1b[200~one\r\x1b[201~"], false),
         ] {
             let (terminal, mut typed) = Terminal::open();
             for bytes in &reads {
@@ -738,6 +772,42 @@ mod tests {
             while typed.next(SHORT).is_ok() {}
             assert!(typed.loose);
         }
+    }
+
+    #[test]
+    fn a_paste_ends_what_somebody_had_begun_to_type() {
+        fn paste() -> String {
+            "\x1b[200~one\r\x1b[201~".to_owned()
+        }
+        // Two digits, a paste, and the other two; the whole code, and a paste before it could count, which takes its time
+        // to end. Only the code at the end counts.
+        let halves: fn(&str) -> Vec<(Duration, String)> = |code| {
+            vec![
+                (REST, code[..2].to_owned()),
+                (Duration::ZERO, paste()),
+                (REST, code[2..].to_owned()),
+                (REST * 2, code.to_owned()),
+            ]
+        };
+        let whole: fn(&str) -> Vec<(Duration, String)> = |code| {
+            vec![
+                (REST, code.to_owned()),
+                (QUIET, paste()[..8].to_owned()),
+                (REST * 2, paste()[8..].to_owned()),
+                (REST, code.to_owned()),
+            ]
+        };
+        for types in [halves, whole] {
+            let (terminal, typed) = Terminal::open();
+            terminal.sends(b"x");
+            let (time, asked) = drained_by(typed, &terminal, true, types);
+            assert!(asked && time > REST * 4 + STILL, "{time:?}");
+        }
+        // A short paste in one read, and nothing behind it: no doubt at all.
+        let (terminal, typed) = Terminal::open();
+        terminal.sends(paste().as_bytes());
+        let (time, asked) = drained(typed, &terminal, true);
+        assert!(!asked && time < SILENT, "{time:?}");
     }
 
     #[test]
