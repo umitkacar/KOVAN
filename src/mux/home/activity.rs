@@ -170,8 +170,9 @@ impl Feed {
         };
         // A failed capture stays visible: active jobs must not turn it into "working" (#25).
         // The typed status marks the failed read. `detail` is display text only (#65).
-        let preserve_pane_state =
-            matches!(state, "blocked" | "down") || read_status == ReadStatus::Unavailable;
+        let preserve_pane_state = matches!(state, "blocked" | "down")
+            || detail == "pane_report_waiting"
+            || read_status == ReadStatus::Unavailable;
         let (effective, source, reason) = if count.is_some_and(|n| n > 0) && !preserve_pane_state {
             ("working", "background", "active_background_jobs")
         } else if enabled && count.is_none() && state == "idle" {
@@ -189,7 +190,10 @@ impl Feed {
         } else {
             (
                 state,
-                if detail == "pane_report" {
+                if matches!(
+                    detail,
+                    "pane_report" | "pane_report_waiting" | "pane_report_paused"
+                ) {
                     "report"
                 } else {
                     "pane"
@@ -198,7 +202,9 @@ impl Feed {
             )
         };
         let work_mode = match (effective, detail) {
-            ("working", "background_agents_working") => Some(WorkMode::Waiting),
+            ("working", "background_agents_working" | "pane_report_waiting") => {
+                Some(WorkMode::Waiting)
+            }
             ("working", "background_footer_working" | "background_mcp_task_working") => {
                 Some(WorkMode::Background)
             }
