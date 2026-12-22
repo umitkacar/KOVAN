@@ -107,9 +107,11 @@ fn sharing_notice(listed: io::Result<String>, folder: &Path) -> String {
 
 /// #39: the preview notice for `folder` from the panes of the personal server.
 fn sharing(mux: &Mux, folder: &Path) -> String {
-    let listed = mux.query(&["-N", "list-panes", "-a", "-F", SHARING_FORMAT]);
+    let listed = mux.query(SHARING_QUERY);
     sharing_notice(listed, folder)
 }
+
+pub(super) const SHARING_QUERY: &[&str] = &["-N", "list-panes", "-a", "-F", SHARING_FORMAT];
 
 pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
     let task = title.trim();

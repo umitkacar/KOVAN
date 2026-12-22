@@ -57,7 +57,8 @@ cancel() {
 }
 
 # 1. A claude pane that `kovan launch` started is recognised by a second launch.
-show claude "$root/project files" >/dev/null
+frame=$(show claude "$root/project files")
+[[ $frame != *"Could not check this folder"* ]] || fail "no server on first launch: $frame"
 tmux -S "$display" send-keys -t '=view:' Enter
 for _ in $(seq 100); do
     task=$(tmux -N -L kovan list-sessions -F '#{session_name}' 2>/dev/null | grep '^task-' || true)

@@ -55,22 +55,33 @@ fn read(socket: &[String]) -> io::Result<Snapshot> {
 
 fn scan_with(
     socket: &[String],
-    probe: impl Fn(Vec<String>) -> io::Result<Snapshot>,
+    probe: impl Fn(Vec<String>) -> io::Result<Snapshot> + Sync,
 ) -> io::Result<(Snapshot, Completeness)> {
     let mut found = Vec::new();
     let mut complete = Completeness::new();
     let mut failed = None;
-    let sockets = if socket.is_empty() {
-        vec![
-            vec!["-L".into(), "default".into()],
-            vec!["-L".into(), "kovan".into()],
-        ]
+    // Start both probes against the same deadline. Keep display order
+    // independent of which server answered first.
+    let results = if socket.is_empty() {
+        std::thread::scope(|scope| {
+            let default = std::thread::Builder::new()
+                .spawn_scoped(scope, || probe(vec!["-L".into(), "default".into()]));
+            let personal = probe(vec!["-L".into(), "kovan".into()]);
+            let default = default.and_then(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| io::Error::other("default server scan stopped"))?
+            });
+            vec![("default".into(), default), ("kovan".into(), personal)]
+        })
     } else {
-        vec![socket.to_vec()]
+        vec![(
+            socket.get(1).cloned().unwrap_or_default(),
+            probe(socket.to_vec()),
+        )]
     };
-    for args in sockets {
-        let server = args.get(1).cloned().unwrap_or_default();
-        match probe(args) {
+    for (server, result) in results {
+        match result {
             Ok(spaces) => {
                 complete.insert(server, spaces.iter().all(|s| !s.unavailable));
                 found.extend(spaces);
@@ -306,6 +317,11 @@ fn badge(p: &Pane) -> (&str, u8) {
 }
 
 fn fit(text: &str, mut width: usize) -> String {
+    // Keep accents on the preceding cell, including at the right edge.
+    // A leading mark would instead modify the adjacent column.
+    static ACCENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"[\p{Mn}--\p{Variation_Selector}]").unwrap()
+    });
     let mut result = String::new();
     for c in text.chars() {
         if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
@@ -313,6 +329,9 @@ fn fit(text: &str, mut width: usize) -> String {
         }
         let cells = c.width().unwrap_or(0);
         if cells == 0 {
+            if !result.is_empty() && ACCENT.is_match(c.encode_utf8(&mut [0; 4])) {
+                result.push(c);
+            }
             continue;
         }
         if cells > width {
@@ -370,7 +389,7 @@ struct Home {
 impl Home {
     fn filtered(&self) -> Vec<(usize, usize)> {
         let mut rows = Vec::new();
-        let q = self.query.to_lowercase();
+        let q = crate::i18n::search_text(&self.query);
         for (i, s) in self.data.iter().enumerate() {
             if self.group.as_ref().is_some_and(|(sock, id, label)| {
                 sock != &s.socket || id != &s.sid || label != &s.name
@@ -392,7 +411,7 @@ impl Home {
                         p.agent.as_deref().unwrap_or(""),
                     ]
                     .iter()
-                    .any(|x| x.to_lowercase().contains(&q))
+                    .any(|x| crate::i18n::search_text(x).contains(&q))
                 {
                     continue;
                 }
@@ -742,7 +761,7 @@ impl Home {
             for (j, &(i, pidx)) in rows.iter().skip(self.offset).take(height).enumerate() {
                 let s = &self.data[i];
                 let p = &s.panes[pidx];
-                let (state, tint) = badge(p);
+                let (state, tint) = if s.stale { ("STALE", HONEY) } else { badge(p) };
                 let y = j + 3;
                 let selected = j + self.offset == self.selected;
                 let bg = if selected { HOT } else { NIGHT };
@@ -875,6 +894,17 @@ fn discard(wait: Duration) -> io::Result<Option<bool>> {
     }
     Ok(Some(matches!(event::read()?, Event::Key(_))))
 }
+fn home_key(key: event::KeyEvent) -> Option<K> {
+    if matches!(key.code, K::Char(_))
+        && key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
+        return None;
+    }
+    Some(key.code)
+}
+
 fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open> {
     terminal::enable_raw_mode()?;
     let _reset = Reset;
@@ -1006,7 +1036,8 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                 if k.code == K::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                     return Ok(Open::Quit);
                 }
-                k.code
+                let Some(code) = home_key(k) else { continue };
+                code
             }
             Event::Mouse(m) if !home.help && !home.editing && home.ssh.is_none() => {
                 let y = m.row as usize;
@@ -1541,6 +1572,54 @@ mod tests {
     }
 
     #[test]
+    fn home_search_matches_turkish_dotted_i() {
+        let mut view = Home::default();
+        view.replace(vec![space("default", "$1", "İnceleme")]);
+        view.query = "ince".into();
+        assert_eq!(view.filtered().len(), 1);
+        view.data[0].name = "inceleme".into();
+        view.query = "İNCE".into();
+        assert_eq!(view.filtered().len(), 1);
+        view.query = "izmir".into();
+        assert!(view.filtered().is_empty());
+    }
+
+    #[test]
+    fn control_keys_do_not_launch_home_actions() {
+        for ch in ['d', 'w'] {
+            let key = |mods| event::KeyEvent::new(K::Char(ch), mods);
+            assert_eq!(home_key(key(KeyModifiers::CONTROL)), None);
+            assert_eq!(home_key(key(KeyModifiers::ALT)), None);
+            assert_eq!(home_key(key(KeyModifiers::NONE)), Some(K::Char(ch)));
+        }
+    }
+
+    #[test]
+    fn home_marks_cached_panes_stale_until_the_next_read() {
+        let mut view = Home::default();
+        let mut cached = space("default", "$1", "local");
+        cached.stale = true;
+        view.replace(vec![cached]);
+        let screen = drawn(&mut view);
+        assert!(screen.contains("STALE"));
+        assert!(!screen.contains("● idle"));
+        view.replace(vec![space("default", "$1", "local")]);
+        let screen = drawn(&mut view);
+        assert!(!screen.contains("STALE"));
+        assert!(screen.contains("● idle"));
+    }
+
+    #[test]
+    fn home_keeps_accents_on_displayed_cells() {
+        let mut view = Home::default();
+        view.replace(vec![space("default", "$1", "I\u{307}zmir")]);
+        assert!(drawn(&mut view).contains("I\u{307}zmir"));
+        assert_eq!(fit("北e\u{301}x", 3), "北e\u{301}");
+        assert_eq!(fit("\u{301}a\u{202e}b", 3), "ab ");
+        assert_eq!(fit("A\u{fe0f}北", 2), "A ");
+    }
+
+    #[test]
     fn a_blank_search_opens_nothing_and_the_footer_follows_enter() {
         let mut view = Home::default();
         view.replace(vec![space("default", "$1", "local"), coder("$2", "%7")]);
@@ -1576,6 +1655,24 @@ mod tests {
         view.query = "codex".into();
         assert!(drawn(&mut view).contains("Enter Open"));
         assert_eq!(opened(view.open_current()).as_deref(), Some("$2 %7"));
+    }
+
+    #[test]
+    fn a_stalled_default_does_not_spend_the_personal_servers_budget() {
+        let (ready, observed) = mpsc::channel();
+        let observed = std::sync::Mutex::new(observed);
+        let (spaces, complete) = scan_with(&[], |args| {
+            if args[1] == "default" {
+                observed.lock().unwrap().recv_timeout(SCAN_BUDGET).unwrap();
+                Err(io::ErrorKind::TimedOut.into())
+            } else {
+                ready.send(()).unwrap();
+                Ok(vec![space("kovan", "$0", "studio")])
+            }
+        })
+        .unwrap();
+        assert_eq!(spaces[0].name, "studio");
+        assert!(!complete["default"] && complete["kovan"]);
     }
 
     #[test]

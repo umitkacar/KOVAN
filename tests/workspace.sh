@@ -22,6 +22,11 @@ record() {
     tmux -S "$1" list-panes -s -t "=$2:" -F '#{window_index} #{window_name} #{window_active} #{pane_active} #{pane_left}x#{pane_top} #{pane_width}x#{pane_height} #{?@kovan-sidebar,side,#{pane_current_path}} #{@kovan-name} #{@kovan-task} #{@kovan-lane}'
 }
 record "$old" studio > "$root/original"
+# A short write must leave the checkpoint name available for a retry.
+if (trap '' XFSZ; ulimit -f 0; exec "$bin" -S "$old" -t studio save-workspace first) 2>/dev/null; then
+    fail "save succeeded despite the zero file-size limit"
+fi
+[[ ! -e "$XDG_STATE_HOME/kovan/workspace-v1-first.json" ]] || fail "failed save published a checkpoint"
 "$bin" -S "$old" -t studio save-workspace first
 if "$bin" -S "$old" -t studio save-workspace first 2>/dev/null; then exit 1; fi
 tmux -S "$old" kill-session -t '=studio'

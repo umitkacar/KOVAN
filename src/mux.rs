@@ -264,11 +264,17 @@ struct Mux {
 /// Name the tmux command, not a leading global flag such as `-N` (#76), and
 /// add the first line of tmux's own diagnostic, bounded and printable.
 fn failure_message(args: &[&str], stderr: &str) -> String {
-    let operation = args
-        .iter()
-        .find(|arg| !arg.starts_with('-'))
-        .copied()
-        .unwrap_or("command");
+    let mut words = args.iter().copied();
+    let operation = loop {
+        match words.next() {
+            Some("-f") => {
+                words.next(); // configuration file
+            }
+            Some(flag) if flag.starts_with('-') => continue,
+            Some(command) => break command,
+            None => break "command",
+        }
+    };
     let mut text = format!("tmux {operation} failed; check session, target and socket");
     let detail: String = stderr
         .lines()
@@ -317,7 +323,7 @@ impl Mux {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
         let mut command = self.client(args);
-        let discover = args.starts_with(&["-N", "list-sessions"]);
+        let discover = args.starts_with(&["-N", "list-sessions"]) || args == launch::SHARING_QUERY;
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1225,11 +1231,15 @@ pub fn run() -> io::Result<()> {
             return Err(io::Error::other("this command does not take -t SESSION"));
         }
         // An argument conflict needs no server: report it before any lookup (#77).
-        if let Some(conflict) = targeted_option_conflict(&args.clone().collect::<Vec<_>>()) {
+        let rest = args.clone().collect::<Vec<_>>();
+        if let Some(conflict) = targeted_option_conflict(&rest) {
             return Err(io::Error::other(conflict));
         }
         lookup_name(&name)?;
-        if args.peek().is_some_and(|v| v == "wait" || v == "history") {
+        // Exact command help is local, even when the selected server is offline.
+        let help_only =
+            matches!(rest.as_slice(), [_, flag] if matches!(flag.as_str(), "--help" | "-h"));
+        if help_only || args.peek().is_some_and(|v| v == "wait" || v == "history") {
             mux.anchor = Some(format!("={name}:"));
         } else {
             let listing = mux.query(&[
@@ -1582,6 +1592,10 @@ mod tests {
     }
     #[test]
     fn a_tmux_failure_names_the_command_and_its_diagnostic() {
+        assert_eq!(
+            failure_message(&["-f", "/dev/null", "new-session", "-d"], ""),
+            "tmux new-session failed; check session, target and socket"
+        );
         // #76: a leading global flag was reported as the operation ("tmux -N failed").
         assert_eq!(
             failure_message(&["-N", "list-panes", "-a", "-F", "x"], ""),
