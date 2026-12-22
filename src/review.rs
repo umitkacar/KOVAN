@@ -502,7 +502,7 @@ fn regional_indicator(c: char) -> bool {
 /// User-perceived characters, close to extended grapheme clusters: a base with its
 /// combining marks, variation selectors and skin tones, a ZWJ sequence, or a pair of
 /// regional indicators (a flag) (#79). Not covered: conjoining Hangul L+L jamo.
-fn clusters(s: &str) -> Vec<&str> {
+pub(crate) fn clusters(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut prev, mut indicators) = (0, None, 0);
     for (i, c) in s.char_indices() {

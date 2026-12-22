@@ -10,7 +10,7 @@ use crossterm::{
     style::{Color, Print, ResetColor, Stylize},
     terminal::{self, EnterAlternateScreen, LeaveAlternateScreen},
 };
-use unicode_width::UnicodeWidthChar;
+use unicode_width::UnicodeWidthStr;
 
 const NIGHT: u8 = 233;
 const SLATE: u8 = 235;
@@ -359,33 +359,36 @@ impl Board {
 #[derive(Default, Clone)]
 struct Line(Vec<(String, u8, u8, bool)>);
 
+// Keep each visible cluster together. A leading mark has no base in this field.
+pub(crate) fn fit_cells(text: &str, mut left: usize, ellipsis: bool) -> String {
+    let safe = clean(text);
+    let mut glyphs = crate::review::clusters(&safe).into_iter().peekable();
+    let mut out = String::new();
+    while let Some(glyph) = glyphs.next() {
+        let n = glyph.width();
+        if n == 0 {
+            continue;
+        }
+        if n > left || (ellipsis && n == left && glyphs.peek().is_some()) {
+            if ellipsis && left > 0 {
+                out.push('…');
+                left -= 1;
+            }
+            break;
+        }
+        out.push_str(glyph);
+        left -= n;
+    }
+    out.push_str(&" ".repeat(left));
+    out
+}
+
 impl Line {
     fn add(&mut self, text: &str, width: usize, fg: u8, bg: u8, bold: bool) {
         if width == 0 {
             return;
         }
-        let mut left = width;
-        let mut s = String::new();
-        let safe = clean(text);
-        let mut chars = safe.chars();
-        while let Some(c) = chars.next() {
-            let n = c.width().unwrap_or(0);
-            // A mark with no base in this field would attach to the previous cell.
-            if n == 0 && s.is_empty() {
-                continue;
-            }
-            if n > left || (n == left && n > 0 && chars.clone().any(|c| c.width().unwrap_or(0) > 0))
-            {
-                if left > 0 {
-                    s.push('…');
-                    left -= 1;
-                }
-                break;
-            }
-            s.push(c);
-            left -= n;
-        }
-        s.push_str(&" ".repeat(left));
+        let s = fit_cells(text, width, true);
         self.0.push((s, fg, bg, bold));
     }
     fn blank(&mut self, width: usize) {
@@ -665,6 +668,19 @@ mod tests {
             "Design",
         ] {
             assert!(screen.contains(marker), "{marker} in {screen}");
+        }
+    }
+
+    #[test]
+    fn board_fits_joined_task_glyphs_at_the_edge() {
+        for title in ["👩‍💻", "👍🏽", "🇹🇷"] {
+            let mut example = card("%1", "todo");
+            example.task = title.into();
+            let mut board = Board::default();
+            board.refresh(Ok(vec![example]));
+            assert_eq!(visible(&board, 4, 1)[0], format!("▌ {title}"));
+            assert_eq!(visible(&board, 3, 1)[0], "▌ …");
+            assert_eq!(visible(&board, 5, 1)[0], format!("▌ {title} "));
         }
     }
 
