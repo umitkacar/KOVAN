@@ -664,7 +664,7 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 | `internal-machines FILE local\|mesh` | `desk --machines` | The machine rail. |
 | `machine-welcome` | `desk --machines` | Placeholder right pane. |
 | `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
-| `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. Refuses a session whose `detach-on-destroy` is not `on`: tmux would move the terminal to another session at its end, and the next key with it. |
+| `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. Refuses a session whose `detach-on-destroy` is not `on`: tmux would move the terminal to another session at its end, and the next key with it. KOVAN looks at this when the join starts. When somebody changes the option afterwards, the old danger is there again; an own view does not depend on it. |
 | `machine-join PIN --interactive --own-window` | terminal | Open a private view of one pinned pane. Use `--operator` instead of `--interactive` when the original session has an operator keyboard grant. |
 | `machine-join PIN --interactive --own-window --follow-pane` | terminal | The same for a shell: the view stays with the pane while programs come and go in it. |
 | `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
