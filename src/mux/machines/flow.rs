@@ -166,7 +166,7 @@ impl Job {
                         "system",
                         &self.origin.clone(),
                         &format!(
-                            "Offer to {} still unaccepted after {} seconds. Slot held.",
+                            "Offer to {} was still unaccepted after {} seconds at the last check.",
                             self.worker,
                             age / 1000
                         ),
@@ -227,8 +227,9 @@ impl Job {
         };
         let mut body = "";
         let mut kind = op;
-        // Allow a worker reply to confirm the stop until a scheduler tick closes it.
-        if self.state != Cancelling {
+        // Only a scheduler tick reports an outstanding offer or closes a
+        // cancellation. Worker actions still check the heartbeat lease.
+        if matches!(self.state, Accepted | Running) {
             self.tick(at);
         }
         // A stalled job recovers by the step it missed: "started" if it never started (it then
@@ -1405,6 +1406,50 @@ mod tests {
             .push(Job::new("studio", "notes", "author", "review", "Notes", 1));
         db
     }
+    #[test]
+    fn unopened_cancel_before_overdue_tick_sends_no_alert() {
+        let mut db = two_tasks();
+        let job = &mut db.jobs[0];
+        job.advance("cancel", "author", "1", &[], LEASE + 3)
+            .unwrap();
+        job.tick(2 * LEASE);
+        assert_eq!(job.state, Cancelled);
+        assert!(!job.holds_slot());
+        assert_eq!(
+            job.events
+                .iter()
+                .map(|e| e.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["submitted", "recorded", "cancel"]
+        );
+        assert_eq!(db.mail("studio", "author", 2 * LEASE)["unread"], 0);
+    }
+
+    #[test]
+    fn unopened_late_accept_before_tick_sends_no_alert() {
+        let mut db = two_tasks();
+        let job = &mut db.jobs[0];
+        job.advance("seen", "reader", "1", &[], 3).unwrap();
+        job.advance("accept", "reader", "1", &[], LEASE + 3)
+            .unwrap();
+        job.tick(LEASE + 4);
+        assert_eq!(job.state, Accepted);
+        assert!(job.holds_slot());
+        assert!(job.events.iter().all(|e| e.kind != "unopened"));
+    }
+
+    #[test]
+    fn unopened_late_decline_before_tick_sends_no_alert() {
+        let mut db = two_tasks();
+        let job = &mut db.jobs[0];
+        job.advance("decline", "reader", "1", &[], LEASE + 3)
+            .unwrap();
+        job.tick(2 * LEASE);
+        assert_eq!(job.state, Declined);
+        assert!(!job.holds_slot());
+        assert!(job.events.iter().all(|e| e.kind != "unopened"));
+    }
+
     #[test]
     fn unopened_recorded_offer_alerts_once() {
         check_unopened(Recorded);
