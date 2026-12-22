@@ -81,6 +81,16 @@ tmux -S "$socket" set-option -p -t '=work:' @kovan-timeline $'1/2 x\n#{pid}'
 hook Stop '"background_tasks":[]'
 [[ $(words "$(timeline)") == "unknown:not_recorded done+" ]] || fail "$(timeline)"
 
+# So does a time that still lies ahead, in either of the two.
+for option in @kovan-hook @kovan-timeline; do
+    ahead=$(tmux -S "$socket" show-options -pqv -t '=work:' $option | sed -E 's/[0-9]{5,}/99999999999999/g; s/\/[0-9]+\.99999999999999\//\/1.1\//')
+    tmux -S "$socket" set-option -p -t '=work:' $option "$ahead"
+    hook UserPromptSubmit
+    [[ $(words "$(timeline)") == *"working+" ]] || fail "$option: $(timeline)"
+    if tmux -S "$socket" show-options -p -t '=work:' | grep -q 99999999999999; then fail "a time ahead stays"; fi
+    hook Stop '"background_tasks":[]'
+done
+
 # A second agent in the same pane has nothing of the first one.
 old=$(jq .process.pid <<<"$(timeline)")
 : > "$dir/in/stop"

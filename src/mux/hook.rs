@@ -141,7 +141,10 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
     let slept_ms = slept();
     // Each round that fails is one in which another hook got its own event in. TIME ends the rest.
     loop {
-        let mut old = Record::parse(&stored);
+        // Somebody else wrote a time that still lies ahead. Next to it each real event would look old.
+        let now_ms = since_boot();
+        let mut old = Record::parse(&stored).filter(|old| old.newest() <= now_ms);
+        let old_log = Log::parse(&log).filter(|log| log.newest() <= now_ms);
         // Codex reports no end of a command that it left running, so its process is looked for once
         // in a turn.
         if let Some(old) = old
@@ -158,7 +161,7 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
             return Some(());
         }
         // The log changes only together with the record, so one comparison is enough for both.
-        let next_log = Log::after(Log::parse(&log), &record, event.ends(), at_ms, slept_ms).text();
+        let next_log = Log::after(old_log, &record, event.ends(), at_ms, slept_ms).text();
         (log, stored) = swap(mux, pane, &stored, &next, &next_log)?;
         if stored == next {
             return Some(());

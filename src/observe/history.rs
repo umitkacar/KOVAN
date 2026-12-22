@@ -149,6 +149,10 @@ impl Log {
         log
     }
 
+    pub(crate) fn newest(&self) -> u64 {
+        self.last_ms
+    }
+
     fn push(&mut self, step: Step, mut ended: Option<char>, at_ms: u64) {
         // Two changes in one millisecond: the later one stands. A sleep keeps the moment before it.
         if step != Step::Slept {
@@ -278,7 +282,7 @@ pub(crate) fn segments(
     // A log of another process, or from a time that still lies ahead, is not about this agent.
     let log = log.filter(|log| {
         log.process == process
-            && log.last_ms <= now.boot_ms
+            && log.newest() <= now.boot_ms
             && log.steps.first().is_some_and(|c| c.at_ms >= started_ms)
     });
     let wall = |at: u64| now.wall_ms.saturating_sub(now.boot_ms.saturating_sub(at));
