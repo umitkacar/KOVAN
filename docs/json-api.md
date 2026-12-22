@@ -155,7 +155,7 @@ One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
 | `captured_ms` | integer | Capture time. |
 | `scope` | string | `session` or `all`. |
 | `sessions` | array of `{id, name}` | Sessions read, sorted by name, then ID. |
-| `items` | array of Item | Attention items, sorted blocked, down, pending, done, then by session and pane number. |
+| `items` | array of Item | Blocked panes, then down panes, then handoffs, then done and unsent input. Within each group, sort by session and ID. |
 | `errors` | array of string | Human-readable read failures. |
 | `complete` | bool | `errors` is empty. When false the command exits 1. |
 | `working`, `idle`, `unknown` | integer | Panes counted but not listed. |
@@ -176,7 +176,9 @@ For a handoff item `id` is the journal ID and `session` the session name. Notes 
  "errors":[],"complete":true,"working":0,"idle":0,"unknown":3}
 ```
 
-`fleet` reads these files back. It needs `captured_ms` (non-zero), `complete`, `working`, `idle`, `unknown` and `items[].{session, id, state, task}`, and it uses `name`, `from`, `to` and `stage` when present. Item states other than `blocked`, `down`, `done` and `pending` make the snapshot invalid. <!-- src/mux/fleet.rs:11-53 -->
+Export a full report with `kovan inbox --all --json` for `fleet`. The reader accepts all eight item states in the table above. It rejects unknown states and filtered exports such as `inbox --stale --json`. An incomplete report is still readable and appears as `INCOMPLETE`.
+
+Required fields are `captured_ms` (non-zero), `complete`, `working`, `idle`, `unknown` and `items[].{session, id, state, task}`. When available, Fleet shows the pane name or handoff endpoints, stage, age and review flag. For orphaned handoffs it recognizes the reasons `server gone` and `session gone`. <!-- src/mux/fleet.rs:11-77 -->
 
 ## `wait --json`
 

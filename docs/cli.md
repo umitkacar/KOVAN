@@ -359,9 +359,9 @@ Use --all for every session on this socket, or -t SESSION for one session.
 Reading this report leaves focus, tasks and handoff acknowledgements unchanged.
 ```
 
-Lists `blocked`, `down` and `done` panes plus open (`pending` or `assigning`) handoffs. Working, idle and unknown panes are only counted. Items are sorted blocked, down, pending, then done, then by session and pane number. Notes and classification details are never included. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-183, 319-361 -->
+The inbox lists blocked panes first, followed by down panes, handoffs, then completed work and unsent input. Within each group it orders items by session and ID. It never includes the draft text, private notes or classification details. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-215, 319-361 -->
 
-Every handoff item carries its age (`age_ms`, from creation to capture) and `needs_review`, which is true at four hours or more. The text form appends `Hh Mm` and ` · review overdue`. `--stale` keeps only those overdue handoffs and drops every pane item, while the working, idle and unknown counts stay. The flag is advisory: KOVAN never cancels, accepts or deletes an old request. `kovan inbox --help` does not mention `--stale` yet. <!-- src/mux/inbox.rs:150-165, 236-252, 324-347 -->
+Every handoff carries its age (`age_ms`, from creation to capture) and `needs_review`. A `pending` handoff needs review after four hours. An `assigning`, `expired` or `orphaned` handoff needs review immediately. `--stale` keeps only handoffs that need review and drops pane items while preserving the working, idle and unknown counts. It never cancels, accepts or deletes a request. Export without `--stale` for Fleet. <!-- src/mux/inbox.rs:156-223, 236-252, 324-370 -->
 
 Exit 0 when complete. When a session, a pane snapshot or the journal could not be read, the report is still printed with `complete: false` (text: `INCOMPLETE` and `!` lines), then the command exits 1.
 
