@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# window_activity_ms: what moves it, and what does not. Own server; each program prints by itself.
+# printed_ms: the pane's own output moves it, and nothing else does. Own server; each program prints by itself.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[*]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
@@ -22,11 +22,12 @@ t -f /dev/null new-session -d -s active -n first -x 80 -y 24 /bin/sh "$dir/print
 t split-window -d -t "=active:first" /bin/sh "$dir/printer.sh" "$dir/two"
 t new-window -d -t "=active:" -n second /bin/sh "$dir/printer.sh" "$dir/three"
 
-activity() {
+# printed PANE: its time, or null
+printed() {
     "$bin" -S "$socket" snapshot > "$dir/shot.json"
-    jq -e '(.panes|length)==3 and all(.panes[]; .window_activity_ms>0 and .window_activity_ms<=.captured_ms
-        and .window_activity_ms%1000==0)' "$dir/shot.json" >/dev/null || fail "$(cat "$dir/shot.json")"
-    jq --argjson p "$1" '.panes[]|select(.pin.pane==$p).window_activity_ms' "$dir/shot.json"
+    jq -e '(.panes|length)==3 and all(.panes[]; .printed_ms==null or (.printed_ms>0 and .printed_ms<=.captured_ms
+        and .printed_ms%1000==0))' "$dir/shot.json" >/dev/null || fail "$(cat "$dir/shot.json")"
+    jq --argjson p "$1" '.panes[]|select(.pin.pane==$p).printed_ms' "$dir/shot.json"
 }
 # prints FILE: the program behind it prints now
 prints() {
@@ -37,27 +38,21 @@ prints() {
 }
 
 sleep 0.3
-before=$(activity 0)
-sleep 1.2
-[[ $(activity 0) -eq $before ]] || fail "silence moved it"
-
+[[ $(printed 0) == null ]] || fail "a time before the first output"
 prints one
-own=$(activity 0)
-[[ $own -gt $before ]] || fail "own output did not move it"
+own=$(printed 0)
+[[ $own =~ ^[0-9]+$ && $(printed 1) == null ]] || fail "own output gave '$own'"
 
-# tmux keeps one time for a window. The silent pane beside it gets the time of its neighbour.
+# Silence, the pane beside it, another window, and a window that somebody selects and leaves again.
 sleep 1.2
 prints two
-beside=$(activity 0)
-[[ $beside -gt $own && $(activity 1) -eq $beside ]] || fail "the neighbour did not move it"
-sleep 1.2
 prints three
-[[ $(activity 0) -eq $beside && $(activity 2) -gt $beside ]] || fail "another window moved it"
-
-# No output at all: somebody selects another window and comes back. This is why the name does not say "printed".
-text=$(t capture-pane -p -t "=active:first.0")
 t select-window -t "=active:second"
 sleep 1.2
 t select-window -t "=active:first"
-[[ $(activity 0) -gt $beside && $(t capture-pane -p -t "=active:first.0") == "$text" ]] || fail "selecting did not move it"
-echo "PASS  silence, own output, a neighbour, another window and a selected window"
+[[ $(printed 0) -eq $own ]] || fail "something else moved it"
+[[ $(printed 1) -gt $own && $(printed 2) -gt $own ]] || fail "the others have no time of their own"
+
+prints one
+[[ $(printed 0) -gt $own ]] || fail "own output did not move it"
+echo "PASS  before the first output, own output, silence, a neighbour, another window and a selected window"
