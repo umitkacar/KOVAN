@@ -18,6 +18,63 @@ pub(super) fn now() -> u64 {
         .as_millis() as u64
 }
 
+// When report itself is the foreground job of an interactive shell, bind
+// to the pane shell that regains the terminal as the short-lived CLI exits.
+#[cfg(target_os = "linux")]
+fn subject(pane: u32) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let (pid, started) = crate::detect::launcher::subject(pane)?;
+    let (pid, started) = if pid == std::process::id() && pid != pane {
+        (pane, super::wait::start_ticks(pane)?)
+    } else {
+        (pid, started)
+    };
+    // An exec can change the program without changing its PID or start time.
+    let image = std::fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+    Some(format!(
+        "{pane}:{pid}:{started}:{}:{}",
+        image.dev(),
+        image.ino()
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn subject(pane: u32) -> Option<String> {
+    // No Linux start ticks here. Use the foreground process group in
+    // addition to the pane PID so a shell's next job cannot inherit it.
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-p", &pane.to_string(), "-o", "tpgid="])
+        .output()
+        .ok()?;
+    let group = std::str::from_utf8(&output.stdout)
+        .ok()?
+        .trim()
+        .parse::<u32>()
+        .ok()?;
+    if !output.status.success() || group == 0 {
+        return None;
+    }
+    let group = if group == std::process::id() {
+        pane
+    } else {
+        group
+    };
+    Some(format!("{pane}:{group}"))
+}
+
+pub(super) fn current_report<'a>(record: &'a str, binding: &str, pane: u32) -> &'a str {
+    // Older writers stored only the three-field report.
+    if binding.is_empty() || record.is_empty() {
+        return record;
+    }
+    match binding.split_once('/') {
+        Some((owner, value)) if value == record && subject(pane).as_deref() == Some(owner) => {
+            record
+        }
+        _ => "",
+    }
+}
+
 pub(super) fn fresh(value: &str, at: u64) -> Option<(&str, &str)> {
     let mut parts = value.split('/');
     let time = parts.next()?.parse::<u64>().ok()?;
@@ -69,7 +126,19 @@ impl Mux {
     pub(super) fn report(&self, kind: &str, state: &str) -> io::Result<()> {
         let id = self.caller()?;
         if state == "clear" && kind.is_empty() {
-            self.query(&["set-option", "-pu", "-t", id, "@kovan-report"])?;
+            self.query(&[
+                "set-option",
+                "-pu",
+                "-t",
+                id,
+                "@kovan-report",
+                ";",
+                "set-option",
+                "-pu",
+                "-t",
+                id,
+                "@kovan-report-owner",
+            ])?;
             return Ok(());
         }
         let kind = crate::detect::canonical_agent(kind)
@@ -79,7 +148,28 @@ impl Mux {
         if fresh(&record, time).is_none() {
             return Err(io::Error::other("expected working, blocked, done or idle"));
         }
-        self.query(&["set-option", "-p", "-t", id, "@kovan-report", &record])?;
+        let pid = self.query(&["display-message", "-p", "-t", id, "#{pane_pid}"])?;
+        let owner = pid
+            .parse()
+            .ok()
+            .and_then(subject)
+            .ok_or_else(|| io::Error::other("cannot identify the pane process"))?;
+        let binding = format!("{owner}/{record}");
+        self.query(&[
+            "set-option",
+            "-p",
+            "-t",
+            id,
+            "@kovan-report-owner",
+            &binding,
+            ";",
+            "set-option",
+            "-p",
+            "-t",
+            id,
+            "@kovan-report",
+            &record,
+        ])?;
         Ok(())
     }
 

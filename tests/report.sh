@@ -61,3 +61,29 @@ tmux -S "$socket" select-window -t states:first
     any(.[]; .id==$p and .state=="done" and .attention==true)
 ' >/dev/null
 echo 'PASS  pane report, next-window focus, clearing, expiration and caller scope'
+
+# A new foreground job must not inherit a recent report from the same shell.
+if [[ $(uname) == Linux ]]; then
+    pane=$(tmux -S "$socket" new-window -d -P -F '#{pane_id}' /bin/sh -c '
+        "$1" report claude blocked || exit 1
+        echo REPORTED
+        tmux wait-for start-job
+        set -m
+        sleep 300
+        :
+    ' kovan-job "$bin")
+    wait_line REPORTED
+    "$bin" -S "$socket" list | jq -e --arg p "$pane" '
+        any(.[]; .id==$p and .state=="blocked" and .detail=="pane_report")' >/dev/null || fail "shell report"
+    tmux -S "$socket" wait-for -S start-job
+    for _ in {1..100}; do
+        [[ $(tmux -S "$socket" display-message -pt "$pane" '#{pane_current_command}') == sleep ]] && break
+        sleep .05
+    done
+    [[ $(tmux -S "$socket" display-message -pt "$pane" '#{pane_current_command}') == sleep ]] || fail "sleep did not start"
+    "$bin" -S "$socket" list | jq -e --arg p "$pane" '
+        any(.[]; .id==$p and .state!="blocked" and .state_source!="report")' >/dev/null || fail "new job inherited report"
+    "$bin" -S "$socket" snapshot | jq -e --argjson p "${pane#%}" '
+        any(.panes[]; .pin.pane==$p and .state_source!="report" and .captured_ms==.evidence_ms)' >/dev/null ||
+        fail "snapshot retained stale evidence"
+fi

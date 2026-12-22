@@ -97,7 +97,7 @@ struct Identity {
 }
 
 #[cfg(target_os = "linux")]
-fn start_ticks(pid: u32) -> Option<u64> {
+pub(super) fn start_ticks(pid: u32) -> Option<u64> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     // Field 2 is parenthesized and may contain spaces, ')' and non-UTF8 bytes.
     let end = stat.iter().rposition(|&b| b == b')')?;
