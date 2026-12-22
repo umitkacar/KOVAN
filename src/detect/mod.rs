@@ -231,7 +231,10 @@ fn codex_status_rows(screen: &str) -> impl Iterator<Item = &str> {
         if !edit_hint
             && row.starts_with("  ↳ Recap: ")
             && !rows.peek().is_some_and(|above| {
-                above.trim().trim_start_matches("• ") == "Queued follow-up inputs"
+                let above = above.trim().trim_start_matches("• ");
+                above.starts_with("Queued follow-up inputs")
+                    || above.starts_with("Messages to be submitted")
+                    || above.ends_with("send immediately)")
             })
         {
             return Some(text.trim_start_matches("↳ "));
@@ -2543,4 +2546,22 @@ fn codex_queue_markers_override_recap_text() {
             "{above}"
         );
     }
+}
+
+#[test]
+fn codex_recap_queued_until_turn_end() {
+    let screen = "• Messages to be submitted at end of turn\n  ↳ Recap: continue\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(
+        classify("codex", screen, "host"),
+        ("unknown".into(), "codex_queued_input".into())
+    );
+}
+
+#[test]
+fn codex_recap_queued_after_tool_call_with_wrapped_hint() {
+    let screen = "• Messages to be submitted after next tool call (press esc to\n  interrupt and send immediately)\n  ↳ Recap: continue\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(
+        classify("codex", screen, "host"),
+        ("unknown".into(), "codex_queued_input".into())
+    );
 }
