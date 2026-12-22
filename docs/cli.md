@@ -63,6 +63,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
 | `list` | Panes of one session | always JSON |
 | `snapshot` | Identity, state, reason and read time of every pane of a server | always JSON |
+| `timeline` | What one agent did since it began, from its own hooks | always JSON |
 | `preview` | Read the end of one pane | `--json` required |
 | `classify` | Classify a screen read from stdin | always JSON |
 | `report` | Publish a 30-second status for the calling pane | — |
@@ -245,6 +246,14 @@ Use `--clients` to look up the current pane of an attached terminal by its local
 
 Use `--operator` where an [operator grant](machines.md#an-operator-desk-across-two-hosts) limits what a person may see. Only the panes and clients of the granted sessions are in the document, as in `operator-inventory`. Without a readable private grant for this very socket the command exits 1 and prints nothing.
 
+### `timeline`
+
+```text
+kovan [-L NAME | -S SOCKET] timeline PIN
+```
+
+Prints what one agent did since it began, as segments with a state, a start and an end. It needs the [hooks](live-events.md#switch-it-on) of the agent. Without them the whole time is one segment `unknown`. `PIN` is `SERVER.STARTED.SESSION.WINDOW.PANE.PID`, from the `pin` of [`snapshot`](#snapshot). [Fields](json-api.md#timeline) <!-- src/mux/timeline.rs -->
+
 ### `preview`
 
 ```text
@@ -341,7 +350,7 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 | `--timeout-ms N` | Budget in milliseconds, digits only, default 30000. `0` times out immediately. |
 | `--json` | Print a JSON object instead of text. |
 
-Home and the text output of `inbox` and `wait` display `APPROVAL` for `blocked` and `STANDBY` for `idle` (Turkish: `ONAY BEKLİYOR` and `BEKLEMEDE`). This includes the last observation in a timeout. Use the original state names for searches, `--until` and JSON. For automation use `--json`. Exit codes are unchanged.
+Home and the text output of `inbox` and `wait` display `NEEDS YOU` for `blocked` and `STANDBY` for `idle` (Turkish: `SİZİ BEKLİYOR` and `BEKLEMEDE`). A `blocked` pane reads `APPROVAL` (`ONAY BEKLİYOR`) only when the rule that found the question knows it as a permission. Today these are two rules for Claude Code. This includes the last observation in a timeout. Use the original state names for searches, `--until` and JSON. For automation use `--json`. Exit codes are unchanged.
 
 The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 
@@ -378,7 +387,7 @@ Use --all for every session on this socket, or -t SESSION for one session.
 Reading this report leaves focus, tasks and handoff acknowledgements unchanged.
 ```
 
-The inbox lists blocked panes first, followed by down panes, handoffs, then completed work and unsent input. Within each group it orders items by session and ID. It never includes the draft text, private notes or classification details. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-215, 319-361 -->
+The inbox lists blocked panes first, followed by down panes, handoffs, then completed work, failed turns and unsent input. Within each group it orders items by session and ID. It never includes the draft text, private notes or classification details. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-215, 319-361 -->
 
 Every handoff carries its age (`age_ms`, from creation to capture) and `needs_review`. A `pending` handoff needs review after four hours. An `assigning`, `expired` or `orphaned` handoff needs review immediately. `--stale` keeps only handoffs that need review and drops pane items while preserving the working, idle and unknown counts. It never cancels, accepts or deletes a request. Export without `--stale` for Fleet. <!-- src/mux/inbox.rs:156-223, 236-252, 324-370 -->
 
@@ -562,9 +571,9 @@ No agents are started and no prompt is typed. See docs/flow.md.
 | `mail NAME` | Read only. | Mail |
 | `read ID NAME SEQ` | Moves `NAME`'s read cursor on job `ID` forward to `SEQ`. `SEQ` must be an event addressed to `NAME`. | Job |
 | `quiet NAME FROM TO` | UTC hours 0–23. `FROM > TO` wraps midnight. `0 0` means never muted. | `[FROM,TO]` |
-| `seen`, `accept`, `decline`, `started`, `heartbeat`, `cancel`, `stopped`, `verify` `ID ACTOR ATTEMPT` | `ATTEMPT` must equal the job's attempt. `accept` and `started` also recheck that the worker's pane is still idle and bound. | Job |
+| `seen`, `accept`, `decline`, `started`, `heartbeat`, `cancel`, `stopped`, `verify` `ID ACTOR ATTEMPT` (`verify` also `--subject WORD`) | `ATTEMPT` must equal the job's attempt. `accept` and `started` also recheck that the worker's pane is still idle and bound. `verify` needs the same `WORD` as the result, and none if the result has none. | Job |
 | `ask`/`answer ID ACTOR ATTEMPT TEXT` | `TEXT` 1–1000 printable characters. | Job |
-| `result ID WORKER ATTEMPT STATUS SUMMARY EVIDENCE` | `STATUS` is `ok`, `failed` or `partial`. `SUMMARY` up to 1000 characters, `EVIDENCE` up to 512. Needs a recorded start. An identical repeat is accepted and anything different is refused. | Job |
+| `result ID WORKER ATTEMPT STATUS SUMMARY EVIDENCE [--subject WORD]` | `STATUS` is `ok`, `failed` or `partial`. `SUMMARY` up to 1000 characters, `EVIDENCE` up to 512, `WORD` up to 128. Needs a recorded start. An identical repeat is accepted and anything different is refused. | Job |
 | `retry ID ORIGIN ATTEMPT NEW_ID` | Only the origin, only for a `cancelled`, `declined` or `verified`-but-not-`ok` attempt. One retry per job. | Job |
 | `jump NAME` | Focuses the worker's pane. Local only. | `{"pane":"%N"}` |
 | `desk` | Interactive viewer on a terminal (refresh every 2 s, **Tab** switches columns, **Enter** opens a thread, **Esc** returns, **r** refreshes, **q** quits). A plain-text table when not a terminal or with `--via`. | text |

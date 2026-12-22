@@ -117,6 +117,28 @@ The key of a subject is `pin` and `process` together. When `process` is null, do
 
 The identities are read before and after the screens. A pane that differs is left out, so a state is never tied to a process it was not read from. Without `--names` the document holds no text of a person or a program. It never holds a task title, report text, command or screen line. On a failure the command exits 1 and prints no JSON: keep the old reading and let its age grow. <!-- src/mux/snapshot.rs -->
 
+## `timeline`
+
+`kovan [-L|-S] timeline PIN` prints the changes of state of one agent since its process began, as [its own hooks](live-events.md#what-the-agent-did-until-now) told them. It reads only. The output is always JSON, `--json` is accepted. A pane that is gone, or whose pin differs, is exit 1 without JSON.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1. |
+| `captured_ms` | integer | The time of the reading, in Unix milliseconds. |
+| `pin`, `process` | object | As in [`snapshot`](#snapshot). |
+| `segments` | array | In the order of time, at least one. A segment begins where the one before it ends. |
+
+| Segment field | Type | Meaning |
+| --- | --- | --- |
+| `first_ms`, `last_ms` | integer | Unix milliseconds. They come from a clock that nobody can set, so a change of the wall clock moves all of them together. |
+| `signal`, `primary` | string | The words of [`observe --timeline`](agent-state-v2.md#compare-observations-over-time). `primary` is one of `working`, `idle`, `done`, `failed`, `interrupted`, `approval`, `waiting`, `background`, `delegated`, `monitoring`, `down` and `unknown`. |
+| `source`, `confidence` | string | `hook` with `direct` or `inferred`, or `none` with `none` where nobody told anything. |
+| `cause` | string, optional | Only with `unknown`: `not_recorded`, `forgotten` or `machine_slept`. More can follow; treat one that you do not know as `unknown` without a reason. |
+| `ended_by` | string, optional | Only with an `approval` or `waiting` that is over: `tool_ended` (it was allowed, or refused without a person), `interrupted` (Esc, or no), `new_prompt`, `turn_over`, `agent_gone` (the sub-agent that asked) or `session_over`. Two questions at once are one segment, with the end of the last one. |
+| `open` | bool, optional | Only the last segment, and then `true`: it goes on, and `last_ms` is the time of the reading. |
+
+A hook is a hint and not a proof. No dispatch, merge or approval may rest on it alone. <!-- src/mux/timeline.rs, src/observe/history.rs -->
+
 ## `preview`
 
 `kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]`
@@ -154,6 +176,8 @@ A server named with `-L` or `-S` that is absent or fails is an error (exit 1), n
 
 `{"state": STRING, "detail": STRING}`: the same `state` values as `list` except `down`, and `detail` is the rule ID (`unknown_agent` for an unrecognized `--agent`, `no_match` when no rule matched, `composer_has_text` when the agent's composer holds unsent text). <!-- src/mux.rs:919-928, src/detect/mod.rs:110-115 -->
 
+For Claude, `state: "unknown"` with `detail: "last_turn_failed"` means the input box shows the faint retry hint immediately below an API error. An inverted cursor on the first letter is allowed. Without the styling, identical text still counts as a draft.
+
 ### Foreground and background work
 
 The optional `work_mode` on list and machine rows refines `state: "working"`.
@@ -175,7 +199,7 @@ One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
 | `captured_ms` | integer | Capture time. |
 | `scope` | string | `session` or `all`. |
 | `sessions` | array of `{id, name}` | Sessions read, sorted by name, then ID. |
-| `items` | array of Item | Blocked panes, then down panes, then handoffs, then done and unsent input. Within each group, sort by session and ID. |
+| `items` | array of Item | Blocked panes, then down panes, then handoffs, then done, failed turns and unsent input. Within each group, sort by session and ID. |
 | `errors` | array of string | Human-readable read failures. |
 | `complete` | bool | `errors` is empty. When false the command exits 1. |
 | `working`, `idle`, `unknown` | integer | Panes counted but not listed. |
@@ -184,7 +208,7 @@ One **Report** object. <!-- src/mux/inbox.rs:26-109 -->
 
 | `kind` | `state` | Extra fields |
 | --- | --- | --- |
-| `pane` | `blocked`, `down`, `done` or `unsent input` (text typed in the composer and not sent; sorted with `done`) | `window` (string), `name` (string), `active` (bool) |
+| `pane` | `blocked`, `down`, `done`, `turn failed` (Claude retry hint) or `unsent input` (a draft). The last two sort with `done`. | `window` (string), `name` (string), `active` (bool) |
 | `handoff` | `pending` (open handoff), `assigning` (half-applied: the target was being assigned when the record stopped), `expired` or `orphaned`; `assigning`, `expired` and `orphaned` always set `needs_review` | `age_ms` (integer, `captured_ms` minus creation time), `needs_review` (bool, true at four hours or more), `stage`, `from`, `to`. For a cross-machine record, `from` and `to` read `MACHINE/%N`. |
 
 For a handoff item `id` is the journal ID and `session` the session name. Notes and `detail` are never included. With `--stale`, `items` holds only handoffs with `needs_review: true`, while the counts and `complete` are unchanged. `needs_review` is advisory and never closes a request.
@@ -339,8 +363,10 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | `heartbeat_ms` | integer | Last lease renewal, 0 before acceptance. |
 | `outcome` | string | `ok`, `failed`, `partial` or empty. |
 | `summary`, `evidence` | string | From `result`. |
+| `subject` | string or null | The version of the work that the result is about, read from the `subject` event right after the result. Null: nobody said, or the thread contradicts itself. |
+| `review` | string | `none` until `verified`. Then `subject` if the review names the same version, or `no version given`. |
 
-**Event**: `seq` (1-based, contiguous), `at_ms`, `kind` (`submitted`, `recorded`, `seen`, `accepted`, `decline`, `started`, `question`, `answer`, `cancel`, `stopped`, `result`, `late_result`, `verified`, `stalled`), `actor` (label or `system`), `to` (recipient label, empty for `submitted` or when no worker is assigned yet), `body` (the title for `recorded`, the text for `question` and `answer`, the summary for `result` and `late_result`, `No current heartbeat` for `stalled`, else empty). The transitions behind each kind are listed in [architecture.md](architecture.md#flow-ledger).
+**Event**: `seq` (1-based, contiguous), `at_ms`, `kind` (`submitted`, `recorded`, `seen`, `accepted`, `decline`, `started`, `question`, `answer`, `cancel`, `stopped`, `result`, `late_result`, `subject`, `verified`, `stalled`), `actor` (label or `system`), `to` (recipient label, empty for `submitted` and `subject` or when no worker is assigned yet), `body` (the title for `recorded`, the text for `question` and `answer`, the summary for `result` and `late_result`, the word for `subject`, that word or `no version given` for `verified`, `No current heartbeat` for `stalled`, else empty). The transitions behind each kind are listed in [architecture.md](architecture.md#flow-ledger).
 
 **Report** (`status`, `tick`):
 

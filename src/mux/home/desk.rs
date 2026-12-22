@@ -496,6 +496,7 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
                 label: "Unavailable".into(),
                 active: false,
                 state: "error".into(),
+                permission: false,
                 key: String::new(),
                 group: s.name.clone(),
             });
@@ -517,6 +518,7 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
                 label,
                 active,
                 state,
+                permission: crate::i18n::is_permission(&p.state, &p.detail),
                 key: format!("{}/{}", s.sid, p.id),
                 group: s.name.clone(),
             };
@@ -703,6 +705,7 @@ mod tests {
             group: group.into(),
             label: label.into(),
             state: "idle".into(),
+            permission: false,
             active,
         }
     }

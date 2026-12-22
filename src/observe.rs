@@ -8,6 +8,7 @@ const LIMIT: u64 = 2 * 1024 * 1024;
 mod basic;
 mod claude;
 mod codex;
+pub(crate) mod history;
 pub(crate) mod hook;
 mod petri;
 mod timeline;

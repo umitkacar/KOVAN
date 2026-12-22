@@ -431,11 +431,11 @@ mod tests {
             ] {
                 assert!(text.contains(label), "{label} missing in {text}");
             }
-            let approval = match crate::i18n::Lang::from_env() {
-                crate::i18n::Lang::En => "APPROVAL",
-                crate::i18n::Lang::Tr => "ONAY BEKLİYOR",
+            let question = match crate::i18n::Lang::from_env() {
+                crate::i18n::Lang::En => "NEEDS YOU",
+                crate::i18n::Lang::Tr => "SİZİ BEKLİYOR",
             };
-            assert!(text.contains([approval, "WORKING", "DONE"][index]));
+            assert!(text.contains([question, "WORKING", "DONE"][index]));
         }
     }
 

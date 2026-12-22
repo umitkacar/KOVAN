@@ -281,6 +281,26 @@ pub(crate) struct Event {
     alone: bool,
 }
 
+impl Event {
+    /// How a question ends that this event closes: a letter for `observe::history`.
+    pub(crate) fn ends(&self) -> Option<char> {
+        if self.answers {
+            Some('t')
+        } else if self.gone {
+            Some('g')
+        } else if !self.turns {
+            None
+        } else {
+            match self.signal {
+                Some("working") => Some('p'),
+                Some("interrupted") => Some('x'),
+                Some("done" | "failed") => Some('o'),
+                _ => Some('v'),
+            }
+        }
+    }
+}
+
 /// FNV-1a. It only tells calls of one pane apart, so 32 bits are enough.
 fn short(id: &Value) -> Option<u32> {
     let id = id.as_str().filter(|id| !id.is_empty())?;

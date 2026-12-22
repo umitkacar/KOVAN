@@ -294,8 +294,9 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
             "timed_out":!matched,"elapsed_ms":start.elapsed().as_millis()})
         );
     } else {
+        let shown = crate::i18n::shown(&state, crate::i18n::is_permission(&state, &detail));
         let label =
-            crate::i18n::pane_label(&state, crate::i18n::Lang::from_env(), 13).unwrap_or(&state);
+            crate::i18n::pane_label(shown, crate::i18n::Lang::from_env(), 13).unwrap_or(&state);
         if matched {
             println!("{} {label}", opts.id);
         } else if detail.is_empty() {

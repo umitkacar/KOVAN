@@ -145,6 +145,7 @@ impl Monitor {
                 group: "Roster · read only".into(),
                 active: false,
                 state: state.into(),
+                permission: false,
             });
         };
         match data.as_deref() {

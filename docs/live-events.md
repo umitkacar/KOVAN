@@ -71,6 +71,17 @@ Three traps:
 - A watch, such as Claude's Monitor, is a fact in `signals` and does not make the agent busy.
 - A pane in copy mode cannot be read. Then the record alone says that a turn or a question is open.
 
+## What the agent did until now
+
+`kovan timeline PIN` answers "what did this agent do in the last hour?". The same hook that writes the record also keeps the changes of state, in `@kovan-timeline` beside it: letters and times, no text. `PIN` is the pane's identity as `snapshot` gives it, in the form `SERVER.STARTED.SESSION.WINDOW.PANE.PID`. [Fields](json-api.md#timeline)
+
+- The segments cover the life of the agent process without a hole. What nobody told is a segment `unknown` with its `cause`: `not_recorded` (before the first event), `forgotten` (more than 256 changes), `machine_slept`.
+- **It is what the hooks told, and not the screen.** `snapshot` can say something else about the present: it sees the screen and the processes as well.
+- A tool that starts or ends inside a turn is no change. The turn is `working`.
+- Codex does not tell when a command that it left running ends. That segment is `background` with the confidence `inferred`, and lasts until the next event.
+- When the computer sleeps, everything between the last event before and the first one after is `unknown`. KOVAN knows that it slept, and not when.
+- It belongs to one agent process. When that ends, or another agent starts in the pane, `timeline` no longer shows it. Nothing is written to a file.
+
 ## Limits
 
 - One document of at most 4 MiB. A larger one is read to its end and ignored. One call ends after 200 ms at the latest. An event that is lost this way is not repeated.

@@ -317,22 +317,22 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Pin {
+pub(super) struct Pin {
     server: u32,
     started: u64,
     session: u32,
     window: u32,
     pane: u32,
-    pid: u32,
+    pub(super) pid: u32,
 }
 impl Pin {
-    fn encode(&self) -> String {
+    pub(super) fn encode(&self) -> String {
         format!(
             "{}.{}.{}.{}.{}.{}",
             self.server, self.started, self.session, self.window, self.pane, self.pid
         )
     }
-    fn parse(raw: &str) -> io::Result<Self> {
+    pub(super) fn parse(raw: &str) -> io::Result<Self> {
         let fields: Vec<_> = raw.split('.').collect();
         let bad = || io::Error::other("invalid pane identity");
         let [a, b, c, d, e, f] = fields.as_slice() else {
@@ -361,7 +361,7 @@ impl Pin {
         );
         super::snapshot::views::reserve(word, &identity, job)
     }
-    fn dest(&self) -> String {
+    pub(super) fn dest(&self) -> String {
         format!("${}:@{}.%{}", self.session, self.window, self.pane)
     }
 }
@@ -379,6 +379,9 @@ struct Row {
     session: String,
     name: String,
     state: String,
+    /// The open question is a permission. Absent from an older far side, which then reads as unknown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    permission: bool,
     task: String,
     pin: Pin,
     #[serde(default)]
@@ -462,6 +465,7 @@ fn read_rows(
         } else {
             p.name.clone()
         };
+        let permission = crate::i18n::is_permission(&p.state, &p.detail);
         let state = remote_state(p.kind, p.state);
         // Dispatch requires an independently observed empty composer.
         // A report or title may update the UI, but cannot establish availability.
@@ -486,6 +490,7 @@ fn read_rows(
             session,
             name: clean(&display_label),
             state,
+            permission,
             task: p.task,
             pin,
             active: e.active,
@@ -1971,6 +1976,7 @@ mod tests {
             session: session.into(),
             name: String::new(),
             state: "idle".into(),
+            permission: false,
             task: String::new(),
             pin: Pin {
                 server: 2,

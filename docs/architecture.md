@@ -170,8 +170,8 @@ Job states and who may move them (`origin` = submitter, `worker` = assigned work
 | `waiting`, `recorded`, `seen`, `accepted`, or `uncertain` never started | `cancel` (origin) | `cancelled` | `cancel` |
 | `running`, `needs_input`, `uncertain` | `cancel` (origin) | `cancelling` | `cancel` |
 | `cancelling` | `stopped` (worker) | `cancelled` | `stopped` |
-| `running`, `needs_input`, `uncertain` | `result` (worker) | `result` | `result` |
-| `cancelling`, `cancelled` | `result` (worker) | `cancelled` | `late_result` |
+| `running`, `needs_input`, `uncertain` | `result` (worker) | `result` | `result`, then `subject` with `--subject` |
+| `cancelling`, `cancelled` | `result` (worker) | `cancelled` | `late_result`, then `subject` with `--subject` |
 | `result` | `verify` (reviewer) | `verified` | `verified` |
 
 A worker slot is held in `recorded`, `seen`, `accepted`, `running`, `needs_input`, `uncertain` and `cancelling`. Dispatch picks, in submission order, an enabled worker of the same project and skill that is not the origin and holds no slot. Its pane must have been observed within the last 5 seconds, be idle, have no task title, and show a recognized empty Codex or Claude composer. The pane is checked a second time right before assignment. <!-- src/mux/machines/flow.rs:321-375, 430-465 -->

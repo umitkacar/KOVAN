@@ -13,6 +13,7 @@ mod paint;
 mod preview;
 mod snapshot;
 mod tasks;
+mod timeline;
 mod typed;
 mod wait;
 mod workspace;
@@ -55,6 +56,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
   kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Pane state and optional client bindings as JSON
+  kovan [-L NAME | -S SOCKET] timeline PIN    What one agent did since it began, from its own hooks
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Read the last lines (default 40, maximum 500)
   kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
   kovan observe claude|codex            Project provider JSON from stdin without attaching
@@ -109,6 +111,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
   kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
+  kovan [-L NAME | -S SOCKET] timeline PIN    Bir ajanın başladığından beri ne yaptığı, kendi kancalarından
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Son satırları oku (varsayılan 40, en çok 500)
   kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
   kovan observe claude|codex            Standart girdiden sağlayıcı durumlarını oku
@@ -838,7 +841,6 @@ impl Mux {
                 if kind == "claude" {
                     self.query_with_timeout(&["capture-pane", "-p", "-e", "-t", &target], timeout)
                         .ok()
-                        .map(|screen| detect::claude_capture::screen(&screen))
                 } else {
                     self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
                         .ok()
@@ -1412,6 +1414,7 @@ pub fn run() -> io::Result<()> {
         ["open"] => mux.open()?,
         ["list"] => println!("{}", serde_json::to_string(&mux.list()?)?),
         ["snapshot", flags @ ..] => snapshot::run(&mux, flags)?,
+        ["timeline", args @ ..] => timeline::run(&mux, args)?,
         ["preview", rest @ ..] => preview::run(&mux, rest)?,
         ["sidebar", origin] if mux.anchor.as_deref().is_some_and(|a| valid_id(a, '%')) => {
             let (sid, wid) = origin
