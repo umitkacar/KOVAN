@@ -379,7 +379,14 @@ fn refine(
             .collect();
         // Inspect the live footer and at most its adjacent status above the composer.
         let prompt_pos = recent.iter().position(|line| line.starts_with('›'));
-        let limit = prompt_pos.map_or(3, |pos| pos + 2).min(recent.len());
+        let limit = prompt_pos
+            .map_or(3, |pos| {
+                let ruled = recent
+                    .get(pos + 1)
+                    .is_some_and(|s| s.starts_with("────") && s.chars().all(|c| c == '─'));
+                pos + 2 + usize::from(ruled)
+            })
+            .min(recent.len());
         if screen.contains("Pursuing goal") {
             static GOAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
             let goal = GOAL.get_or_init(|| {
@@ -2269,5 +2276,15 @@ fn packet_amp_selected_approval_is_blocked() {
         )
         .0,
         "blocked"
+    );
+}
+
+#[test]
+fn packet_goal_immediately_above_box_rule_is_live() {
+    let frame="Pursuing goal (2m)\n──────────\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(classify("codex", frame, "host").0, "working");
+    assert_eq!(
+        classify("codex", &frame.replace("(2m)", "(2m)\n• Completed"), "host").0,
+        "idle"
     );
 }
