@@ -284,14 +284,14 @@ fn sessions(mux: &Mux, grant: &Operator) -> io::Result<HashSet<Session>> {
 /// Every look at the server carries the socket and the name of the session in the same line. A session
 /// can get another name between two looks, so an answer of one look says nothing about another one.
 fn scoped(before: &str, identity: &str) -> String {
-    format!("{before}{identity}\x1f#{{socket_path}}\x1f#{{session_name}}")
+    format!("{before}{identity}\t#{{socket_path}}\t#{{session_name}}")
 }
 
 /// The lines of the granted sessions, without the two.
 fn in_scope<'a>(raw: &'a str, grant: Option<&Operator>) -> io::Result<Vec<&'a str>> {
     let mut lines = Vec::new();
     for line in raw.lines() {
-        let mut fields = line.splitn(3, '\x1f');
+        let mut fields = line.splitn(3, '\t');
         let mut field = || {
             fields
                 .next()
@@ -389,7 +389,7 @@ fn read(
         .transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
     let format = format!(
-        "{identity} #{{window_activity}} #{{pane_last_output_time}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
+        "{identity} #{{window_activity}} #{{pane_last_output_time}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\t{}",
         hook::OPTION,
         super::PANE_FORMAT
     );
@@ -747,10 +747,10 @@ mod tests {
         assert!(granted(Some(&grant), "/a/t", "one").is_err());
         assert!(granted(None, "/a/t", "any").unwrap());
 
-        let raw = "1 a\x1f/a/s\x1fone\n2 b\x1f/a/s\x1fother\n3 c\x1f/a/s\x1ftwo";
+        let raw = "1 a\t/a/s\tone\n2 b\t/a/s\tother\n3 c\t/a/s\ttwo";
         assert_eq!(in_scope(raw, Some(&grant)).unwrap(), ["1 a", "3 c"]);
         assert_eq!(in_scope(raw, None).unwrap(), ["1 a", "2 b", "3 c"]);
-        assert!(in_scope("1 a\x1f/a/t\x1fone", Some(&grant)).is_err());
+        assert!(in_scope("1 a\t/a/t\tone", Some(&grant)).is_err());
         assert!(in_scope("1 a", None).is_err());
     }
 

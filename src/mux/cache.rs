@@ -183,7 +183,7 @@ mod tests {
                 .split(' ')
                 .map(|field| if field == "-" { "" } else { field })
                 .collect::<Vec<_>>()
-                .join("\x1f")
+                .join("\t")
         };
         let read = |bar: &str, screen: Option<&str>| {
             let raw = raw(bar);

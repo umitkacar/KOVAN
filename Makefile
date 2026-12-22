@@ -40,6 +40,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/printed.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot_operator.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/views.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/plain_tmux.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/move-recovery.sh
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/experience.py
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/demo.py

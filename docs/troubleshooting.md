@@ -211,6 +211,7 @@ Configuration and recovery for machines are covered in [Machine desk](machines.m
 | `Expected an unlinked directory at PATH` | A directory of the prefix (`bin`, `lib/kovan`, `share/doc/kovan/VERSION` and their parents) is a symbolic link or a file | Install into a prefix made of real directories |
 | `Binary and source versions differ. Rebuild before installing.` | `kovan --version` does not match the version in `Cargo.toml` | Run `make` again, then `make install` |
 | `Invalid install source PATH` | A license or notice file of the checkout is missing, unreadable or a link | Restore the file from a clean checkout |
+| `this tmux is 3.4. KOVAN shows what runs there, and opens it only on tmux 3.7 or newer …` | That server was started by the tmux of your system. Its agents are listed with their states. An agent is opened from tmux 3.7 on, because an older one does not tell whether a program marks a paste, and a shell from 3.6 on | Start the agent on KOVAN's own server: `kovan start` |
 | `tmux COMMAND failed; check session, target and socket (tmux: …)` | The server, session or pane does not exist, or a system tmux with another protocol owns that socket. COMMAND is the tmux command that failed; the parenthesis, when present, is the first line of tmux's own message | Check the socket and session. Leave active sessions intact |
 | No sessions visible | Wrong server name, or a custom `TMUX_TMPDIR` was used at launch | Pass the same `-L`, `-S` or `TMUX_TMPDIR` |
 

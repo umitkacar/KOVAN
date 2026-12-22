@@ -28,9 +28,9 @@ fn program(agent: &str) -> io::Result<String> {
 }
 
 const SHARING_FORMAT: &str = concat!(
-    "#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f#{pane_pid}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{pane_id}\x1f#{pane_current_path}"
+    "#{pane_dead}\t#{?@kovan-sidebar,1,0}\t#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\t",
+    "#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\t#{pane_pid}\t",
+    "#{s/[\x01-\x1f\x7f]/ /:session_name}\t#{pane_id}\t#{pane_current_path}"
 );
 
 /// #39: one `SHARING_FORMAT` row as "AGENT in SESSION PANE" when it is a live, non-sidebar
@@ -39,7 +39,7 @@ const SHARING_FORMAT: &str = concat!(
 /// pane's process (the same order as `kovan list`).
 fn shared_row(row: &str, folder: &Path) -> Option<String> {
     let [dead, sidebar, tag, command, pid, session, pane, path] =
-        row.splitn(8, '\x1f').collect::<Vec<_>>()[..]
+        row.splitn(8, '\t').collect::<Vec<_>>()[..]
     else {
         return None;
     };
@@ -70,7 +70,7 @@ fn shared_rows(rows: &str, folder: &Path) -> (Vec<String>, usize) {
     let mut shared = Vec::new();
     let mut unread = 0;
     for row in rows.lines().filter(|row| !row.is_empty()) {
-        if row.matches('\x1f').count() < 7 {
+        if row.matches('\t').count() < 7 {
             unread += 1;
         } else if let Some(found) = shared_row(row, folder) {
             shared.push(found);
@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn row(fields: [&str; 8]) -> String {
-        fields.join("\x1f")
+        fields.join("\t")
     }
     #[test]
     fn shared_row_keeps_only_live_agent_panes_of_the_folder() {
@@ -361,7 +361,7 @@ mod tests {
         );
         assert_eq!(shared_row(&live("", "zsh", here), &dir), None);
         assert_eq!(shared_row(&live("gemini", "gemini", here), &dir), None);
-        assert_eq!(shared_row("0\x1f0\x1fcodex", &dir), None);
+        assert_eq!(shared_row("0\t0\tcodex", &dir), None);
         let _ = std::fs::remove_dir(&sub);
     }
     /// A fresh, canonical directory for one test.

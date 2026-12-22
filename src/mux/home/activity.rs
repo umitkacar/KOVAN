@@ -443,7 +443,7 @@ mod tests {
             "$1", "@1", "%1", "1", "0:80:24", "0", "0", "0", "0", "0", "0", "T1-agent", "htop", "",
             "0", "0", "", "", "", "", "", "alpha", "s",
         ]
-        .join("\x1f");
+        .join("\t");
         let mux = Mux {
             socket: vec![],
             anchor: None,
@@ -507,7 +507,7 @@ mod tests {
                 "$1", window, pane, "1", "0:80:24", "0", "0", "0", "0", "1", "0", "T1-agent",
                 "claude", "", "0", "0", "", "", "", "", "", "alpha", "s",
             ]
-            .join("\x1f")
+            .join("\t")
         };
         let mux = Mux {
             socket: vec![],
@@ -528,11 +528,11 @@ mod tests {
         let mut feed = sample(2);
         let remote = raw
             .lines()
-            .map(|s| format!("1 2 80 24 on alpha\x1f{s}"))
+            .map(|s| format!("1 2 80 24 on alpha\t{s}"))
             .collect::<Vec<_>>()
             .join("\n");
         let remote = format!(
-            "{remote}\n1 2 80 24 on beta\x1f{}",
+            "{remote}\n1 2 80 24 on beta\t{}",
             row("@3", "%4").replacen("$1", "$2", 1)
         );
         let entries = crate::mux::parse_rows(&remote, true).unwrap();
@@ -590,7 +590,7 @@ mod tests {
                 "$1", "@1", "%1", "0", "1:80:24", "0", "0", dead, "0", mode, "0", "T1-agent",
                 command, "", "0", "0", "", "", "", "", "", "alpha", "s",
             ]
-            .join("\x1f");
+            .join("\t");
             let entry = parse_inventory(&raw).unwrap().remove(0);
             mux.classify_entry(&entry, 0, std::time::Duration::ZERO, &feed)
         };

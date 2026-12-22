@@ -592,15 +592,17 @@ fn tmux_quote(word: &str) -> String {
 
 // Session membership is resolved on each scan. All free-text values are
 // stripped of record separators by tmux before crossing the process boundary.
+// The separator is a tab: tmux 3.4 and 3.5 write any other control character as
+// a backslash and three digits, and a title can hold those four letters itself.
 const PANE_FORMAT:&str = concat!(
-    "#{session_id}\x1f#{window_id}\x1f#{pane_id}\x1f#{pane_pid}\x1f#{pane_output_generation}:#{pane_width}:#{pane_height}\x1f#{pane_active}\x1f#{window_active}\x1f",
-    "#{pane_dead}\x1f#{?@kovan-sidebar,1,0}\x1f#{pane_in_mode}\x1f#{window_index}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:window_name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\x1f#{?@kovan-ending,1,0}\x1f#{?@kovan-sample,1,0}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\x1f",
-    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\x1f#{s/[\x01-\x1f\x7f]/ /:pane_title}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}\x1f#{s/[\x01-\x1f\x7f]/ /:socket_path}\x1f",
+    "#{session_id}\t#{window_id}\t#{pane_id}\t#{pane_pid}\t#{pane_output_generation}:#{pane_width}:#{pane_height}\t#{pane_active}\t#{window_active}\t",
+    "#{pane_dead}\t#{?@kovan-sidebar,1,0}\t#{pane_in_mode}\t#{window_index}\t",
+    "#{s/[\x01-\x1f\x7f]/ /:window_name}\t#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\t",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-report}\t#{?@kovan-ending,1,0}\t#{?@kovan-sample,1,0}\t",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-task}\t#{s/[\x01-\x1f\x7f]/ /:@kovan-lane}\t",
+    "#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\t#{s/[\x01-\x1f\x7f]/ /:@kovan-name}\t#{s/[\x01-\x1f\x7f]/ /:pane_title}\t#{s/[\x01-\x1f\x7f]/ /:session_name}\t#{s/[\x01-\x1f\x7f]/ /:socket_path}\t",
     // OSC 9;4 progress bar as tmux holds it. Optional: last, and absent in older rows.
-    "#{pane_pb_state}:#{pane_pb_progress}\x1f",
+    "#{pane_pb_state}:#{pane_pb_progress}\t",
     "#{s/[\x01-\x1f\x7f]/ /:@kovan-report-owner}"
 );
 struct Entry<'a> {
@@ -643,12 +645,12 @@ fn parse_rows(raw: &str, machine: bool) -> io::Result<Vec<(&str, Entry<'_>)>> {
     let mut windows = std::collections::HashMap::new();
     for line in raw.lines() {
         let (prefix, line) = if machine {
-            line.split_once('\x1f')
+            line.split_once('\t')
                 .ok_or_else(|| io::Error::other("missing machine prefix"))?
         } else {
             ("", line)
         };
-        let mut fields: Vec<_> = line.split('\x1f').collect();
+        let mut fields: Vec<_> = line.split('\t').collect();
         let owner = if fields.len() == 25 {
             fields.pop().unwrap_or_default()
         } else {
@@ -1788,11 +1790,11 @@ mod tests {
         // The two substituted fields sit where PANE_FORMAT has pane_dead and pane_current_command.
         // (The control-character class of the sanitising substitutions contains the separator.)
         let format = PANE_FORMAT.replace("[\x01-\x1f\x7f]", "");
-        let format: Vec<&str> = format.split('\x1f').collect();
+        let format: Vec<&str> = format.split('\t').collect();
         assert_eq!(format.len(), fields.len());
         assert_eq!(format[7], "#{pane_dead}");
         assert_eq!(format[12], "#{s// /:pane_current_command}");
-        let raw = fields.join("\x1f");
+        let raw = fields.join("\t");
         let entry = parse_inventory(&raw).unwrap().remove(0);
         assert_eq!((entry.dead, entry.command), (dead == "1", command));
         let pane = mux.classify_entry(&entry, 0, Duration::from_millis(1), &feed);
