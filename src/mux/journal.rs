@@ -1,5 +1,5 @@
 //! Only explicit task metadata is persisted. No agent transcripts or input.
-use super::{lifecycle, parse_inventory, valid_id, Mux};
+use super::{lifecycle, parse_inventory, valid_id, DirLock, Mux};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -425,7 +425,7 @@ fn show(rows: &[Record], json: bool, mode: View, mut out: impl Write) -> io::Res
 
 pub(super) const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
+pub(super) fn lock_state(dir: &Path) -> io::Result<DirLock> {
     use std::time::{Duration, Instant};
     let file = File::open(dir)?;
     // A holder syncs the state file and its directory before it releases the lock, which on
@@ -433,7 +433,7 @@ pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
     let deadline = Instant::now() + LOCK_TIMEOUT;
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(DirLock(file)),
             Err(fs::TryLockError::Error(e)) => return Err(e),
             Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(10));
@@ -452,7 +452,7 @@ pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
     }
 }
 
-fn locked(dir: &Path) -> io::Result<(File, Vec<Record>)> {
+fn locked(dir: &Path) -> io::Result<(DirLock, Vec<Record>)> {
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     if !fs::symlink_metadata(dir)?.is_dir() {
         return Err(io::Error::other("invalid handoff directory"));
@@ -462,7 +462,7 @@ fn locked(dir: &Path) -> io::Result<(File, Vec<Record>)> {
     Ok((lock, rows))
 }
 
-fn unchanged(dir: &Path, snapshot: &[Record]) -> io::Result<File> {
+fn unchanged(dir: &Path, snapshot: &[Record]) -> io::Result<DirLock> {
     let (lock, current) = locked(dir)?;
     if current != snapshot {
         return Err(io::Error::other(
@@ -730,6 +730,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         claim
             .try_lock()
             .map_err(|_| io::Error::other("handoff in progress"))?;
+        let claim = DirLock(claim);
         if action == "cancel" {
             let lock = unchanged(&dir, &snapshot)?;
             save(&dir, &lock, &rows)?;
