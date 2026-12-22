@@ -90,7 +90,7 @@ wait "${looks[@]}"
 kill "$typing"
 wait "$typing" 2>/dev/null || true
 typing=
-[[ $(cat "$dir"/looks[1-4] | wc -l) == 240 ]] || fail "a snapshot failed while somebody typed"
+[[ $(cat "$dir"/looks[1-4] | wc -l) -eq 240 ]] || fail "a snapshot failed while somebody typed"
 ! grep -q false "$dir"/looks[1-4] || fail "the view was missing in $(cat "$dir"/looks[1-4] | grep -c false) of 240 snapshots while somebody typed"
 for name in private shared; do
     if [[ $name == private ]]; then
