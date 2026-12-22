@@ -375,6 +375,7 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 | `project` | string | Project. |
 | `workers[]` | object | `name`, `server` (tmux server PID of the bound pane), `pane` (`%N`), `skill`, `enabled`, `source` (`state_source` of the pane: `pane`, `report`, `background`, `activity`, or `disconnected`), `sampled_ms`, `age_ms`, `stale` (no live observation, or older than 5 s), `eligible` (would receive work now), `state` (Row state or `offline`), `unread` (integer). |
 | `jobs[]` | object | `id`, `title`, `worker`, `attempt`, `state`, `overdue` (lease expired, not yet ticked), `origin`, `skill`, `outcome`, `server` (number or null: the tmux server pid recorded when the job was assigned; null before assignment). The text view prints it in a SERVER column, `-` when unknown. |
+| `waiting[]` | object | Tasks in which somebody has to act, the oldest first: `id`, `title`, `skill`, `role` (`worker`, `origin` or `reviewer`), `name` (string, or null: any worker with the skill, or any reviewer), `since_ms` (Unix milliseconds), `for_ms`. Work that goes on and closed tasks are not in it. |
 
 **Mail** (`mail NAME`): `{"unread": N, "quiet": BOOL, "quiet_window": [FROM, TO] | null, "items": [{id, attempt, title, event, state}]}`.
 
