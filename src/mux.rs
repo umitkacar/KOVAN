@@ -323,7 +323,7 @@ impl Mux {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
         let mut command = self.client(args);
-        let discover = args.starts_with(&["-N", "list-sessions"]);
+        let discover = args.starts_with(&["-N", "list-sessions"]) || args == launch::SHARING_QUERY;
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
