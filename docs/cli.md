@@ -679,9 +679,25 @@ The view follows the pane's bracketed paste mode. When both the application and 
 
 The view binds to the same process identity as `snapshot` (PID and start time). It stops when that identity changes or becomes unavailable, including when a foreground job hands the terminal back to its shell. This check currently requires Linux. Where `snapshot` cannot identify a process, including macOS, `--own-window` refuses input.
 
-Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. It asks the terminal where its cursor is, and discards everything up to the answer, up to the end of an open paste, and until nothing has come for a moment. This takes as long as the terminal sends, and a line on the screen says so. A terminal that never answers is done when nothing has come for 2 seconds. One that did answer before may be silent for 30 seconds.
+Use Ctrl-] to leave or send TERM to stop the view. On exit, including TERM, HUP, INT and QUIT, the view discards unread input and restores the terminal. It asks the terminal where its cursor is, and discards everything up to the answer, up to the end of an open paste, and until nothing has come for a moment. This takes as long as the terminal sends, and a line on the screen says so. A terminal that never answers is done when nothing has come for 2 seconds.
 
-A pause is no proof that a paste has ended. When the line stands still in that moment, the rest of a paste can still reach the program behind the view, and a shell runs it line by line. Two such ways are known: a paste without markers that comes through another multiplexer, such as tmux, which answers for itself, and a text that was made to hold every possible answer, in a terminal that passes control characters. Paste a large text into the program's own window, not into this view.
+A pause is no proof that a paste has ended, and a paste without markers has no end that the view could see. So the view leaves by itself only when it can prove that nothing is on its way:
+
+| What came last | On the way out |
+| --- | --- |
+| Nothing, or only keys with a name, control keys and the mouse | leaves |
+| Text, all of it while the program wants paste markers and your terminal has said that it makes them | leaves |
+| A paste between its markers, and nothing behind its end | leaves |
+| Any text without that proof, however little, also when the view ends by itself or by TERM | asks |
+| The terminal does not answer any more | asks after 2 seconds |
+| A paste whose end marker has not come | waits for the marker |
+| Anything, in a view that a program has opened for itself, as KOVAN Desktop does | leaves at once: the terminal ends with it |
+
+The last row holds for a view that was opened with `--view` and is the first program of its terminal, while none of `SSH_CONNECTION`, `SSH_TTY`, `TMUX`, `STY` and `ZELLIJ` says that its keys come from another terminal. The whole way has to end with the view. Do not give `--view` to a view that you start by hand over SSH or as the first program of a multiplexer's pane: a shell or a neighbour goes on reading there.
+
+At the start the view asks your terminal for paste markers and whether it makes them now (`ESC [?2004$p`). A terminal that says no, or does not know this question, gives no proof, and there the view asks after any text. GNOME Terminal, tmux 3.8 and KOVAN Desktop answer it. No question can see past a program between the view and your terminal: a multiplexer that knows the markers answers for itself, also when the terminal around it makes none.
+
+It asks in the last row: `Type 4821 to leave`. The digits are new each time. They count after half a second in which nothing else has come, and any other key clears them. Without them the view leaves when nothing at all has come for 30 seconds. What comes after that reaches the program behind the view, and a shell runs it line by line. A script that sends TERM behind text has to close the terminal, wait, or use KILL. Paste a large text into the program's own window, not into this view.
 
 SIGKILL cannot run cleanup. The view reads ahead in 256-byte chunks (up to 16 KiB queued in the process), but a forced kill can still leave the terminal in raw mode and unread text in the caller's input queue. Bytes arriving after exit also go to the caller.
 

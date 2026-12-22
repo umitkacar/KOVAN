@@ -8,7 +8,7 @@ use super::{
     journal, lifecycle,
     paint::{Frame, Screen},
     parse_rows, session_name,
-    typed::{Kind, Typed, PASTE_END},
+    typed::{Kind, Typed, FIRST, PASTE_END},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -1056,11 +1056,21 @@ impl OwnWindow<'_> {
         // reach the shell behind us, also when our display is gone.
         let _ = Screen::reset(&mut out);
         let lang = crate::i18n::Lang::from_env();
-        let done = typed.drain(&mut out, crate::i18n::Msg::StillSending.text(lang));
+        // Nobody is behind us when a program has opened this view for itself and the terminal ends with it: the view is the
+        // first in it, and nothing passes the keys of another terminal on, where a shell may wait or a pane beside this one.
+        let passed_on = ["SSH_CONNECTION", "SSH_TTY", "TMUX", "STY", "ZELLIJ"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some());
+        let alone = view.is_some()
+            && !passed_on
+            && rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
+        let sure = alone || typed.drain(&mut out, lang);
         drop(reset);
-        if !done {
-            eprintln!(
-                "kovan: your terminal fell silent in the middle of its input; the rest reaches the next program"
+        if !sure {
+            // The terminal may be gone, so this must not fail.
+            let _ = writeln!(
+                io::stderr(),
+                "kovan: nothing came for 30 seconds; what is left of a paste reaches the next program"
             );
         }
         ended
@@ -1082,6 +1092,9 @@ impl OwnWindow<'_> {
             terminal::DisableLineWrap,
             cursor::Hide
         )?;
+        write!(out, "{FIRST}")?;
+        out.flush()?;
+        typed.asked(false);
         self.check()?;
         let mut frame = self.look()?;
         if let Some(word) = view {

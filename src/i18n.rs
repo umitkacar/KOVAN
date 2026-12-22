@@ -81,6 +81,7 @@ catalog! {
     Unknown => "UNKNOWN", "BELİRSİZ";
     Offline => "OFFLINE", "ÇEVRİMDIŞI";
     // On the way out of an own view, while a long paste is still coming in.
+    PasteMayCome => "Type {} to leave: a paste may still be on its way.", "Çıkmak için {} yazın: bir yapıştırma hâlâ yolda olabilir.";
     StillSending => "Your terminal is still sending. KOVAN throws it away and ends when it is over.", "Terminaliniz hâlâ gönderiyor. KOVAN gelenleri atıyor ve bitince kapanacak.";
     Shell => "SHELL", "TERM";
     Following => "FOLLOWING", "İZLİYOR";

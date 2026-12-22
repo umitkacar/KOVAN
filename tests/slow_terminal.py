@@ -10,7 +10,8 @@ them. The view tells this terminal and puts a question behind it. Before or afte
   lines-after   the same behind its answer: they are new and arrive
   cut-N         a paste whose first mark is cut after N bytes, made before it knew: the view has to end
   escape        the Escape key, and then its answer: the key arrives
-On the way out the view asks where the cursor is, and this terminal says so at once.
+At the start the view asks whether this terminal makes marks at all, and it says yes. On the way out the view asks where the
+cursor is, and this terminal says so at once. After a paste without marks the view asks for a code, and a person types it.
 """
 import fcntl
 import os
@@ -26,8 +27,10 @@ import time
 kovan, socket, pin, change, what = sys.argv[1:6]
 env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
 ANSWER = b"\x1b[0n"
+FIRST = b"\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[5n"
 PASTE = b"\x1b[200~one\r\x1b[201~"
 PLACE = re.compile(rb"\x1b\[(\d+);(\d+)H\x1b\[6n")
+CODE = re.compile(rb"Type (\d{4}) to leave")
 child, fd = pty.fork()
 if child == 0:
     os.execvpe(kovan, [kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"], env)
@@ -52,6 +55,9 @@ def read_until(want, seconds=10.0):
         for place in PLACE.finditer(seen, told):
             told = place.end()
             os.write(fd, b"\x1b[%b;%bR" % place.groups())
+        if code := CODE.search(got):
+            time.sleep(0.7)
+            os.write(fd, code.group(1))
     return True
 
 
@@ -64,6 +70,8 @@ def ends(reason=b""):
 
 if not read_until(b"ASK"):
     sys.exit(f"slow terminal, {what}: the view ended early: {seen[-300:]!r}")
+seen, told = seen[seen.index(FIRST) + len(FIRST):], 0
+os.write(fd, b"\x1b[?2004;1$y" + ANSWER)
 if change == "leaves":
     read_until(b"\x1b[?2004h\x1b[5n")
     os.write(fd, ANSWER)
