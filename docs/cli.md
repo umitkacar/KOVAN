@@ -341,7 +341,7 @@ Polls one pane every 100 ms until its state is one of the listed states. The fla
 | `--timeout-ms N` | Budget in milliseconds, digits only, default 30000. `0` times out immediately. |
 | `--json` | Print a JSON object instead of text. |
 
-Home and the text output of `inbox` and `wait` display `APPROVAL` for `blocked` and `STANDBY` for `idle` (Turkish: `ONAY BEKLİYOR` and `BEKLEMEDE`). This includes the last observation in a timeout. Use the original state names for searches, `--until` and JSON. For automation use `--json`. Exit codes are unchanged.
+Home and the text output of `inbox` and `wait` display `NEEDS YOU` for `blocked` and `STANDBY` for `idle` (Turkish: `SİZİ BEKLİYOR` and `BEKLEMEDE`). A `blocked` pane reads `APPROVAL` (`ONAY BEKLİYOR`) only when the rule that found the question knows it as a permission. Today these are two rules for Claude Code. This includes the last observation in a timeout. Use the original state names for searches, `--until` and JSON. For automation use `--json`. Exit codes are unchanged.
 
 The wait is pinned to the pane's server (PID, start time, session creation time), session, window, pane PID and, on Linux, the process start time. If the pane is replaced, respawned or moved, the wait fails with exit 1. A pane that exits while being watched counts as `down`. A match is confirmed by a second read before it is reported: the pane must keep the same identity, command, mode, title, window name, session name and output generation, and classify to the same state again. Changes shorter than a poll can be missed.
 

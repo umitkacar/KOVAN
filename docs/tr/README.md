@@ -13,7 +13,7 @@ export KOVAN_LANGUAGE=en   # İngilizce arayüz
 
 Ayar yoksa sistem dili kullanılır: `LC_ALL`, `LC_MESSAGES` veya `LANG` Türkçeyse (`tr_TR.UTF-8` gibi) arayüz Türkçe açılır.
 
-Home ekranı ile `inbox` ve `wait` metin çıktılarında `blocked` için **ONAY BEKLİYOR**, `idle` için **BEKLEMEDE** gösterilir. Aramalarda, `--until` seçeneğinde ve JSON çıktısında `blocked` ve `idle` adları korunur. Çıkış kodları değişmez.
+Home ekranı ile `inbox` ve `wait` metin çıktılarında `blocked` için **SİZİ BEKLİYOR**, `idle` için **BEKLEMEDE** gösterilir. Açık sorunun bir izin olduğu kesinse `blocked` için **ONAY BEKLİYOR** yazar. Aramalarda, `--until` seçeneğinde ve JSON çıktısında `blocked` ve `idle` adları korunur. Çıkış kodları değişmez.
 
 ## Kurulum (Ubuntu ve macOS)
 
@@ -43,7 +43,8 @@ bir oturuma ait panel için komut JSON yazmadan 1 koduyla çıkar.
 | BEKLEMEDE | Ajan hazır, yeni iş bekliyor |
 | ARKA PLAN | Tur bitti, arka planda iş sürüyor |
 | ASKIDA | Ajan devam etmek için bir yanıt veya başka bir görevin sonucunu bekliyor |
-| ONAY BEKLİYOR | Onay veya seçim bekliyor |
+| ONAY BEKLİYOR | Bir izin istiyor |
+| SİZİ BEKLİYOR | Bir yanıt, seçim veya onay istiyor; hangisi olduğu ekrandan kesin anlaşılmıyor |
 | BİTTİ | Tur sonucu verdi |
 
 Makine listesinde **RO** yalnız izlenen bir makineyi gösterir; o makinenin satırları durum kelimesinden sonra **%** taşır.

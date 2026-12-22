@@ -74,6 +74,10 @@ impl Row {
         }
     }
 
+    fn shown(&self) -> &str {
+        i18n::shown(&self.state, i18n::is_permission(&self.state, &self.detail))
+    }
+
     fn attention(&self) -> bool {
         alert(&self.state)
     }
@@ -558,7 +562,7 @@ impl List {
                             w.saturating_sub(10).max(7)
                         };
                         (
-                            i18n::pane_label(&row.state, self.lang, cells).unwrap_or(raw),
+                            i18n::pane_label(row.shown(), self.lang, cells).unwrap_or(raw),
                             color,
                         )
                     };
@@ -983,8 +987,16 @@ mod tests {
     #[test]
     fn presentation_preserves_state_filters_in_both_languages() {
         for (lang, wide, compact) in [
-            (Lang::En, ["APPROVAL", "STANDBY"], ["APP", "STB"]),
-            (Lang::Tr, ["ONAY BEKLİYOR", "BEKLEMEDE"], ["ONY", "BKL"]),
+            (
+                Lang::En,
+                ["NEEDS YOU", "STANDBY", "APPROVAL"],
+                ["YOU", "STB", "APP"],
+            ),
+            (
+                Lang::Tr,
+                ["SİZİ BEKLİYOR", "BEKLEMEDE", "ONAY BEKLİYOR"],
+                ["SİZ", "BKL", "ONY"],
+            ),
         ] {
             let mut list = List {
                 lang,
@@ -1001,6 +1013,17 @@ mod tests {
                     assert!(String::from_utf8_lossy(&frame).contains(expected));
                     assert_eq!(list.current().unwrap().state, *state);
                 }
+            }
+            // A known permission is found under the same state and has its own word.
+            let mut asks = row("%1", "blocked", false);
+            asks.detail = "bash_permission_prompt".into();
+            list.replace(vec![asks]);
+            list.query = "blocked".into();
+            list.filter();
+            for (cols, expected) in [(26, wide[2]), (12, compact[2])] {
+                let mut frame = Vec::new();
+                list.draw(&mut frame, Layout::new(cols, 1)).unwrap();
+                assert!(String::from_utf8_lossy(&frame).contains(expected));
             }
         }
     }
@@ -1214,7 +1237,7 @@ mod tests {
             "windows",
             "agents",
             "design-system",
-            "APPROVAL",
+            "NEEDS YOU",
             "WORKING",
             "STANDBY",
         ] {

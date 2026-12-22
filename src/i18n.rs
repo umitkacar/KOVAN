@@ -66,11 +66,11 @@ macro_rules! catalog {
 }
 
 catalog! {
-    // Full status words. The Turkish approval badge needs 13 cells.
+    // Full status words. The two Turkish words for an open question need 13 cells.
     Working => "WORKING", "ÇALIŞIYOR";
     Idle => "STANDBY", "BEKLEMEDE";
     Background => "BACKGROUND", "ARKA PLAN";
-    Blocked => "APPROVAL", "ONAY BEKLİYOR";
+    Blocked => "NEEDS YOU", "SİZİ BEKLİYOR";
     Waiting => "WAITING", "ASKIDA";
     Done => "DONE", "BİTTİ";
     // #11: a session that missed the scan budget shows its last good read.
@@ -83,13 +83,15 @@ catalog! {
     Shell => "SHELL", "TERM";
     Following => "FOLLOWING", "İZLİYOR";
     Partial => "PARTIAL", "KISMİ";
-    Approval => "APPROVAL", "ONAY";
+    Approval => "APPROVAL", "ONAY BEKLİYOR";
     // Status words for the 7-cell column below 29 columns.
     WorkingShort => "WORKING", "AKTİF";
     BackgroundShort => "BG", "ARKA";
-    BlockedShort => "APPR", "ONAY";
+    BlockedShort => "NEEDS", "SİZDE";
+    ApprovalShort => "APPR", "ONAY";
     IdleShort => "STANDBY", "BEKLEME";
-    BlockedTiny => "APP", "ONY";
+    BlockedTiny => "YOU", "SİZ";
+    ApprovalTiny => "APP", "ONY";
     IdleTiny => "STB", "BKL";
     WaitingShort => "WAIT", "ASKIDA";
     WaitingTiny => "WAI", "ASK";
@@ -173,14 +175,34 @@ pub(crate) const STATES: [(&str, Msg, Msg); 16] = [
     ("shell", Msg::Shell, Msg::Shell),
     ("following", Msg::Following, Msg::Following),
     ("partial", Msg::Partial, Msg::Partial),
-    ("approval", Msg::Approval, Msg::Approval),
+    ("approval", Msg::Approval, Msg::ApprovalShort),
     ("stale", Msg::Stale, Msg::Stale),
 ];
+
+/// Whether the rule that found an open question knows it as a permission. Every other rule also
+/// matches a choice or a form, and a window title says only that somebody has to act.
+pub(crate) fn is_permission(state: &str, detail: &str) -> bool {
+    state == "blocked"
+        && matches!(
+            detail,
+            "bash_permission_prompt" | "generic_permission_prompt"
+        )
+}
+
+/// The name under which a state is shown: a permission has its own word.
+pub(crate) fn shown(state: &str, permission: bool) -> &str {
+    if state == "blocked" && permission {
+        "approval"
+    } else {
+        state
+    }
+}
 
 /// Presentation only. Callers keep the original state for filtering and JSON.
 pub(crate) fn pane_label(state: &str, lang: Lang, cells: usize) -> Option<&'static str> {
     let words = match state {
         "blocked" => [Msg::Blocked, Msg::BlockedShort, Msg::BlockedTiny],
+        "approval" => [Msg::Approval, Msg::ApprovalShort, Msg::ApprovalTiny],
         "idle" => [Msg::Idle, Msg::IdleShort, Msg::IdleTiny],
         "waiting" if lang == Lang::Tr => [Msg::Waiting, Msg::WaitingShort, Msg::WaitingTiny],
         _ => return None,
@@ -213,7 +235,8 @@ mod tests {
     #[test]
     fn display_names_leave_state_codes_unchanged() {
         for (code, en, tr, compact_en, compact_tr) in [
-            ("blocked", "APPROVAL", "ONAY BEKLİYOR", "APPR", "ONAY"),
+            ("blocked", "NEEDS YOU", "SİZİ BEKLİYOR", "NEEDS", "SİZDE"),
+            ("approval", "APPROVAL", "ONAY BEKLİYOR", "APPR", "ONAY"),
             ("idle", "STANDBY", "BEKLEMEDE", "STANDBY", "BEKLEME"),
         ] {
             let full = state(code, true).unwrap();
@@ -227,23 +250,50 @@ mod tests {
     }
 
     #[test]
+    fn only_a_known_permission_is_called_an_approval() {
+        for (state, detail, word) in [
+            ("blocked", "bash_permission_prompt", "APPROVAL"),
+            ("blocked", "generic_permission_prompt", "APPROVAL"),
+            // A question with choices, a plan or an edit, the title of Codex, a pane report.
+            ("blocked", "live_blocked_form", "NEEDS YOU"),
+            ("blocked", "legacy_no_prompt_blocker", "NEEDS YOU"),
+            ("blocked", "osc_title_blocked", "NEEDS YOU"),
+            ("blocked", "pane_report", "NEEDS YOU"),
+            ("blocked", "", "NEEDS YOU"),
+            ("idle", "bash_permission_prompt", "STANDBY"),
+        ] {
+            let name = shown(state, is_permission(state, detail));
+            assert_eq!(
+                pane_label(name, Lang::En, 13),
+                Some(word),
+                "{state} {detail}"
+            );
+        }
+    }
+
+    #[test]
     fn fixed_columns_hold_every_word() {
         for (state, full, short) in STATES {
             let narrow = match state {
                 "background" => "BG".to_owned(),
-                "blocked" => "APPR".to_owned(),
+                "blocked" => "NEEDS".to_owned(),
+                "approval" => "APPR".to_owned(),
                 "idle" => "STANDBY".to_owned(),
                 "waiting" => "WAIT".to_owned(),
                 _ => state.to_uppercase(),
             };
             let expected = match state {
-                "blocked" => "APPROVAL".to_owned(),
+                "blocked" => "NEEDS YOU".to_owned(),
                 "idle" => "STANDBY".to_owned(),
                 _ => state.to_uppercase(),
             };
             assert_eq!(full.text(Lang::En), expected);
             assert_eq!(short.text(Lang::En), narrow);
-            let limit = if state == "blocked" { 13 } else { 10 };
+            let limit = if matches!(state, "blocked" | "approval") {
+                13
+            } else {
+                10
+            };
             assert!(full.text(Lang::Tr).chars().count() <= limit, "{state}");
             assert!(short.text(Lang::Tr).chars().count() <= 7, "{state}");
         }

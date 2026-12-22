@@ -51,11 +51,16 @@ bootstrap "$root/repeat.log"
 "$KOVAN_PREFIX/bin/kovan" check-up --smoke --json | jq -e '.ready' >/dev/null
 echo 'PASS  pinned local bootstrap, repeat, smoke'
 mkdir -p "$root/bad"
+if [[ -e $assets/SHA256SUMS.sig ]]; then
+    cat "$assets/SHA256SUMS" > "$root/bad/SHA256SUMS"
+    cat "$assets/SHA256SUMS.sig" > "$root/bad/SHA256SUMS.sig"
+fi
 printf 'corrupted' > "$root/bad/kovan-$version-$(uname -s)-$(uname -m).tar.gz"
 if KOVAN_ARCHIVE_DIR="$root/bad" KOVAN_PREFIX="$root/rejected" sh "$assets/install.sh" > "$root/bad.log" 2>&1; then
     echo 'Unexpected success with wrong digest' >&2
     exit 1
 fi
+grep -q FAILED "$root/bad.log" || fail "refused for another reason than the digest"
 [[ ! -e $root/rejected ]] || fail
 echo 'PASS  corrupted archive refused before installation'
 mkdir -p "$root/npm"

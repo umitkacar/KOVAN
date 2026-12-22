@@ -8,7 +8,8 @@
 - **Independent keyboard view.** `machine-join --own-window` follows one foreground job on a supported single-pane target. Read [the constraints](docs/cli.md#independent-keyboard-view) before using this plain text view.
 - **Task tracking and display.** The Turkish interface distinguishes an idle agent from one waiting for helpers. [Flow](docs/flow.md) alerts the origin once per overdue offer on a scheduler tick. Pane reports distinguish waiting and paused, and waits preserve their deadline across temporary read timeouts.
 - **Recovery.** Disable automatic saves with `KOVAN_CHECKPOINTS=off`. Preview old layouts with `kovan checkpoints --clean`. Check [the recovery limits](docs/workspace-recovery.md) before removing any files.
-- **Installation.** Build this candidate from the checkout with `bash Install.command`. The separate network bootstrap still pins 0.9.0-alpha.4. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
+- **Signed releases, prepared.** The owner can sign the list of files of a release. An installer made with the public key refuses a missing or wrong signature before it installs anything. No key is chosen yet, and an installer made without one says that the release is not signed. [Check a download](docs/install.md#check-the-signature)
+- **Installation.** Build this candidate from the checkout with `bash Install.command`. The network bootstrap verifies the [pinned source archive](https://github.com/umitkacar/KOVAN/commit/b41acbac82a46c9a00fa16345ba37ffb9f6fb27a) before building. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
 
 ## 0.9.0-alpha.4 · distribution candidate
 
