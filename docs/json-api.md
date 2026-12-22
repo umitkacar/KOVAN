@@ -73,7 +73,11 @@ The activity fields and their rules are described in [cli.md](cli.md#activity-an
 
 ## `snapshot`
 
-`kovan [-L|-S] snapshot [--names]` prints one object for the whole tmux server: who is in each pane, in which state, why, and when that was read. It is for a client that draws states beside live terminals. It reads only, and takes no `-t SESSION`.
+`kovan [-L|-S] snapshot [--names] [--clients]` prints one object for the whole tmux server. It reads only and takes no `-t SESSION`.
+
+With `--clients`, the root also contains `clients`, an array of `{client_pid, created_s, pin}`. Each row describes a tmux client whose PID, creation time (Unix seconds) and active pane pin matched before and after the read. The pin must also occur in `panes`. A detached server returns an empty array. Without the flag the field is absent.
+
+Match only the tmux client process on that server. A local SSH process ID cannot identify a remote client. Discard unmatched clients and changed bindings. Recheck after a focus switch and expire old samples. Matching endpoints cannot detect a switch away and back during the interval. This observation never authorizes input.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

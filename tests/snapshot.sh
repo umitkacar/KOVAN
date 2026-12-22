@@ -30,6 +30,8 @@ jq -e --argjson before "$before" --argjson stamp "$stamp" '
 ' "$dir/one.json" >/dev/null || fail "first server"
 jq -e '.panes[0] | .evidence_ms==.captured_ms' "$dir/two.json" >/dev/null || fail "evidence without a report"
 if grep -q -e "$marker" -e '/claude/working' -e '"cat' "$dir/one.json" "$dir/two.json"; then fail "free text"; fi
+jq -e 'has("clients") | not' "$dir/one.json" >/dev/null || fail "unexpected client list"
+"$bin" -S "$one" snapshot --clients --json | jq -e '.clients == []' >/dev/null || fail "detached clients"
 # Names only on request, and never the running command.
 "$bin" -S "$one" snapshot --names | jq -e --arg m "$marker" '.panes[0] | .name==$m and .session=="snap" and .window=="0 \($m)"' >/dev/null || fail "names"
 "$bin" -S "$two" snapshot --names | jq -e '.panes[0].name=="pane %0"' >/dev/null || fail "a command as a name"

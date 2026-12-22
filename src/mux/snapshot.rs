@@ -10,7 +10,7 @@ use super::{
 use crate::detect::launcher;
 use serde::Serialize;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     io::{self, Write},
     time::Duration,
 };
@@ -115,6 +115,61 @@ struct Snapshot {
     /// They are not in `panes`.
     skipped: usize,
     panes: Vec<Row>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clients: Option<Vec<Client>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Client {
+    client_pid: u32,
+    created_s: u64,
+    pin: Pin,
+}
+
+// Never use a tty path, title, window label or pane number alone to identify a view.
+type Clients = BTreeMap<u32, Client>;
+
+fn parse_clients(raw: &str) -> io::Result<Clients> {
+    let mut clients = Clients::new();
+    for line in raw.lines() {
+        let bad = || io::Error::other("invalid client identity");
+        let mut fields = line.splitn(3, ' ');
+        let client_pid = fields
+            .next()
+            .ok_or_else(bad)?
+            .parse::<u32>()
+            .map_err(|_| bad())?;
+        let created_s = fields
+            .next()
+            .ok_or_else(bad)?
+            .parse::<u64>()
+            .map_err(|_| bad())?;
+        let pin = Pin::parse(fields.next().ok_or_else(bad)?)?;
+        let client = Client {
+            client_pid,
+            created_s,
+            pin,
+        };
+        if client_pid == 0 || created_s == 0 || clients.insert(client_pid, client).is_some() {
+            return Err(bad());
+        }
+    }
+    Ok(clients)
+}
+
+fn read_clients(mux: &Mux) -> io::Result<Clients> {
+    let format = format!("#{{client_pid}} #{{client_created}} {IDENTITY}");
+    parse_clients(&mux.query(&["-N", "list-clients", "-F", &format])?)
+}
+
+fn stable_clients(before: Clients, after: Clients, panes: &[Row]) -> Vec<Client> {
+    let known: HashSet<_> = panes.iter().map(|p| &p.pin).collect();
+    before
+        .into_values()
+        .filter(|client| {
+            after.get(&client.client_pid) == Some(client) && known.contains(&client.pin)
+        })
+        .collect()
 }
 
 /// `counted` is the time in seconds of the activity file, when a count from it was used.
@@ -152,8 +207,9 @@ fn identities(raw: &str) -> io::Result<HashSet<Pin>> {
     raw.lines().map(Pin::parse).collect()
 }
 
-fn read(mux: &Mux, names: bool) -> io::Result<Snapshot> {
+fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
+    let clients_before = clients.then(|| read_clients(mux)).transpose()?;
     let format = format!("{IDENTITY}\x1f{}", super::PANE_FORMAT);
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
     let mut feed = Feed::load();
@@ -195,23 +251,35 @@ fn read(mux: &Mux, names: bool) -> io::Result<Snapshot> {
     }
     let after = identities(&mux.query(&["-N", "list-panes", "-a", "-F", IDENTITY])?)?;
     let (panes, skipped) = settle(rows, &after, process);
+    let clients = match clients_before {
+        Some(before) => Some(stable_clients(before, read_clients(mux)?, &panes)),
+        None => None,
+    };
     Ok(Snapshot {
         version: VERSION,
         captured_ms,
         finished_ms: lifecycle::now(),
         skipped,
         panes,
+        clients,
     })
 }
 
 pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
-    let names = match flags {
-        [] | ["--json"] => false,
-        ["--names"] | ["--json", "--names"] | ["--names", "--json"] => true,
-        _ => return Err(io::Error::other("use kovan snapshot [--json] [--names]")),
-    };
+    let mut seen = HashSet::new();
+    for &flag in flags {
+        if !matches!(flag, "--json" | "--names" | "--clients") || !seen.insert(flag) {
+            return Err(io::Error::other(
+                "use kovan snapshot [--json] [--names] [--clients]",
+            ));
+        }
+    }
     // The document is complete before its first byte is written: a failure prints no JSON.
-    let mut text = serde_json::to_vec(&read(mux, names)?)?;
+    let mut text = serde_json::to_vec(&read(
+        mux,
+        seen.contains("--names"),
+        seen.contains("--clients"),
+    )?)?;
     text.push(b'\n');
     io::stdout().lock().write_all(&text)
 }
@@ -332,12 +400,37 @@ mod tests {
     }
 
     #[test]
+    fn clients_must_match_both_samples_and_the_returned_panes() {
+        let panes = vec![row("10 1700000000 $0 @0 %0 500")];
+        let text = "601 1700000001 10 1700000000 $0 @0 %0 500";
+        let before = || parse_clients(text).unwrap();
+        let kept = stable_clients(before(), before(), &panes);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].pin, panes[0].pin);
+        assert!(stable_clients(before(), before(), &[]).is_empty());
+        assert!(stable_clients(before(), Clients::new(), &panes).is_empty());
+        for changed in [
+            text.replace("1700000001", "1700000002"),
+            text.replace("@0 %0", "@1 %1"),
+            text.replace("10 1700000000", "11 1700000000"),
+            text.replace("500", "501"),
+        ] {
+            assert!(stable_clients(before(), parse_clients(&changed).unwrap(), &panes).is_empty());
+        }
+        for bad in ["", "0", "client"] {
+            assert!(parse_clients(&text.replacen("601", bad, 1)).is_err());
+        }
+        assert!(parse_clients(&format!("{text}\n{text}")).is_err());
+    }
+
+    #[test]
     fn the_document_has_a_version_a_time_and_no_free_text() {
         let value = serde_json::to_value(Snapshot {
             version: VERSION,
             captured_ms: 5,
             finished_ms: 6,
             skipped: 0,
+            clients: None,
             panes: vec![row("10 1700000000 $0 @0 %0 500")],
         })
         .unwrap();
