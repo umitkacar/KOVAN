@@ -306,6 +306,11 @@ fn badge(p: &Pane) -> (&str, u8) {
 }
 
 fn fit(text: &str, mut width: usize) -> String {
+    // Keep accents on the preceding cell, including at the right edge.
+    // A leading mark would instead modify the adjacent column.
+    static ACCENT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"[\p{Mn}--\p{Variation_Selector}]").unwrap()
+    });
     let mut result = String::new();
     for c in text.chars() {
         if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
@@ -313,6 +318,9 @@ fn fit(text: &str, mut width: usize) -> String {
         }
         let cells = c.width().unwrap_or(0);
         if cells == 0 {
+            if !result.is_empty() && ACCENT.is_match(c.encode_utf8(&mut [0; 4])) {
+                result.push(c);
+            }
             continue;
         }
         if cells > width {
@@ -1538,6 +1546,16 @@ mod tests {
 
     fn drawn(view: &mut Home) -> String {
         String::from_utf8(view.draw_size(80, 24).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn home_keeps_accents_on_displayed_cells() {
+        let mut view = Home::default();
+        view.replace(vec![space("default", "$1", "I\u{307}zmir")]);
+        assert!(drawn(&mut view).contains("I\u{307}zmir"));
+        assert_eq!(fit("北e\u{301}x", 3), "北e\u{301}");
+        assert_eq!(fit("\u{301}a\u{202e}b", 3), "ab ");
+        assert_eq!(fit("A\u{fe0f}北", 2), "A ");
     }
 
     #[test]
