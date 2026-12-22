@@ -71,3 +71,8 @@ fn fleet_shows_unresolved_handoffs() {
 fn fleet_shows_unsent_input() {
     check_snapshot("unsent input", false);
 }
+
+#[test]
+fn fleet_shows_failed_turns() {
+    check_snapshot("turn failed", false);
+}

@@ -68,7 +68,7 @@ fn snapshot(file: &str) -> io::Result<Snapshot> {
             !i.is_handoff()
                 && !matches!(
                     i.state.as_str(),
-                    "blocked" | "down" | "done" | "unsent input"
+                    "blocked" | "down" | "done" | "unsent input" | "turn failed"
                 )
         })
     {

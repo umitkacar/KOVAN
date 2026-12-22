@@ -387,7 +387,7 @@ Use --all for every session on this socket, or -t SESSION for one session.
 Reading this report leaves focus, tasks and handoff acknowledgements unchanged.
 ```
 
-The inbox lists blocked panes first, followed by down panes, handoffs, then completed work and unsent input. Within each group it orders items by session and ID. It never includes the draft text, private notes or classification details. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-215, 319-361 -->
+The inbox lists blocked panes first, followed by down panes, handoffs, then completed work, failed turns and unsent input. Within each group it orders items by session and ID. It never includes the draft text, private notes or classification details. `--all` covers every session on the server and cannot be combined with `-t`. Each flag may appear once, in any order. <!-- src/mux/inbox.rs:7-10, 112-215, 319-361 -->
 
 Every handoff carries its age (`age_ms`, from creation to capture) and `needs_review`. A `pending` handoff needs review after four hours. An `assigning`, `expired` or `orphaned` handoff needs review immediately. `--stale` keeps only handoffs that need review and drops pane items while preserving the working, idle and unknown counts. It never cancels, accepts or deletes a request. Export without `--stale` for Fleet. <!-- src/mux/inbox.rs:156-223, 236-252, 324-370 -->
 
