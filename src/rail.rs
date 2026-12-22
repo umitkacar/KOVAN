@@ -1464,6 +1464,10 @@ mod tests {
             frame.clear();
             rail.draw(&mut frame, Layout::new(25, 24, false)).unwrap();
             let narrow = String::from_utf8_lossy(&frame).into_owned();
+            if lang == Lang::Tr {
+                assert!(wide.contains("BEKLEMEDE") && wide.contains("ASKIDA"));
+                assert!(narrow.contains("BEKLEME") && narrow.contains("ASKIDA"));
+            }
             for (state, full, short) in i18n::STATES {
                 assert!(wide.contains(&format!("{} ", full.text(lang))), "{state}");
                 // English keeps its words. Only Turkish promises a form for 7 cells.
