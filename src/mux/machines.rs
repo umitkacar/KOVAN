@@ -424,7 +424,7 @@ fn read_rows(
     operator: Option<&Operator>,
 ) -> io::Result<Inventory> {
     let format = format!(
-        "#{{pid}} #{{start_time}} #{{window_width}} #{{window_height}} #{{status}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\x1f{}",
+        "#{{pid}} #{{start_time}} #{{window_width}} #{{window_height}} #{{status}} #{{s/[\x01-\x1f\x7f]/ /:session_name}}\t{}",
         super::PANE_FORMAT
     );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
@@ -505,6 +505,24 @@ fn read_rows(
         version: PROTOCOL,
         panes,
     })
+}
+
+/// Only a number that is known to be older counts. A build of another name is tried.
+fn before_3_6(version: &str) -> bool {
+    let Some((major, rest)) = version.split_once('.') else {
+        return false;
+    };
+    let minor = rest.trim_end_matches(|c: char| !c.is_ascii_digit());
+    match (major.parse::<u32>(), minor.parse::<u32>()) {
+        (Ok(major), Ok(minor)) => (major, minor) < (3, 6),
+        _ => false,
+    }
+}
+fn too_old(version: &str, needed: &str) -> io::Error {
+    let version: String = clean(version).chars().take(20).collect();
+    io::Error::other(format!(
+        "this tmux is {version}. KOVAN shows what runs there, and opens it only on tmux {needed} or newer or on its own server: kovan start"
+    ))
 }
 
 fn check_target(mux: &Mux, pin: &Pin) -> io::Result<()> {
@@ -878,6 +896,14 @@ impl OwnWindow<'_> {
         let Some((window, pane)) = state.split_once('\n') else {
             return Err(io::Error::other("could not verify synchronize-panes"));
         };
+        let Some((pane, version)) = pane.split_once(" paste=") else {
+            return Err(io::Error::other("could not verify the paste mode"));
+        };
+        // Before 3.7 tmux does not tell whether the program marks a paste. Without that the line
+        // ends of a paste would act as Enter.
+        if let Some(version) = version.strip_prefix(' ') {
+            return Err(too_old(version, "3.7"));
+        }
         if !pane.starts_with("x ") {
             return Err(io::Error::other(
                 "--own-window requires a single-pane window",
@@ -905,7 +931,7 @@ impl OwnWindow<'_> {
             "-p",
             "-t",
             &dest,
-            "#{P:#{?@kovan-sidebar,,x}} #{?synchronize-panes,1,0}",
+            "#{P:#{?@kovan-sidebar,,x}} #{?synchronize-panes,1,0} paste=#{bracket_paste_flag} #{version}",
         ])
     }
 
@@ -1255,6 +1281,11 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     operator_session,
                 }
                 .run(view);
+            }
+            // The client of our core cannot attach to a server before 3.6, and it ends without a word.
+            let version = mux.query(&["-N", "display-message", "-p", "#{version}"])?;
+            if before_3_6(&version) {
+                return Err(too_old(&version, "3.6"));
             }
             if let Some(word) = view {
                 p.reserve_view(word, None)?;
@@ -1691,6 +1722,26 @@ fn exchange_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_number_known_to_be_older_is_refused() {
+        for old in ["3.5a", "3.5", "3.4", "3.2a", "2.9", "1.8"] {
+            assert!(before_3_6(old), "{old}");
+        }
+        for tried in [
+            "3.6",
+            "3.6b",
+            "3.10",
+            "3.8a",
+            "4.0",
+            "next-3.7",
+            "openbsd-7.8",
+            "master",
+            "",
+        ] {
+            assert!(!before_3_6(tried), "{tried}");
+        }
+    }
     #[test]
     fn ssh_routes_share_preference_and_rate_limit_failback() {
         let host: Machine = toml::from_str("name='desk'\nssh=['wired','wifi','tail']").unwrap();

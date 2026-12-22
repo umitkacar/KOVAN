@@ -32,7 +32,7 @@ struct Session {
 }
 
 fn sessions(mux: &Mux, all: bool) -> io::Result<Vec<Session>> {
-    const FORMAT: &str = "#{session_id}\x1f#{s/[\x01-\x1f\x7f]/ /:session_name}";
+    const FORMAT: &str = "#{session_id}\t#{s/[\x01-\x1f\x7f]/ /:session_name}";
     let raw = if all {
         mux.query(&["-N", "list-sessions", "-F", FORMAT])?
     } else {
@@ -46,8 +46,8 @@ fn sessions(mux: &Mux, all: bool) -> io::Result<Vec<Session>> {
     let mut rows = Vec::new();
     for line in raw.lines() {
         let (id, name) = line
-            .split_once('\x1f')
-            .filter(|(id, name)| valid_id(id, '$') && !name.is_empty() && !name.contains('\x1f'))
+            .split_once('\t')
+            .filter(|(id, name)| valid_id(id, '$') && !name.is_empty() && !name.contains('\t'))
             .ok_or_else(|| io::Error::other("invalid session metadata"))?;
         rows.push(Session {
             id: id.into(),

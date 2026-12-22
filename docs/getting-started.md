@@ -20,7 +20,7 @@ Try the [31-second video](media/kovan-tour.mp4) or [three examples](examples.md)
 
 For a user install, run `bash Install.command` from the checkout after installing the prerequisites. See [installation options](install.md) for Ubuntu, macOS and prebuilt artifacts. The steps below build a pair you can run directly from the checkout.
 
-KOVAN ships two executables that must stay together: the Rust client `kovan` and a tmux 3.8a core built from the source snapshot in this repository. The client never uses a different tmux from your PATH, because older tmux releases speak a different protocol.
+KOVAN ships two executables that must stay together: the Rust client `kovan` and a tmux 3.8a core built from the source snapshot in this repository. The client never uses a different tmux from your PATH, because older tmux releases speak a different protocol. It can still read the agents of a server that your system's tmux started, and [says so](troubleshooting.md) when one cannot be opened.
 
 ### Prerequisites
 
