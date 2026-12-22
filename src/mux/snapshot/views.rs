@@ -110,6 +110,7 @@ fn load(dir: &Path) -> io::Result<Vec<Lease>> {
 
 // A suspended terminal still owns the word but cannot show fresh output.
 // Treat an unknown process state as unavailable to readers, not as release.
+// D is no suspension: an own view waits like that for a moment, each time it starts tmux.
 fn updating(pid: u32) -> bool {
     let Ok(stat) = fs::read(format!("/proc/{pid}/stat")) else {
         return false;
@@ -117,7 +118,7 @@ fn updating(pid: u32) -> bool {
     let Some(end) = stat.iter().rposition(|&b| b == b')') else {
         return false;
     };
-    matches!(stat.get(end + 2), Some(b'R' | b'S'))
+    matches!(stat.get(end + 2), Some(b'R' | b'S' | b'D'))
 }
 
 pub(super) fn sample() -> io::Result<Vec<Lease>> {
