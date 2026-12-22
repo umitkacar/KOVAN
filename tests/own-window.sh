@@ -14,7 +14,7 @@ cleanup() {
     if [[ -n ${stopped:-} ]] && [[ $(ps -o ppid= -p "$stopped" | tr -d ' ') == "$parent" ]]; then
         kill -CONT "$stopped" 2>/dev/null || true
     fi
-    for name in one two three four shared operator replaced; do
+    for name in one two three four shared operator replaced client; do
         tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
     done
     tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
@@ -27,6 +27,7 @@ cleanup() {
         tmux -S "$socket_dir/$name" kill-session -t '=middle' 2>/dev/null || true
     done
     tmux -S "$s" kill-session -t '=short' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=alone' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
 }
@@ -707,7 +708,7 @@ if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --follow-pane 2>"
     fail "accepted --follow-pane without a view of its own"
 fi
 grep -F 'need --own-window' "$root/error"
-"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--last"]' >/dev/null || fail "the flags for a view are not named"
+"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--fit", "--last"]' >/dev/null || fail "the flags for a view are not named"
 word=0123456789abcdef0123456789abcdef
 tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
     "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --own-window --follow-pane --view "$word"
@@ -775,3 +776,71 @@ seen four WIDE
 tmux -S "$v" send-keys -t '=four:' C-]
 gone four
 echo 'PASS  22 a narrow view follows the cursor to the side'
+# With --fit the pane has the size of the view that is used, while no client of tmux looks at it. Nothing is left behind.
+alone=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s alone -x 80 -y 24 -c "$socket_dir" 'printf ALONE; exec cat > alone')
+fits() { tmux -S "$s" display-message -p -t "$alone" '#{pane_width}x#{pane_height}'; }
+becomes() {
+    for _ in {1..60}; do
+        if [[ $(fits) == "$1" ]]; then return 0; fi
+        sleep .05
+    done
+    fail "$2: the pane has $(fits) and not $1"
+}
+stays() {
+    sleep 1.5
+    [[ $(fits) == "$1" ]] || fail "$2: the pane has $(fits) and not $1"
+}
+fitted() {
+    tmux -S "$v" new-session -d -s "$1" -x "$2" -y "$3" /usr/bin/env -u TMUX -u TMUX_PANE \
+        "$bin" -S "$s" machine-join "$(pin "$alone")" --interactive --own-window "${@:4}"
+    tmux -S "$v" set-option -t "=$1:" status off
+    seen "$1" ALONE
+}
+fitted one 72 20
+stays 80x24 'without --fit'
+tmux -S "$v" kill-session -t '=one'
+fitted one 72 20 --fit
+becomes 72x20 'a view'
+fitted two 96 28 --fit
+becomes 96x28 'a second view'
+stays 96x28 'two views'
+tmux -S "$v" send-keys -t '=one:' a
+becomes 72x20 'somebody types in the first view'
+tmux -S "$v" resize-window -t '=one:' -x 66 -y 18
+becomes 66x18 'the first view gets another size'
+[[ -z $(tmux -S "$s" show-options -w -t "$alone") ]] || fail "an option is left: $(tmux -S "$s" show-options -w -t "$alone")"
+# A client of tmux looks at it. Its size counts, and nobody else's.
+tmux -S "$v" new-session -d -s client -x 100 -y 31 /usr/bin/env -u TMUX -u TMUX_PANE tmux -S "$s" attach-session -t '=alone'
+becomes 100x30 'a client'
+tmux -S "$v" send-keys -t '=one:' b
+stays 100x30 'somebody types while a client looks'
+tmux -S "$s" detach-client -s '=alone'
+gone client
+stays 100x30 'the client has gone'
+tmux -S "$v" send-keys -t '=one:' c
+becomes 66x18 'somebody types when the client has gone'
+[[ $(tmux -S "$v" display-message -p -t '=one:' '#{pane_dead}') == 0 ]] || fail "the view has ended"
+for name in one two; do
+    tmux -S "$v" send-keys -t "=$name:" C-]
+    gone "$name"
+done
+# The sidebar of KOVAN stands beside it, as after `kovan start`. It keeps its width.
+side=$(tmux -S "$s" split-window -bfhdP -l 26 -t "$alone" -F '#{pane_id}' 'exec cat')
+tmux -S "$s" set-option -p -t "$side" @kovan-sidebar 1
+fitted one 90 25 --fit
+becomes 90x25 'a view beside the sidebar'
+tmux -S "$v" resize-window -t '=one:' -x 50 -y 18
+becomes 50x18 'a smaller view beside the sidebar'
+[[ $(tmux -S "$s" display-message -p -t "$side" '#{pane_width}') == 26 ]] || fail "the sidebar has $(tmux -S "$s" display-message -p -t "$side" '#{pane_width}') columns"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+tmux -S "$s" kill-pane -t "$side"
+# Somebody has given the window a size of its own.
+tmux -S "$s" resize-window -t "$alone" -x 60 -y 15
+fitted one 72 20 --fit
+tmux -S "$v" send-keys -t '=one:' d
+stays 60x15 'a size that somebody has chosen'
+[[ $(tmux -S "$s" show-options -wv -t "$alone" window-size) == manual ]] || fail "the user's size was let go"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  25 a pane gets the size of the view that is used, while nobody else looks at it'

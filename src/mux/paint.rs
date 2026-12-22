@@ -43,8 +43,10 @@ pub(super) struct Frame {
     /// How many lines the pane holds, and whether a program has the other screen, which keeps none.
     pub lengths: Lengths,
     pub other_screen: bool,
-    /// How many columns the pane has.
+    /// How many columns the pane has, the size of its window, and how many panes are in that.
     wide: usize,
+    window: (usize, usize),
+    pub panes: usize,
     modes: [bool; MODES.len()],
     text: String,
 }
@@ -59,7 +61,8 @@ impl Frame {
         format!(
             "#{{cursor_x}} #{{cursor_y}} #{{?cursor_flag,1,0}} #{{cursor_shape}} #{{cursor_blinking}} \
              #{{history_size}} #{{pane_height}} \
-             #{{history_added}} #{{?alternate_on,1,0}} #{{pane_width}} #{{{}}} {}",
+             #{{history_added}} #{{?alternate_on,1,0}} \
+             #{{pane_width}} #{{window_width}} #{{window_height}} #{{window_panes}} #{{{}}} {}",
             MODES[0].0,
             modes.join(" ")
         )
@@ -70,8 +73,9 @@ impl Frame {
         let bad = || io::Error::other("unexpected answer about the pane");
         let (line, text) = reply.split_once('\n').ok_or_else(bad)?;
         let words: Vec<_> = line.split(' ').collect();
-        let [x, y, visible, name, blinks, above, screen, added, other, wide, flags @ ..] =
-            words.as_slice()
+        let (words, flags) = words.split_at_checked(13).ok_or_else(bad)?;
+        let [x, y, visible, name, blinks, above, screen, added, other, wide, columns, rows, panes] =
+            words
         else {
             return Err(bad());
         };
@@ -93,9 +97,24 @@ impl Frame {
             },
             other_screen: flag(other)?,
             wide: number(wide)?,
+            window: (number(columns)?, number(rows)?),
+            panes: number(panes)?,
             modes: modes.try_into().map_err(|_| bad())?,
             text: text.to_owned(),
         })
+    }
+
+    /// Columns and rows of the pane.
+    pub(super) fn size(&self) -> (usize, usize) {
+        (self.wide, self.lengths.screen)
+    }
+
+    /// The size that the window needs for a pane of this size. What stands beside the pane now keeps its columns: a sidebar
+    /// and the line between them. Above or below it stands a title at most.
+    pub(super) fn window_for(&self, (columns, rows): (u16, u16)) -> Option<(usize, usize)> {
+        let beside = self.window.0.checked_sub(self.wide)?;
+        let above = self.window.1.checked_sub(self.lengths.screen)?;
+        (above <= 1).then_some((beside + usize::from(columns), above + usize::from(rows)))
     }
 
     pub(super) fn bracketed(&self) -> bool {
@@ -479,7 +498,7 @@ mod tests {
         let words: Vec<_> = meta.split(' ').collect();
         let line = [
             &words[..3],
-            &["default", "0", "0", "40", "7", "0", "1"],
+            &["default", "0", "0", "40", "7", "0", "1", "28", "41", "2"],
             &words[3..],
         ]
         .concat()
@@ -626,24 +645,45 @@ mod tests {
 
     #[test]
     fn an_answer_is_read_or_refused() {
-        assert_eq!(Frame::format().split(' ').count(), 10 + MODES.len());
+        assert_eq!(Frame::format().split(' ').count(), 13 + MODES.len());
         let good = frame("3 1 1 1 0 0 0 0 0 0", "a\nb");
         assert!(good.bracketed() && good.visible && good.cursor == (3, 1));
         assert_eq!(good.lengths.added, Some(7));
         // An older tmux does not know the counter and the shape of the cursor, and leaves their places empty.
-        let older = Frame::parse("3 1 1   5 40  0 80 1 0 0 0 0 0 0\na").unwrap();
+        let older = Frame::parse("3 1 1   5 40  0 80 107 41 2 1 0 0 0 0 0 0\na").unwrap();
         assert!(older.lengths.added.is_none() && older.lengths.above == 5 && older.shape == 0);
         for bad in [
             "",
             "ok",
-            "3 1 1 bar 0 0 40 7 0 80 1 0 0 0 0 0\n",
-            "3 1 1 bar 0 0 40 7 0 80  0 0 0 0 0 0\n",
-            "3 1 1 bar 0 0 40 7 0 80 2 0 0 0 0 0 0\n",
-            "x 1 1 bar 0 0 40 7 0 80 1 0 0 0 0 0 0\n",
-            "3 1 1 bar 0  40 7 0 80 1 0 0 0 0 0 0\n",
-            "3 1 1 bar 0 0 40 7 - 80 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 2 1 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 2  0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 2 2 0 0 0 0 0 0\n",
+            "x 1 1 bar 0 0 40 7 0 80 107 41 2 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0  40 7 0 80 107 41 2 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 - 80 107 41 2 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 1 0 0 0 0 0 0\n",
         ] {
             assert!(Frame::parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_grows_by_what_the_pane_needs_and_no_more() {
+        let pane = |window: &str| {
+            let line = format!("0 0 1 bar 0 0 40 7 0 80 {window} 0 0 0 0 0 0 0\na");
+            Frame::parse(&line).unwrap()
+        };
+        for (window, wanted) in [
+            // Alone, under a title, beside a sidebar of 26 columns.
+            ("80 40 1", Some((120, 50))),
+            ("80 41 1", Some((120, 51))),
+            ("107 40 2", Some((147, 50))),
+            // Above or below something else, and an answer that cannot be.
+            ("80 60 2", None),
+            ("70 40 1", None),
+            ("80 39 1", None),
+        ] {
+            assert_eq!(pane(window).window_for((120, 50)), wanted, "{window}");
         }
     }
 
@@ -663,7 +703,8 @@ mod tests {
         let mut screen = Screen::default();
         let mut show = |name: &str| {
             let mut out = Vec::new();
-            let frame = Frame::parse(&format!("0 0 1 {name} 0 40 7 0 1 0 0 0 0 0 0 0\na")).unwrap();
+            let frame =
+                Frame::parse(&format!("0 0 1 {name} 0 40 7 0 1 1 40 1 0 0 0 0 0 0 0\na")).unwrap();
             screen.show(&mut out, &frame, (4, 1)).unwrap();
             String::from_utf8(out).unwrap()
         };
