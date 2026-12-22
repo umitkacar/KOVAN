@@ -3,6 +3,10 @@
 # that left it: never to its folder, to its place in the window or to the pane alone. Stand-in agents, own server.
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[*]}" "$*" >&2; exit 1; }
+if [[ $(uname) != Linux ]]; then
+    echo "NOT RUN  ${0##*/}: a hook finds its agent on Linux only"
+    exit 0
+fi
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-same.XXXXXX")
 bin=$(realpath "${KOVAN_BIN:-"$PWD/target/debug/kovan"}")
@@ -11,7 +15,7 @@ socket="$dir/s"
 t() { tmux -S "$socket" "$@"; }
 trap 'if [[ -S $socket ]]; then t kill-session -t "=r${round:-0}" 2>/dev/null || true; fi' EXIT
 
-mkdir -p "$dir/bin" "$dir/one-folder"
+mkdir -p "$dir/bin" "$dir/one folder"
 cp /bin/bash "$dir/bin/claude"
 cat > "$dir/agent.sh" <<'EOF'
 kovan=$1 in=$2
@@ -33,7 +37,7 @@ declare -A in
 start() {
     agents=$((agents + 1))
     mkdir -p "$dir/in$agents"
-    t -f /dev/null "$@" -c "$dir/one-folder" "$dir/bin/claude" "$dir/agent.sh" "$bin" "$dir/in$agents" > "$dir/pane"
+    t -f /dev/null "$@" -c "$dir/one folder" "$dir/bin/claude" "$dir/agent.sh" "$bin" "$dir/in$agents" > "$dir/pane"
     pane=$(< "$dir/pane")
     in[${pane:-$seen}]="$dir/in$agents"
 }
@@ -41,26 +45,32 @@ new=(-P -F '#{pane_id}')
 # hook PANE EVENT [MORE]: both agents name the same folder and the same conversation.
 hook() {
     count=$((count + 1))
-    printf '{"hook_event_name":"%s","cwd":"%s","session_id":"one"%s}' "$2" "$dir/one-folder" "${3:+,$3}" > "$dir/doc"
-    printf '"$kovan" hook claude < %s\n' "$dir/doc" > "${in[$1]}/$count.tmp"
+    jq -nc --arg event "$2" --arg cwd "$dir/one folder" "{hook_event_name:\$event,cwd:\$cwd,session_id:\"one\"${3:+,$3}}" > "$dir/doc"
+    printf '"$kovan" hook claude < %q\n' "$dir/doc" > "${in[$1]}/$count.tmp"
     mv "${in[$1]}/$count.tmp" "${in[$1]}/$count.job"
     for _ in {1..200}; do [[ -e ${in[$1]}/$count.job.done ]] && return 0; sleep 0.02; done
     fail "the agent did not run its hook"
 }
-# expect PANE STATE|none PANE STATE|none: in one snapshot. `none` is a pane whose row holds no fact of a hook.
+# expect PANE STATE PANE STATE: in one snapshot, the state and every fact that a hook told. `none` is a row without any.
 expect() {
     "$bin" -S "$socket" snapshot --names > "$dir/shot.json"
-    [[ $(t list-panes -a -F '#{pane_current_path}' | sort -u) == "$dir/one-folder" ]] || fail "not one folder"
+    [[ $(t list-panes -a -F '#{pane_current_path}' | sort -u) == "$dir/one folder" ]] || fail "not one folder"
     while (($#)); do
-        got=$(jq -r --argjson p "${1#%}" '.panes[]|select(.pin.pane==$p)|if .state_source=="hook" then .state
-            elif has("signals") then "facts without a state" else "none" end' "$dir/shot.json")
-        [[ $got == "$2" ]] || fail "pane $1 is '$got' and not '$2': $(cat "$dir/shot.json")"
+        case $2 in
+            none) want=none ;;
+            working) want="working by hook: working" ;;
+            blocked) want="blocked by hook: working approval" ;;
+        esac
+        got=$(jq -r --argjson p "${1#%}" '.panes[]|select(.pin.pane==$p)|if .state_source!="hook" and (has("signals")|not)
+            then "none" else "\(.state) by \(.state_source): \([.signals[]?|select(.source=="hook").signal]|join(" "))" end' "$dir/shot.json")
+        [[ $got == "$want" ]] || fail "pane $1 is '$got' and not '$want': $(cat "$dir/shot.json")"
         looks=$((looks + 1))
         shift 2
     done
 }
 
 rounds=${ROUNDS:-6}
+[[ $rounds =~ ^[1-9][0-9]*$ ]] || fail "ROUNDS=$rounds is no number of rounds"
 for ((round = 0; round < rounds; round++)); do
     start new-session -d "${new[@]}" -s "r$round" -n work -x 120 -y 40; a=$pane
     start split-window -d "${new[@]}" -t "=r$round:"; b=$pane
