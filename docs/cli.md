@@ -691,7 +691,9 @@ A pause is no proof that a paste has ended, and a paste without markers has no e
 | Any text without that proof, however little, also when the view ends by itself or by TERM | asks |
 | The terminal does not answer any more | asks after 2 seconds |
 | A paste whose end marker has not come | waits for the marker |
-| Anything, in a view that was opened with `--view` and is the first program of its terminal, as in KOVAN Desktop | leaves at once: the terminal ends with it, so nobody is behind it |
+| Anything, in a view that a program has opened for itself, as KOVAN Desktop does | leaves at once: the terminal ends with it |
+
+The last row holds for a view that was opened with `--view` and is the first program of its terminal, while none of `SSH_CONNECTION`, `SSH_TTY`, `TMUX`, `STY` and `ZELLIJ` says that its keys come from another terminal. The whole way has to end with the view. Do not give `--view` to a view that you start by hand over SSH or as the first program of a multiplexer's pane: a shell or a neighbour goes on reading there.
 
 At the start the view asks your terminal for paste markers and whether it makes them now (`ESC [?2004$p`). A terminal that says no, or does not know this question, gives no proof, and there the view asks after any text. GNOME Terminal, tmux 3.8 and KOVAN Desktop answer it. No question can see past a program between the view and your terminal: a multiplexer that knows the markers answers for itself, also when the terminal around it makes none.
 

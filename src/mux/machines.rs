@@ -1056,9 +1056,13 @@ impl OwnWindow<'_> {
         // reach the shell behind us, also when our display is gone.
         let _ = Screen::reset(&mut out);
         let lang = crate::i18n::Lang::from_env();
-        // Nobody is behind us when a program has opened this view for itself, and it is the first in its terminal: the
-        // terminal ends with it. The word alone can come from a shell, and the first in a pane of tmux has neighbours.
+        // Nobody is behind us when a program has opened this view for itself and the terminal ends with it: the view is the
+        // first in it, and nothing passes the keys of another terminal on, where a shell may wait or a pane beside this one.
+        let passed_on = ["SSH_CONNECTION", "SSH_TTY", "TMUX", "STY", "ZELLIJ"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some());
         let alone = view.is_some()
+            && !passed_on
             && rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
         let sure = alone || typed.drain(&mut out, lang);
         drop(reset);

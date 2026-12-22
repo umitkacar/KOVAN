@@ -22,6 +22,7 @@ line by line. RECEIVED is the file of the program in the pane. HOW:
             about them. Ctrl-] stands behind the first 100 letters, then the line stands still
   first-lines    text without marks, and no shell: the view is the first program of this terminal
   opened-lines   the same with a word, as KOVAN Desktop opens it. The terminal ends with the view, so nothing is asked
+  passed-lines   the same, and the environment says that the keys come from a terminal on another computer
 
 Nobody can see the end of a paste without marks. When one was cut, the view shows a code, and a person types it here when
 everything has been written. Before that the view may not leave.
@@ -59,7 +60,9 @@ folder = os.path.dirname(received)
 behind, replaced = (os.path.join(folder, f"{name}-{how}") for name in ("behind", "replaced"))
 # The path of a socket may have 107 bytes. The driver ends these servers by the same names.
 middle = os.path.join(folder, {"between": "m1", "between-lines": "m2", "between-first-lines": "m3"}.get(how, "none"))
-env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "SSH_CONNECTION", "SSH_TTY", "STY", "ZELLIJ")}
+if how == "passed-lines":
+    env["SSH_TTY"] = "yes"
 marked = not how.endswith("lines") and not how.startswith("no-")
 slow = how in ("slow-lines", "no-marks")
 at_once = slow or how == "no-word"
@@ -68,14 +71,14 @@ asked = re.compile(rb"\x1b\[5n|(\x1b\[\?2004\$p)|\x1b\[(\d+);(\d+)H\x1b\[6n")
 word = {"no-marks": b"\x1b[?2004;0$y", "no-word": b""}.get(how, b"\x1b[?2004;1$y")
 wants = re.compile(rb"Type (\d{4}) to leave")
 needs_code = how != "opened-lines" and (not marked or how == "every")
-alone = how in ("first-lines", "opened-lines")
+alone = how in ("first-lines", "opened-lines", "passed-lines")
 stands = 1.5 if how in ("still", "lines", "between-lines", "between-first-lines", "every", "no-word") else 0
 key_at = {"slow-lines": 160, "no-marks": 160, "between-first-lines": 100, "no-word": 100}.get(how, 2048)
 ROWS, COLUMNS = 20, 72
 SIZE = struct.pack("HHHH", ROWS, COLUMNS, 0, 0)
 
 command = [kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"]
-if how in ("lines", "opened-lines"):
+if how in ("lines", "opened-lines", "passed-lines"):
     # Behind a shell the word alone changes nothing.
     command += ["--view", "%032x" % os.getpid()]
 screen = None

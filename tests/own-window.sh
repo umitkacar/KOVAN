@@ -453,7 +453,7 @@ if command -v python3 >/dev/null; then
     # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
     here=$(cd "$(dirname "$0")" && pwd)
     ways=(key still lines signal gone mode display deaf between between-lines every slow-lines between-first-lines
-        no-marks no-word first-lines opened-lines)
+        no-marks no-word first-lines opened-lines passed-lines)
     way() {
         local pane
         : > "$socket_dir/way-$1"
