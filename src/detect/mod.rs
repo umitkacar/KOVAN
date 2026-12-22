@@ -495,7 +495,7 @@ fn refine(
                 .rev()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .take(6)
+                .take(9)
                 .collect();
             if let Some(pos) = tail.iter().position(|l| l.starts_with('›')) {
                 let side = side_placeholder(tail[pos]);
@@ -2298,6 +2298,24 @@ fn packet_turkish_project_in_compact_footer() {
     assert_eq!(classify("codex", frame, "host").0, "idle");
     assert_ne!(
         classify("codex", &frame.replace("çalışma", "iki sözcük"), "host").0,
+        "idle"
+    );
+}
+
+#[test]
+fn packet_multiline_draft_is_named() {
+    let frame = "› one\n  two\n  three\n──────────────\nGPT-6 · project\n· medium\n? for shortcuts";
+    assert_eq!(
+        classify("codex", frame, "host"),
+        ("unknown".into(), "composer_has_text".into())
+    );
+    assert_ne!(
+        classify(
+            "codex",
+            &frame.replace("› one", "› Ask Codex to do anything"),
+            "host"
+        )
+        .0,
         "idle"
     );
 }
