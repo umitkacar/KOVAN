@@ -79,6 +79,12 @@ With `--clients`, the root also contains `clients`, an array of `{client_pid, cr
 
 Match only the tmux client process on that server. A local SSH process ID cannot identify a remote client. Discard unmatched clients and changed bindings. Recheck after a focus switch and expire old samples. Matching endpoints cannot detect a switch away and back during the interval. This observation never authorizes input.
 
+On Linux, `snapshot --views` also returns `views`, an array of `{word_hash, created_s, pin}`. For each launch generate a new random string of 32 to 64 lowercase hexadecimal characters and append `--view WORD` to `machine-join PIN --interactive` or its operator form, with or without `--own-window`. Compare the lowercase SHA-256 of the **ASCII text**, without a newline. The registration time is in Unix seconds. Discard missing, ambiguous, stale or mismatched bindings. Use the same account and local state root for both commands.
+
+If either sample cannot read the ledger, the entire `views` member is absent and the panes remain available. Refuse keyboard input in this case. A stopped view keeps its word but is omitted until it resumes. Never reuse a word after reconnecting.
+
+A shared view follows its actual client across window switches. An independent view requires the same pane and foreground process. Registrations must survive both samples. A switch away and back can still be missed. A match is only a correlation hint. Check the host identity and operator grant separately and recheck the live target before input. A word is visible in process arguments and may appear in shell history. Never use a password or other secret. KOVAN stores only its digest and numeric binding data with a boot fingerprint in the private `views-v1.json` ledger. At most 256 active registrations share one local state directory. A later registration compacts dead entries. Snapshot reads neither create nor modify that directory. Without Linux process start evidence registration fails closed.
+
 Each pane reports `synchronized`, a Boolean for the effective tmux `synchronize-panes` option, including pane overrides. A changed value between the two samples drops the row and its client bindings. A terminal targeting one agent must withhold input if this flag is true, absent on an older producer, or stale. Even a fresh false value cannot guarantee that a later keystroke will reach only that agent.
 
 | Field | Type | Meaning |
