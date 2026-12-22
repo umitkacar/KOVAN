@@ -562,9 +562,9 @@ No agents are started and no prompt is typed. See docs/flow.md.
 | `mail NAME` | Read only. | Mail |
 | `read ID NAME SEQ` | Moves `NAME`'s read cursor on job `ID` forward to `SEQ`. `SEQ` must be an event addressed to `NAME`. | Job |
 | `quiet NAME FROM TO` | UTC hours 0–23. `FROM > TO` wraps midnight. `0 0` means never muted. | `[FROM,TO]` |
-| `seen`, `accept`, `decline`, `started`, `heartbeat`, `cancel`, `stopped`, `verify` `ID ACTOR ATTEMPT` | `ATTEMPT` must equal the job's attempt. `accept` and `started` also recheck that the worker's pane is still idle and bound. | Job |
+| `seen`, `accept`, `decline`, `started`, `heartbeat`, `cancel`, `stopped`, `verify` `ID ACTOR ATTEMPT` (`verify` also `--subject WORD`) | `ATTEMPT` must equal the job's attempt. `accept` and `started` also recheck that the worker's pane is still idle and bound. `verify` needs the same `WORD` as the result, and none if the result has none. | Job |
 | `ask`/`answer ID ACTOR ATTEMPT TEXT` | `TEXT` 1–1000 printable characters. | Job |
-| `result ID WORKER ATTEMPT STATUS SUMMARY EVIDENCE` | `STATUS` is `ok`, `failed` or `partial`. `SUMMARY` up to 1000 characters, `EVIDENCE` up to 512. Needs a recorded start. An identical repeat is accepted and anything different is refused. | Job |
+| `result ID WORKER ATTEMPT STATUS SUMMARY EVIDENCE [--subject WORD]` | `STATUS` is `ok`, `failed` or `partial`. `SUMMARY` up to 1000 characters, `EVIDENCE` up to 512, `WORD` up to 128. Needs a recorded start. An identical repeat is accepted and anything different is refused. | Job |
 | `retry ID ORIGIN ATTEMPT NEW_ID` | Only the origin, only for a `cancelled`, `declined` or `verified`-but-not-`ok` attempt. One retry per job. | Job |
 | `jump NAME` | Focuses the worker's pane. Local only. | `{"pane":"%N"}` |
 | `desk` | Interactive viewer on a terminal (refresh every 2 s, **Tab** switches columns, **Enter** opens a thread, **Esc** returns, **r** refreshes, **q** quits). A plain-text table when not a terminal or with `--via`. | text |

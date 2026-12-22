@@ -75,8 +75,14 @@ fn thread(job: &Value, width: usize) -> io::Result<Vec<String>> {
         lines.push(line);
     };
     let info = |key| field(job, key);
-    let state = info("state").replace('_', " ").to_uppercase();
+    let mut state = super::state_word(job).replace('_', " ").to_uppercase();
+    if job["review"] == super::NO_VERSION {
+        state.push_str(", NO VERSION GIVEN");
+    }
     push(format!("{state}   {}", info("title")));
+    if let Some(subject) = job["subject"].as_str() {
+        push(format!("Version {}", clean(subject)));
+    }
     let (origin, worker) = (info("origin"), recipient(job));
     let attempt = job["attempt"].as_u64().unwrap_or_default();
     push(format!("From {origin}   To {worker}   Attempt {attempt}"));
@@ -108,7 +114,7 @@ fn item(row: &Value, worker: bool) -> (String, u8) {
     } else if row["overdue"] == true {
         "overdue".into()
     } else {
-        field(row, "state")
+        super::state_word(row)
     };
     let color = match state.as_str() {
         "stale" | "overdue" | "uncertain" | "needs_input" | "blocked" => 210,

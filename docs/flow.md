@@ -39,6 +39,19 @@ kovan -L kovan flow studio verify docs1 reviewer 1
 
 Use the returned attempt number. The first attempt is 1. Only a different reviewer can record verification, and `verify` must run inside the verifier's own enrolled pane: ACTOR must be the name that pane is enrolled under, the pane that worked the task and the panes of its origin are refused, and `verify` is local only (refused through `--via`). The identity comes from the pane environment (`TMUX`, `TMUX_PANE`); it separates panes, not people, and is no proof against another process of the same user. The reviewer should inspect the exact outcome, summary and evidence before doing so. Evidence is a text reference. Flow does not open a file or run a command from that field. A failed or partial result is retained even after review. Worker and reviewer names have meaning inside a trusted account. They provide no proof of separate human identities.
 
+### Say for which version
+
+```sh
+kovan -L kovan flow studio result docs1 reader 1 ok "Install check passed" "checks/install.log" --subject "$(git rev-parse HEAD)"
+kovan -L kovan flow studio verify docs1 reviewer 1 --subject "$(git rev-parse HEAD)"
+```
+
+`--subject` names the version of the work, in a word of your own. A review for another version is refused, and so is one that leaves the word out when the result has it. A result without a version cannot get one from the reviewer. If the work changes after the result, use a new task or a retry. Flow compares the two words and does not know what they mean. With git, use the full commit of the head that was reviewed: it stays the same when something else lands first, and every new commit asks for a new review.
+
+`show` then has `"review":"subject"`. Without a version, also in a journal from before this option, it has `"review":"no version given"`, and the desk shows `REVIEWED` in place of `VERIFIED`.
+
+The word stands in the thread, as an event after the result. So it survives an older KOVAN that writes the same journal during an update. An older KOVAN does not ask for the word when it records a review: such a review reads `no version given`, although the result names one.
+
 | Situation | Action |
 | --- | --- |
 | Lost response | Query `show ID`. Replay the same submission with its original ID and arguments. Conflicting content is refused. A repeated start is refused. An identical result returns the recorded outcome. |

@@ -23,9 +23,10 @@ const HELP: &str = "kovan [-S SOCKET | -L SERVER] flow [--via FILE HOST] PROJECT
   status | tick | show ID        Inspect, refresh scheduling, or open a thread
   mail NAME | read ID NAME SEQ   List unread events or acknowledge through SEQ
   quiet NAME FROM TO             Mute alerts between UTC hours (0 0 clears)
-  seen|accept|decline|started|heartbeat|cancel|stopped|verify ID ACTOR ATTEMPT
+  seen|accept|decline|started|heartbeat|cancel|stopped ID ACTOR ATTEMPT
+  verify ID ACTOR ATTEMPT [--subject WORD]  For the version that the result names
   ask|answer ID ACTOR ATTEMPT TEXT
-  result ID WORKER ATTEMPT ok|failed|partial SUMMARY EVIDENCE
+  result ID WORKER ATTEMPT ok|failed|partial SUMMARY EVIDENCE [--subject WORD]
   retry ID ORIGIN ATTEMPT NEW_ID  Reassign closed unsuccessful work once
   watch NAME SECONDS             Refresh queue and show new alerts
   serve NAME SECONDS             Opt in to fixed inventory checks only
@@ -106,6 +107,12 @@ struct Job {
     evidence: String,
     summary: String,
 }
+/// The event right after a result that names the version of the work, an opaque word. It is no field
+/// of the job: an older KOVAN that writes the journal drops the fields it does not know, and keeps the
+/// thread as it is.
+const SUBJECT: &str = "subject";
+/// A review that nobody can tie to a version. Not the same as a checked version.
+const NO_VERSION: &str = "no version given";
 impl Job {
     fn new(project: &str, id: &str, origin: &str, skill: &str, title: &str, at: u64) -> Self {
         let mut j = Self {
@@ -198,6 +205,40 @@ impl Job {
             );
         }
     }
+    /// The version that the result names. None: nobody said. An error: the thread contradicts itself.
+    fn subject(&self) -> io::Result<Option<&str>> {
+        let mut named = (0..self.events.len()).filter(|i| self.events[*i].kind == SUBJECT);
+        let Some(i) = named.next() else {
+            return Ok(None);
+        };
+        let event = &self.events[i];
+        let result = i.checked_sub(1).map(|i| &self.events[i]);
+        let fits = result.is_some_and(|r| {
+            matches!(r.kind.as_str(), "result" | "late_result") && r.actor == event.actor
+        });
+        check(
+            fits && !event.body.is_empty() && named.next().is_none(),
+            "the version of the result is not consistent",
+        )?;
+        Ok(Some(&event.body))
+    }
+    /// A review counts for a version only if its own event names the one of the result. An older KOVAN
+    /// can record a review without looking at the version.
+    fn review(&self) -> &'static str {
+        let reviewed = self.events.iter().rfind(|e| e.kind == "verified");
+        match (&self.state, self.subject(), reviewed) {
+            (Verified, Ok(Some(word)), Some(event)) if event.body == word => "subject",
+            (Verified, ..) => NO_VERSION,
+            _ => "none",
+        }
+    }
+    /// The job as callers see it.
+    fn reply(&self) -> Value {
+        let mut value = json!(self);
+        value["subject"] = self.subject().ok().flatten().into();
+        value["review"] = self.review().into();
+        value
+    }
     fn assign(&mut self, w: &Worker, at: u64) {
         self.pin = Some(w.pin.clone());
         self.worker = w.name.clone();
@@ -227,6 +268,14 @@ impl Job {
         };
         let mut body = "";
         let mut kind = op;
+        let (args, subject) = match (op, args) {
+            ("result", [rest @ .., "--subject", word]) if rest.len() == 3 => (rest, Some(*word)),
+            ("verify", ["--subject", word]) => (&args[..0], Some(*word)),
+            _ => (args, None),
+        };
+        if let Some(word) = subject {
+            text(word, 128)?;
+        }
         // Only a scheduler tick reports an outstanding offer or closes a
         // cancellation. Worker actions still check the heartbeat lease.
         if matches!(self.state, Accepted | Running) {
@@ -292,7 +341,8 @@ impl Job {
                     return check(
                         self.outcome == *status
                             && self.summary == *summary
-                            && self.evidence == *evidence,
+                            && self.evidence == *evidence
+                            && self.subject()? == subject,
                         "conflicting result",
                     )
                     .map_err(|e| super::refuse("conflict", e));
@@ -315,6 +365,16 @@ impl Job {
                 body = summary;
             }
             ("verify", Result, []) if !worker && !owner && actor != "system" => {
+                let named = self.subject()?;
+                check(
+                    named == subject,
+                    match (named, subject) {
+                        (Some(_), None) => "the result names a version; verify it with --subject",
+                        (None, _) => "the result names no version",
+                        _ => "the result is for another version",
+                    },
+                )?;
+                body = subject.unwrap_or(NO_VERSION);
                 self.state = Verified;
                 to = self.origin.clone();
                 kind = "verified";
@@ -322,6 +382,9 @@ impl Job {
             _ => return Err(io::Error::other("wrong actor, arguments or task state")),
         }
         self.event(at, kind, actor, &to, body);
+        if let ("result", Some(word)) = (op, subject) {
+            self.event(at, SUBJECT, actor, "", word);
+        }
         Ok(())
     }
 }
@@ -459,6 +522,7 @@ impl Store {
         let jobs:Vec<_>=self.jobs.iter().filter(|j|j.project==project).map(|j|
             json!({"id":j.id,"title":j.title,"worker":j.worker,"attempt":j.attempt,"state":j.state,
             "overdue":j.overdue(at),"origin":j.origin,"skill":j.skill,"outcome":j.outcome,
+            "subject":j.subject().ok().flatten(),"review":j.review(),
             "server":j.pin.as_ref().map(|p|p.server)})
         ).collect();
         json!({"project":project,"workers":workers,"jobs":jobs})
@@ -670,7 +734,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     "conflicting retry",
                 )
                 .map_err(|e| super::refuse("conflict", e))?;
-                return Ok(json!(existing));
+                return Ok(existing.reply());
             }
             let mut job = Job::new(project, id, owner, &original.skill, &original.title, at);
             job.previous = Some(old.to_string());
@@ -680,7 +744,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 .ok_or_else(|| io::Error::other("attempt overflow"))?;
             db.jobs.push(job);
             db.dispatch(project, &db.scan(mux, project), mux)?;
-            json!(db.jobs.last())
+            db.jobs.last().map(Job::reply).into()
         }
         ["submit", id, origin, skill, title] => {
             session_name(id)?;
@@ -697,12 +761,12 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     "request ID conflict",
                 )
                 .map_err(|e| super::refuse("conflict", e))?;
-                return Ok(json!(j));
+                return Ok(j.reply());
             }
             db.jobs
                 .push(Job::new(project, id, origin, skill, title, at));
             db.dispatch(project, &db.scan(mux, project), mux)?;
-            json!(db.jobs.last())
+            db.jobs.last().map(Job::reply).into()
         }
         [op @ ("status" | "tick")] => {
             let scan = db.scan(mux, project);
@@ -747,7 +811,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 .find(|j| j.project == project && j.id == *id)
                 .ok_or_else(|| io::Error::other("unknown task in project"))?;
             match (*op, rest) {
-                ("show", []) => return Ok(json!(j)),
+                ("show", []) => return Ok(j.reply()),
                 ("read", [actor, seq]) => {
                     let n = seq.parse::<usize>().unwrap_or(0);
                     check(
@@ -780,7 +844,7 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                 }
                 _ => return Err(io::Error::other(HELP)),
             }
-            json!(j)
+            j.reply()
         }
         _ => return Err(io::Error::other(HELP)),
     };
@@ -877,6 +941,14 @@ fn monitor(mux: &Mux, project: &str, mode: &str, name: &str, seconds: &str) -> i
     }
     Ok(())
 }
+/// The state for a person. A review without a version does not read like a checked version.
+fn state_word(job: &Value) -> String {
+    if job["review"] == NO_VERSION {
+        "reviewed".into()
+    } else {
+        super::clean(job["state"].as_str().unwrap_or(""))
+    }
+}
 fn display(data: &Value) -> io::Result<()> {
     render(&mut io::stdout().lock(), data)
 }
@@ -912,7 +984,7 @@ fn render(out: &mut impl Write, data: &Value) -> io::Result<()> {
         let state = if j["overdue"] == true {
             "overdue".to_string()
         } else {
-            s(&j["state"])
+            state_word(j)
         };
         // #42: a task with no recorded server prints "-", never a guessed one.
         let server = j["server"]
@@ -1120,6 +1192,149 @@ mod tests {
             "coordinator refused request"
         );
         assert_eq!(refusal_text(None), "coordinator refused request");
+    }
+    #[test]
+    fn a_review_is_for_the_version_of_the_result() {
+        let result = |word: Option<&'static str>| {
+            let mut job = accepted();
+            job.advance("started", "reader", "1", &[], 5).unwrap();
+            let args = ["ok", "done", "ref", "--subject", word.unwrap_or("")];
+            let n = if word.is_some() { 5 } else { 3 };
+            job.advance("result", "reader", "1", &args[..n], 6).unwrap();
+            job
+        };
+        let mut job = result(Some("tree-1"));
+        // The same result again is the same only for the same version.
+        for (args, same) in [
+            (&["ok", "done", "ref", "--subject", "tree-1"][..], true),
+            (&["ok", "done", "ref", "--subject", "tree-2"], false),
+            (&["ok", "done", "ref"], false),
+        ] {
+            assert_eq!(job.advance("result", "reader", "1", args, 7).is_ok(), same);
+        }
+        assert_eq!(job.reply()["review"], "none");
+        let before = json!(job);
+        for (args, why) in [
+            (&["--subject", "tree-2"][..], "another version"),
+            (&[], "--subject"),
+            (&["--subject", ""], "printable"),
+            (&["--subject", &"x".repeat(129)], "printable"),
+            (&["--subject"], "wrong actor, arguments"),
+        ] {
+            let error = job.advance("verify", "judge", "1", args, 8).unwrap_err();
+            assert!(error.to_string().contains(why), "{args:?}: {error}");
+        }
+        assert_eq!(json!(job), before);
+        let checked = &["--subject", "tree-1"];
+        job.advance("verify", "judge", "1", checked, 9).unwrap();
+        assert_eq!(job.events.last().unwrap().body, "tree-1");
+        let shown = job.reply();
+        assert_eq!(
+            (&shown["review"], &shown["subject"]),
+            (&json!("subject"), &json!("tree-1"))
+        );
+        assert_eq!(state_word(&shown), "verified");
+        // A result without a version cannot get one from the reviewer.
+        let mut job = result(None);
+        assert!(job.advance("verify", "judge", "1", checked, 9).is_err());
+        job.advance("verify", "judge", "1", &[], 9).unwrap();
+        let shown = job.reply();
+        assert_eq!(
+            (&shown["state"], &shown["review"]),
+            (&json!("verified"), &json!(NO_VERSION))
+        );
+        assert_eq!(state_word(&shown), "reviewed");
+    }
+    /// What 0.9.0-alpha.5 writes back: the fields that it knows, and nothing else.
+    fn rewritten_by_an_older_kovan(job: &Job) -> Job {
+        let keep = |value: &Value, names: &str| -> Value {
+            let of = value.as_object().unwrap();
+            let known = names.split(' ').map(|n| (n.to_string(), of[n].clone()));
+            Value::Object(known.collect())
+        };
+        let whole = json!(job);
+        let mut old = keep(
+            &whole,
+            "project id origin skill title worker pin attempt previous state events read heartbeat_ms outcome evidence summary",
+        );
+        let events = whole["events"].as_array().unwrap();
+        old["events"] = events
+            .iter()
+            .map(|e| keep(e, "seq at_ms kind actor to body"))
+            .collect();
+        serde_json::from_value(old).unwrap()
+    }
+    #[test]
+    fn an_older_kovan_that_writes_the_journal_keeps_the_version() {
+        let mut job = accepted();
+        job.advance("started", "reader", "1", &[], 5).unwrap();
+        let named = &["ok", "done", "ref", "--subject", "tree-1"];
+        job.advance("result", "reader", "1", named, 6).unwrap();
+        let mut job = rewritten_by_an_older_kovan(&job);
+        assert_eq!(job.reply()["subject"], "tree-1");
+        // The rule still stands after it.
+        assert!(job.advance("verify", "judge", "1", &[], 7).is_err());
+        let other = &["--subject", "tree-2"];
+        assert!(job.advance("verify", "judge", "1", other, 7).is_err());
+        assert_eq!(job.reply()["review"], "none");
+        // An older KOVAN records a review without asking for the version.
+        let mut blind = rewritten_by_an_older_kovan(&job);
+        blind.state = Verified;
+        blind.event(8, "verified", "judge", "author", "");
+        let shown = blind.reply();
+        assert_eq!(
+            (&shown["review"], &shown["subject"]),
+            (&json!(NO_VERSION), &json!("tree-1"))
+        );
+        assert_eq!(state_word(&shown), "reviewed");
+        job.advance("verify", "judge", "1", &["--subject", "tree-1"], 8)
+            .unwrap();
+        assert_eq!(
+            rewritten_by_an_older_kovan(&job).reply()["review"],
+            "subject"
+        );
+    }
+    #[test]
+    fn a_thread_that_contradicts_itself_is_for_no_version() {
+        let named = |also: fn(&mut Job)| {
+            let mut job = accepted();
+            job.advance("started", "reader", "1", &[], 5).unwrap();
+            let args = &["ok", "done", "ref", "--subject", "tree-1"];
+            job.advance("result", "reader", "1", args, 6).unwrap();
+            also(&mut job);
+            job
+        };
+        let cases: [fn(&mut Job); 4] = [
+            |job| job.event(7, SUBJECT, "reader", "", "tree-2"),
+            |job| job.events.last_mut().unwrap().actor = "judge".into(),
+            |job| job.events.last_mut().unwrap().body.clear(),
+            |job| {
+                let n = job.events.len();
+                job.events.swap(n - 1, n - 2);
+            },
+        ];
+        for also in cases {
+            let mut job = named(also);
+            for args in [&["--subject", "tree-1"][..], &["--subject", "tree-2"], &[]] {
+                assert!(job.advance("verify", "judge", "1", args, 9).is_err());
+            }
+            assert_eq!(job.reply()["subject"], Value::Null);
+            job.state = Verified;
+            job.event(9, "verified", "judge", "author", "tree-1");
+            assert_eq!(job.reply()["review"], NO_VERSION);
+        }
+    }
+    #[test]
+    fn a_journal_from_before_has_no_version() {
+        let mut job = reviewed();
+        job.advance("verify", "judge", "1", &[], 9).unwrap();
+        assert!(json!(job).get("subject").is_none());
+        assert_eq!(job.reply()["review"], NO_VERSION);
+        // Other actions do not take the option.
+        let mut job = accepted();
+        assert!(job
+            .advance("started", "reader", "1", &["--subject", "a"], 5)
+            .is_err());
     }
     fn accepted() -> Job {
         let mut job = Job::new("studio", "docs", "author", "review", "Docs", 1);
