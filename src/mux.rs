@@ -787,6 +787,18 @@ impl Mux {
         // Only the agent arm captures a screen to classify it.
         let (state, detail, read_status) = if entry.dead {
             ("down".into(), "pane process exited".into(), ReadStatus::Ok)
+        } else if let Some((_, "waiting")) = event {
+            (
+                "working".into(),
+                "pane_report_waiting".into(),
+                ReadStatus::Ok,
+            )
+        } else if let Some((_, "paused")) = event {
+            (
+                "blocked".into(),
+                "pane_report_paused".into(),
+                ReadStatus::Ok,
+            )
         } else if let Some((_, state)) = event {
             (
                 state.to_owned(),

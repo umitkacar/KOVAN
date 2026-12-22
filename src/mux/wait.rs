@@ -41,6 +41,7 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
                             | "working"
                             | "background"
                             | "waiting"
+                            | "paused"
                             | "blocked"
                             | "done"
                             | "down"
@@ -48,7 +49,7 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Options<'a>> {
                     ) || states.contains(&state)
                     {
                         return Err(invalid(
-                            "choose distinct states from idle, working, background, waiting, blocked, done, down, unknown",
+                            "choose distinct states from idle, working, background, waiting, paused, blocked, done, down, unknown",
                         ));
                     }
                     states.push(state);
@@ -163,6 +164,10 @@ fn remaining(end: Instant) -> io::Result<Duration> {
 
 // Preserve existing working matches. Refine only for explicitly requested modes.
 fn observed_state<'a>(states: &[&str], pane: &'a Pane) -> &'a str {
+    if pane.state == "blocked" && pane.detail == "pane_report_paused" && states.contains(&"paused")
+    {
+        return "paused";
+    }
     let mode = super::home::activity::label(&pane.state, pane.activity.work_mode);
     if states.contains(&mode) {
         mode

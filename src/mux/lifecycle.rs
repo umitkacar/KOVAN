@@ -82,7 +82,10 @@ pub(super) fn fresh(value: &str, at: u64) -> Option<(&str, &str)> {
     let state = parts.next()?;
     if parts.next().is_some()
         || at.checked_sub(time)? > 30_000
-        || !matches!(state, "working" | "blocked" | "idle" | "done")
+        || !matches!(
+            state,
+            "working" | "blocked" | "idle" | "done" | "waiting" | "paused"
+        )
     {
         return None;
     }
@@ -146,7 +149,9 @@ impl Mux {
         let time = now();
         let record = format!("{time}/{kind}/{state}");
         if fresh(&record, time).is_none() {
-            return Err(io::Error::other("expected working, blocked, done or idle"));
+            return Err(io::Error::other(
+                "expected working, blocked, done, idle, waiting or paused",
+            ));
         }
         let pid = self.query(&["display-message", "-p", "-t", id, "#{pane_pid}"])?;
         let owner = pid
@@ -267,6 +272,15 @@ impl Mux {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn waiting_and_paused_expire_like_other_reports() {
+        for state in ["waiting", "paused"] {
+            let record = format!("1/codex/{state}");
+            assert_eq!(fresh(&record, 30001), Some(("codex", state)));
+            assert_eq!(fresh(&record, 30002), None);
+        }
+    }
+
     #[test]
     fn expiration_is_explicit() {
         assert_eq!(fresh("1/codex/idle", 30001), Some(("codex", "idle")));

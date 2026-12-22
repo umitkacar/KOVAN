@@ -60,7 +60,34 @@ tmux -S "$socket" select-window -t states:first
 "$bin" -S "$socket" list | jq -e --arg p "$pane" '
     any(.[]; .id==$p and .state=="done" and .attention==true)
 ' >/dev/null
-echo 'PASS  pane report, next-window focus, clearing, expiration and caller scope'
+
+for state in waiting paused; do
+    pane=$(tmux -S "$socket" new-window -d -P -F '#{pane_id}' /bin/sh -c '
+        "$1" report codex "$2" || exit 1
+        echo PUBLISHED
+        tmux wait-for "finish-$2"
+    ' kovan-report "$bin" "$state")
+    wait_line PUBLISHED
+    if [[ $state == waiting ]]; then legacy=working; else legacy=blocked; fi
+    for want in "$state" "$legacy"; do
+        "$bin" -S "$socket" wait "$pane" --until "$want" --timeout-ms 2000 --json |
+            jq -e --arg want "$want" '.matched and .state==$want' >/dev/null || fail "wait $want"
+    done
+    "$bin" -S "$socket" snapshot | jq -e --argjson p "${pane#%}" --arg legacy "$legacy" '
+        any(.panes[]; .pin.pane==$p and .state==$legacy and .pane_state==$legacy and .state_source=="report"
+        and (if $legacy=="working" then .work_mode=="waiting" else .state_reason=="pane_report_paused" end))
+    ' >/dev/null || fail "snapshot $state"
+    "$bin" -S "$socket" inbox --all --json > "$dir/export.json"
+    "$bin" fleet "local=$dir/export.json" > "$dir/fleet"
+    if [[ $state == waiting ]]; then
+        jq -e '.working==1' "$dir/export.json" >/dev/null
+        grep -Fq '1 working' "$dir/fleet"
+    else
+        jq -e --arg p "$pane" 'any(.items[]; .id==$p and .state=="blocked")' "$dir/export.json" >/dev/null
+        grep -F " $pane " "$dir/fleet" | grep -q blocked
+    fi
+    tmux -S "$socket" wait-for -S "finish-$state"
+done
 
 # A new foreground job must not inherit a recent report from the same shell.
 if [[ $(uname) == Linux ]]; then
@@ -87,3 +114,4 @@ if [[ $(uname) == Linux ]]; then
         any(.panes[]; .pin.pane==$p and .state_source!="report" and .captured_ms==.evidence_ms)' >/dev/null ||
         fail "snapshot retained stale evidence"
 fi
+echo 'PASS  pane report, process binding, waiting, paused, focus, clearing, expiration and caller scope'
