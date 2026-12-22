@@ -4,12 +4,13 @@
 //! A client that joined the two would join two moments, so this read carries both.
 use super::{
     home::activity::{Feed, WorkMode},
+    hook,
     inbox::clean,
-    lifecycle,
+    join, lifecycle,
     machines::Operator,
     Kind, Mux,
 };
-use crate::detect::launcher;
+use crate::{detect::launcher, observe::hook::Record};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -17,11 +18,14 @@ use std::{
     time::Duration,
 };
 
+pub(super) mod views;
+
 const VERSION: u8 = 1;
 const IDENTITY: &str = "#{pid} #{start_time} #{session_id} #{window_id} #{pane_id} #{pane_pid}";
 
 /// The same six numbers, under the same names, as the pin of `machines --json`.
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Pin {
     server: u32,
     started: u64,
@@ -33,6 +37,10 @@ struct Pin {
 }
 
 impl Pin {
+    fn session(&self) -> Session {
+        (self.server, self.started, self.session)
+    }
+
     fn parse(row: &str) -> io::Result<Self> {
         let bad = || io::Error::other("invalid pane identity");
         let fields: Vec<&str> = row.split(' ').collect();
@@ -107,6 +115,19 @@ struct Row {
     state_reason: String,
     active: bool,
     synchronized: bool,
+    /// Each fact with its witness. Only where the agent's own hooks have recorded something.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    signals: Vec<join::Signal>,
+}
+
+/// The record of the agent's hooks and the last output of the window, in one text after the pin:
+/// `SECONDS RECORD`.
+fn witness(text: &str, process: Option<Process>, reading: join::Reading) -> Option<(u64, Record)> {
+    let (printed_s, record) = text.split_once(' ')?;
+    let record = Record::parse(record)?;
+    let process = process?;
+    (record.process == (process.pid, process.started) && reading.accepts(&record))
+        .then_some((printed_s.parse().unwrap_or(u64::MAX), record))
 }
 
 #[derive(Debug, Serialize)]
@@ -123,6 +144,8 @@ struct Snapshot {
     panes: Vec<Row>,
     #[serde(skip_serializing_if = "Option::is_none")]
     clients: Option<Vec<Client>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    views: Option<Vec<views::View>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -163,9 +186,57 @@ fn parse_clients(raw: &str) -> io::Result<Clients> {
     Ok(clients)
 }
 
-fn read_clients(mux: &Mux) -> io::Result<Clients> {
-    let format = format!("#{{client_pid}} #{{client_created}} {IDENTITY}");
-    parse_clients(&mux.query(&["-N", "list-clients", "-F", &format])?)
+fn read_clients(mux: &Mux, grant: Option<&Operator>) -> io::Result<Clients> {
+    let format = scoped("#{client_pid} #{client_created} ", IDENTITY);
+    let raw = mux.query(&["-N", "list-clients", "-F", &format])?;
+    parse_clients(&in_scope(&raw, grant)?.join("\n"))
+}
+
+/// A session of one server: its process, its start and the number of the session.
+type Session = (u32, u64, u32);
+
+/// The sessions that have a granted name right now.
+fn sessions(mux: &Mux, grant: &Operator) -> io::Result<HashSet<Session>> {
+    let format = scoped("", "#{pid} #{start_time} #{s/^.//:session_id}");
+    let raw = mux.query(&["-N", "list-sessions", "-F", &format])?;
+    in_scope(&raw, Some(grant))?
+        .into_iter()
+        .map(|line| {
+            let mut fields = line.split(' ');
+            let session = (|| {
+                Some((
+                    fields.next()?.parse().ok()?,
+                    fields.next()?.parse().ok()?,
+                    fields.next()?.parse().ok()?,
+                ))
+            })();
+            session.ok_or_else(|| io::Error::other("invalid session identity"))
+        })
+        .collect()
+}
+
+/// Every look at the server carries the socket and the name of the session in the same line. A session
+/// can get another name between two looks, so an answer of one look says nothing about another one.
+fn scoped(before: &str, identity: &str) -> String {
+    format!("{before}{identity}\x1f#{{socket_path}}\x1f#{{session_name}}")
+}
+
+/// The lines of the granted sessions, without the two.
+fn in_scope<'a>(raw: &'a str, grant: Option<&Operator>) -> io::Result<Vec<&'a str>> {
+    let mut lines = Vec::new();
+    for line in raw.lines() {
+        let mut fields = line.splitn(3, '\x1f');
+        let mut field = || {
+            fields
+                .next()
+                .ok_or_else(|| io::Error::other("invalid pane identity"))
+        };
+        let (sample, socket, session) = (field()?, field()?, field()?);
+        if granted(grant, socket, session)? {
+            lines.push(sample);
+        }
+    }
+    Ok(lines)
 }
 
 fn stable_clients(before: Clients, after: Clients, panes: &[Row]) -> Vec<Client> {
@@ -232,12 +303,35 @@ fn granted(grant: Option<&Operator>, socket: &str, session: &str) -> io::Result<
     Ok(grant.lists(socket, session))
 }
 
-fn read(mux: &Mux, names: bool, clients: bool, grant: Option<&Operator>) -> io::Result<Snapshot> {
+fn read(
+    mux: &Mux,
+    names: bool,
+    clients: bool,
+    views: bool,
+    grant: Option<&Operator>,
+) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
-    let clients_before = clients.then(|| read_clients(mux)).transpose()?;
+    // The first and the last look are for the grant alone. What was not granted at one of them is in no
+    // member, whatever name the session had in between.
+    let first = grant.map(|g| sessions(mux, g)).transpose()?;
+    // An unavailable view ledger must withhold all correlations, even if
+    // only the second sample fails. Pane observation remains independent.
+    let initial = views.then(views::sample).and_then(Result::ok);
+    let clients_before = (clients || initial.is_some())
+        .then(|| read_clients(mux, grant))
+        .transpose()?;
     let identity = format!("#{{pane_synchronized}} {IDENTITY}");
-    let format = format!("{identity}\x1f{}", super::PANE_FORMAT);
+    let format = format!(
+        "{identity} #{{window_activity}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
+        hook::OPTION,
+        super::PANE_FORMAT
+    );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
+    let reading = join::Reading {
+        captured_ms,
+        wall_ms: lifecycle::now(),
+        boot_ms: hook::since_boot(),
+    };
     let mut feed = Feed::load();
     let mut rows = Vec::new();
     for (prefix, entry) in super::parse_rows(&raw, true)? {
@@ -245,7 +339,15 @@ fn read(mux: &Mux, names: bool, clients: bool, grant: Option<&Operator>) -> io::
         if !granted(grant, entry.socket_path, entry.session_name)? {
             continue;
         }
-        let (pin, synchronized) = pane_sample(prefix)?;
+        let (identity, rest) = prefix
+            .match_indices(' ')
+            .nth(6)
+            .map(|(at, _)| (&prefix[..at], &prefix[at + 1..]))
+            .ok_or_else(|| io::Error::other("invalid pane identity"))?;
+        let (pin, synchronized) = pane_sample(identity)?;
+        if !first.as_ref().is_none_or(|s| s.contains(&pin.session())) {
+            continue;
+        }
         let process = process(&pin);
         feed.drop_before(pin.started);
         let pane = mux.classify_entry(&entry, captured_ms, Duration::from_secs(2), &feed);
@@ -253,6 +355,30 @@ fn read(mux: &Mux, names: bool, clients: bool, grant: Option<&Operator>) -> io::
             .activity
             .activity_observed_at
             .filter(|_| pane.activity.activity_status == "fresh");
+        let mut state = pane.state;
+        let mut work_mode = pane.activity.work_mode;
+        let mut state_source = pane.activity.state_source;
+        let mut state_reason = clean(&pane.activity.state_reason);
+        let mut signals = Vec::new();
+        let mut evidence_ms = evidence(entry.report, counted, captured_ms);
+        if let Some((printed_s, record)) = witness(rest, process, reading) {
+            let screen = join::Screen {
+                state: &state,
+                mode: work_mode,
+                // tmux gives whole seconds, and other panes were read since it did.
+                still_ms: captured_ms
+                    .saturating_sub(printed_s.saturating_add(1).saturating_mul(1000)),
+            };
+            signals = join::signals(screen, &record, reading);
+            let verdict = join::join(screen, &record, reading, || hook::below(record.process.0));
+            if let Some(verdict) = verdict {
+                state = verdict.state.into();
+                work_mode = verdict.mode;
+                state_source = "hook";
+                state_reason = verdict.reason.into();
+                evidence_ms = reading.wall(verdict.at_ms);
+            }
+        }
         let names = names.then(|| Names {
             session: clean(entry.session_name),
             window: clean(&pane.window),
@@ -267,40 +393,47 @@ fn read(mux: &Mux, names: bool, clients: bool, grant: Option<&Operator>) -> io::
             pin,
             process,
             captured_ms,
-            evidence_ms: evidence(entry.report, counted, captured_ms),
+            evidence_ms,
             names,
             agent: pane.agent,
             kind: pane.kind,
-            state: pane.state,
-            work_mode: pane.activity.work_mode,
+            state,
+            work_mode,
             pane_state: pane.activity.pane_state,
-            state_source: pane.activity.state_source,
-            state_reason: clean(&pane.activity.state_reason),
+            state_source,
+            state_reason,
             active: pane.active,
             synchronized,
+            signals,
         });
     }
-    let format = format!("{identity}\x1f#{{socket_path}}\x1f#{{session_name}}");
-    let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
-    let mut after = HashSet::new();
-    for line in raw.lines() {
-        let mut fields = line.splitn(3, '\x1f');
-        let mut field = || {
-            fields
-                .next()
-                .ok_or_else(|| io::Error::other("invalid pane identity"))
-        };
-        let (sample, socket, session) = (field()?, field()?, field()?);
-        // A session can get another name during the pass.
-        if granted(grant, socket, session)? {
-            after.insert(pane_sample(sample)?);
-        }
-    }
-    let (panes, skipped) = settle(rows, &after, process);
-    let clients = match clients_before {
-        Some(before) => Some(stable_clients(before, read_clients(mux)?, &panes)),
+    let raw = mux.query(&["-N", "list-panes", "-a", "-F", &scoped("", &identity)])?;
+    let after = in_scope(&raw, grant)?
+        .into_iter()
+        .map(pane_sample)
+        .collect::<io::Result<HashSet<_>>>()?;
+    let (mut panes, mut skipped) = settle(rows, &after, process);
+    let mut stable = match clients_before {
+        Some(before) => Some(stable_clients(before, read_clients(mux, grant)?, &panes)),
         None => None,
     };
+    let leases = initial.and_then(|before| Some((before, views::sample().ok()?)));
+    if let Some(last) = grant.map(|g| sessions(mux, g)).transpose()? {
+        let seen = panes.len();
+        panes.retain(|row| last.contains(&row.pin.session()));
+        skipped += seen - panes.len();
+        if let Some(clients) = &mut stable {
+            clients.retain(|client| last.contains(&client.pin.session()));
+        }
+    }
+    let views = leases.map(|(before, after)| {
+        views::settle(
+            before,
+            &after,
+            stable.as_deref().unwrap_or_default(),
+            &panes,
+        )
+    });
     Ok(Snapshot {
         version: VERSION,
         captured_ms,
@@ -308,17 +441,21 @@ fn read(mux: &Mux, names: bool, clients: bool, grant: Option<&Operator>) -> io::
         skipped,
         limited: grant.is_some(),
         panes,
-        clients,
+        clients: stable.filter(|_| clients),
+        views,
     })
 }
 
 pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
     let mut seen = HashSet::new();
     for &flag in flags {
-        if !matches!(flag, "--json" | "--names" | "--clients" | "--operator") || !seen.insert(flag)
+        if !matches!(
+            flag,
+            "--json" | "--names" | "--clients" | "--views" | "--operator"
+        ) || !seen.insert(flag)
         {
             return Err(io::Error::other(
-                "use kovan snapshot [--json] [--names] [--clients] [--operator]",
+                "use kovan snapshot [--json] [--names] [--clients] [--views] [--operator]",
             ));
         }
     }
@@ -332,6 +469,7 @@ pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
         mux,
         seen.contains("--names"),
         seen.contains("--clients"),
+        seen.contains("--views"),
         grant.as_ref(),
     )?)?;
     text.push(b'\n');
@@ -353,7 +491,7 @@ mod tests {
         started: 70,
     });
 
-    fn row(identity: &str) -> Row {
+    pub(super) fn row(identity: &str) -> Row {
         Row {
             pin: Pin::parse(identity).unwrap(),
             process: AGENT,
@@ -369,6 +507,7 @@ mod tests {
             state_reason: "osc_title_working".into(),
             active: true,
             synchronized: false,
+            signals: Vec::new(),
         }
     }
 
@@ -493,6 +632,12 @@ mod tests {
         }
         assert!(granted(Some(&grant), "/a/t", "one").is_err());
         assert!(granted(None, "/a/t", "any").unwrap());
+
+        let raw = "1 a\x1f/a/s\x1fone\n2 b\x1f/a/s\x1fother\n3 c\x1f/a/s\x1ftwo";
+        assert_eq!(in_scope(raw, Some(&grant)).unwrap(), ["1 a", "3 c"]);
+        assert_eq!(in_scope(raw, None).unwrap(), ["1 a", "2 b", "3 c"]);
+        assert!(in_scope("1 a\x1f/a/t\x1fone", Some(&grant)).is_err());
+        assert!(in_scope("1 a", None).is_err());
     }
 
     #[test]
@@ -519,6 +664,7 @@ mod tests {
             skipped: 0,
             clients: None,
             limited: false,
+            views: None,
             panes: vec![row("10 1700000000 $0 @0 %0 500")],
         })
         .unwrap();

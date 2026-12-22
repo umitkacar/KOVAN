@@ -90,4 +90,75 @@ chmod 755 "$dir/end/lib/kovan/tmux"
 [[ $(tmux -S "$socket" list-sessions -F '#{session_name}' | sort | xargs) == "closed elsewhere" ]] || fail "the name did not change"
 jq -e '.limited==true and .panes==[] and .clients==[]' "$dir/some.json" >/dev/null || fail "$(cat "$dir/some.json")"
 tmux -S "$socket" rename-session -t '=elsewhere' open
+
+# And at every other look. A pass has six: sessions, clients, panes, panes, clients, sessions. The session
+# that is not granted takes the granted name after one of them and gives it back after a later one.
+cat > "$dir/end/lib/kovan/tmux" <<EOF
+#!/bin/sh
+real="$dir/end/lib/kovan/real"
+"\$real" "\$@"
+rc=\$?
+[ -n "\$COUNT_LOOKS" ] || exit \$rc
+case " \$* " in *" list-panes "*|*" list-clients "*|*" list-sessions "*)
+    n=\$((\$(cat "$dir/n") + 1)); echo \$n > "$dir/n"
+    [ \$n != "\$NAME_FROM" ] || "\$real" -S "$socket" rename-session -t "\$SESSION" open
+    [ \$n != "\$NAME_TO" ] || "\$real" -S "$socket" rename-session -t "\$SESSION" closed ;;
+esac
+exit \$rc
+EOF
+look() {   # look FROM TO
+    echo 0 > "$dir/n"
+    COUNT_LOOKS=1 NAME_FROM=$1 NAME_TO=$2 "$bin" -S "$socket" snapshot --operator --names --clients --views > "$dir/some.json"
+}
+SESSION=$(tmux -S "$socket" display-message -p -t '=closed:' '#{session_id}')
+export SESSION
+# It also has a view of its own, which needs no client in that session.
+export XDG_STATE_HOME="$dir/state"
+pin=$(tmux -S "$socket" display-message -p -t '=closed:planted-window' '#{pid}.#{start_time}.#{session_id}.#{window_id}.#{pane_id}.#{pane_pid}' | tr -d '@$%')
+tmux -S "$other" new-session -d -s closed -x 100 -y 30 /usr/bin/env -u TMUX -u TMUX_PANE XDG_STATE_HOME="$XDG_STATE_HOME" \
+    "$bin" -S "$socket" machine-join "$pin" --interactive --own-window --view 0123456789abcdef0123456789abcdef
+views=0
+if [[ $(uname) == Linux ]]; then
+    for _ in {1..100}; do
+        views=$("$bin" -S "$socket" snapshot --views | jq '.views|length')
+        [[ $views -eq 1 ]] && break
+        sleep 0.05
+    done
+    [[ $views -eq 1 ]] || fail "the view did not register"
+fi
+look 0 0
+[[ $(cat "$dir/n") == 6 ]] || fail "the pass has $(cat "$dir/n") looks, not 6"
+jq -e '(.clients|length)==1 and .panes[0].session=="open"' "$dir/some.json" >/dev/null || fail "$(cat "$dir/some.json")"
+tmux -S "$socket" rename-session -t '=open' held
+for from in 0 1 2 3 4 5; do
+    for to in 1 2 3 4 5 never; do
+        [[ $to == never || $to -gt $from ]] || continue
+        [[ $from$to != 0never ]] || continue
+        [[ $from != 0 ]] || tmux -S "$socket" rename-session -t "$SESSION" open
+        look $from $to
+        jq -e '.limited==true and .panes==[] and .clients==[] and (.views // [])==[]' "$dir/some.json" >/dev/null || fail "name after look $from, until look $to: $(cat "$dir/some.json")"
+        tmux -S "$socket" rename-session -t "$SESSION" closed
+    done
+done
+# The other way round: granted at the beginning and at the end, and another name in between. A member rests on
+# its own looks: the clients on 2 and 5, the panes on 3 and 4.
+for to in 1 2 3 4; do
+    for from in 2 3 4 5; do
+        [[ $from -gt $to ]] || continue
+        tmux -S "$socket" rename-session -t "$SESSION" open
+        look $from $to
+        clients=1 panes=true
+        if [[ $to -lt 2 || $from -ge 5 ]]; then clients=0; fi
+        if [[ $to -lt 4 && $from -ge 3 ]]; then clients=0 panes=false; fi
+        jq -e --argjson clients $clients --argjson panes $panes '.limited==true and (.clients|length)==$clients and ((.panes|length)>0)==$panes and ($panes or (.views // [])==[])' \
+            "$dir/some.json" >/dev/null || fail "no name between look $to and look $((from + 1)): $(cat "$dir/some.json")"
+    done
+done
+tmux -S "$socket" rename-session -t "$SESSION" closed
+# With the name during the whole pass it is the granted one, and its view is there as well.
+tmux -S "$socket" rename-session -t "$SESSION" open
+look 0 never
+jq -e --argjson views "$views" '(.panes|length)>=1 and (.clients|length)==1 and ((.views // [])|length)==$views' "$dir/some.json" >/dev/null || fail "$(cat "$dir/some.json")"
+tmux -S "$socket" rename-session -t "$SESSION" closed
+tmux -S "$socket" rename-session -t '=held' open
 echo 'PASS  only granted sessions, no document without a grant, and no trace of the others'

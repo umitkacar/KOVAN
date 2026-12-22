@@ -214,6 +214,35 @@ fn wrapped_default_model(row: &str) -> bool {
         && fields.all(|field| footer_word(field) && !matches!(field, "queued" | "interrupt"))
 }
 
+// Codex uses the same arrow for a recap and a queued message. Read
+// bottom-up so a queue edit hint survives wrapped text, and check the
+// preceding nonempty row for the queue heading before dropping the arrow.
+fn codex_status_rows(screen: &str) -> impl Iterator<Item = &str> {
+    let mut rows = screen
+        .lines()
+        .rev()
+        .filter(|s| !s.trim().is_empty())
+        .peekable();
+    let mut edit_hint = false;
+    std::iter::from_fn(move || {
+        let row = rows.next()?;
+        let text = row.trim();
+        edit_hint |= text.ends_with("edit last queued message");
+        if !edit_hint
+            && row.starts_with("  ↳ Recap: ")
+            && !rows.peek().is_some_and(|above| {
+                let above = above.trim().trim_start_matches("• ");
+                above.starts_with("Queued follow-up inputs")
+                    || above.starts_with("Messages to be submitted")
+                    || above.ends_with("send immediately)")
+            })
+        {
+            return Some(text.trim_start_matches("↳ "));
+        }
+        Some(text)
+    })
+}
+
 // A row Codex draws while a turn is pending: a queued follow-up (`↳ …`) or a row with the
 // `esc to interrupt` hint, the markers `codex_active_footer` reads. The bare words "queued"
 // or "interrupt" in an answer are not such a row.
@@ -230,11 +259,7 @@ fn codex_turn_row(row: &str) -> bool {
 // A pending turn in the eight non-empty rows above the composer. `below` counts the composer
 // row and the footer rows under it; rows are trimmed and counted exactly as `tail` is.
 fn codex_turn_above(screen: &str, below: usize) -> bool {
-    screen
-        .lines()
-        .rev()
-        .map(str::trim)
-        .filter(|row| !row.is_empty())
+    codex_status_rows(screen)
         .skip(below)
         .take(8)
         .any(codex_turn_row)
@@ -394,13 +419,7 @@ fn refine(
         }
     }
     if id == "codex" && !matches!(state, "working" | "blocked") && rule != "transcript_viewer" {
-        let recent: Vec<_> = screen
-            .lines()
-            .rev()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .take(9)
-            .collect();
+        let recent: Vec<_> = codex_status_rows(screen).take(9).collect();
         // Inspect the live footer and at most its adjacent status above the composer.
         let prompt_pos = recent.iter().position(|line| line.starts_with('›'));
         let limit = prompt_pos
@@ -2168,6 +2187,110 @@ fn live_codex_tip_below_current_turn() {
     assert_eq!(classify("codex", clear, "").0, "idle");
 }
 
+#[cfg(test)]
+mod shell_summary_cases {
+    use super::classify;
+
+    const SUMMARY: &str = "✻ Brewed for 32s · done 7:05 am · 2 shells still running";
+    const GOAL: &str = "                         ◎ /goal active (2h)";
+    const RECAP: &str =
+        "※ Recap: the sample build finished. The next step is\n  to review the generated report.";
+    const QUESTION: &str =
+        "● How is Claude doing this session? (optional)\n  1: Bad   2: Fine   3: Good   0: Dismiss";
+    const BOX: &str = "────────────────────────────\n❯ \n────────────────────────────\n  project\n  ⏵⏵ accept edits on · 2 shells · ← 5 agents · ↓ to manage";
+
+    fn screen(rows: &str) -> String {
+        format!("● Prepared the sample.\n{SUMMARY}\n{rows}\n{BOX}")
+    }
+
+    fn assert_background(rows: &str) {
+        assert_eq!(
+            classify("claude", &screen(rows), "✳ project"),
+            ("working".into(), "background_footer_working".into())
+        );
+    }
+
+    #[test]
+    fn goal() {
+        assert_background(GOAL);
+    }
+
+    #[test]
+    fn wrapped_recap() {
+        assert_background(RECAP);
+        assert_background("※ recap: prepared a sample\n※ recap: checked the result");
+    }
+
+    #[test]
+    fn feedback_question() {
+        assert_background(QUESTION);
+        assert_background(QUESTION.strip_prefix("● ").unwrap());
+        assert_background("How is Claude doing this session?");
+        assert_background(&format!("{QUESTION}\n{GOAL}"));
+    }
+
+    #[test]
+    fn all_three() {
+        assert_background(&format!("{GOAL}\n\n{RECAP}\n{QUESTION}"));
+    }
+
+    #[test]
+    fn older_turn_and_uncorroborated_footer_keep_the_prompt_decision() {
+        for frame in [
+            format!("{GOAL}\n{BOX}"),
+            screen(&format!("✻ Finished in 1s\n{GOAL}")),
+            screen(&format!("✻ Finished · 1 shell still running\n{RECAP}")),
+            screen(&format!("❯ next request\n● New response\n{GOAL}")),
+            screen(&format!("● New response\n{QUESTION}")),
+            screen(&format!(
+                "● How is Claude doing this session? is a quote\n{GOAL}"
+            )),
+            screen(&format!("{RECAP}\n  ✻ Finished in 1s\n{GOAL}")),
+            screen(&format!("{RECAP}\n  ● A new response\n{GOAL}")),
+            screen(&format!("  orphan continuation\n{GOAL}")),
+            screen("1: Bad   2: Fine   3: Good   0: Dismiss"),
+            screen("unrelated output"),
+            screen(GOAL).replace("2 shells · ←", "12 shells · ←"),
+        ] {
+            assert_eq!(
+                classify("claude", &frame, "✳ project"),
+                ("idle".into(), "live_prompt_box".into()),
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_summary_above_a_goal_is_not_current() {
+        let quoted = format!("● Example text\n  {SUMMARY}");
+        let classify_box =
+            |gap| classify("claude", &format!("{quoted}\n{gap}\n{BOX}"), "✳ project").1;
+        assert_eq!(classify_box(GOAL), "live_prompt_box");
+        // Preserve the pre-existing decision immediately beside the box.
+        assert_eq!(classify_box(""), "background_footer_working");
+    }
+
+    #[test]
+    fn active_approval_and_draft_still_win() {
+        let frame = screen(&format!("{GOAL}\n{RECAP}\n{QUESTION}"));
+        let approval = format!(
+            "{frame}\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm · Esc to cancel"
+        );
+        assert_eq!(classify("claude", &approval, "✳ project").0, "blocked");
+        let approval_footer = frame.replace("  project\n", "Enter to confirm · Esc to cancel\n");
+        assert_eq!(classify("claude", &approval_footer, "").0, "blocked");
+        assert_eq!(
+            classify(
+                "claude",
+                &frame.replace("❯ ", "❯ pending input"),
+                "✳ project"
+            )
+            .1,
+            "composer_has_text"
+        );
+    }
+}
+
 #[test]
 fn live_claude_running_shell_count() {
     let frame = "✻ Finished · 3 shells still running\n─────────\n❯\n─────────\n  session\n  ⏵⏵ accept edits on · 3 shells · ← 2 agents · ↓ to manage";
@@ -2478,4 +2601,71 @@ fn claude_status_below_box_preserves_draft() {
             "{frame}"
         );
     }
+}
+
+#[test]
+fn codex_idle_recap_is_not_a_queued_follow_up() {
+    for footer in [
+        "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts",
+        "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts",
+    ] {
+        for recap in [
+            "  ↳ Recap: Tests passed.",
+            "  ↳ Recap: Fixed the parser and\n    checked the result.",
+        ] {
+            let screen = format!("• Finished.\n{recap}\n{footer}");
+            assert_eq!(
+                classify("codex", &screen, "host"),
+                ("idle".into(), "codex_compact_ready".into()),
+                "{screen}"
+            );
+            assert_ne!(
+                classify(
+                    "codex",
+                    &screen.replace("Ask Codex to do anything", "draft"),
+                    "host"
+                )
+                .0,
+                "idle"
+            );
+        }
+    }
+}
+
+#[test]
+fn codex_queue_markers_override_recap_text() {
+    let footer = "› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    for above in [
+        "• Queued follow-up inputs\n  ↳ Recap: continue",
+        "Queued follow-up inputs\n  ↳ Recap: continue\n    with the tests",
+        "  ↳ Recap: continue\n    shift+← edit last queued message",
+        "  ↳ Recap: continue\n    with the tests\n    shift+← edit last queued message",
+        "• Working (9s • esc to interrupt)\n  ↳ Recap: continue",
+        "  ↳ ordinary queue item",
+        "↳ Recap: unindented",
+    ] {
+        assert_ne!(
+            classify("codex", &format!("{above}\n{footer}"), "host").0,
+            "idle",
+            "{above}"
+        );
+    }
+}
+
+#[test]
+fn codex_recap_queued_until_turn_end() {
+    let screen = "• Messages to be submitted at end of turn\n  ↳ Recap: continue\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(
+        classify("codex", screen, "host"),
+        ("unknown".into(), "codex_queued_input".into())
+    );
+}
+
+#[test]
+fn codex_recap_queued_after_tool_call_with_wrapped_hint() {
+    let screen = "• Messages to be submitted after next tool call (press esc to\n  interrupt and send immediately)\n  ↳ Recap: continue\n› Ask Codex to do anything\nGPT-6 · studio\n? for shortcuts";
+    assert_eq!(
+        classify("codex", screen, "host"),
+        ("unknown".into(), "codex_queued_input".into())
+    );
 }

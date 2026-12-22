@@ -26,6 +26,17 @@ wait_line() {
     return 1
 }
 wait_line READY
+for lang in en tr; do
+    expected=APPROVAL
+    if [[ $lang == tr ]]; then expected="ONAY BEKLİYOR"; fi
+    result=$(KOVAN_LANGUAGE="$lang" "$bin" -S "$socket" wait "$pane" --until blocked --timeout-ms 2000)
+    [[ $result == "$pane $expected" ]] || fail "wait label: $result"
+    rc=0
+    result=$(KOVAN_LANGUAGE="$lang" "$bin" -S "$socket" wait "$pane" --until idle --timeout-ms 500 2>&1) || rc=$?
+    [[ $rc == 124 && $result == *"last observation: $expected,"* ]] || fail "timeout label: $rc $result"
+    KOVAN_LANGUAGE="$lang" "$bin" -S "$socket" wait "$pane" --until blocked --timeout-ms 2000 --json |
+        jq -e '.matched and .state=="blocked"' >/dev/null || fail "wait JSON"
+done
 report=$(tmux -S "$socket" show-options -pqv -t "$pane" @kovan-report)
 [[ $report == */claude/blocked ]] || fail
 "$bin" -S "$socket" list | jq -e --arg p "$pane" --arg report "$report" '

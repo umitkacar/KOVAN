@@ -12,7 +12,10 @@ use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -305,6 +308,13 @@ impl Pin {
     }
     fn id(&self) -> String {
         format!("%{}", self.pane)
+    }
+    fn reserve_view(&self, word: &str, job: Option<(u32, u64)>) -> io::Result<()> {
+        let identity = format!(
+            "{} {} ${} @{} %{} {}",
+            self.server, self.started, self.session, self.window, self.pane, self.pid
+        );
+        super::snapshot::views::reserve(word, &identity, job)
     }
     fn dest(&self) -> String {
         format!("${}:@{}.%{}", self.session, self.window, self.pane)
@@ -748,6 +758,269 @@ fn list(file: &str, json: bool) -> io::Result<()> {
     }
     Ok(())
 }
+// A grouped session still shares the window's active pane. Keep the view
+// entirely local instead. Never attach an input-capable client to the source.
+struct OwnWindow<'a> {
+    mux: &'a Mux,
+    pin: &'a Pin,
+    subject: (u32, u64),
+    stopping: Arc<AtomicBool>,
+    socket: &'a str,
+    operator_session: Option<String>,
+}
+
+impl OwnWindow<'_> {
+    fn check_subject(&self) -> io::Result<()> {
+        if self.stopping.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if crate::detect::launcher::subject(self.pin.pid) != Some(self.subject) {
+            return Err(io::Error::other(
+                "own-window foreground process changed or unavailable",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> io::Result<()> {
+        check_target(self.mux, self.pin)?;
+        self.check_window()?;
+        if let Some(name) = &self.operator_session {
+            if !Operator::load()?.permits(self.socket, name) {
+                return Err(io::Error::other("Operator session not authorized"));
+            }
+        } else if super::home::desk::managed(self.socket) {
+            return Err(io::Error::other("managed machine is monitor only"));
+        }
+        Ok(())
+    }
+
+    fn check_window(&self) -> io::Result<()> {
+        // A pane override can mask the window option in a pane format.
+        // Inspect the inherited window value and the effective pane value.
+        let dest = self.pin.dest();
+        let state = self.mux.query(&[
+            "-N",
+            "show-options",
+            "-Awv",
+            "-t",
+            &dest,
+            "synchronize-panes",
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            &dest,
+            "#{window_panes} #{?synchronize-panes,1,0}",
+        ])?;
+        let Some((window, pane)) = state.split_once('\n') else {
+            return Err(io::Error::other("could not verify synchronize-panes"));
+        };
+        if !pane.starts_with("1 ") {
+            return Err(io::Error::other(
+                "--own-window requires a single-pane window",
+            ));
+        }
+        if window != "off" || pane != "1 0" {
+            return Err(io::Error::other(
+                "--own-window requires synchronize-panes off on both window and pane",
+            ));
+        }
+        Ok(())
+    }
+
+    // Run the condition and its immediate branch on the same server queue.
+    // Only numeric pin fields, a validated operator session name and hex
+    // bytes enter the command. No key material goes in the process arguments.
+    fn guarded(&self, input: Option<(&[u8], bool)>) -> io::Result<String> {
+        let p = self.pin;
+        let dest = p.dest();
+        let mut fields = concat!(
+            "#{pid}.#{start_time}.#{session_id}.#{window_id}.#{pane_id}.#{pane_pid}",
+            ".#{pane_dead}.#{pane_in_mode}.#{?@kovan-sidebar,1,0}.#{window_panes}",
+            ".#{pane_input_off}.#{?synchronize-panes,1,0}"
+        )
+        .to_string();
+        let mut expected = format!(
+            "{}.{}.${}.@{}.%{}.{}.0.0.0.1.0.0",
+            p.server, p.started, p.session, p.window, p.pane, p.pid
+        );
+        if let Some(name) = &self.operator_session {
+            session_name(name)?;
+            fields.push_str(".#{session_name}");
+            expected.push('.');
+            expected.push_str(name);
+        }
+        let action = if let Some((bytes, bracketed)) = input {
+            // Never forward an input batch under a different paste mode
+            // from the one advertised to the local terminal.
+            fields.push_str(".#{bracket_paste_flag}");
+            expected.push_str(if bracketed { ".1" } else { ".0" });
+            use std::fmt::Write;
+            let mut keys = format!("send-keys -t '{dest}' -H");
+            for byte in bytes {
+                write!(keys, " {byte:02x}").unwrap();
+            }
+            format!("{keys} ; display-message -p ok")
+        } else {
+            format!(
+                "display-message -p -t '{dest}' 'ok #{{cursor_y}} #{{bracket_paste_flag}}' ; capture-pane -p -t '{dest}'"
+            )
+        };
+        let request = format!("if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ display-message -p refused }}\n");
+        self.check_subject()?;
+        let reply = exchange_with_timeout(
+            self.mux.client(&["-N", "source-file", "-"]),
+            Some(request.into_bytes()),
+            Duration::from_secs(3),
+        )?;
+        let reply = String::from_utf8_lossy(&reply);
+        if input.is_some() && reply == "ok\n" {
+            return Ok(String::new());
+        }
+        if input.is_none() {
+            self.check_subject()?;
+            if let Some(frame) = reply.strip_prefix("ok ") {
+                return Ok(frame.to_owned());
+            }
+        }
+        Err(io::Error::other(
+            "--own-window needs the original live, single-pane, unsynchronized target",
+        ))
+    }
+
+    fn run(&self, view: Option<&str>) -> io::Result<()> {
+        use crossterm::{
+            cursor,
+            event::{DisableBracketedPaste, EnableBracketedPaste},
+            execute, terminal,
+        };
+        use std::io::IsTerminal;
+        use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+        self.check()?;
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::other("--own-window requires a terminal"));
+        }
+        use rustix::termios::{self, OptionalActions};
+        struct Reset(termios::Termios);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                let _ = execute!(
+                    io::stdout(),
+                    DisableBracketedPaste,
+                    cursor::Show,
+                    terminal::LeaveAlternateScreen
+                );
+                // Restore and discard unread input in the same tty operation.
+                if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.0).is_err() {
+                    let _ = termios::tcflush(io::stdin(), termios::QueueSelector::IFlush);
+                    let _ = termios::tcsetattr(io::stdin(), OptionalActions::Now, &self.0);
+                }
+            }
+        }
+        // This command owns the process until exit. Leave tty cleanup to
+        // Reset on the main thread, never to the signal handler.
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+        for sig in [SIGTERM, SIGHUP, SIGINT, SIGQUIT] {
+            signal_hook::flag::register(sig, Arc::clone(&self.stopping))?;
+        }
+        let saved = termios::tcgetattr(io::stdin())?;
+        let mut raw = saved.clone();
+        raw.make_raw();
+        let _reset = Reset(saved);
+        termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
+        let mut out = io::stdout();
+        execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+        self.check()?;
+        let mut frame = self.guarded(None)?;
+        if let Some(word) = view {
+            self.pin.reserve_view(word, Some(self.subject))?;
+        }
+        // Read ahead while tmux checks a batch. SIGKILL discards bytes
+        // already in this process, but cannot flush the tty for the caller.
+        const CHUNK: usize = 256;
+        let (tx, rx) = sync_channel(16 * 1024 / CHUNK);
+        thread::spawn(move || {
+            let mut buf = [0; CHUNK];
+            let mut stdin = io::stdin().lock();
+            while let Ok(n) = stdin.read(&mut buf) {
+                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut previous = None;
+        let mut paste_mode = None;
+        loop {
+            let size = terminal::size()?;
+            let (metadata, text) = frame
+                .split_once('\n')
+                .ok_or_else(|| io::Error::other("missing pane cursor"))?;
+            let (cursor_y, paste) = metadata
+                .split_once(' ')
+                .ok_or_else(|| io::Error::other("missing pane paste mode"))?;
+            let bracketed = match paste {
+                "1" => true,
+                "0" => false,
+                _ => return Err(io::Error::other("invalid pane paste mode")),
+            };
+            if paste_mode != Some(bracketed) {
+                if bracketed {
+                    execute!(out, EnableBracketedPaste)?;
+                } else {
+                    execute!(out, DisableBracketedPaste)?;
+                }
+                paste_mode = Some(bracketed);
+            }
+            if previous
+                .as_ref()
+                .is_none_or(|(old, dimensions)| *old != frame || *dimensions != size)
+            {
+                let y = cursor_y.parse::<u16>().map_err(io::Error::other)?;
+                let top = y.saturating_add(1).saturating_sub(size.1);
+                crossterm::queue!(
+                    out,
+                    cursor::MoveTo(0, 0),
+                    terminal::Clear(terminal::ClearType::All)
+                )?;
+                for (row, line) in text
+                    .lines()
+                    .skip(top.into())
+                    .take(size.1.into())
+                    .enumerate()
+                {
+                    crossterm::queue!(out, cursor::MoveTo(0, row as u16))?;
+                    let mut width = usize::from(size.0);
+                    for ch in clean(line).chars() {
+                        let cells = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+                        if cells > width {
+                            break;
+                        }
+                        width -= cells;
+                        write!(out, "{ch}")?;
+                    }
+                }
+                out.flush()?;
+            }
+            previous = Some((frame, size));
+            match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok(bytes) => {
+                    self.check_subject()?;
+                    if bytes.contains(&0x1d) {
+                        return Ok(());
+                    } // Ctrl-]
+                    self.check()?;
+                    self.guarded(Some((&bytes, bracketed)))?;
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Timeout) => (),
+            }
+            self.check_window()?;
+            frame = self.guarded(None)?;
+        }
+    }
+}
+
 pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
     match (op, args) {
         ("flow", args) => flow::run(mux, args),
@@ -795,9 +1068,19 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
         }
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
-        ("machine-join", [encoded, mode @ ("--interactive" | "--operator")]) => {
+        ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
+            let (own, view) = match extra {
+                [] => (false, None),
+                ["--own-window"] => (true, None),
+                ["--view", word] => (false, Some(*word)),
+                ["--own-window", "--view", word] | ["--view", word, "--own-window"] => {
+                    (true, Some(*word))
+                }
+                _ => return Err(io::Error::other("invalid machine-join flags")),
+            };
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
+            let mut operator_session = None;
             let socket =
                 mux.query(&["display-message", "-p", "-t", &p.dest(), "#{socket_path}"])?;
             if *mode == "--operator" {
@@ -813,9 +1096,26 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                 if !grant.permits(&socket, &session) {
                     return Err(io::Error::other("Operator session not authorized"));
                 }
+                operator_session = Some(session);
                 check_target(mux, &p)?;
             } else if super::home::desk::managed(&socket) {
                 return Err(io::Error::other("managed machine is monitor only"));
+            }
+            if own {
+                return OwnWindow {
+                    mux,
+                    pin: &p,
+                    stopping: Arc::new(AtomicBool::new(false)),
+                    subject: crate::detect::launcher::subject(p.pid).ok_or_else(|| {
+                        io::Error::other("own-window foreground identity unavailable")
+                    })?,
+                    socket: &socket,
+                    operator_session,
+                }
+                .run(view);
+            }
+            if let Some(word) = view {
+                p.reserve_view(word, None)?;
             }
             Err(Command::new(crate::core_path())
                 .args(&mux.socket)
