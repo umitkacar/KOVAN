@@ -512,13 +512,9 @@ impl Mux {
         // command it was started with (an opener that has not marked its pane yet). The words
         // are quoted for tmux's own parser; a path it could not quote is refused.
         // An existing server may have inherited a different environment.
-        let opt_out = if workspace::disabled() {
-            "-e KOVAN_CHECKPOINTS=off "
-        } else {
-            ""
-        };
+        let checkpoints = if workspace::disabled() { "off" } else { "on" };
         let split = format!(
-            "split-window -bfhdP {opt_out}-l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
+            "split-window -bfhdP -e KOVAN_CHECKPOINTS={checkpoints} -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
             tmux_quote(&win),
             tmux_quote(exe),
             tmux_quote(&win)

@@ -40,8 +40,10 @@ Set `KOVAN_CHECKPOINTS=off` before opening a sidebar to disable automatic
 saves. For example, run `KOVAN_CHECKPOINTS=off kovan -L kovan start --detach studio`.
 An already running sidebar keeps its original environment. Close it and use
 `KOVAN_CHECKPOINTS=off kovan -L kovan -t studio open` to reopen it with saving
-disabled. Manual `save-workspace` and recovery still work. The switch controls
-saving only. It does not change retention for the current socket.
+disabled. Opening a new sidebar without the variable enables saving again,
+even if that server started with the switch off. Manual `save-workspace` and
+recovery still work. The switch controls saving only. It does not change
+retention for the current socket.
 
 While a session has a sidebar, its first sidebar (the one in the lowest-numbered window that has one) keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A checkpoint that cannot be taken (for example a missing directory) is skipped silently and tried again 30 seconds later; the last good one stays. A renamed session moves to a file under its new name; the file under the old name is removed unless another session of the server has taken that name. A checkpoint file that disappears while its session lives is written again at the next check.
 
@@ -57,10 +59,14 @@ The same limits as a manual checkpoint apply.
 
 ## Inspect and clean automatic checkpoints
 
-Run these from the account and machine that saved the layouts. Each command
-uses the private state directory across **all** local sockets. Starting a server
-never triggers this cross-socket scan. The summary
-shows a file count, total bytes and the oldest file age in seconds. It omits
+Run cleanup only where the servers run, from the same account, machine and
+PID namespace. If a container or another machine shares this state folder,
+its running server can look like a stopped server here. Do not apply cleanup
+to a shared folder.
+
+Each command uses the private state directory across **all** local sockets.
+Starting a server never triggers this cross-socket scan. The summary shows
+a file count, total bytes and the oldest file age in seconds. It omits
 paths, session names and contents.
 
 ```sh
@@ -72,12 +78,18 @@ The first command counts automatic files, including partial writes. The
 second previews the eligible subset. To remove that subset, explicitly run
 `kovan checkpoints --clean --apply`. The command checks eligibility again
 on each invocation, so the count can change between preview and removal.
+Unlike startup pruning, explicit cleanup can remove even the last saved
+layout of a socket. The preview counts affected sockets by their stored
+socket hashes. Partial writes do not count as saved layouts. If cleanup
+stops partway through, the error reports how many files it removed.
 
 Completed checkpoints must be older than seven days and partial files older
 than one hour, measured from the last modification. Both require evidence
 that the recorded server is gone. A PID still in use, even if reassigned, or
-an inconclusive process check keeps the file. Manual saves are outside this
-command. See [checkpoint privacy](../SECURITY.md#checkpoint-privacy).
+an inconclusive process check keeps the file. A file modified before its
+recorded server start is also kept. Cleanup treats a name in the exact
+`auto-HASH-START-PID-SESSION` format as automatic, even if someone manually
+chose that name in an older version. See [checkpoint privacy](../SECURITY.md#checkpoint-privacy).
 
 ## Recover after losing a server
 

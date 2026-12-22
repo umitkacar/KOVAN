@@ -117,8 +117,15 @@ fn cleanup_is_explicit_and_preserves_every_unrelated_entry() {
     let dir = root.0.join("kovan");
     fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     let age = 8 * 86400;
-    let old = format!("workspace-v1-auto-abcdef12-{dead_id}-private");
-    let current = format!("workspace-v1-auto-12345678-{live_id}-live");
+    // Backdate the start fields along with the files while retaining real PIDs.
+    let old = format!(
+        "workspace-v1-auto-abcdef12-100-{}-private",
+        dead_id.split_once('-').unwrap().1
+    );
+    let current = format!(
+        "workspace-v1-auto-12345678-100-{}-live",
+        live_id.split_once('-').unwrap().1
+    );
     let expired = make(&dir, &format!("{old}.json"), age);
     let partial = make(&dir, &format!("{old}.4321.tmp"), 3700);
     let keep = [
@@ -148,6 +155,7 @@ fn cleanup_is_explicit_and_preserves_every_unrelated_entry() {
     );
     let preview = run(&["--clean"]);
     assert!(preview.contains("Would remove 2"), "{preview}");
+    assert!(!preview.contains("last saved layout"), "{preview}");
     for report in [&list, &preview] {
         assert!(
             !report.contains("private") && !report.contains("sensitive") && !report.contains('/')
@@ -173,6 +181,110 @@ fn cleanup_is_explicit_and_preserves_every_unrelated_entry() {
         );
     }
     assert!(run(&["--clean", "--apply"]).contains("Removed 0"));
+}
+
+#[test]
+fn cleanup_keeps_files_predating_the_recorded_server() {
+    let root = private();
+    let dir = root.0.join("kovan");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for start in [now - 86400, now + 86400] {
+        for suffix in ["json", "42.tmp"] {
+            make(
+                &dir,
+                &format!("workspace-v1-auto-1234abcd-{start}-{pid}-demo.{suffix}"),
+                8 * 86400,
+            );
+        }
+    }
+    let out = checked(command(&root.0).args(["checkpoints", "--clean", "--apply"]));
+    assert!(out.contains("Removed 0"), "{out}");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+}
+
+#[test]
+fn preview_counts_last_layouts_per_socket_not_per_file() {
+    let root = private();
+    let dir = root.0.join("kovan");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    let stale = 8 * 86400;
+    for (hash, suffix, age) in [
+        ("11111111", "one.json", stale),
+        ("11111111", "two.json", stale),
+        ("22222222", "one.json", stale),
+        ("22222222", "two.json", 0),
+        ("33333333", "one.42.tmp", stale),
+        ("44444444", "one.json", stale),
+        ("44444444", "two.42.tmp", 0),
+    ] {
+        make(
+            &dir,
+            &format!("workspace-v1-auto-{hash}-100-{pid}-{suffix}"),
+            age,
+        );
+    }
+    let preview = checked(command(&root.0).args(["checkpoints", "--clean"]));
+    assert!(preview.contains("Would remove 5"), "{preview}");
+    assert!(
+        preview.contains("last saved layout of 2 sockets"),
+        "{preview}"
+    );
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 7);
+}
+
+#[test]
+fn opening_again_without_off_resumes_saving_on_the_same_server() {
+    let root = private();
+    let server = Server(root.0.join("switch"));
+    checked(
+        command(&root.0)
+            .env("KOVAN_CHECKPOINTS", "off")
+            .arg("-S")
+            .arg(&server.0)
+            .args(["start", "--detach", "studio"]),
+    );
+    let before = server.identity();
+    let panes = checked(
+        server
+            .tmux()
+            .args(["list-panes", "-F", "#{pane_id} #{@kovan-sidebar}"]),
+    );
+    let side = panes
+        .lines()
+        .find_map(|row| row.strip_suffix(" 1"))
+        .unwrap();
+    checked(server.tmux().args(["kill-pane", "-t", side]));
+    checked(
+        command(&root.0)
+            .arg("-S")
+            .arg(&server.0)
+            .args(["-t", "studio", "open"]),
+    );
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let dir = root.0.join("kovan");
+    while !fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().ends_with("-studio.json"))
+    {
+        assert!(
+            std::time::Instant::now() < until,
+            "saving stayed disabled after reopening"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(server.identity(), before);
 }
 
 #[test]

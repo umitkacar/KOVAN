@@ -4,6 +4,7 @@ use rustix::fs::{self as unix, AtFlags, FileType, Mode, OFlags, Stat};
 use rustix::process::{geteuid, test_kill_process, Pid};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -24,6 +25,8 @@ pub(super) fn disabled() -> bool {
 }
 
 struct Automatic {
+    socket_hash: u32,
+    start: u64,
     server: Pid,
     partial: bool,
 }
@@ -62,7 +65,12 @@ fn automatic(file: &str) -> Option<Automatic> {
     if start == 0 || start.to_string() != stamp || fields.next()?.is_empty() {
         return None;
     }
-    Some(Automatic { server, partial })
+    Some(Automatic {
+        socket_hash: u32::from_str_radix(hash, 16).ok()?,
+        start,
+        server,
+        partial,
+    })
 }
 
 fn owned_file(st: &Stat) -> bool {
@@ -94,6 +102,7 @@ struct Totals {
     count: u64,
     bytes: u64,
     oldest: Duration,
+    last_layouts: usize,
 }
 
 impl Totals {
@@ -110,6 +119,7 @@ fn inspect(dir: &File, clean: bool, apply: bool) -> io::Result<Totals> {
     let device = unix::fstat(dir)?.st_dev;
     let now = SystemTime::now();
     let mut totals = Totals::default();
+    let mut losing_last = HashMap::new();
     let mut pending = Vec::new();
     for entry in unix::Dir::read_from(dir)? {
         let entry = entry?;
@@ -124,7 +134,7 @@ fn inspect(dir: &File, clean: bool, apply: bool) -> io::Result<Totals> {
             Err(rustix::io::Errno::NOENT) => continue,
             Err(e) => return Err(e.into()),
         };
-        if !owned_file(&st) || st.st_dev != device {
+        if !owned_file(&st) || st.st_dev != device || auto.start > st.st_mtime.max(0) as u64 {
             continue;
         }
         let modified = SystemTime::UNIX_EPOCH.checked_add(Duration::new(
@@ -134,7 +144,13 @@ fn inspect(dir: &File, clean: bool, apply: bool) -> io::Result<Totals> {
         let age = modified
             .and_then(|time| now.duration_since(time).ok())
             .unwrap_or_default();
-        if clean && !eligible(&auto, age) {
+        let selected = !clean || eligible(&auto, age);
+        // A socket loses its last layout only if every complete save is
+        // selected. Partial writes cannot restore a layout.
+        if clean && !apply && !auto.partial {
+            *losing_last.entry(auto.socket_hash).or_insert(true) &= selected;
+        }
+        if !selected {
             continue;
         }
         if apply {
@@ -143,28 +159,51 @@ fn inspect(dir: &File, clean: bool, apply: bool) -> io::Result<Totals> {
             totals.add(st.st_size as u64, age);
         }
     }
+    totals.last_layouts = losing_last.values().filter(|&&lost| lost).count();
     // Finish enumeration before mutating it. Both checks and removal stay
     // relative to the same directory descriptor even if its path changes.
-    for (leaf, prior, age) in pending {
-        private_dir(&dir.metadata()?)?;
-        let auto = automatic(&leaf).ok_or_else(|| io::Error::other("invalid checkpoint name"))?;
-        let st = unix::statat(dir, &leaf, AtFlags::SYMLINK_NOFOLLOW)?;
-        require(
-            owned_file(&st)
-                && st.st_dev == prior.st_dev
-                && st.st_ino == prior.st_ino
-                && st.st_mtime == prior.st_mtime
-                && st.st_mtime_nsec == prior.st_mtime_nsec
-                && st.st_ctime == prior.st_ctime
-                && st.st_ctime_nsec == prior.st_ctime_nsec
-                && st.st_size == prior.st_size
-                && eligible(&auto, age),
-            "checkpoint changed, cleanup stopped",
-        )?;
-        unix::unlinkat(dir, &leaf, AtFlags::empty())?;
-        totals.add(st.st_size as u64, age);
-    }
+    remove_pending(dir, pending, &mut totals)?;
     Ok(totals)
+}
+
+fn remove_pending(
+    dir: &File,
+    pending: Vec<(String, Stat, Duration)>,
+    totals: &mut Totals,
+) -> io::Result<()> {
+    pending
+        .into_iter()
+        .try_for_each(|(leaf, prior, age)| -> io::Result<()> {
+            private_dir(&dir.metadata()?)?;
+            let auto =
+                automatic(&leaf).ok_or_else(|| io::Error::other("invalid checkpoint name"))?;
+            let st = unix::statat(dir, &leaf, AtFlags::SYMLINK_NOFOLLOW)?;
+            require(
+                owned_file(&st)
+                    && st.st_dev == prior.st_dev
+                    && st.st_ino == prior.st_ino
+                    && st.st_mtime == prior.st_mtime
+                    && st.st_mtime_nsec == prior.st_mtime_nsec
+                    && st.st_ctime == prior.st_ctime
+                    && st.st_ctime_nsec == prior.st_ctime_nsec
+                    && st.st_size == prior.st_size
+                    && eligible(&auto, age),
+                "checkpoint changed, cleanup stopped",
+            )?;
+            unix::unlinkat(dir, &leaf, AtFlags::empty())?;
+            totals.add(st.st_size as u64, age);
+            Ok(())
+        })
+        .map_err(|err| {
+            let plural = if totals.count == 1 { "" } else { "s" };
+            io::Error::new(
+                err.kind(),
+                format!(
+                    "Removed {} file{plural} before stopping: {err}",
+                    totals.count
+                ),
+            )
+        })
 }
 
 pub(super) fn checkpoints(flags: &[&str]) -> io::Result<()> {
@@ -184,13 +223,23 @@ pub(super) fn checkpoints(flags: &[&str]) -> io::Result<()> {
         Err(rustix::io::Errno::NOENT) => Totals::default(),
         Err(e) => return Err(e.into()),
     };
-    writeln!(
-        io::stdout().lock(),
+    let mut out = io::stdout().lock();
+    write!(
+        out,
         "{label} {} files, {} bytes, oldest age {} seconds",
         totals.count,
         totals.bytes,
         totals.oldest.as_secs()
-    )
+    )?;
+    if totals.last_layouts > 0 {
+        let plural = if totals.last_layouts == 1 { "" } else { "s" };
+        write!(
+            out,
+            ", including the last saved layout of {} socket{plural}",
+            totals.last_layouts
+        )?;
+    }
+    writeln!(out)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -933,8 +982,37 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_apply_counts_only_successful_removals() {
+        let root = scratch("partial-apply");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let dir = File::open(&root).unwrap();
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let age = Duration::from_secs(8 * 86400);
+        let mut pending = Vec::new();
+        for name in ["first", "second"] {
+            let leaf = format!("workspace-v1-auto-01234567-100-{pid}-{name}.json");
+            File::create(root.join(&leaf))
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+            let st = unix::statat(&dir, &leaf, AtFlags::SYMLINK_NOFOLLOW).unwrap();
+            pending.push((leaf, st, age));
+        }
+        let first = root.join(&pending[0].0);
+        let second = root.join(&pending[1].0);
+        fs::write(&second, "changed after scan").unwrap();
+        let err = remove_pending(&dir, pending, &mut Totals::default()).unwrap_err();
+        assert!(!first.exists());
+        assert_eq!(fs::read_to_string(second).unwrap(), "changed after scan");
+        assert!(err.to_string().contains("Removed 1 file"), "{err}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn cleanup_thresholds_are_strict() {
-        let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
         for (ext, limit) in [("json", 604800), ("42.tmp", 3600)] {
