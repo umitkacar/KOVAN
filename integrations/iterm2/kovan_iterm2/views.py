@@ -1024,6 +1024,8 @@ def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | 
         sections.append('<h2>Thread · ' + _html(thread["id"]) + '</h2><a href="?">Back to tasks</a>')
         if thread.get("previous"):
             sections.append(f'<p>Previous: {_html(thread["previous"])}</p>')
+        if "subject" in thread or "review" in thread:   # result --subject; absent from an older KOVAN
+            sections.append(_subject_line(thread))
         for name, seq in _field(thread, "read", dict, "thread").items():
             sections.append(f'<p>{_html(name)} read through {_html(seq)}</p>')
         for event in _field(thread, "events", list, "thread"):
@@ -1039,6 +1041,24 @@ def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | 
         for item in _field(mail, "items", list, "mail"):
             sections.append(f'<p>{_html(item["id"])}</p>' + _event(item["event"]))
     return _document("FLOW", "".join(sections) + _native_controls(native_url))
+
+
+_REVIEW = {"none": "not reviewed yet", "subject": "names this version", "no version given": "no version given"}
+
+
+def _subject_line(thread: dict[str, Any]) -> str:
+    """`subject`: the version of the work the result is about (null: nobody said, or the thread contradicts
+    itself); `review`: `none` until verified, then `subject` or `no version given` (docs/json-api.md, Job).
+    Display only: a review is a person's word about a version, never a dispatch or merge signal."""
+    subject = thread.get("subject")
+    if subject is not None and not isinstance(subject, str):
+        raise ValueError("thread.subject: expected a string or null")
+    review = thread.get("review", "none")
+    if not isinstance(review, str):
+        raise ValueError("thread.review: expected a string")
+    version = _html(subject) if subject else "not named"
+    said = _html(_REVIEW.get(review, review))
+    return f"<p>Version: {version} · Review: {said}</p>"
 
 
 def _quiet_window(value: Any) -> str:

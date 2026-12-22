@@ -1,0 +1,52 @@
+{
+  "attempt": 1,
+  "events": [
+    {
+      "actor": "author",
+      "at_ms": 1797971579448,
+      "body": "",
+      "kind": "submitted",
+      "seq": 1,
+      "to": ""
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797971579474,
+      "body": "Read the offer",
+      "kind": "recorded",
+      "seq": 2,
+      "to": "editor"
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797971889686,
+      "body": "Offer to editor was still unaccepted after 310 seconds at the last check.",
+      "kind": "unopened",
+      "seq": 3,
+      "to": "author"
+    }
+  ],
+  "evidence": "",
+  "heartbeat_ms": 0,
+  "id": "offer",
+  "origin": "author",
+  "outcome": "",
+  "pin": {
+    "pane": 0,
+    "pid": 78454,
+    "server": 78392,
+    "session": 0,
+    "started": 1797971577,
+    "window": 0
+  },
+  "previous": null,
+  "project": "site",
+  "read": {},
+  "review": "none",
+  "skill": "docs",
+  "state": "recorded",
+  "subject": null,
+  "summary": "",
+  "title": "Read the offer",
+  "worker": "editor"
+}
