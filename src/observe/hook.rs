@@ -34,6 +34,17 @@ pub(crate) enum Question {
     Input,
 }
 
+/// Somebody waits for a person.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Asked {
+    /// A short hash of the sub-agent. None for the main turn.
+    owner: Option<u32>,
+    pub kind: Question,
+    /// For which tool, as `tool()` tells it. None closes with no tool.
+    tool: Option<u16>,
+    pub at: u64,
+}
+
 /// A tool without a reported end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Open {
@@ -80,11 +91,9 @@ pub(crate) struct Record {
     cleared_ms: u64,
     /// Nothing older can open a question of a sub-agent.
     alone_ms: u64,
-    /// The newest question of the main turn that nothing has closed yet.
-    pub asked: Option<(Question, u64)>,
-    /// Sub-agents that wait for a person: a short hash of the sub-agent and the time. The main turn
-    /// and other sub-agents go on beside them and close nothing.
-    pub subs: Vec<(u32, u64)>,
+    /// Questions that nothing has closed yet. The turn and each sub-agent go on beside those of the
+    /// others and close nothing of them.
+    pub questions: Vec<Asked>,
     pub open: Vec<Open>,
 }
 
@@ -123,20 +132,22 @@ impl Record {
             turn_ms: 0,
             cleared_ms: 0,
             alone_ms: 0,
-            asked: None,
-            subs: Vec::new(),
+            questions: Vec::new(),
             open: Vec::new(),
         }
     }
 
     /// Only `0-9 a-z / . + -`: the text goes into a tmux format and a tmux command.
     pub(crate) fn text(&self) -> String {
-        let asked = match self.asked {
-            None => "-".into(),
-            Some((Question::Approval, at)) => format!("a{at}"),
-            Some((Question::Input, at)) => format!("i{at}"),
-        };
-        let subs = list(self.subs.iter().map(|(id, at)| format!("{id:x}.{at}")));
+        let questions = list(self.questions.iter().map(|q| {
+            let kind = match q.kind {
+                Question::Approval => "a",
+                Question::Input => "i",
+            };
+            let owner = q.owner.map_or("m".into(), |id| format!("{id:x}"));
+            let tool = q.tool.map_or("n".into(), |id| format!("{id:x}"));
+            format!("{kind}.{owner}.{tool}.{}", q.at)
+        }));
         let open = list(
             self.open
                 .iter()
@@ -148,7 +159,7 @@ impl Record {
             watches,
         } = self.tasks;
         format!(
-            "{VERSION}/{}/{}/{}/{shells}/{inner}/{watches}/{}.{}/{}/{}/{}/{asked}/{subs}/{open}",
+            "{VERSION}/{}/{}/{}/{shells}/{inner}/{watches}/{}.{}/{}/{}/{}/{questions}/{open}",
             self.at_ms,
             self.provider,
             self.signal,
@@ -162,18 +173,12 @@ impl Record {
 
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let fields: Vec<&str> = text.split('/').collect();
-        let &[VERSION, at, kind, signal, shells, inner, watches, process, turn, cleared, alone, asked, subs, open] =
+        let &[VERSION, at, kind, signal, shells, inner, watches, process, turn, cleared, alone, questions, open] =
             fields.as_slice()
         else {
             return None;
         };
         let (pid, started) = process.split_once('.')?;
-        let asked = match asked.split_at_checked(1)? {
-            ("-", "") => None,
-            ("a", at) => Some((Question::Approval, at.parse().ok()?)),
-            ("i", at) => Some((Question::Input, at.parse().ok()?)),
-            _ => return None,
-        };
         let hash = |id: &str| u32::from_str_radix(id, 16).ok();
         Some(Self {
             at_ms: at.parse().ok()?,
@@ -188,10 +193,27 @@ impl Record {
             turn_ms: turn.parse().ok()?,
             cleared_ms: cleared.parse().ok()?,
             alone_ms: alone.parse().ok()?,
-            asked,
-            subs: parse_list(subs, |entry| {
-                let (id, at) = entry.split_once('.')?;
-                Some((hash(id)?, at.parse().ok()?))
+            questions: parse_list(questions, |entry| {
+                let parts: Vec<&str> = entry.split('.').collect();
+                let &[kind, owner, tool, at] = parts.as_slice() else {
+                    return None;
+                };
+                Some(Asked {
+                    owner: match owner {
+                        "m" => None,
+                        id => Some(hash(id)?),
+                    },
+                    kind: match kind {
+                        "a" => Question::Approval,
+                        "i" => Question::Input,
+                        _ => return None,
+                    },
+                    tool: match tool {
+                        "n" => None,
+                        id => Some(u16::from_str_radix(id, 16).ok()?),
+                    },
+                    at: at.parse().ok()?,
+                })
             })?,
             open: parse_list(open, |entry| {
                 let mut parts = entry.split('.');
@@ -209,8 +231,7 @@ impl Record {
     pub(crate) fn newest(&self) -> u64 {
         [self.at_ms, self.turn_ms, self.cleared_ms, self.alone_ms]
             .into_iter()
-            .chain(self.asked.iter().map(|(_, at)| *at))
-            .chain(self.subs.iter().map(|(_, at)| *at))
+            .chain(self.questions.iter().map(|q| q.at))
             .chain(self.open.iter().map(|o| o.from.max(o.to.unwrap_or(0))))
             .fold(0, u64::max)
     }
@@ -239,7 +260,15 @@ impl Record {
 pub(crate) struct Event {
     signal: Option<&'static str>,
     counted: Option<Tasks>,
+    /// Which sub-agent this is about. None: the main turn.
+    owner: Option<u32>,
     asks: Option<Question>,
+    /// A tool ended, or was refused without a person: its question is answered.
+    answers: bool,
+    /// The tool that asks or ended.
+    tool: Option<u16>,
+    /// The sub-agent ended.
+    gone: bool,
     /// The turn began or ended: no earlier question of the main turn is open.
     pub(crate) turns: bool,
     opens: Option<u32>,
@@ -248,9 +277,6 @@ pub(crate) struct Event {
     clears: bool,
     /// The turn ended, and a command of it can go on.
     leaves: bool,
-    /// A sub-agent waits for a person, or went on.
-    sub_asks: Option<u32>,
-    sub_answers: Option<u32>,
     /// No earlier question of a sub-agent is open.
     alone: bool,
 }
@@ -261,6 +287,32 @@ fn short(id: &Value) -> Option<u32> {
     Some(id.bytes().fold(0x811c_9dc5, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     }))
+}
+
+/// Tools that are a question themselves. Only one of a kind is open at a time, and its input is not the
+/// same at its end: the answer is in it.
+const ASKING: [&str; 3] = ["AskUserQuestion", "ExitPlanMode", "request_user_input"];
+
+/// Which tool an event is about. A request for a permission has no number of the call. It has the name
+/// and the input of the tool, as the start and the end have them, and for a command Codex adds members
+/// of its own, and it may add a description to any. So few bits tell apart what is open at one time, and say nothing about the input.
+fn tool(doc: &Value) -> Option<u16> {
+    let name = doc["tool_name"].as_str()?;
+    let input = &doc["tool_input"];
+    let input = match input["command"].as_str() {
+        _ if ASKING.contains(&name) => String::new(),
+        Some(command) => command.to_owned(),
+        None if input.is_null() => return None,
+        None => {
+            let mut input = input.clone();
+            if let Some(members) = input.as_object_mut() {
+                members.remove("description");
+            }
+            input.to_string()
+        }
+    };
+    let hash = short(&Value::String(format!("{name}\n{input}")))?;
+    Some((hash >> 16) as u16 ^ hash as u16)
 }
 
 fn counted(doc: &Value) -> Option<Tasks> {
@@ -278,19 +330,27 @@ fn counted(doc: &Value) -> Option<Tasks> {
 /// None for an event that says nothing about the state, or that this version does not know.
 pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
     let name = doc["hook_event_name"].as_str()?;
-    let base = Event::default();
+    let base = Event {
+        tool: tool(doc),
+        ..Event::default()
+    };
     // A sub-agent works beside the main turn. Only its question reaches the operator.
     if let Some(agent) = short(&doc["agent_id"]) {
+        let base = Event {
+            owner: Some(agent),
+            ..base
+        };
         return match name {
             "PermissionRequest" => Some(Event {
-                sub_asks: Some(agent),
+                asks: Some(Question::Approval),
                 ..base
             }),
-            // `SubagentStop` also comes for agents that never asked. Then it finds no question.
-            "PostToolUse" | "PostToolUseFailure" | "SubagentStop" => Some(Event {
-                sub_answers: Some(agent),
+            "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => Some(Event {
+                answers: true,
                 ..base
             }),
+            // It also comes for agents that never asked. Then it finds no question.
+            "SubagentStop" => Some(Event { gone: true, ..base }),
             _ => None,
         };
     }
@@ -321,11 +381,10 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
         "PreToolUse" => Event {
             signal: Some("executing"),
             opens: short(&doc["tool_use_id"]),
-            asks: matches!(
-                doc["tool_name"].as_str(),
-                Some("AskUserQuestion" | "ExitPlanMode" | "request_user_input")
-            )
-            .then_some(Question::Input),
+            asks: doc["tool_name"]
+                .as_str()
+                .is_some_and(|name| ASKING.contains(&name))
+                .then_some(Question::Input),
             ..base
         },
         "PermissionRequest" => Event {
@@ -335,9 +394,15 @@ pub(crate) fn event(provider: &str, doc: &Value) -> Option<Event> {
         "PostToolUse" | "PostToolUseFailure" => Event {
             signal: Some("working"),
             closes: short(&doc["tool_use_id"]),
+            answers: true,
             ..base
         },
-        "PermissionDenied" | "PreCompact" => Event {
+        "PermissionDenied" => Event {
+            signal: Some("working"),
+            answers: true,
+            ..base
+        },
+        "PreCompact" => Event {
             signal: Some("working"),
             ..base
         },
@@ -443,32 +508,39 @@ fn tools(record: &mut Record, event: Event, at_ms: u64) {
 }
 
 fn questions(record: &mut Record, event: Event, at_ms: u64) {
-    // The answer to a question has no event of its own. The end of a tool answers it only when no
-    // other tool of the turn is open: of two at once, the one that ends need not have asked.
-    let last_tool = event.closes.is_some() && record.open.iter().all(|o| o.to.is_some());
-    if (event.turns || last_tool) && record.asked.is_some_and(|(_, asked)| asked < at_ms) {
-        record.asked = None;
-    }
-    if let Some(question) = event.asks {
-        let newest = record.asked.is_none_or(|(_, asked)| asked <= at_ms);
-        if newest && at_ms >= record.turn_ms {
-            record.asked = Some((question, at_ms));
-        }
-    }
     if event.alone {
         record.alone_ms = record.alone_ms.max(at_ms);
-        record.subs.retain(|(_, asked)| *asked >= at_ms);
     }
-    if let Some(agent) = event.sub_answers {
-        record
-            .subs
-            .retain(|(id, asked)| *id != agent || *asked >= at_ms);
+    record.questions.retain(|q| {
+        let answered = match q.owner {
+            None => event.turns,
+            Some(_) => event.alone,
+        } || q.owner == event.owner
+            && (event.gone || event.answers && q.tool.is_some() && q.tool == event.tool);
+        !answered || q.at >= at_ms
+    });
+    let Some(kind) = event.asks else { return };
+    let since = match event.owner {
+        None => record.turn_ms,
+        Some(_) => record.alone_ms,
+    };
+    if at_ms < since {
+        return;
     }
-    if let Some(agent) = event.sub_asks.filter(|_| at_ms >= record.alone_ms) {
-        match record.subs.iter_mut().find(|(id, _)| *id == agent) {
-            Some((_, asked)) => *asked = at_ms.max(*asked),
-            None => push(&mut record.subs, (agent, at_ms)),
-        }
+    let new = Asked {
+        owner: event.owner,
+        kind,
+        tool: event.tool,
+        at: at_ms,
+    };
+    let known = record
+        .questions
+        .iter_mut()
+        .find(|q| q.tool.is_some() && (q.owner, q.tool) == (new.owner, new.tool));
+    match known {
+        Some(q) if q.at > at_ms => {}
+        Some(q) => *q = new,
+        None => push(&mut record.questions, new),
     }
 }
 
@@ -515,7 +587,23 @@ mod tests {
         short(&json!(text)).unwrap()
     }
     fn tool(id: &str) -> Value {
-        json!({"tool_name": "Bash", "tool_use_id": id})
+        json!({"tool_name": "Bash", "tool_use_id": id, "tool_input": {"command": id}})
+    }
+    /// The same call as the provider describes it when it asks: without its number.
+    fn asks(id: &str) -> Value {
+        json!({"tool_name": "Bash", "tool_input": {"command": id, "description": "PRIVATE"}})
+    }
+    fn sub_agent(agent: &str, more: Value) -> Value {
+        let mut more = more;
+        more["agent_id"] = json!(agent);
+        more
+    }
+    /// Who has an open question, of which kind and since when.
+    fn open(r: &Record) -> Vec<(Option<u32>, Question, u64)> {
+        r.questions
+            .iter()
+            .map(|q| (q.owner, q.kind, q.at))
+            .collect()
     }
 
     #[test]
@@ -565,11 +653,14 @@ mod tests {
         let asked = [
             (1, "UserPromptSubmit", json!({})),
             (2, "PreToolUse", tool("a")),
-            (3, "PermissionRequest", json!({"tool_name": "Bash"})),
+            (3, "PermissionRequest", asks("a")),
         ];
-        assert_eq!(play("claude", &asked).asked, Some((Question::Approval, 3)));
+        let expected = [(None, Question::Approval, 3)];
+        assert_eq!(open(&play("claude", &asked)), expected);
         for (name, more) in [
             ("PostToolUse", tool("a")),
+            ("PostToolUseFailure", tool("a")),
+            ("PermissionDenied", tool("a")),
             ("Interrupt", json!({"reason": "permission_denied"})),
             ("Stop", json!({})),
             ("UserPromptSubmit", json!({})),
@@ -577,22 +668,111 @@ mod tests {
         ] {
             let mut events = asked.to_vec();
             events.push((4, name, more));
-            assert_eq!(play("claude", &events).asked, None, "{name}");
+            assert_eq!(play("claude", &events).questions, [], "{name}");
+        }
+        for (name, more) in [
+            ("PreToolUse", tool("a")),
+            ("PostToolUse", tool("b")),
+            (
+                "PostToolUse",
+                json!({"tool_name": "Read", "tool_input": {"command": "a"}}),
+            ),
+            ("PostToolUse", sub_agent("s1", tool("a"))),
+            ("SubagentStop", sub_agent("s1", json!({}))),
+            ("PreCompact", json!({})),
+        ] {
+            let mut events = asked.to_vec();
+            events.push((4, name, more));
+            assert_eq!(open(&play("claude", &events)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_question_that_is_a_tool_itself_closes_with_its_answer() {
+        for name in ASKING {
+            let ask =
+                json!({"tool_name": name, "tool_use_id": "q", "tool_input": {"questions": [1]}});
+            let answered = json!({"tool_name": name, "tool_use_id": "q",
+                                  "tool_input": {"questions": [1], "answers": {"1": "PRIVATE"}}});
+            let mut events = vec![
+                (1, "UserPromptSubmit", json!({})),
+                (2, "PreToolUse", ask.clone()),
+            ];
+            assert_eq!(open(&play("claude", &events)), [(None, Question::Input, 2)]);
+            // Some of them ask for a permission as well. That is the same question.
+            events.push((3, "PermissionRequest", ask));
+            assert_eq!(play("claude", &events).questions.len(), 1);
+            events.push((4, "PostToolUse", answered));
+            assert_eq!(play("claude", &events).questions, [], "{name}");
         }
     }
 
     #[test]
     fn the_end_of_another_tool_answers_no_question() {
+        // Of the main turn, and of a sub-agent. Also when the start of the asking tool was lost, and
+        // when more tools are open than the record keeps.
+        for agent in [None, Some("s1")] {
+            let of = |more| match agent {
+                None => more,
+                Some(id) => sub_agent(id, more),
+            };
+            let many: Vec<String> = (0..40).map(|n| format!("t{n}")).collect();
+            // The description that Codex adds is not part of the call.
+            let call = |more: Value| json!({"tool_name": "mcp__x__y", "tool_input": more});
+            let events = [
+                (1, "UserPromptSubmit", json!({})),
+                (
+                    2,
+                    "PermissionRequest",
+                    of(call(json!({"p": "PRIVATE", "description": "PRIVATE"}))),
+                ),
+                (3, "PostToolUse", of(call(json!({"p": "PRIVATE"})))),
+            ];
+            assert_eq!(play("codex", &events[..2]).questions.len(), 1);
+            assert_eq!(play("codex", &events).questions, []);
+            for (started, ended) in [
+                (vec!["a", "b"], vec!["a"]),
+                (vec!["a"], vec!["a"]),
+                (
+                    many.iter().map(|s| &**s).collect(),
+                    many.iter().map(|s| &**s).collect(),
+                ),
+            ] {
+                let mut events = vec![(1, "UserPromptSubmit", json!({}))];
+                events.extend(started.iter().map(|id| (2, "PreToolUse", of(tool(id)))));
+                events.push((3, "PermissionRequest", of(asks("b"))));
+                events.extend(ended.iter().map(|id| (4, "PostToolUse", of(tool(id)))));
+                let expected = [(agent.map(id), Question::Approval, 3)];
+                assert_eq!(open(&play("claude", &events)), expected);
+                events.push((5, "PostToolUse", of(tool("b"))));
+                assert_eq!(play("claude", &events).questions, []);
+            }
+        }
+    }
+
+    #[test]
+    fn two_questions_at_once_need_two_answers() {
         let mut events = vec![
             (1, "UserPromptSubmit", json!({})),
-            (2, "PreToolUse", tool("a")),
-            (2, "PreToolUse", tool("b")),
-            (3, "PermissionRequest", json!({"tool_name": "Bash"})),
-            (4, "PostToolUse", tool("a")),
+            (2, "PermissionRequest", asks("a")),
+            (3, "PermissionRequest", asks("b")),
+            (4, "PostToolUse", tool("b")),
         ];
-        assert!(play("claude", &events).asked.is_some());
-        events.push((5, "PostToolUse", tool("b")));
-        assert!(play("claude", &events).asked.is_none());
+        assert_eq!(
+            open(&play("claude", &events)),
+            [(None, Question::Approval, 2)]
+        );
+        events.push((5, "PostToolUse", tool("a")));
+        assert_eq!(play("claude", &events).questions, []);
+        // Without the tool nobody can tell which end belongs to it. The turn closes it.
+        let mut events = vec![
+            (1, "UserPromptSubmit", json!({})),
+            (2, "PermissionRequest", json!({})),
+        ];
+        events.push((3, "PostToolUse", json!({})));
+        assert_eq!(play("claude", &events).questions.len(), 1);
+        events.push((4, "Stop", json!({})));
+        assert_eq!(play("claude", &events).questions, []);
     }
 
     #[test]
@@ -623,7 +803,7 @@ mod tests {
 
     #[test]
     fn the_question_of_a_sub_agent_is_open_beside_the_main_turn() {
-        let sub = |at, name| (at, name, json!({"agent_id": "s1", "tool_use_id": "z"}));
+        let sub = |at, name| (at, name, sub_agent("s1", tool("z")));
         let running = json!({"background_tasks": [{"type": "subagent"}]});
         let mut events = vec![
             (1, "UserPromptSubmit", json!({})),
@@ -637,10 +817,10 @@ mod tests {
         ];
         for n in 2..=events.len() {
             let r = play("claude", &events[..n]);
-            assert_eq!((r.subs, r.asked), (vec![(id("s1"), 2)], None), "{n}");
+            assert_eq!(open(&r), [(Some(id("s1")), Question::Approval, 2)], "{n}");
         }
         for (name, more) in [
-            ("PostToolUse", json!({"agent_id": "s1", "tool_use_id": "z"})),
+            ("PostToolUse", sub_agent("s1", tool("z"))),
             (
                 "SubagentStop",
                 json!({"agent_id": "s1", "background_tasks": []}),
@@ -654,17 +834,20 @@ mod tests {
             ("SessionEnd", json!({})),
         ] {
             events.push((8, name, more));
-            assert_eq!(play("claude", &events).subs, [], "{name}");
+            assert_eq!(play("claude", &events).questions, [], "{name}");
             events.pop();
         }
         events.push(sub(9, "PermissionRequest"));
         events.push(sub(8, "PostToolUse"));
-        assert_eq!(play("claude", &events).subs, [(id("s1"), 9)]);
+        assert_eq!(
+            open(&play("claude", &events)),
+            [(Some(id("s1")), Question::Approval, 9)]
+        );
     }
 
     #[test]
     fn one_sub_agent_does_not_answer_for_another() {
-        let sub = |at, name, id| (at, name, json!({"agent_id": id, "tool_use_id": "z"}));
+        let sub = |at, name, id| (at, name, sub_agent(id, tool("z")));
         let part = [
             sub(2, "PermissionRequest", "s1"),
             sub(3, "PostToolUse", "s2"),
@@ -681,16 +864,26 @@ mod tests {
             events.extend(order.iter().map(|n| part[*n].clone()));
             let r = play("claude", &events);
             assert_eq!(
-                (r.subs, r.signal),
-                (vec![(id("s1"), 2)], "done"),
+                (open(&r), r.signal),
+                (vec![(Some(id("s1")), Question::Approval, 2)], "done"),
                 "{order:?}"
             );
         }
+        // Its question arrives when no sub-agent is left any more: at the end, or after an Esc.
+        for (name, more) in [
+            ("Stop", json!({"background_tasks": []})),
+            ("Interrupt", json!({})),
+            ("SessionEnd", json!({})),
+        ] {
+            let mut events = vec![(1, "UserPromptSubmit", json!({})), (5, name, more)];
+            events.push(part[0].clone());
+            assert_eq!(play("claude", &events).questions, [], "{name}");
+        }
         // Codex counts nothing at its `Stop`. The end of the sub-agent closes the question.
         let mut events = vec![part[0].clone(), (5, "Stop", json!({}))];
-        assert_eq!(play("codex", &events).subs.len(), 1);
+        assert_eq!(play("codex", &events).questions.len(), 1);
         events.push(sub(6, "SubagentStop", "s1"));
-        assert_eq!(play("codex", &events).subs, []);
+        assert_eq!(play("codex", &events).questions, []);
     }
 
     fn permutations(n: usize) -> Vec<Vec<usize>> {
@@ -725,7 +918,7 @@ mod tests {
                         (3, name, late),
                     ],
                 );
-                assert_eq!((r.asked, r.open.len(), r.signal), (None, 0, "working"));
+                assert_eq!((open(&r), r.open.len(), r.signal), (vec![], 0, "working"));
             }
         }
         // Codex can leave a command running, so its late start still counts.
@@ -744,18 +937,21 @@ mod tests {
     }
 
     #[test]
-    fn an_older_question_does_not_replace_a_newer_one() {
-        let ask = json!({"tool_name": "AskUserQuestion", "tool_use_id": "a"});
+    fn a_question_that_arrives_late_stands_beside_the_newer_one() {
         let mut events = vec![
             (1, "UserPromptSubmit", json!({})),
-            (5, "PermissionRequest", json!({})),
-            (3, "PreToolUse", ask),
+            (5, "PermissionRequest", asks("b")),
+            (3, "PermissionRequest", asks("a")),
+            // The same one twice keeps its newest time.
+            (4, "PermissionRequest", asks("b")),
         ];
-        assert_eq!(play("claude", &events).asked, Some((Question::Approval, 5)));
-        events.push((4, "PostToolUse", tool("a")));
-        assert_eq!(play("claude", &events).asked, Some((Question::Approval, 5)));
+        let both = [(None, Question::Approval, 5), (None, Question::Approval, 3)];
+        assert_eq!(open(&play("claude", &events)), both);
+        // The end of an earlier call with the same input does not answer the present one.
+        events.push((4, "PostToolUse", tool("b")));
+        assert_eq!(open(&play("claude", &events)), both);
         events.push((6, "Stop", json!({})));
-        assert_eq!(play("claude", &events).asked, None);
+        assert_eq!(play("claude", &events).questions, []);
     }
 
     #[test]
@@ -769,7 +965,7 @@ mod tests {
                 (5, "UserPromptSubmit", json!({})),
             ],
         );
-        assert_eq!(r.asked, Some((Question::Approval, 7)));
+        assert_eq!(open(&r), [(None, Question::Approval, 7)]);
         assert_eq!((r.open.len(), r.signal, r.turn_ms), (1, "executing", 5));
     }
 
@@ -795,15 +991,15 @@ mod tests {
             events.extend(order.map(|n| part[n].clone()));
             let r = play("claude", &events);
             assert_eq!(
-                (r.asked, r.open.len()),
-                (Some((Question::Approval, 4)), 2),
+                (open(&r), r.open.len()),
+                (vec![(None, Question::Approval, 4)], 2),
                 "{order:?}"
             );
             events.insert(1 + order[0], end.clone());
             let r = play("claude", &events);
             assert_eq!(
-                (r.asked, r.open.len(), r.signal),
-                (None, 0, "done"),
+                (open(&r), r.open.len(), r.signal),
+                (vec![], 0, "done"),
                 "{order:?}"
             );
         }
@@ -872,8 +1068,8 @@ mod tests {
             ],
         );
         assert_eq!(
-            (r.signal, r.at_ms, r.asked, r.open.len()),
-            ("done", 9, None, 0)
+            (r.signal, r.at_ms, open(&r), r.open.len()),
+            ("done", 9, vec![], 0)
         );
         // A question that is newer than the late end of a tool stays.
         let r = play(
@@ -885,7 +1081,7 @@ mod tests {
                 (4, "PostToolUse", tool("a")),
             ],
         );
-        assert_eq!(r.asked, Some((Question::Approval, 6)));
+        assert_eq!(open(&r), [(None, Question::Approval, 6)]);
     }
 
     #[test]
@@ -900,7 +1096,7 @@ mod tests {
         ] {
             // Even with an older time: it is not the same story.
             let r = apply(Some(old.clone()), next, 3, kind, process);
-            assert_eq!((r.asked, r.signal, r.at_ms), (None, "working", 3));
+            assert_eq!((open(&r), r.signal, r.at_ms), (vec![], "working", 3));
         }
     }
 
@@ -917,27 +1113,30 @@ mod tests {
         ] {
             assert_eq!(event("claude", &bad), None, "{bad}");
         }
-        let good = "2/5/claude/done/0/0/0/6.7/1/1/0/a4/ab.3/c.2.0+d.1.2";
+        let good = "2/5/claude/done/0/0/0/6.7/1/1/0/a.m.ff.4+i.ab.n.3/c.2.0+d.1.2";
         assert_eq!(Record::parse(good).unwrap().text(), good);
+        let empty = "2/5/claude/done/0/0/0/6.7/1/1/0/-/-";
+        assert_eq!(Record::parse(empty).unwrap().text(), empty);
         for bad in [
             "",
             "2",
-            "1/5/claude/done/0/0/6.7/1/1/-/-/-",
-            "1/5/claude/done/0/0/0/6.7/1/1/0/-/-/-",
-            "2/5/other/done/0/0/0/6.7/1/1/0/-/-/-",
-            "2/5/claude/approved/0/0/0/6.7/1/1/0/-/-/-",
-            "2/x/claude/done/0/0/0/6.7/1/1/0/-/-/-",
-            "2/5/claude/done/0/0/6.7/1/1/0/-/-/-",
-            "2/5/claude/done/0/0/0/6/1/1/0/-/-/-",
-            "2/5/claude/done/0/0/0/6.7/x/1/0/-/-/-",
-            "2/5/claude/done/0/0/0/6.7/1/1/0//-/-",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/z9/-/-",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/-/z/-",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/-/3/-",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/q.1.0",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/a.1",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/a.1.0.0",
-            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/-/more",
+            "1/5/claude/done/0/0/0/6.7/1/1/0/-/-",
+            "2/5/other/done/0/0/0/6.7/1/1/0/-/-",
+            "2/5/claude/approved/0/0/0/6.7/1/1/0/-/-",
+            "2/x/claude/done/0/0/0/6.7/1/1/0/-/-",
+            "2/5/claude/done/0/0/6.7/1/1/0/-/-",
+            "2/5/claude/done/0/0/0/6/1/1/0/-/-",
+            "2/5/claude/done/0/0/0/6.7/x/1/0/-/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0//-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/a4/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/z.m.n.4/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/a.z.n.4/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/a.m.12345.4/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/a.m.n.4.5/-",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/q.1.0",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/a.1",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/a.1.0.0",
+            "2/5/claude/done/0/0/0/6.7/1/1/0/-/-/more",
         ] {
             assert_eq!(Record::parse(bad), None, "{bad}");
         }

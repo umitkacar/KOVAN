@@ -95,13 +95,7 @@ pub(super) fn join(
         return None;
     }
     let works = screen.state == "working";
-    let asked = record
-        .asked
-        .iter()
-        .map(|(_, at)| *at)
-        .chain(record.subs.iter().map(|(_, at)| *at))
-        .max();
-    if let Some(at) = asked {
+    if let Some(at) = record.questions.iter().map(|q| q.at).max() {
         // Work of the turn on the screen is the only sign that a person has answered. Work beside
         // the turn goes on while the question is open.
         if !works || screen.mode.is_some() || reading.age(at) <= DRAWN_MS {
@@ -192,16 +186,13 @@ pub(super) fn signals(screen: Screen<'_>, record: &Record, reading: Reading) -> 
         at_ms: reading.wall(at),
     };
     let mut all = vec![hook(record.signal, record.at_ms)];
-    if let Some((question, at)) = record.asked {
-        all.push(hook(
-            match question {
-                Question::Approval => "approval",
-                Question::Input => "waiting",
-            },
-            at,
-        ));
-    }
-    all.extend(record.subs.iter().map(|(_, at)| hook("approval", *at)));
+    all.extend(record.questions.iter().map(|q| {
+        let signal = match q.kind {
+            Question::Approval => "approval",
+            Question::Input => "waiting",
+        };
+        hook(signal, q.at)
+    }));
     let tasks = record.tasks;
     if tasks.shells + tasks.inner > 0 || record.left_commands() {
         all.push(hook("background", record.turn_ms));
@@ -264,15 +255,15 @@ mod tests {
     }
     /// A record in the text form that the hook writes.
     fn record(signal: &str, at: u64, more: &str) -> Record {
-        const NAMES: [&str; 6] = ["shells", "inner", "watch", "asked", "subs", "open"];
-        let mut fields = ["0", "0", "0", "-", "-", "-"];
+        const NAMES: [&str; 5] = ["shells", "inner", "watch", "asked", "open"];
+        let mut fields = ["0", "0", "0", "-", "-"];
         for part in more.split_whitespace() {
             let (name, value) = part.split_once('=').unwrap();
             fields[NAMES.iter().position(|n| *n == name).unwrap()] = value;
         }
-        let [shells, inner, watch, asked, subs, open] = fields;
+        let [shells, inner, watch, asked, open] = fields;
         Record::parse(&format!(
-            "2/{at}/codex/{signal}/{shells}/{inner}/{watch}/600.70/{at}/0/0/{asked}/{subs}/{open}"
+            "2/{at}/codex/{signal}/{shells}/{inner}/{watch}/600.70/{at}/0/0/{asked}/{open}"
         ))
         .unwrap()
     }
@@ -334,10 +325,10 @@ mod tests {
     fn an_open_question_is_not_hidden() {
         let at = NOW - 60_000;
         for more in [
-            format!("asked=a{at}"),
-            format!("asked=i{at}"),
-            format!("subs=ab.{at}"),
-            format!("subs=ab.7+cd.{at}"),
+            format!("asked=a.m.1.{at}"),
+            format!("asked=i.m.n.{at}"),
+            format!("asked=a.ab.1.{at}"),
+            format!("asked=a.ab.1.7+a.cd.2.{at}"),
         ] {
             for signal in ["executing", "done", "interrupted"] {
                 let r = record(signal, at, &format!("{more} shells=1"));
@@ -356,7 +347,11 @@ mod tests {
             }
         }
         // In the first second the screen can still show the work from before the question.
-        let r = record("executing", NOW - 1_000, &format!("asked=a{}", NOW - 1_000));
+        let r = record(
+            "executing",
+            NOW - 1_000,
+            &format!("asked=a.m.1.{}", NOW - 1_000),
+        );
         assert_eq!(state(screen("working"), &r, None), "blocked");
     }
 
@@ -378,7 +373,7 @@ mod tests {
 
     #[test]
     fn concurrent_work_does_not_answer_an_approval() {
-        let more = "shells=1 asked=a96000 open=a.95000.0";
+        let more = "shells=1 asked=a.m.1.96000 open=a.95000.0";
         let r = record("executing", 95_000, more);
         for mode in [WorkMode::Background, WorkMode::Waiting] {
             let below = Some(vec![95_000]);
@@ -459,7 +454,7 @@ mod tests {
     #[test]
     fn a_delayed_reading_does_not_renew_old_evidence() {
         // Somebody wants to know what is true after a request at 60 s. The question is from 50 s.
-        let r = record("executing", 40_000, "asked=a50000");
+        let r = record("executing", 40_000, "asked=a.m.1.50000");
         for delay in [0, 7_200_000] {
             let late = Reading {
                 captured_ms: HERE.captured_ms + delay,
@@ -508,10 +503,9 @@ mod tests {
         let at = NOW - 1;
         assert!(HERE.accepts(&record("working", NOW, "")));
         for more in [
-            "asked=a100001",
-            "asked=i100001",
-            "subs=ab.100001",
-            "subs=ab.7+cd.100001",
+            "asked=a.m.1.100001",
+            "asked=i.m.n.100001",
+            "asked=a.ab.1.7+a.cd.1.100001",
             "open=ab.100001.0",
             "open=ab.5.100001",
         ] {
@@ -525,7 +519,7 @@ mod tests {
 
     #[test]
     fn a_pane_that_ended_stays_down() {
-        let r = record("executing", NOW, "asked=a99999");
+        let r = record("executing", NOW, "asked=a.m.1.99999");
         assert_eq!(state(screen("down"), &r, None), "down");
     }
 
@@ -534,7 +528,7 @@ mod tests {
         let r = record(
             "done",
             30_000,
-            "shells=1 watch=1 asked=i29000 subs=ab.28000+cd.27000",
+            "shells=1 watch=1 asked=i.m.1.29000+a.ab.1.28000+a.cd.1.27000",
         );
         let all = signals(with("working", WorkMode::Waiting), &r, HERE);
         let text: Vec<_> = all

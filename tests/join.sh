@@ -62,18 +62,22 @@ done
 # by_screen AGENT: what the screen alone says
 by_screen() { expect "$1" unknown pane "$(cat "$dir/$1.reason")"; }
 
+call='"tool_name":"Bash","tool_input":{"command":"one"}'
 for agent in claude codex; do
     hook $agent UserPromptSubmit
     expect $agent working hook hook_turn_open
     hook $agent PreToolUse '"tool_use_id":"a"'
     expect $agent working hook hook_turn_open
-    hook $agent PermissionRequest
+    hook $agent PermissionRequest "$call"
     expect $agent blocked hook hook_question_open
     # A second look does not end a question, and reading writes nothing.
     before=$(options)
     expect $agent blocked hook hook_question_open
     [[ $(options) == "$before" ]] || fail "snapshot wrote to the pane"
-    hook $agent PostToolUse '"tool_use_id":"a"'
+    # The end of another tool is no answer.
+    hook $agent PostToolUse '"tool_use_id":"b","tool_name":"Bash","tool_input":{"command":"other"}'
+    expect $agent blocked hook hook_question_open
+    hook $agent PostToolUse '"tool_use_id":"a",'"$call"
     expect $agent working hook hook_turn_open
     hook $agent Interrupt
     by_screen $agent
@@ -81,7 +85,7 @@ done
 
 # The facts stay beside the state, and none of them holds a text.
 hook claude UserPromptSubmit '"prompt":"PLANTED"'
-hook claude PermissionRequest '"agent_id":"PLANTED"'
+hook claude PermissionRequest '"agent_id":"PLANTED",'"$call"
 row claude > "$dir/row.json"
 jq -e '.state=="blocked" and ([.signals[]|"\(.signal)/\(.source)/\(.confidence)"]==["working/hook/direct","approval/hook/direct","unknown/screen/none"])
     and (.signals|all(.at_ms<=now*1000+1000 and .at_ms>now*1000-60000))' "$dir/row.json" >/dev/null || fail "$(cat "$dir/row.json")"
@@ -89,7 +93,7 @@ if grep -q PLANTED "$dir/row.json"; then fail "private text"; fi
 
 # An old question keeps its own time, and the answer of another sub-agent does not close it.
 sleep 1.2
-hook claude PostToolUse '"agent_id":"other","tool_use_id":"a"'
+hook claude PostToolUse '"agent_id":"other",'"$call"
 tmux -S "$socket" set-option -wt "=claude:" synchronize-panes on
 row claude | jq -e '.state=="blocked" and .synchronized==true and (.captured_ms-.evidence_ms)>=1200
     and .evidence_ms==(.signals[]|select(.signal=="approval").at_ms) and all(.signals[]; .at_ms<=now*1000)' >/dev/null || fail "$(row claude)"
