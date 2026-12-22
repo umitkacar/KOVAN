@@ -200,7 +200,16 @@ fn observe(
         None => args.push("-a"),
     }
     args.extend(["-f", &filter, "-F", &template]);
-    let read = || mux.query_with_timeout(&args, remaining(end)?);
+    // Both the initial read and the confirmation may outlast a single
+    // client. Keep the original deadline and any identity already pinned.
+    let read = || loop {
+        match mux.query_with_timeout(&args, remaining(end)?) {
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                thread::sleep(POLL.min(remaining(end)?));
+            }
+            result => return result,
+        }
+    };
     let mut pin: Option<Identity> = None;
     loop {
         let raw = read()?;
@@ -263,8 +272,7 @@ fn observe(
 fn wait_matched(observation: io::Result<()>, end: Instant) -> io::Result<bool> {
     match observation {
         Ok(()) => Ok(true),
-        // A tmux client has its own shorter deadline. Report an early
-        // client failure as an error, reserving 124 for the caller's budget.
+        // Only exhaustion of the caller's budget produces exit 124.
         Err(e) if e.kind() == io::ErrorKind::TimedOut && Instant::now() >= end => Ok(false),
         Err(e) => Err(e),
     }
