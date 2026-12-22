@@ -557,9 +557,12 @@ mod tests {
             (format!("{id}\nx"), None),
             (format!("{id}\n{id}\n"), None),
         ] {
-            let (reader, mut writer) = io::pipe().unwrap();
+            let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
             writer.write_all(data.as_bytes()).unwrap();
-            drop(writer);
+            // Model a descriptor inherited by another test's child before exec.
+            let _inherited = writer.try_clone().unwrap();
+            // Signal EOF on the stream even while the duplicate stays open.
+            writer.shutdown(std::net::Shutdown::Write).unwrap();
             assert_eq!(read_host_id(reader).as_deref(), expected);
         }
     }
