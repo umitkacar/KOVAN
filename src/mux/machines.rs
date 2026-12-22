@@ -1156,16 +1156,15 @@ impl OwnWindow<'_> {
                 typed.asked(marks);
             }
             match typed.next(wait) {
-                Ok(batch) => {
+                Ok(mut batch) => {
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     }
+                    let pane = (!frame.other_screen).then_some(frame.lengths);
                     if batch.kind == Kind::Marked {
                         past.leave();
-                    } else if !frame.other_screen
-                        && past.takes(&batch.bytes, frame.lengths, rows, screen.mouse())
-                    {
+                    } else if past.takes(&mut batch.bytes, pane, rows, screen.mouse()) {
                         // For the view alone. The picture of it is the next one.
                         frame = self.look_at(&mut past, rows)?;
                         looked = Instant::now();

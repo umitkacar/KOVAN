@@ -148,8 +148,14 @@ fn tell(out: &mut impl Write, text: &str) {
     let _ = write!(out, "\x1b[999;1H\x1b[2K\x1b[0;7m {text} \x1b[0m").and_then(|()| out.flush());
 }
 
-/// The length of the first part of a mark or an answer at the end of these bytes.
+/// The length of the first part of a mark, an answer or a report of the mouse at the end of these bytes.
 fn cut(bytes: &[u8]) -> usize {
+    if let Some(at) = bytes.iter().rposition(|b| *b == 0x1b) {
+        let numbers = bytes[at..].strip_prefix(b"\x1b[<");
+        if numbers.is_some_and(|n| n.len() < 16 && n.iter().all(|b| matches!(b, b'0'..=b';'))) {
+            return bytes.len() - at;
+        }
+    }
     let begins = |n: &usize| {
         [PASTE_START, PASTE_END, ANSWER]
             .iter()
@@ -658,6 +664,23 @@ mod tests {
         terminal.sends(WORDS[1]);
         assert_eq!(got(&mut typed).0, WORDS[1]);
         assert!(!typed.obeys);
+    }
+
+    #[test]
+    fn a_report_of_the_mouse_stays_in_one_piece() {
+        let report = b"\x1b[<64;120;40M";
+        for at in 2..report.len() {
+            let (terminal, mut typed) = Terminal::open();
+            terminal.sends(&[b"a", &report[..at]].concat());
+            assert_eq!(got(&mut typed), (b"a".to_vec(), Keys), "{at}");
+            assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout), "{at}");
+            terminal.sends(&report[at..]);
+            assert_eq!(got(&mut typed), (report.to_vec(), Keys), "{at}");
+        }
+        // Something else that begins like that does not wait for ever.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\x1b[<12");
+        assert_eq!(got(&mut typed), (b"\x1b[<12".to_vec(), Keys));
     }
 
     #[test]

@@ -570,8 +570,9 @@ seen one '3 lines back'
 tmux -S "$v" send-keys -t '=one:' Down Down Down Down Down Down Down Down
 seen one line-340
 sleep .5
-# Three arrows of a hand that a slow line delivers in one piece, and Enter behind: a menu has to see each of them.
-tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 42 1b 5b 42
+# Three arrows of a hand that a slow line delivers in one piece, and Enter behind: a menu has to see each of them. The
+# wheel in the same read is not typed.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 3c 36 34 3b 35 3b 35 4d 1b 5b 42 1b 5b 42
 tmux -S "$v" send-keys -t '=one:' -H 0d
 got=$'wk\033[B\033[B\033[B\r'
 for _ in {1..100}; do
