@@ -1054,6 +1054,16 @@ fn last_non_empty_line(content: &str) -> &str {
 }
 
 fn prompt_box_top_border_index(lines: &[&str]) -> Option<usize> {
+    // A long title can leave only the trailing rule glyph. Accept that
+    // shape only directly above a composer with a full lower rule.
+    let bottom = lines.iter().rposition(|line| is_horizontal_rule(line))?;
+    if bottom >= 2
+        && lines[bottom - 1].trim_start().starts_with('❯')
+        && lines[bottom - 2].trim_end().ends_with(" ─")
+        && !lines[bottom - 2].trim_start().starts_with('❯')
+    {
+        return Some(bottom - 2);
+    }
     let mut border_count = 0;
     for index in (0..lines.len()).rev() {
         if is_horizontal_rule(lines[index]) {

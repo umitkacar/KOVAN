@@ -2154,3 +2154,17 @@ fn live_claude_running_shell_count() {
         "blocked"
     );
 }
+
+#[test]
+fn live_nested_title_in_claude_prompt_rule() {
+    let frame = " Project notes ─\n❯ \n──────────\n? shortcuts";
+    assert_eq!(classify("claude", frame, "").0, "idle");
+    assert_eq!(
+        classify("claude", &frame.replace('❯', "❯ draft"), "").1,
+        "composer_has_text"
+    );
+    assert_ne!(
+        classify("claude", &frame.replace(" ─\n", "\n"), "").0,
+        "idle"
+    );
+}
