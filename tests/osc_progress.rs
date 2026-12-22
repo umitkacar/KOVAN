@@ -315,6 +315,57 @@ fn claude_live_shell_summary_survives_status_rows() {
 }
 
 #[test]
+fn claude_retry_hint_in_list_and_inbox() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let mut expected = Vec::new();
+    let failed = ("last_turn_failed", "turn failed");
+    let draft = ("composer_has_text", "unsent input");
+    for (body, (detail, item)) in [
+        (r"\033[2mSend a message to try again\033[0m", failed),
+        (
+            r"\033[7mS\033[0;2mend a message to try again\033[0m",
+            failed,
+        ),
+        ("Send a message to try again", draft),
+        (r"my draft\n  Send a message to try again", draft),
+        ("normal draft", draft),
+        (r"\033[2mSend a message to try again later\033[0m", draft),
+    ] {
+        let id = server.pane(
+            if expected.is_empty() {
+                &["-f", "/dev/null", "new-session", "-d", "-s", SESSION]
+            } else {
+                &["new-window", "-d"]
+            },
+            &format!("∷ API Error: 500\\n──────────\\n❯ {body}\\n──────────\\n"),
+        );
+        server.tmux(&["set-option", "-p", "-t", &id, "@kovan-agent", "claude"]);
+        expected.push((id, detail, item));
+    }
+    let rows = server.list();
+    let inbox = checked(
+        server
+            .command(KOVAN)
+            .args(["-t", SESSION, "inbox", "--json"])
+            .output()
+            .unwrap(),
+    );
+    let report: serde_json::Value = serde_json::from_str(&inbox).unwrap();
+    let items = report["items"].as_array().unwrap();
+    assert_eq!(items.len(), expected.len(), "{rows}");
+    assert!(!inbox.contains("Send a message"), "{inbox}");
+    for (id, detail, item) in expected {
+        let find = |r: &&serde_json::Value| r["id"] == id;
+        let row = rows.as_array().unwrap().iter().find(find).unwrap();
+        assert_eq!(row["state"], "unknown", "{row}");
+        assert_eq!(row["detail"], detail, "{row}");
+        assert_eq!(items.iter().find(find).unwrap()["state"], item);
+    }
+}
+
+#[test]
 fn live_claude_suggestion_and_draft_have_distinct_attributes() {
     let Some(server) = Server::start() else {
         return;

@@ -836,7 +836,6 @@ impl Mux {
                 if kind == "claude" {
                     self.query_with_timeout(&["capture-pane", "-p", "-e", "-t", &target], timeout)
                         .ok()
-                        .map(|screen| detect::claude_capture::screen(&screen))
                 } else {
                     self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
                         .ok()

@@ -129,6 +129,7 @@ impl Report {
             }
             // #44: a drafted composer stays "unknown" in the detector; its rule names it.
             "unknown" if row.detail == "composer_has_text" => "unsent input",
+            "unknown" if row.detail == "last_turn_failed" => "turn failed",
             _ => {
                 self.unknown += 1;
                 if row.read_status == ReadStatus::Unavailable {

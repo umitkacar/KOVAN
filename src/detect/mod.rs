@@ -3,7 +3,7 @@
 // Kovan changes: normalize names without inspecting processes, omit agents
 // without bundled screen rules, classify only the supplied tmux snapshot.
 
-pub(crate) mod claude_capture;
+mod claude_capture;
 pub mod launcher;
 mod manifest;
 mod startup;
@@ -308,6 +308,8 @@ pub fn classify_with_progress(
     } else {
         screen
     };
+    let capture = (id == "claude").then(|| claude_capture::screen(screen));
+    let screen = capture.as_ref().map_or(screen, |c| c.text.as_str());
     // Scroll banners can wrap at word boundaries in narrow panes.
     if id == "codex" && (screen.contains("bottom") || screen.contains("Earlier")) {
         let lines: Vec<_> = screen
@@ -347,6 +349,10 @@ pub fn classify_with_progress(
             osc_progress: progress,
         },
     );
+    // A live turn, approval or transcript still wins over the retry hint.
+    if rule == "live_prompt_box" && capture.as_ref().is_some_and(|c| c.retry) {
+        return ("unknown".into(), "last_turn_failed".into());
+    }
     refine(id, screen, title, progress, state, rule)
 }
 
@@ -2475,6 +2481,46 @@ fn packet_corner_detail_below_live_status() {
 }
 
 #[test]
+fn claude_retry_hint_needs_the_error_box_and_style() {
+    let hint = "\x1b[2mSend a message to try again\x1b[0m";
+    let frame = |above: &str, body: &str| format!("{above}\n──────────\n❯ {body}\n──────────");
+    for code in [429, 500, 529] {
+        let screen = frame(&format!("∷ API Error: {code} temporary failure"), hint);
+        assert_eq!(
+            classify("claude", &screen, ""),
+            ("unknown".into(), "last_turn_failed".into())
+        );
+    }
+    let error = "∷ API Error: 500";
+    for screen in [
+        frame(error, "Send a message to try again"),
+        frame(error, "Send a message to try again later"),
+        frame(error, &format!("Send a message to try again ❯ {hint}")),
+        frame(error, &format!("draft\n  {hint}")),
+        frame("old answer", hint),
+        frame("∷ API Error: 500\nnew answer", hint),
+        frame(error, "\x1b[7mS\x1b[0mend a message to try again"),
+    ] {
+        assert_eq!(
+            classify("claude", &screen, ""),
+            ("unknown".into(), "composer_has_text".into()),
+            "{screen:?}"
+        );
+    }
+    assert_eq!(classify("claude", &frame(error, ""), "").0, "idle");
+    assert_eq!(
+        classify("claude", &frame(error, "\x1b[2mNext suggestion\x1b[0m"), "").0,
+        "idle"
+    );
+    let approval = format!("{}\nEnter to confirm · Esc to cancel", frame(error, hint));
+    assert_eq!(classify("claude", &approval, "").0, "blocked");
+    assert_eq!(
+        classify("claude", &frame(error, hint), "◐ Retrying").0,
+        "working"
+    );
+}
+
+#[test]
 fn packet_claude_capture_keeps_link_labels_only() {
     let plain="✻ Finished · 3 shells still running\n──────────\n❯\n──────────\n⏵⏵ accept edits on · 3 shells · ↓ to manage";
     for end in ["\x1b\\", "\x07"] {
@@ -2482,7 +2528,7 @@ fn packet_claude_capture_keeps_link_labels_only() {
             "3 shells still running",
             &format!("\x1b]8;id=x;https://example.org{end}3 shells still running\x1b]8;;{end}"),
         );
-        let clean = claude_capture::screen(&linked);
+        let clean = claude_capture::screen(&linked).text;
         assert_eq!(clean, plain);
         assert_eq!(
             classify("claude", &clean, "").1,
@@ -2583,7 +2629,7 @@ fn titled_claude_box_keeps_multiline_drafts_unavailable() {
         let frame =
             format!("✻ Finished\n Project summary ─\n{body}\n──────────\n  ? for shortcuts");
         let styled = frame.replace("Project summary", "\x1b[36mProject summary\x1b[0m");
-        for screen in [&frame, &claude_capture::screen(&styled)] {
+        for screen in [&frame, &claude_capture::screen(&styled).text] {
             assert_eq!(
                 classify("claude", screen, "✳ ready"),
                 ("unknown".into(), "composer_has_text".into())

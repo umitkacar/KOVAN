@@ -3,7 +3,12 @@
 use regex::Regex;
 use std::sync::OnceLock;
 
-pub(crate) fn screen(styled: &str) -> String {
+pub(super) struct Capture {
+    pub text: String,
+    pub retry: bool,
+}
+
+pub(super) fn screen(styled: &str) -> Capture {
     // capture-pane -e also decorates links. Keep the label, never the URI.
     static LINK: OnceLock<Regex> = OnceLock::new();
     let links = LINK.get_or_init(|| {
@@ -20,22 +25,51 @@ pub(crate) fn screen(styled: &str) -> String {
         let s = s.trim();
         s.starts_with("────") && s.chars().all(|c| c == '─')
     }) else {
-        return rows.join("\n");
+        return Capture {
+            text: rows.join("\n"),
+            retry: false,
+        };
     };
+    let mut retry = false;
     if end >= 2 && rows[end - 1].trim_start().starts_with('❯') {
         let top = rows[end - 2].trim_end();
         // A title can occupy almost the entire upper rule.
-        if top.ends_with('─') {
+        if top.ends_with('─') && !top.trim_start().starts_with('❯') {
+            let retry_border = top.trim_start().starts_with("────") || top.ends_with(" ─");
             if !top.trim_start().chars().all(|c| c == '─') {
                 rows[end - 2] = "────".into();
             }
             let raw = styled.split('\n').nth(end - 1).unwrap();
-            if faint_hint(raw, sgr) {
+            // Never erase a retry hint as a generic suggestion. Keep the
+            // draft warning when the error, wording or style is ambiguous.
+            let body = rows[end - 1].split_once('❯').unwrap().1.trim_start();
+            const RETRY: &str = "Send a message to try again";
+            if body.starts_with(RETRY) {
+                retry =
+                    body == RETRY && retry_border && end >= 3 && retry_hint(&rows[end - 3], raw);
+            } else if faint_hint(raw, sgr) {
                 rows[end - 1] = "❯".into();
             }
         }
     }
-    rows.join("\n")
+    Capture {
+        text: rows.join("\n"),
+        retry,
+    }
+}
+
+fn retry_hint(above: &str, raw: &str) -> bool {
+    static ERROR: OnceLock<Regex> = OnceLock::new();
+    let error = ERROR.get_or_init(|| Regex::new(r"^∷ API Error: [45][0-9]{2}(?:\s|$)").unwrap());
+    // The cursor may invert just the initial S. The rest must be faint.
+    static HINT: OnceLock<Regex> = OnceLock::new();
+    let hint = HINT.get_or_init(|| {
+        Regex::new(
+            r"❯\s*(?:\x1b\[2mS|\x1b\[7mS\x1b\[0;2m)end a message to try again(?:\x1b\[0m)?\z",
+        )
+        .unwrap()
+    });
+    error.is_match(above.trim_start()) && hint.is_match(raw)
 }
 
 fn faint_hint(row: &str, sgr: &Regex) -> bool {
