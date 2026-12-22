@@ -129,8 +129,9 @@ pub(super) struct Screen {
 
 impl Screen {
     /// On the other screen, which this view uses, many terminals make arrow keys of the wheel. The program in the pane
-    /// would take them for a choice of the person. `reset` gives the old value back.
-    pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007l";
+    /// would take them for a choice of the person. So: keep the value, say what it is, and leave it. `reset` gives the old
+    /// one back, also where a terminal can say it and not keep it.
+    pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007$p\x1b[?1007l";
 
     /// A pager or an editor in a shell scrolls by the arrow keys that a terminal makes of the wheel on the other screen. An
     /// agent has menus there, and they would move what is marked.
@@ -148,16 +149,17 @@ impl Screen {
         self.modes[FIRST_MOUSE..].contains(&true)
     }
 
-    /// Leaves the terminal as a shell expects it.
-    pub(super) fn reset(out: &mut impl Write) -> io::Result<()> {
+    /// Leaves the terminal as a shell expects it. `arrows`: it has said that it made arrow keys of the wheel before.
+    pub(super) fn reset(out: &mut impl Write, arrows: bool) -> io::Result<()> {
         for (_, mode) in MODES {
             write!(out, "\x1b[?{mode}l")?;
         }
         if SHAPED.load(Ordering::Relaxed) {
             write!(out, "\x1b[0 q")?;
         }
+        let arrows = if arrows { "\x1b[?1007h" } else { "" };
         // Rows of the view do not wrap, a shell's rows do.
-        write!(out, "\x1b[?1007r\x1b[?7h\x1b[0m")
+        write!(out, "\x1b[?1007l\x1b[?1007r{arrows}\x1b[?7h\x1b[0m")
     }
 
     /// Some: our terminal was asked for paste marks, or to leave them, and has a question to answer when it obeys.
@@ -645,7 +647,7 @@ mod tests {
         assert_eq!(show("underline 0"), "\x1b[4 q");
         assert_eq!(show("default 0"), "\x1b[0 q");
         let mut out = Vec::new();
-        Screen::reset(&mut out).unwrap();
+        Screen::reset(&mut out, false).unwrap();
         assert!(String::from_utf8(out).unwrap().contains("\x1b[0 q"));
     }
 

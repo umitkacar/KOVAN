@@ -1088,15 +1088,19 @@ impl OwnWindow<'_> {
             self.pin.reserve_view(word, Some(job))?;
         }
         use rustix::termios::{self, OptionalActions};
-        struct Reset(termios::Termios);
+        struct Reset {
+            saved: termios::Termios,
+            /// Whether our terminal made arrow keys of the wheel before.
+            arrows: bool,
+        }
         impl Drop for Reset {
             fn drop(&mut self) {
-                let _ = Screen::reset(&mut io::stdout());
+                let _ = Screen::reset(&mut io::stdout(), self.arrows);
                 let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
                 // Restore and discard unread input in the same tty operation.
-                if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.0).is_err() {
+                if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.saved).is_err() {
                     let _ = termios::tcflush(io::stdin(), termios::QueueSelector::IFlush);
-                    let _ = termios::tcsetattr(io::stdin(), OptionalActions::Now, &self.0);
+                    let _ = termios::tcsetattr(io::stdin(), OptionalActions::Now, &self.saved);
                 }
             }
         }
@@ -1109,7 +1113,10 @@ impl OwnWindow<'_> {
         let saved = termios::tcgetattr(io::stdin())?;
         let mut raw = saved.clone();
         raw.make_raw();
-        let reset = Reset(saved);
+        let mut reset = Reset {
+            saved,
+            arrows: false,
+        };
         termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
         // Read ahead while tmux checks a batch. SIGKILL discards bytes
         // already in this process, but cannot flush the tty for the caller.
@@ -1140,7 +1147,8 @@ impl OwnWindow<'_> {
         }
         // Our terminal may be in the middle of a paste too. What it still sends belongs to nobody, and must not
         // reach the shell behind us, also when our display is gone.
-        let _ = Screen::reset(&mut out);
+        reset.arrows = typed.arrows();
+        let _ = Screen::reset(&mut out, reset.arrows);
         let lang = crate::i18n::Lang::from_env();
         // Nobody is behind us when whoever started this view says so, or when a program has opened it for itself: the view is the
         // first in it, and nothing passes the keys of another terminal on, where a shell may wait or a pane beside this one.

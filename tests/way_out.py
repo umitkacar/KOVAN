@@ -27,6 +27,9 @@ line by line. RECEIVED is the file of the program in the pane. HOW:
 
 Nobody can see the end of a paste without marks. When one was cut, the view shows a code, and a person types it here when
 everything has been written. Before that the view may not leave.
+
+Many terminals make arrow keys of the wheel on the other screen. Afterwards this one has to be as it was: one that can keep
+the value of a mode, one that can only say it, and one where somebody has switched it off.
 """
 import contextlib
 import fcntl
@@ -69,7 +72,10 @@ if how in ("passed-lines", "last-lines"):
 marked = not how.endswith("lines") and not how.startswith("no-")
 slow = how in ("slow-lines", "no-marks")
 at_once = slow or how == "no-word"
-asked = re.compile(rb"\x1b\[5n|(\x1b\[\?2004\$p)|\x1b\[(\d+);(\d+)H\x1b\[6n")
+asked = re.compile(rb"\x1b\[5n|(\x1b\[\?2004\$p)|\x1b\[(\d+);(\d+)H\x1b\[6n|\x1b\[\?1007(h|l|s|r|\$p)")
+# Whether the wheel makes arrow keys, whether this terminal can keep that, and what it has kept.
+arrows_before, keeps = {"key": (True, False), "still": (True, True), "lines": (False, True)}.get(how, (False, False))
+arrows, kept = arrows_before, None
 # Whether this terminal makes paste marks now. It is asked right behind the wish for them.
 word = {"no-marks": b"\x1b[?2004;0$y", "no-word": b""}.get(how, b"\x1b[?2004;1$y")
 wants = re.compile(rb"Type (\d{4}) to leave")
@@ -117,7 +123,7 @@ def stop(why):
 
 def step(writes=True, seconds=0.05):
     """Reads what is there, and writes what fits. The answer to a question goes behind what was to be written before."""
-    global seen, at, waiting, sent
+    global seen, at, waiting, sent, arrows, kept
     if time.monotonic() - started > 60:
         stop("no end in a minute")
     readers = [fd] if screen is None else [fd, screen]
@@ -134,8 +140,18 @@ def step(writes=True, seconds=0.05):
             return
     for question in asked.finditer(seen, at):
         at = question.end()
-        mode, row, column = question.groups()
-        answer = word if mode else b"\x1b[%b;%bR" % (row, column) if row else b"\x1b[0n"
+        mode, row, column, wheel = question.groups()
+        if wheel in (b"h", b"l"):
+            arrows = wheel == b"h"
+        elif wheel == b"s" and keeps:
+            kept = arrows
+        elif wheel == b"r" and kept is not None:
+            arrows = kept
+        if wheel and wheel != b"$p":
+            continue
+        if wheel and how == "no-word":
+            continue
+        answer = b"\x1b[?1007;%d$y" % (1 if arrows else 2) if wheel else word if mode else b"\x1b[%b;%bR" % (row, column) if row else b"\x1b[0n"
         if at_once:
             os.write(fd, answer)
             writes = writes and not slow
@@ -229,6 +245,8 @@ if reason is None:
 waiting += b"AFTER"
 while not os.path.exists(behind + ".done"):
     step()
+if how != "display" and not alone and not how.startswith("between") and arrows != arrows_before:
+    stop(f"the wheel makes arrow keys: {arrows}, and before the view: {arrows_before}")
 got = content(behind)
 if got != b"AFTER":
     stop(f"the next program got {len(got)} bytes, {got.count(13)} line ends, and not the 5 that were typed for it")
