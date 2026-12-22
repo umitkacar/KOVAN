@@ -62,7 +62,7 @@ export PATH="$HOME/.local/bin:$PATH"
 make install PREFIX="$HOME/.local/kovan-09"   # or a separate prefix per version
 ```
 
-The installed layout is `PREFIX/bin/kovan` plus `PREFIX/lib/kovan/tmux`, with the license files and notices under `PREFIX/share/doc/kovan/VERSION/`. The installer first checks that the built `kovan --version` matches `Cargo.toml` and that every destination directory is a real directory, not a link. It accepts identical existing files and refuses a different file at any path, so choose a fresh prefix for a new version. It never edits your shell startup files.
+The installed layout is `PREFIX/bin/kovan` plus `PREFIX/lib/kovan/tmux`, with the license files and notices under `PREFIX/share/doc/kovan/VERSION/`. The installer first checks that the built `kovan --version` matches `Cargo.toml` and that every destination directory is a real directory, not a link. It accepts identical existing files and can complete one that an interrupted copy left behind. It refuses any other different file, so choose a fresh prefix for a new version. It never edits your shell startup files.
 
 If anything fails here, see [Build and install problems](troubleshooting.md#build-and-install-problems).
 
