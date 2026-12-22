@@ -105,6 +105,7 @@ struct Row {
     state_source: &'static str,
     state_reason: String,
     active: bool,
+    synchronized: bool,
     /// Each fact with its witness. Only where the agent's own hooks have recorded something.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     signals: Vec<join::Signal>,
@@ -112,11 +113,11 @@ struct Row {
 
 /// The record of the agent's hooks and the last output of the window, in one text after the pin:
 /// `SECONDS RECORD`.
-fn witness(text: &str, process: Option<Process>) -> Option<(u64, Record)> {
+fn witness(text: &str, process: Option<Process>, reading: join::Reading) -> Option<(u64, Record)> {
     let (printed_s, record) = text.split_once(' ')?;
     let record = Record::parse(record)?;
     let process = process?;
-    (record.process == (process.pid, process.started))
+    (record.process == (process.pid, process.started) && reading.accepts(&record))
         .then_some((printed_s.parse().unwrap_or(u64::MAX), record))
 }
 
@@ -201,7 +202,7 @@ fn evidence(report: &str, counted: Option<u64>, captured_ms: u64) -> u64 {
 /// that was replaced in between belongs to neither the old process nor the new one.
 fn settle(
     rows: Vec<Row>,
-    after: &HashSet<Pin>,
+    after: &HashSet<(Pin, bool)>,
     process: impl Fn(&Pin) -> Option<Process>,
 ) -> (Vec<Row>, usize) {
     let before = rows.len();
@@ -209,7 +210,7 @@ fn settle(
         .into_iter()
         .filter(|row| {
             (row.pin.pid != 0 || row.state == "down")
-                && after.contains(&row.pin)
+                && after.contains(&(row.pin.clone(), row.synchronized))
                 && process(&row.pin) == row.process
         })
         .collect();
@@ -217,28 +218,41 @@ fn settle(
     (kept, skipped)
 }
 
-fn identities(raw: &str) -> io::Result<HashSet<Pin>> {
-    raw.lines().map(Pin::parse).collect()
+fn pane_sample(raw: &str) -> io::Result<(Pin, bool)> {
+    let bad = || io::Error::other("invalid pane synchronization flag");
+    let (flag, identity) = raw.split_once(' ').ok_or_else(bad)?;
+    let sync = match flag {
+        "0" => false,
+        "1" => true,
+        _ => return Err(bad()),
+    };
+    Ok((Pin::parse(identity)?, sync))
 }
 
 fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
     let captured_ms = lifecycle::now();
     let clients_before = clients.then(|| read_clients(mux)).transpose()?;
+    let identity = format!("#{{pane_synchronized}} {IDENTITY}");
     let format = format!(
-        "{IDENTITY} #{{window_activity}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
+        "{identity} #{{window_activity}} #{{s/[\x01-\x1f\x7f]/ /:{}}}\x1f{}",
         hook::OPTION,
         super::PANE_FORMAT
     );
     let raw = mux.query(&["-N", "list-panes", "-a", "-F", &format])?;
+    let reading = join::Reading {
+        captured_ms,
+        wall_ms: lifecycle::now(),
+        boot_ms: hook::since_boot(),
+    };
     let mut feed = Feed::load();
     let mut rows = Vec::new();
     for (prefix, entry) in super::parse_rows(&raw, true)? {
         let (identity, rest) = prefix
             .match_indices(' ')
-            .nth(5)
+            .nth(6)
             .map(|(at, _)| (&prefix[..at], &prefix[at + 1..]))
             .ok_or_else(|| io::Error::other("invalid pane identity"))?;
-        let pin = Pin::parse(identity)?;
+        let (pin, synchronized) = pane_sample(identity)?;
         let process = process(&pin);
         feed.drop_before(pin.started);
         let pane = mux.classify_entry(&entry, captured_ms, Duration::from_secs(2), &feed);
@@ -251,8 +265,8 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
         let mut state_source = pane.activity.state_source;
         let mut state_reason = clean(&pane.activity.state_reason);
         let mut signals = Vec::new();
-        if let Some((printed_s, record)) = witness(rest, process) {
-            let now_ms = hook::since_boot();
+        let mut evidence_ms = evidence(entry.report, counted, captured_ms);
+        if let Some((printed_s, record)) = witness(rest, process, reading) {
             let screen = join::Screen {
                 state: &state,
                 mode: work_mode,
@@ -260,13 +274,14 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
                 still_ms: captured_ms
                     .saturating_sub(printed_s.saturating_add(1).saturating_mul(1000)),
             };
-            signals = join::signals(screen, &record, now_ms, lifecycle::now());
-            let verdict = join::join(screen, &record, now_ms, || hook::below(record.process.0));
+            signals = join::signals(screen, &record, reading);
+            let verdict = join::join(screen, &record, reading, || hook::below(record.process.0));
             if let Some(verdict) = verdict {
                 state = verdict.state.into();
                 work_mode = verdict.mode;
                 state_source = "hook";
                 state_reason = verdict.reason.into();
+                evidence_ms = reading.wall(verdict.at_ms);
             }
         }
         let names = names.then(|| Names {
@@ -283,7 +298,7 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
             pin,
             process,
             captured_ms,
-            evidence_ms: evidence(entry.report, counted, captured_ms),
+            evidence_ms,
             names,
             agent: pane.agent,
             kind: pane.kind,
@@ -293,10 +308,15 @@ fn read(mux: &Mux, names: bool, clients: bool) -> io::Result<Snapshot> {
             state_source,
             state_reason,
             active: pane.active,
+            synchronized,
             signals,
         });
     }
-    let after = identities(&mux.query(&["-N", "list-panes", "-a", "-F", IDENTITY])?)?;
+    let raw = mux.query(&["-N", "list-panes", "-a", "-F", &identity])?;
+    let after = raw
+        .lines()
+        .map(pane_sample)
+        .collect::<io::Result<HashSet<_>>>()?;
     let (panes, skipped) = settle(rows, &after, process);
     let clients = match clients_before {
         Some(before) => Some(stable_clients(before, read_clients(mux)?, &panes)),
@@ -335,6 +355,12 @@ pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn identities(raw: &str) -> io::Result<HashSet<(Pin, bool)>> {
+        raw.lines()
+            .map(|s| pane_sample(&format!("0 {s}")))
+            .collect()
+    }
+
     const AGENT: Option<Process> = Some(Process {
         pid: 600,
         started: 70,
@@ -355,6 +381,7 @@ mod tests {
             state_source: "pane",
             state_reason: "osc_title_working".into(),
             active: true,
+            synchronized: false,
             signals: Vec::new(),
         }
     }
@@ -472,6 +499,21 @@ mod tests {
     }
 
     #[test]
+    fn synchronization_must_be_known_and_stable() {
+        let identity = "10 1700000000 $0 @0 %0 500";
+        let on = pane_sample(&format!("1 {identity}")).unwrap();
+        assert!(on.1);
+        let after = HashSet::from([on]);
+        assert_eq!(settle(vec![row(identity)], &after, |_| AGENT).1, 1);
+        let mut synced = row(identity);
+        synced.synchronized = true;
+        assert_eq!(settle(vec![synced], &after, |_| AGENT).1, 0);
+        for flag in ["", "?", "2", "off"] {
+            assert!(pane_sample(&format!("{flag} {identity}")).is_err());
+        }
+    }
+
+    #[test]
     fn the_document_has_a_version_a_time_and_no_free_text() {
         let value = serde_json::to_value(Snapshot {
             version: VERSION,
@@ -504,7 +546,8 @@ mod tests {
                 "process",
                 "state",
                 "state_reason",
-                "state_source"
+                "state_source",
+                "synchronized"
             ]
         );
     }

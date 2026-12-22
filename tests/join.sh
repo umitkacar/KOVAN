@@ -87,9 +87,20 @@ jq -e '.state=="blocked" and ([.signals[]|"\(.signal)/\(.source)/\(.confidence)"
     and (.signals|all(.at_ms<=now*1000+1000 and .at_ms>now*1000-60000))' "$dir/row.json" >/dev/null || fail "$(cat "$dir/row.json")"
 if grep -q PLANTED "$dir/row.json"; then fail "private text"; fi
 
+# An old question keeps its own time, and the answer of another sub-agent does not close it.
+sleep 1.2
+hook claude PostToolUse '"agent_id":"other","tool_use_id":"a"'
+tmux -S "$socket" set-option -wt "=claude:" synchronize-panes on
+row claude | jq -e '.state=="blocked" and .synchronized==true and (.captured_ms-.evidence_ms)>=1200
+    and .evidence_ms==(.signals[]|select(.signal=="approval").at_ms) and all(.signals[]; .at_ms<=now*1000)' >/dev/null || fail "$(row claude)"
+tmux -S "$socket" set-option -wt "=claude:" synchronize-panes off
+row claude | jq -e '.synchronized==false and (.signals|length)==3' >/dev/null || fail "$(row claude)"
+
 # A sub-agent that is still there can still ask. A shell in the background cannot.
 hook claude Stop '"background_tasks":[{"type":"subagent"}]'
 expect claude blocked hook hook_question_open
+hook claude SubagentStop '"agent_id":"PLANTED"'
+expect claude working+background hook hook_background_work
 
 # Claude counts its tasks. The count holds while something runs below the agent.
 run claude 'sleep 60 & child=$!'
@@ -112,9 +123,16 @@ sleep 0.3
 run codex 'sleep 60 & child=$!'
 expect codex unknown hook hook_background_not_certain
 
+# A record from a time that still lies ahead says nothing.
+real=$(tmux -S "$socket" show-options -pqv -t "=codex:" @kovan-hook)
+tmux -S "$socket" set-option -p -t "=codex:" @kovan-hook "$(echo "$real" | sed 's|^2/[0-9]*/|2/99999999999999/|')"
+by_screen codex
+tmux -S "$socket" set-option -p -t "=codex:" @kovan-hook "$real"
+expect codex unknown hook hook_background_not_certain
+
 # Text of somebody else in the option neither breaks the reading nor says anything.
-tmux -S "$socket" set-option -p -t "=claude:" @kovan-hook $'1/2/claude\x1f\n%0 done'
+tmux -S "$socket" set-option -p -t "=claude:" @kovan-hook $'2/2/claude\x1f\n%0 done'
 by_screen claude
 row claude | jq -e 'has("signals")|not' >/dev/null || fail "a foreign record was used"
 [[ $("$bin" -S "$socket" snapshot | jq '.panes|length') -eq 2 ]] || fail "a row is lost"
-echo 'PASS  joined states, open questions, background work, privacy, no write and foreign records'
+echo 'PASS  joined states, open questions, background work, times, privacy, no write and foreign records'

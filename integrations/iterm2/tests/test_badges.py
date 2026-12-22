@@ -155,13 +155,13 @@ class DeskStates(unittest.TestCase):
         self.assertEqual(self.check("working", "Working"), STYLES["working"].color)
 
     def test_state_idle_l109(self):
-        self.assertEqual(self.check("idle", "Idle"), STYLES["idle"].color)
+        self.assertEqual(self.check("idle", "STANDBY"), STYLES["idle"].color)
 
     def test_state_done_l110(self):
         self.assertEqual(self.check("done", "Done"), STYLES["done"].color)
 
     def test_state_blocked_l111(self):
-        self.assertEqual(self.check("blocked", "Blocked"), STYLES["blocked"].color)
+        self.assertEqual(self.check("blocked", "APPROVAL"), STYLES["blocked"].color)
 
     def test_state_unknown_l112(self):
         self.assertEqual(self.check("unknown", "Unknown"), STYLES["unknown"].color)

@@ -30,41 +30,71 @@ pub(super) struct Screen<'a> {
     pub still_ms: u64,
 }
 
+/// The moment at which the records were read, on both clocks.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reading {
+    /// The time that the whole snapshot carries, just before.
+    pub captured_ms: u64,
+    pub wall_ms: u64,
+    /// The clock of the record.
+    pub boot_ms: u64,
+}
+
+impl Reading {
+    /// A time that still lies ahead is from no event of this agent.
+    pub(super) fn accepts(&self, record: &Record) -> bool {
+        record.newest() <= self.boot_ms
+    }
+    /// A time of the record as Unix milliseconds. Never later than the snapshot says it is.
+    pub(super) fn wall(&self, at: u64) -> u64 {
+        self.wall_ms
+            .saturating_sub(self.age(at))
+            .min(self.captured_ms)
+    }
+    fn age(&self, at: u64) -> u64 {
+        self.boot_ms.saturating_sub(at)
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Verdict {
     pub state: &'static str,
     pub mode: Option<WorkMode>,
     pub reason: &'static str,
+    /// The event that decided, on the clock of the record. It is as old as it is.
+    pub at_ms: u64,
 }
 
-const fn verdict(state: &'static str, reason: &'static str) -> Option<Verdict> {
+const fn verdict(state: &'static str, reason: &'static str, at_ms: u64) -> Option<Verdict> {
     Some(Verdict {
         state,
         mode: None,
         reason,
+        at_ms,
     })
 }
 
-const BACKGROUND: Option<Verdict> = Some(Verdict {
-    state: "working",
-    mode: Some(WorkMode::Background),
-    reason: "hook_background_work",
-});
+const fn background(at_ms: u64) -> Option<Verdict> {
+    Some(Verdict {
+        state: "working",
+        mode: Some(WorkMode::Background),
+        reason: "hook_background_work",
+        at_ms,
+    })
+}
 
-/// None: the screen stands as it is. `now_ms` and the times of the record count from the start of the
-/// computer, and so do the start times of the processes below the agent. Those are asked for only
-/// when they matter.
+/// None: the screen stands as it is. The times of the record count from the start of the computer, and
+/// so do the start times of the processes below the agent. Those are asked for only when they matter.
 pub(super) fn join(
     screen: Screen<'_>,
     record: &Record,
-    now_ms: u64,
+    reading: Reading,
     below: impl FnOnce() -> Option<Vec<u64>>,
 ) -> Option<Verdict> {
     if matches!(screen.state, "down" | "blocked") {
         return None;
     }
     let works = screen.state == "working";
-    let age = |at: u64| now_ms.saturating_sub(at);
     let asked = record
         .asked
         .iter()
@@ -74,18 +104,20 @@ pub(super) fn join(
     if let Some(at) = asked {
         // Work of the turn on the screen is the only sign that a person has answered. Work beside
         // the turn goes on while the question is open.
-        if !works || screen.mode.is_some() || age(at) <= DRAWN_MS {
-            return verdict("blocked", "hook_question_open");
+        if !works || screen.mode.is_some() || reading.age(at) <= DRAWN_MS {
+            return verdict("blocked", "hook_question_open", at);
         }
     }
     match record.signal {
         "unknown" => None,
-        "working" | "executing" => open_turn(screen, record, now_ms, below),
+        "working" | "executing" => open_turn(screen, record, reading, below),
         // A new turn can start by itself, so work on the screen counts, but not the last picture of
-        // the turn that has just ended.
-        _ if works && (screen.mode.is_some() || age(record.at_ms) > DRAWN_MS) => None,
+        // the turn that has just ended. The start of a session ends no turn, and Codex reports it
+        // together with the first prompt.
+        "idle" if works => None,
+        _ if works && (screen.mode.is_some() || reading.age(record.at_ms) > DRAWN_MS) => None,
         _ => after_turn(record, below).or(if works {
-            verdict("unknown", "hook_turn_over")
+            verdict("unknown", "hook_turn_over", record.at_ms)
         } else {
             None
         }),
@@ -95,10 +127,10 @@ pub(super) fn join(
 fn open_turn(
     screen: Screen<'_>,
     record: &Record,
-    now_ms: u64,
+    reading: Reading,
     below: impl FnOnce() -> Option<Vec<u64>>,
 ) -> Option<Verdict> {
-    let old = now_ms.saturating_sub(record.at_ms) >= STILL_MS;
+    let old = reading.age(record.at_ms) >= STILL_MS;
     let ready = screen.state == "idle" && screen.still_ms >= STILL_MS && old;
     // Either the end was not reported, or a command works without a word.
     let ended = ready
@@ -107,12 +139,12 @@ fn open_turn(
                 !record
                     .open
                     .iter()
-                    .any(|open| starts.iter().any(|start| open.began(*start, now_ms)))
+                    .any(|open| starts.iter().any(|start| open.began(*start, u64::MAX)))
             }));
     if ended || (screen.state == "working" && screen.mode.is_none()) {
         None
     } else {
-        verdict("working", "hook_turn_open")
+        verdict("working", "hook_turn_open", record.at_ms)
     }
 }
 
@@ -121,12 +153,12 @@ fn after_turn(record: &Record, below: impl FnOnce() -> Option<Vec<u64>>) -> Opti
     // tasks by itself.
     if record.signal == "done" {
         if record.tasks.inner > 0 {
-            return BACKGROUND;
+            return background(record.at_ms);
         }
         if record.tasks.shells > 0 {
             return below()
                 .is_none_or(|starts| !starts.is_empty())
-                .then_some(BACKGROUND)
+                .then(|| background(record.at_ms))
                 .flatten();
         }
     }
@@ -137,33 +169,27 @@ fn after_turn(record: &Record, below: impl FnOnce() -> Option<Vec<u64>>) -> Opti
     // `PreToolUse` and the end of its turn, and lives below the agent.
     let end = record.turn_ms;
     let Some(starts) = below() else {
-        return verdict("unknown", "hook_background_not_certain");
+        return verdict("unknown", "hook_background_not_certain", end);
     };
     let is_one = |start: &u64| record.open.iter().any(|open| open.began(*start, end));
     // The command may have started something later and ended itself.
     let later = |start: &u64| record.open.iter().any(|open| *start > open.last(end));
     if starts.iter().any(is_one) {
-        BACKGROUND
+        background(end)
     } else if starts.iter().any(later) {
-        verdict("unknown", "hook_background_not_certain")
+        verdict("unknown", "hook_background_not_certain", end)
     } else {
         None
     }
 }
 
 /// Every fact with its witness, whatever the one state says.
-/// `now_ms` is the moment of `captured_ms` on the clock of the record.
-pub(super) fn signals(
-    screen: Screen<'_>,
-    record: &Record,
-    now_ms: u64,
-    captured_ms: u64,
-) -> Vec<Signal> {
+pub(super) fn signals(screen: Screen<'_>, record: &Record, reading: Reading) -> Vec<Signal> {
     let hook = |signal, at: u64| Signal {
         signal,
         source: "hook",
         confidence: "direct",
-        at_ms: captured_ms.saturating_sub(now_ms.saturating_sub(at)),
+        at_ms: reading.wall(at),
     };
     let mut all = vec![hook(record.signal, record.at_ms)];
     if let Some((question, at)) = record.asked {
@@ -201,7 +227,7 @@ pub(super) fn signals(
         } else {
             "inferred"
         },
-        at_ms: captured_ms,
+        at_ms: reading.captured_ms,
     });
     all
 }
@@ -211,6 +237,11 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 100_000;
+    const HERE: Reading = Reading {
+        captured_ms: 5_000_000,
+        wall_ms: 5_000_007,
+        boot_ms: NOW,
+    };
 
     fn screen(state: &str) -> Screen<'_> {
         Screen {
@@ -246,7 +277,7 @@ mod tests {
         .unwrap()
     }
     fn shown(screen: Screen<'_>, record: &Record, below: Option<Vec<u64>>) -> (String, String) {
-        match join(screen, record, NOW, || below) {
+        match join(screen, record, HERE, || below) {
             None => (screen.state.into(), "screen".into()),
             Some(v) => (
                 super::super::home::activity::label(v.state, v.mode).into(),
@@ -346,7 +377,23 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_work_does_not_answer_an_approval() {
+        let more = "shells=1 asked=a96000 open=a.95000.0";
+        let r = record("executing", 95_000, more);
+        for mode in [WorkMode::Background, WorkMode::Waiting] {
+            let below = Some(vec![95_000]);
+            assert_eq!(state(with("working", mode), &r, below), "blocked");
+        }
+        // Work of the turn itself does, once it can have been drawn.
+        assert_eq!(state(screen("working"), &r, None), "working");
+    }
+
+    #[test]
     fn a_turn_that_starts_by_itself_shows_after_a_second() {
+        assert_eq!(
+            state(screen("working"), &record("idle", NOW, ""), None),
+            "working"
+        );
         for (at, expected) in [(NOW - 1_000, "unknown"), (NOW - 1_001, "working")] {
             assert_eq!(
                 state(screen("working"), &record("done", at, ""), None),
@@ -379,7 +426,7 @@ mod tests {
         // A watch is a fact of its own. It does not make the agent busy.
         let r = record("done", NOW - 60_000, "watch=1");
         assert_eq!(state(screen("idle"), &r, Some(vec![5])), "idle");
-        assert!(signals(screen("idle"), &r, NOW, NOW)
+        assert!(signals(screen("idle"), &r, HERE)
             .iter()
             .any(|s| s.signal == "monitoring"));
     }
@@ -410,6 +457,73 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_reading_does_not_renew_old_evidence() {
+        // Somebody wants to know what is true after a request at 60 s. The question is from 50 s.
+        let r = record("executing", 40_000, "asked=a50000");
+        for delay in [0, 7_200_000] {
+            let late = Reading {
+                captured_ms: HERE.captured_ms + delay,
+                wall_ms: HERE.wall_ms + delay,
+                boot_ms: HERE.boot_ms + delay,
+            };
+            let v = join(screen("unknown"), &r, late, || None).unwrap();
+            assert_eq!((v.state, v.at_ms), ("blocked", 50_000));
+            assert_eq!(late.wall(v.at_ms), 4_950_007);
+            assert!(late.wall(v.at_ms) < HERE.wall_ms - 40_000);
+            assert_eq!(
+                signals(screen("unknown"), &r, late)[1].at_ms,
+                4_950_007,
+                "{delay}"
+            );
+        }
+        // No age ends a turn that is open: two hours without a word are still `working`.
+        let late = Reading {
+            captured_ms: HERE.captured_ms + 7_200_000,
+            wall_ms: HERE.wall_ms + 7_200_000,
+            boot_ms: HERE.boot_ms + 7_200_000,
+        };
+        let r = record("executing", 40_000, "open=ab.40000.0");
+        let v = join(screen("unknown"), &r, late, || None).unwrap();
+        assert_eq!((v.state, v.at_ms), ("working", 40_000));
+        // Each state has the time of the event that it rests on.
+        for (r, s, below, at) in [
+            (record("working", 40_000, ""), "unknown", None, 40_000),
+            (record("done", 40_000, "shells=1"), "idle", None, 40_000),
+            (record("done", 40_000, "inner=1"), "idle", None, 40_000),
+            (
+                record("done", 40_000, "open=ab.20000.30000"),
+                "idle",
+                Some(vec![20_100]),
+                40_000,
+            ),
+            (record("done", 99_500, ""), "working", None, 99_500),
+        ] {
+            let v = join(screen(s), &r, HERE, || below).unwrap();
+            assert_eq!(v.at_ms, at, "{}", v.reason);
+        }
+    }
+
+    #[test]
+    fn a_time_ahead_of_the_reading_is_refused() {
+        let at = NOW - 1;
+        assert!(HERE.accepts(&record("working", NOW, "")));
+        for more in [
+            "asked=a100001",
+            "asked=i100001",
+            "subs=ab.100001",
+            "subs=ab.7+cd.100001",
+            "open=ab.100001.0",
+            "open=ab.5.100001",
+        ] {
+            assert!(!HERE.accepts(&record("working", at, more)), "{more}");
+        }
+        assert!(!HERE.accepts(&record("working", NOW + 1, "")));
+        // Between the start of the snapshot and the reading: true, and not later than the snapshot.
+        assert_eq!(HERE.wall(NOW), HERE.captured_ms);
+        assert_eq!(HERE.wall(NOW - 8), HERE.captured_ms - 1);
+    }
+
+    #[test]
     fn a_pane_that_ended_stays_down() {
         let r = record("executing", NOW, "asked=a99999");
         assert_eq!(state(screen("down"), &r, None), "down");
@@ -422,7 +536,7 @@ mod tests {
             30_000,
             "shells=1 watch=1 asked=i29000 subs=ab.28000+cd.27000",
         );
-        let all = signals(with("working", WorkMode::Waiting), &r, NOW, NOW + 7);
+        let all = signals(with("working", WorkMode::Waiting), &r, HERE);
         let text: Vec<_> = all
             .iter()
             .map(|s| format!("{}/{}/{}/{}", s.signal, s.source, s.confidence, s.at_ms))
@@ -430,13 +544,13 @@ mod tests {
         assert_eq!(
             text,
             [
-                "done/hook/direct/30007",
-                "waiting/hook/direct/29007",
-                "approval/hook/direct/28007",
-                "approval/hook/direct/27007",
-                "background/hook/direct/30007",
-                "monitoring/hook/direct/30007",
-                "delegated/screen/inferred/100007",
+                "done/hook/direct/4930007",
+                "waiting/hook/direct/4929007",
+                "approval/hook/direct/4928007",
+                "approval/hook/direct/4927007",
+                "background/hook/direct/4930007",
+                "monitoring/hook/direct/4930007",
+                "delegated/screen/inferred/5000000",
             ]
         );
     }

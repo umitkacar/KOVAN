@@ -174,7 +174,7 @@ impl Record {
             ("i", at) => Some((Question::Input, at.parse().ok()?)),
             _ => return None,
         };
-        let hash = |id| u32::from_str_radix(id, 16).ok();
+        let hash = |id: &str| u32::from_str_radix(id, 16).ok();
         Some(Self {
             at_ms: at.parse().ok()?,
             provider: provider(kind)?,
@@ -203,6 +203,16 @@ impl Record {
                 parts.next().is_none().then_some(open)
             })?,
         })
+    }
+
+    /// The newest time in the record, whatever it belongs to.
+    pub(crate) fn newest(&self) -> u64 {
+        [self.at_ms, self.turn_ms, self.cleared_ms, self.alone_ms]
+            .into_iter()
+            .chain(self.asked.iter().map(|(_, at)| *at))
+            .chain(self.subs.iter().map(|(_, at)| *at))
+            .chain(self.open.iter().map(|o| o.from.max(o.to.unwrap_or(0))))
+            .fold(0, u64::max)
     }
 
     fn turn_is_over(&self) -> bool {
