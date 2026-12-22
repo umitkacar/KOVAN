@@ -999,6 +999,16 @@ fn above_prompt_box(content: &str) -> &str {
     &content[..end.min(content.len())]
 }
 
+// A padded answer can end at the same column as a UI hint. Require the
+// whole hint as well as padding beyond a normal two-space continuation.
+fn claude_clear_hint(raw: &str) -> bool {
+    static HINT: OnceLock<Regex> = OnceLock::new();
+    HINT.get_or_init(|| {
+        Regex::new(r"^ {4,}new task\? /clear to save [0-9]+(?:\.[0-9]+)?k tokens$").unwrap()
+    })
+    .is_match(raw)
+}
+
 // A shell count alone can describe an idle shell. Require the current turn
 // summary to corroborate the live footer with the same positive count.
 pub(super) fn running_shells(screen: &str) -> bool {
@@ -1052,7 +1062,7 @@ pub(super) fn running_shells(screen: &str) -> bool {
         // column-zero summary, so an indented quote cannot supply evidence.
         } else if let Some(count) = summary.captures(if distance == 0 { line } else { raw }) {
             return !needs_recap && footer.split('·').any(|part| part.trim() == &count[1]);
-        } else if line.starts_with("◎ /goal ") && !needs_recap {
+        } else if !needs_recap && (line.starts_with("◎ /goal ") || claude_clear_hint(raw)) {
             continue;
         } else if line.starts_with("1: Bad")
             && line.contains("2: Fine")

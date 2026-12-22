@@ -2193,6 +2193,8 @@ mod shell_summary_cases {
 
     const SUMMARY: &str = "✻ Brewed for 32s · done 7:05 am · 2 shells still running";
     const GOAL: &str = "                         ◎ /goal active (2h)";
+    const CLEAR_HINT: &str =
+        "                                        new task? /clear to save 648.9k tokens";
     const RECAP: &str =
         "※ Recap: the sample build finished. The next step is\n  to review the generated report.";
     const QUESTION: &str =
@@ -2213,6 +2215,57 @@ mod shell_summary_cases {
     #[test]
     fn goal() {
         assert_background(GOAL);
+    }
+
+    #[test]
+    fn clear_hint() {
+        assert_background(CLEAR_HINT);
+        assert_background(&CLEAR_HINT.replace("648.9k", "12k"));
+        assert_background("");
+    }
+
+    #[test]
+    fn clear_hint_with_goal() {
+        assert_background(&format!("{GOAL}\n{CLEAR_HINT}"));
+        assert_background(&format!("{CLEAR_HINT}\n{GOAL}"));
+    }
+
+    #[test]
+    fn clear_hint_with_recap() {
+        assert_background(&format!("{CLEAR_HINT}\n{RECAP}"));
+        assert_background(&format!("{RECAP}\n{CLEAR_HINT}"));
+    }
+
+    #[test]
+    fn clear_hint_cannot_bridge_an_answer_or_replace_shell_evidence() {
+        let text = CLEAR_HINT.trim_start();
+        for frame in [
+            screen(text),
+            screen(&format!("  {text}")),
+            screen(&format!("{CLEAR_HINT} in this example")),
+            screen(&CLEAR_HINT.replace("648.9k", "several")),
+            screen(&format!("● The hint says {text} here.")),
+            screen(&format!("    The hint says {text} here.")),
+            screen(&format!("{:>78}", "A right-aligned line of answer text")),
+            screen(&format!("● A newer answer.\n{CLEAR_HINT}")),
+            screen(&format!("✻ Finished in 1s\n{CLEAR_HINT}")),
+            format!("{CLEAR_HINT}\n{BOX}"),
+            screen(CLEAR_HINT).replace("2 shells · ←", "3 shells · ←"),
+        ] {
+            assert_eq!(
+                classify("claude", &frame, "✳ project"),
+                ("idle".into(), "live_prompt_box".into()),
+                "{frame}"
+            );
+        }
+        let frame = screen(CLEAR_HINT);
+        let approval = frame.replace("  project\n", "Enter to confirm · Esc to cancel\n");
+        assert_eq!(classify("claude", &approval, "").0, "blocked");
+        let draft = frame.replace("❯ ", "❯ draft");
+        assert_eq!(
+            classify("claude", &draft, "✳ project").1,
+            "composer_has_text"
+        );
     }
 
     #[test]
