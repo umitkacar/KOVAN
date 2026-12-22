@@ -23,6 +23,8 @@ const LIMIT: u64 = 4 * 1024 * 1024;
 /// accepts 1..=PROTOCOL, but serde and the field rules still apply to old rows, so a bump that adds a
 /// required field or tightens a rule needs a migration of stored records (#62 follow-up).
 pub(super) const PROTOCOL: u8 = 1;
+/// The document of `machines FILE --config --json`. It does not follow the transfer protocol.
+const CONFIG_VERSION: u8 = 1;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -734,7 +736,7 @@ fn configured(file: &str) -> io::Result<()> {
     let machines: Vec<Configured<'_>> = machines.iter().map(Configured::from).collect();
     println!(
         "{}",
-        serde_json::json!({"version": PROTOCOL, "machines": machines})
+        serde_json::json!({"version": CONFIG_VERSION, "machines": machines})
     );
     Ok(())
 }
