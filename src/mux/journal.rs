@@ -423,12 +423,14 @@ fn show(rows: &[Record], json: bool, mode: View, mut out: impl Write) -> io::Res
     Ok(())
 }
 
+pub(super) const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(super) fn lock_state(dir: &Path) -> io::Result<File> {
     use std::time::{Duration, Instant};
     let file = File::open(dir)?;
     // A holder syncs the state file and its directory before it releases the lock, which on
     // a loaded machine outlasted the former 1 s wait (#185). The wait stays bounded.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + LOCK_TIMEOUT;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
@@ -702,8 +704,8 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                         }
                     }
                     r.state = State::Cancelled;
+                    r.updated = now;
                 }
-                r.updated = now;
                 n
             }
         }
@@ -753,6 +755,7 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
         let lock = unchanged(&dir, &snapshot)?;
         if !recovered {
             rows[index].state = State::Assigning;
+            rows[index].updated = now;
             save(&dir, &lock, &rows)?;
             drop(lock);
             let r = &rows[index];
@@ -763,6 +766,8 @@ pub(super) fn run(mux: &Mux, action: &str, args: &[&str]) -> io::Result<()> {
                 ))
             })?;
         } else {
+            // Recovery did not persist a new intent. Keep the on-disk
+            // timestamp for the full record comparison below.
             drop(lock);
         }
         // Other handoffs may have changed during the tmux write.

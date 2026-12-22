@@ -255,6 +255,16 @@ fn observe(
     }
 }
 
+fn wait_matched(observation: io::Result<()>, end: Instant) -> io::Result<bool> {
+    match observation {
+        Ok(()) => Ok(true),
+        // A tmux client has its own shorter deadline. Report an early
+        // client failure as an error, reserving 124 for the caller's budget.
+        Err(e) if e.kind() == io::ErrorKind::TimedOut && Instant::now() >= end => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
     let start = Instant::now();
     let opts = parse(args)?;
@@ -263,11 +273,7 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
         .ok_or_else(|| invalid("timeout out of range"))?;
     let mut state = String::from("unknown");
     let mut detail = String::new();
-    let matched = match observe(mux, &opts, end, &mut state, &mut detail) {
-        Ok(()) => true,
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => false,
-        Err(e) => return Err(e),
-    };
+    let matched = wait_matched(observe(mux, &opts, end, &mut state, &mut detail), end)?;
     if opts.json {
         println!(
             "{}",
@@ -422,6 +428,16 @@ mod tests {
         assert!(target("one\ntwo", "%1").is_err());
         assert!(target("", "%1").is_err());
     }
+    #[test]
+    fn only_the_user_deadline_is_a_wait_timeout() {
+        let timeout = || io::Error::new(io::ErrorKind::TimedOut, "tmux client timed out");
+        let later = Instant::now() + Duration::from_secs(30);
+        let error = wait_matched(Err(timeout()), later).unwrap_err();
+        assert_eq!(error.to_string(), "tmux client timed out");
+        assert!(!wait_matched(Err(timeout()), Instant::now()).unwrap());
+        assert!(wait_matched(Err(io::ErrorKind::NotFound.into()), Instant::now()).is_err());
+    }
+
     #[test]
     fn expired_budget_never_starts_a_client() {
         assert_eq!(
