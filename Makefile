@@ -34,6 +34,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/report.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/hook.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/join.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/timeline.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot_operator.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/views.sh

@@ -63,6 +63,7 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `open`, `next` | Add a sidebar, focus the next pane needing attention | — |
 | `list` | Panes of one session | always JSON |
 | `snapshot` | Identity, state, reason and read time of every pane of a server | always JSON |
+| `timeline` | What one agent did since it began, from its own hooks | always JSON |
 | `preview` | Read the end of one pane | `--json` required |
 | `classify` | Classify a screen read from stdin | always JSON |
 | `report` | Publish a 30-second status for the calling pane | — |
@@ -244,6 +245,14 @@ Prints one versioned JSON object for the whole server, for a client that draws a
 Use `--clients` to look up the current pane of an attached terminal by its local tmux client PID. If the client has no matching row, withhold the state until the next successful match. This option does not enable names or authorize input.
 
 Use `--operator` where an [operator grant](machines.md#an-operator-desk-across-two-hosts) limits what a person may see. Only the panes and clients of the granted sessions are in the document, as in `operator-inventory`. Without a readable private grant for this very socket the command exits 1 and prints nothing.
+
+### `timeline`
+
+```text
+kovan [-L NAME | -S SOCKET] timeline PIN
+```
+
+Prints what one agent did since it began, as segments with a state, a start and an end. It needs the [hooks](live-events.md#switch-it-on) of the agent. Without them the whole time is one segment `unknown`. `PIN` is `SERVER.STARTED.SESSION.WINDOW.PANE.PID`, from the `pin` of [`snapshot`](#snapshot). [Fields](json-api.md#timeline) <!-- src/mux/timeline.rs -->
 
 ### `preview`
 

@@ -117,6 +117,28 @@ The key of a subject is `pin` and `process` together. When `process` is null, do
 
 The identities are read before and after the screens. A pane that differs is left out, so a state is never tied to a process it was not read from. Without `--names` the document holds no text of a person or a program. It never holds a task title, report text, command or screen line. On a failure the command exits 1 and prints no JSON: keep the old reading and let its age grow. <!-- src/mux/snapshot.rs -->
 
+## `timeline`
+
+`kovan [-L|-S] timeline PIN` prints the changes of state of one agent since its process began, as [its own hooks](live-events.md#what-the-agent-did-until-now) told them. It reads only. The output is always JSON, `--json` is accepted. A pane that is gone, or whose pin differs, is exit 1 without JSON.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1. |
+| `captured_ms` | integer | The time of the reading, in Unix milliseconds. |
+| `pin`, `process` | object | As in [`snapshot`](#snapshot). |
+| `segments` | array | In the order of time, at least one. A segment begins where the one before it ends. |
+
+| Segment field | Type | Meaning |
+| --- | --- | --- |
+| `first_ms`, `last_ms` | integer | Unix milliseconds. They come from a clock that nobody can set, so a change of the wall clock moves all of them together. |
+| `signal`, `primary` | string | The words of [`observe --timeline`](agent-state-v2.md#compare-observations-over-time). `primary` is one of `working`, `idle`, `done`, `failed`, `interrupted`, `approval`, `waiting`, `background`, `delegated`, `monitoring`, `down` and `unknown`. |
+| `source`, `confidence` | string | `hook` with `direct` or `inferred`, or `none` with `none` where nobody told anything. |
+| `cause` | string, optional | Only with `unknown`: `not_recorded`, `forgotten` or `machine_slept`. More can follow; treat one that you do not know as `unknown` without a reason. |
+| `ended_by` | string, optional | Only with an `approval` or `waiting` that is over: `tool_ended` (it was allowed, or refused without a person), `interrupted` (Esc, or no), `new_prompt`, `turn_over`, `agent_gone` (the sub-agent that asked) or `session_over`. Two questions at once are one segment, with the end of the last one. |
+| `open` | bool, optional | Only the last segment, and then `true`: it goes on, and `last_ms` is the time of the reading. |
+
+A hook is a hint and not a proof. No dispatch, merge or approval may rest on it alone. <!-- src/mux/timeline.rs, src/observe/history.rs -->
+
 ## `preview`
 
 `kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]`

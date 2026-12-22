@@ -5,7 +5,10 @@
 use super::Mux;
 use crate::{
     detect::launcher,
-    observe::hook::{apply, event, provider, Process, Record},
+    observe::{
+        history::Log,
+        hook::{apply, event, provider, Process, Record},
+    },
 };
 use serde_json::{json, Value};
 use std::{
@@ -18,6 +21,8 @@ use std::{
 const LIMIT: u64 = 4 * 1024 * 1024;
 const TIME: Duration = Duration::from_millis(200);
 pub(super) const OPTION: &str = "@kovan-hook";
+/// The changes of state since the agent began, for `kovan timeline`.
+pub(super) const LOG: &str = "@kovan-timeline";
 
 const CLAUDE: [&str; 14] = [
     "SessionStart",
@@ -58,6 +63,17 @@ pub(super) fn since_boot() -> u64 {
     let id = rustix::time::ClockId::Monotonic;
     let at = rustix::time::clock_gettime(id);
     at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000
+}
+
+/// How long the computer has slept since it was started, in milliseconds.
+pub(super) fn slept() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let at = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+        since_boot().saturating_sub(at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000)
+    }
+    #[cfg(not(target_os = "linux"))]
+    0
 }
 
 pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
@@ -114,16 +130,21 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
     }
     let event = event(kind, &serde_json::from_slice(&bytes).ok()?)?;
     let pane = mux.caller().ok()?;
-    let format = format!("#{{pane_pid}} #{{{OPTION}}}");
+    let format = format!("#{{pane_pid}} {}", stored_format());
     let answer = mux
         .query(&["display-message", "-p", "-t", pane, &format])
         .ok()?;
-    let (pane_pid, stored) = answer.trim_end_matches('\n').split_once(' ')?;
+    let (pane_pid, both) = answer.trim_end_matches('\n').split_once(' ')?;
     let process = agent(pane_pid.parse().ok()?)?;
-    let mut stored = stored.to_owned();
+    let (log, stored) = both.split_once(' ')?;
+    let (mut log, mut stored) = (log.to_owned(), stored.to_owned());
+    let slept_ms = slept();
     // Each round that fails is one in which another hook got its own event in. TIME ends the rest.
     loop {
-        let mut old = Record::parse(&stored);
+        // Somebody else wrote a time that still lies ahead. Next to it each real event would look old.
+        let now_ms = since_boot();
+        let mut old = Record::parse(&stored).filter(|old| old.newest() <= now_ms);
+        let old_log = Log::parse(&log).filter(|log| log.is_of(process, now_ms, slept_ms));
         // Codex reports no end of a command that it left running, so its process is looked for once
         // in a turn.
         if let Some(old) = old
@@ -134,24 +155,32 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
                 old.forget_ended(&starts);
             }
         }
-        let next = apply(old, event, at_ms, kind, process).text();
+        let record = apply(old, event, at_ms, kind, process);
+        let next = record.text();
         if next == stored {
             return Some(());
         }
-        stored = swap(mux, pane, &stored, &next)?;
+        // The log changes only together with the record, so one comparison is enough for both.
+        let next_log = Log::after(old_log, &record, event.ends(), at_ms, slept_ms).text();
+        (log, stored) = swap(mux, pane, &stored, &next, &next_log)?;
         if stored == next {
             return Some(());
         }
     }
 }
 
+/// The log and the record. Foreign text in the first may hold anything, but no space gets here.
+fn stored_format() -> String {
+    format!("#{{s/ /_/:{LOG}}} #{{{OPTION}}}")
+}
+
 /// Two hooks can run at once. The server compares and sets in one step, and says what is there now.
-fn swap(mux: &Mux, pane: &str, old: &str, new: &str) -> Option<String> {
+fn swap(mux: &Mux, pane: &str, old: &str, new: &str, log: &str) -> Option<(String, String)> {
     let safe = |text: &str| {
         text.bytes()
             .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b"/.+-".contains(&b))
     };
-    if !safe(new) {
+    if !safe(new) || !safe(log) {
         return None;
     }
     // Foreign text in the option cannot go into a format. It is replaced as it stands.
@@ -160,8 +189,9 @@ fn swap(mux: &Mux, pane: &str, old: &str, new: &str) -> Option<String> {
     } else {
         "1".into()
     };
-    let set = format!("set-option -p -t {pane} {OPTION} '{new}'");
-    let show = format!("#{{{OPTION}}}");
+    let set =
+        format!("set-option -p -t {pane} {OPTION} '{new}' ; set-option -p -t {pane} {LOG} '{log}'");
+    let show = stored_format();
     mux.query(&[
         "if-shell",
         "-F",
@@ -176,8 +206,10 @@ fn swap(mux: &Mux, pane: &str, old: &str, new: &str) -> Option<String> {
         pane,
         &show,
     ])
-    .ok()
-    .map(|text| text.trim_end_matches('\n').to_owned())
+    .ok()?
+    .trim_end_matches('\n')
+    .split_once(' ')
+    .map(|(log, record)| (log.to_owned(), record.to_owned()))
 }
 
 /// The agent process that `snapshot` names for this pane, if it is one of our ancestors. A hook

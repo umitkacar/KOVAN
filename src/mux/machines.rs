@@ -310,22 +310,22 @@ fn validate(hosts: &[Machine]) -> io::Result<()> {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Pin {
+pub(super) struct Pin {
     server: u32,
     started: u64,
     session: u32,
     window: u32,
     pane: u32,
-    pid: u32,
+    pub(super) pid: u32,
 }
 impl Pin {
-    fn encode(&self) -> String {
+    pub(super) fn encode(&self) -> String {
         format!(
             "{}.{}.{}.{}.{}.{}",
             self.server, self.started, self.session, self.window, self.pane, self.pid
         )
     }
-    fn parse(raw: &str) -> io::Result<Self> {
+    pub(super) fn parse(raw: &str) -> io::Result<Self> {
         let fields: Vec<_> = raw.split('.').collect();
         let bad = || io::Error::other("invalid pane identity");
         let [a, b, c, d, e, f] = fields.as_slice() else {
@@ -354,7 +354,7 @@ impl Pin {
         );
         super::snapshot::views::reserve(word, &identity, job)
     }
-    fn dest(&self) -> String {
+    pub(super) fn dest(&self) -> String {
         format!("${}:@{}.%{}", self.session, self.window, self.pane)
     }
 }
