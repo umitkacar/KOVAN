@@ -28,6 +28,7 @@ cleanup() {
     done
     tmux -S "$s" kill-session -t '=short' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=alone' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=unseen' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
 }
@@ -726,7 +727,7 @@ if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --follow-pane 2>"
     fail "accepted --follow-pane without a view of its own"
 fi
 grep -F 'need --own-window' "$root/error"
-"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--fit", "--last"]' >/dev/null || fail "the flags for a view are not named"
+"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--fit", "--sight", "--last"]' >/dev/null || fail "the flags for a view are not named"
 word=0123456789abcdef0123456789abcdef
 tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
     "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --own-window --follow-pane --view "$word"
@@ -875,3 +876,36 @@ stays 60x15 'a size that somebody has chosen'
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  25 a pane gets the size of the view that is used, while nobody else looks at it'
+# With --sight the terminal around the view says whether somebody sees it. Nobody: one look in five seconds, and nothing of
+# the words reaches the pane. Somebody again: at once.
+dark=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s unseen -x 72 -y 20 -c "$socket_dir" 'stty raw -echo; printf ASK; exec cat > unseen')
+tty=$(tmux -S "$s" display-message -p -t "$dark" '#{pane_tty}')
+tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight
+seen one ASK
+says() { tmux -S "$v" send-keys -t '=one:' -H 1b 5b "$1" 74; }
+shows() { tmux -S "$v" capture-pane -p -t '=one:' | grep -F "$1" >/dev/null; }
+says 32
+sleep .3
+printf 'DARK' > "$tty"
+sleep 1.2
+if shows DARK; then fail "a view that nobody sees looked at the pane"; fi
+says 31
+for _ in {1..20}; do
+    if shows DARK; then break; fi
+    sleep .05
+done
+shows DARK || fail "a view that is seen again shows the old picture"
+says 32
+sleep .3
+printf 'KEY' > "$tty"
+tmux -S "$v" send-keys -t '=one:' k
+for _ in {1..20}; do
+    if shows KEY; then break; fi
+    sleep .05
+done
+shows KEY || fail "a key did not wake a view that nobody sees"
+[[ $(cat "$socket_dir/unseen") == k ]] || fail "the pane got $(od -c "$socket_dir/unseen" | head -n 2)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'

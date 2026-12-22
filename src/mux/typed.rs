@@ -26,6 +26,10 @@ pub(super) const FIRST: &str = "\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[5n";
 const WORD: usize = 11;
 const MARKS: &[u8] = b"2004";
 const ARROWS: &[u8] = b"1007";
+/// What a terminal says of its window: it is open, or closed to an icon. With `--sight` the one around us says these words
+/// by itself, whenever somebody begins to see it or nobody does any more. No key sends them.
+const SEEN: &[u8] = b"\x1b[1t";
+const UNSEEN: &[u8] = b"\x1b[2t";
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
 /// On the way out: the moment without a byte that ends it, the first pause before we ask again, and how long a
@@ -104,6 +108,9 @@ pub(super) struct Typed {
     at_once: bool,
     /// How long we have waited since something came. The time in which we did something else is no silence.
     silent: Duration,
+    /// Whether our terminal says who sees it. None: it does not. Then whether nobody does, and whether it has just said it.
+    unseen: Option<bool>,
+    turned: bool,
 }
 
 fn chance() -> u64 {
@@ -295,7 +302,18 @@ impl Typed {
             paste: false,
             at_once: false,
             silent: Duration::ZERO,
+            unseen: None,
+            turned: false,
         }
+    }
+
+    /// Our terminal says whether somebody sees it. Until its first word somebody does.
+    pub(super) fn sight(&mut self) {
+        self.unseen = Some(false);
+    }
+
+    pub(super) fn unseen(&self) -> bool {
+        self.unseen == Some(true)
     }
 
     /// Whether the wheel made arrow keys on the other screen before we came.
@@ -345,6 +363,9 @@ impl Typed {
                     self.at_once = std::mem::take(&mut self.silent) < QUIET;
                     self.held.extend(bytes);
                     self.sort();
+                    if std::mem::take(&mut self.turned) && self.ready.is_empty() {
+                        return Err(RecvTimeoutError::Timeout);
+                    }
                 }
                 // Our terminal is gone. What it sent last still counts.
                 Err(RecvTimeoutError::Disconnected) if holds => self.held_until = now,
@@ -501,19 +522,29 @@ impl Typed {
     fn sort(&mut self) {
         let mut bytes = std::mem::take(&mut self.held);
         // The same bytes are text when no answer is due, or in the middle of a paste.
-        while self.given_up + self.wishes.len() > 0 {
+        loop {
+            let due = self.given_up + self.wishes.len() > 0;
+            let sight = self.unseen.is_some();
             // Its words come before its first answer, and not again.
             let found = (0..bytes.len()).find_map(|at| {
-                let word = word(&bytes[at..]).filter(|_| !self.answers);
-                let answer = bytes[at..].starts_with(ANSWER).then_some(ANSWER.len());
+                let rest = &bytes[at..];
+                if sight && (rest.starts_with(SEEN) || rest.starts_with(UNSEEN)) {
+                    return Some((at, None, SEEN.len()));
+                }
+                let word = word(rest).filter(|_| due && !self.answers);
+                let answer = (due && rest.starts_with(ANSWER)).then_some(ANSWER.len());
                 Some((at, word, word.map(|_| WORD).or(answer)?))
             });
             let Some((at, word, length)) = found else {
                 break;
             };
             self.give(&bytes[..at]);
+            let found = &bytes[at..at + length];
             if self.open {
-                self.give(&bytes[at..at + length]);
+                self.give(found);
+            } else if found == SEEN || found == UNSEEN {
+                self.unseen = Some(found == UNSEEN);
+                self.turned = true;
             } else if let Some((arrows, on)) = word {
                 if arrows {
                     self.arrows = on;
@@ -915,6 +946,50 @@ mod tests {
         ] {
             assert_eq!(word(other), None);
         }
+    }
+
+    #[test]
+    fn our_terminal_says_whether_somebody_sees_it() {
+        // Nobody has said that it does: a program in a terminal like that may want these bytes.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(UNSEEN);
+        assert_eq!(got(&mut typed), (UNSEEN.to_vec(), Keys));
+        assert!(!typed.unseen());
+        let (terminal, mut typed) = Terminal::open();
+        typed.sight();
+        for (word, unseen) in [
+            (UNSEEN, true),
+            (SEEN, false),
+            (UNSEEN, true),
+            (UNSEEN, true),
+        ] {
+            terminal.sends(word);
+            let begun = Instant::now();
+            assert_eq!(typed.next(WAIT), Err(RecvTimeoutError::Timeout));
+            assert!(typed.unseen() == unseen && begun.elapsed() < SHORT);
+        }
+        // Between keys, cut anywhere, and with the answer to a question. The keys arrive as they are.
+        for at in 1..SEEN.len() {
+            typed.asked(true);
+            terminal.sends(&[b"a\x1b", &SEEN[..at]].concat());
+            terminal.sends(&[&SEEN[at..], b"b", ANSWER, UNSEEN, b"c"].concat());
+            let mut all = Vec::new();
+            while !all.ends_with(b"c") {
+                if let Ok(batch) = typed.next(WAIT) {
+                    all.extend(batch.bytes);
+                }
+            }
+            assert_eq!(all, b"a\x1bbc", "{at}");
+            assert!(typed.unseen() && typed.marks);
+        }
+        // In the middle of a paste it is text.
+        terminal.sends(b"\x1b[200~one\x1b[1ttwo\x1b[201~");
+        let mut all = Vec::new();
+        while !all.ends_with(PASTE_END) {
+            all.extend(typed.next(WAIT).unwrap().bytes);
+        }
+        assert_eq!(all, b"\x1b[200~one\x1b[1ttwo\x1b[201~");
+        assert!(typed.unseen());
     }
 
     #[test]

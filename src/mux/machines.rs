@@ -852,6 +852,11 @@ const LONGEST: Duration = Duration::from_millis(400);
 /// open for hours beside an agent that waits. A key, and a new size of our terminal, wake the view at once.
 const RESTED: Duration = Duration::from_secs(10);
 const REST: Duration = Duration::from_secs(1);
+/// While only the program writes, twelve pictures in a second are enough for text. Behind a key it is FLOWING.
+const HANDS: Duration = Duration::from_secs(1);
+const WRITING: Duration = Duration::from_millis(80);
+/// Nobody sees our terminal. The first look when somebody does again comes at once.
+const UNSEEN: Duration = Duration::from_secs(5);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
 
@@ -923,7 +928,13 @@ enum Ask<'a> {
 // entirely local instead. Never attach an input-capable client to the source.
 /// What `machine-join` takes for an own view on this system, for a program that opens one. It is named by `snapshot --views`.
 pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
-    &["--own-window", "--follow-pane", "--fit", "--last"]
+    &[
+        "--own-window",
+        "--follow-pane",
+        "--fit",
+        "--sight",
+        "--last",
+    ]
 } else {
     &[]
 };
@@ -935,6 +946,8 @@ struct OwnWindow<'a> {
     subject: Option<(u32, u64)>,
     /// Whether the pane gets the size of our terminal while nobody else looks at it.
     fit: bool,
+    /// Whether our terminal says who sees it.
+    sight: bool,
     /// Who started this view says that nothing reads the terminal after it.
     last: bool,
     stopping: Arc<AtomicBool>,
@@ -1219,6 +1232,9 @@ impl OwnWindow<'_> {
             gone.close();
         });
         let mut typed = Typed::new(rx);
+        if self.sight {
+            typed.sight();
+        }
         let mut out = io::stdout();
         let mut pasting = false;
         let ended = self
@@ -1305,7 +1321,8 @@ impl OwnWindow<'_> {
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
-        // When something has changed last: the picture, or what somebody typed.
+        // When somebody typed last, and when something has changed last: the picture, or that.
+        let mut hands = looked;
         let mut stirred = looked;
         let mut tries = 0;
         let mut past = Past::default();
@@ -1341,7 +1358,8 @@ impl OwnWindow<'_> {
             }
             match typed.next(wait) {
                 Ok(mut batch) => {
-                    stirred = Instant::now();
+                    hands = Instant::now();
+                    stirred = hands;
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
@@ -1402,9 +1420,17 @@ impl OwnWindow<'_> {
             }
             let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
-            wait = if next != frame {
+            if next != frame {
                 stirred = looked;
-                FLOWING
+            }
+            wait = if typed.unseen() {
+                UNSEEN
+            } else if next != frame {
+                if hands.elapsed() < HANDS {
+                    FLOWING
+                } else {
+                    WRITING
+                }
             } else if stirred.elapsed() < RESTED {
                 LONGEST.min(wait * 2)
             } else {
@@ -1467,7 +1493,8 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (mut own, mut follow, mut fit, mut last) = (false, false, false, false);
+            let (mut own, mut follow, mut fit, mut sight, mut last) =
+                (false, false, false, false, false);
             let mut view = None;
             let mut rest = extra;
             while !rest.is_empty() {
@@ -1484,6 +1511,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                         fit = true;
                         rest
                     }
+                    ["--sight", rest @ ..] if !sight => {
+                        sight = true;
+                        rest
+                    }
                     ["--last", rest @ ..] if !last => {
                         last = true;
                         rest
@@ -1495,9 +1526,9 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     _ => return Err(io::Error::other("invalid machine-join flags")),
                 };
             }
-            if (follow || fit || last) && !own {
+            if (follow || fit || sight || last) && !own {
                 return Err(io::Error::other(
-                    "--follow-pane, --fit and --last need --own-window",
+                    "--follow-pane, --fit, --sight and --last need --own-window",
                 ));
             }
             let p = Pin::parse(encoded)?;
@@ -1537,6 +1568,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     closing: Cell::new(false),
                     subject: subject.filter(|_| !follow),
                     fit,
+                    sight,
                     last,
                     socket: &socket,
                     operator_session,
