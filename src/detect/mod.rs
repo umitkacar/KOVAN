@@ -2481,6 +2481,124 @@ fn packet_corner_detail_below_live_status() {
 }
 
 #[test]
+fn claude_retry_after_provider_errors_in_full_and_spare_rows() {
+    let hint = "\x1b[7mS\x1b[0;2mend a message to try again\x1b[0m";
+    let focus = "tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking";
+    for width in [96, 140, 200] {
+        let rule = "─".repeat(width);
+        let notice = format!("{focus:>w$}\n", w = width - 2);
+        for (error, continuation) in [
+            ("500 Temporary failure.", "try again later."),
+            (
+                "Repeated 529 Overloaded errors. Service busy.",
+                "please try later.",
+            ),
+            ("Request rejected (429) · Request limit reached.", ""),
+        ] {
+            let mut above =
+                format!("❯ Example\n\n\x1b[38;5;211m∷\x1b[39m \x1b[3mAPI Error: {error}\x1b[0m\n");
+            if width < 200 && !continuation.is_empty() {
+                above.push_str(&format!("  \x1b[3m{continuation}\x1b[0m\n"));
+            }
+            for gap in [1, 26, 27, 28] {
+                let banner = if width == 140 && gap > 1 {
+                    &notice[..]
+                } else {
+                    ""
+                };
+                let padding = "\n".repeat(gap);
+                let misplaced = format!("    {focus}\n");
+                for (extra, body, detail) in [
+                    ("", hint, "last_turn_failed"),
+                    ("", "Send a message to try again", "composer_has_text"),
+                    (
+                        "",
+                        "\x1b[7mS\x1b[0mend a message to try again",
+                        "composer_has_text",
+                    ),
+                    ("● New answer\n\n", hint, "composer_has_text"),
+                    ("❯ Another request\n", hint, "composer_has_text"),
+                    ("  another line\n", hint, "composer_has_text"),
+                    (misplaced.as_str(), hint, "composer_has_text"),
+                    (
+                        "    tmux focus-events off · other text\n",
+                        hint,
+                        "composer_has_text",
+                    ),
+                ] {
+                    let frame = format!(
+                        "{above}{padding}{extra}{banner}{rule}\n\x1b[39m❯\u{a0}{body}\n{rule}\n  ⏵⏵ auto mode on"
+                    );
+                    assert_eq!(
+                        classify("claude", &frame, ""),
+                        ("unknown".into(), detail.into()),
+                        "{width} columns, {gap} blank rows, {error} {extra:?} {body:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn claude_retry_with_clipped_notice_or_punctuation_at_96_columns() {
+    let rule = "─".repeat(96);
+    let clipped = "  Focus tracking is disabled. Enable tracking in the terminal settings then reconnect to this…";
+    let paste = format!("{:>94}", "ctrl+y to paste deleted text");
+    let overloaded =
+        "∷ API Error: Repeated 529 Overloaded errors. Try again later.\n  (service.example).";
+    let error = "∷ API Error: 500 Temporary failure.";
+    let hint = "\x1b[7mS\x1b[0;2mend a message to try again\x1b[0m";
+    let check = |above: &str, body: &str, detail: &str| {
+        let screen = format!("{above}\n{rule}\n❯\u{a0}{body}\n{rule}");
+        assert_eq!(
+            classify("claude", &screen, ""),
+            ("unknown".into(), detail.into()),
+            "{screen:?}"
+        );
+    };
+    assert_eq!(clipped.chars().count(), 94);
+    for above in [
+        format!("{error}\n\n{clipped}"),
+        format!("{overloaded}\n"),
+        format!("{overloaded}\n\n{clipped}"),
+        format!("{error}\n\n{paste}"),
+        format!("{error}\n  123\n  more text"),
+        format!("{error}\n\n{}界", " ".repeat(92)),
+    ] {
+        check(&above, hint, "last_turn_failed");
+        check(&above, "Send a message to try again", "composer_has_text");
+        check(
+            &above,
+            "\x1b[7mS\x1b[0mend a message to try again",
+            "composer_has_text",
+        );
+        check(
+            &above,
+            "draft\n  Send a message to try again",
+            "composer_has_text",
+        );
+    }
+    for boundary in ["● Answer", "❯ Prompt", "────", "✻ Worked for 1s"] {
+        check(
+            &format!("{error}\n  {boundary}\n  continued"),
+            hint,
+            "composer_has_text",
+        );
+        check(
+            &format!("{error}\n\n{boundary:>94}"),
+            hint,
+            "composer_has_text",
+        );
+    }
+    check(
+        &format!("{error}\n\n{paste}\n{paste}"),
+        hint,
+        "composer_has_text",
+    );
+}
+
+#[test]
 fn claude_retry_hint_needs_the_error_box_and_style() {
     let hint = "\x1b[2mSend a message to try again\x1b[0m";
     let frame = |above: &str, body: &str| format!("{above}\n──────────\n❯ {body}\n──────────");
@@ -2505,7 +2623,6 @@ fn claude_retry_hint_needs_the_error_box_and_style() {
         "────",
         " next",
         "   next",
-        "  123",
     ] {
         let screen = frame(&format!("{wrapped}\n{boundary}\n  more text"), hint);
         assert_eq!(
