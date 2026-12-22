@@ -63,7 +63,7 @@ KOVAN_ARCHIVE_DIR="$PWD" KOVAN_PREFIX="$HOME/.local/kovan-preview" sh ./install.
 
 1. Confirm the candidate revision, binary versions and target architectures. Test clean hosts, including an Apple Silicon Mac without developer dependencies.
 2. For public Mac distribution, sign the binaries with an authorized Developer ID identity before assembly (`bash scripts/sign-macos.sh "Developer ID Application: NAME (TEAMID)" NOTARY_PROFILE` on the release owner's Mac does this whole step in one run). Rebuild and verify the archive and DMG. Complete notarization and stapling, refresh the digest of the final image, then assemble again. A checksum alone does not establish publisher identity.
-3. The release owner signs the final `SHA256SUMS` with `bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution`. The script first checks every file against the list, and it writes the signature only when it matches `release-signers`. Sign last: a file that changes afterwards needs a new assembly and a new signature. Then run `bash tests/distribution.sh "$PWD/target/distribution"`. Never place the private key in the source tree.
+3. The release owner signs the final `SHA256SUMS` with `bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution`. The script first checks every file against the list, and it writes the signature only when it matches `release-signers`. Assemble and sign on one computer, one right after the other: the script cannot see that a folder was exchanged as a whole. Sign last: a file that changes afterwards needs a new assembly and a new signature. Then run `bash tests/distribution.sh "$PWD/target/distribution"`. Never place the private key in the source tree.
 4. Publish only approved assets for the exact version. Check the package name and ownership on npm before setting a public tag. Verify the tap formula against the downloaded archives. Test the public commands again from fresh environments before marking them available.
 
 ## Release key
@@ -76,5 +76,7 @@ python3 -IB scripts/release-key.py set ~/.ssh/kovan-release.pub
 ```
 
 The second command writes the public half into `release-signers`, the README and the install guide. `make check-signature` tests the whole chain with keys made for the test.
+
+Homebrew and npm do not check this signature. Say so in the guide when one of them is published.
 
 If the key is lost or stolen, make a new one, run the second command again and announce the new fingerprint. An SSH key has no revocation that reaches users by itself: a copy of the old installer goes on accepting the old key.

@@ -46,7 +46,7 @@ ssh-keygen -Y verify -f kovan-signers -I kovan-release -n kovan-release -s SHA25
   shasum -a 256 --ignore-missing -c SHA256SUMS
 ```
 
-Expected: `Good "kovan-release" signature`, and `OK` behind each file that you downloaded. Anything else: do not install.
+Expected: `Good "kovan-release" signature`, and `OK` behind each file that you downloaded. Anything else: do not install. A file without a line of its own is not part of the release. Look at the version in the file names, too: an older release has a good signature as well.
 """,
     }
 

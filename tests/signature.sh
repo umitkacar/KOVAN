@@ -123,7 +123,7 @@ stays() {
 key="$root/keys/release"
 if sign "$key" "$root/good"; then fail "signed twice"; fi
 grep -Fq 'already signed' "$root/sign.log" || fail
-for name in wrong-key changed-file added-file lost-file folder-inside key-in-tree other-version other-installer with-passphrase; do assemble "$root/$name"; done
+for name in wrong-key changed-file added-file lost-file folder-inside key-in-tree other-version other-installer other-archive empty-line with-passphrase; do assemble "$root/$name"; done
 stays wrong-key "$root/keys/other" 'not the key of release-signers'
 printf 'x' >> "$root/changed-file/kovan.rb"
 stays changed-file "$key" 'a file is not the one of the list'
@@ -139,6 +139,23 @@ sed "s/version='$version'/version='0.0.1'/" "$root/good/install.sh" > "$root/oth
 stays other-version "$key" 'another version'
 sed 's/ssh-ed25519 ..../ssh-ed25519 BBBB/' "$root/good/install.sh" > "$root/other-installer/install.sh"
 stays other-installer "$key" 'does not hold the key'
+# The archive and the list changed together, but not the installer.
+printf 'x' >> "$root/other-archive/$archive"
+python3 -I - "$root/other-archive" "$archive" <<'PY'
+import hashlib, sys
+from pathlib import Path
+folder, name = Path(sys.argv[1]), sys.argv[2]
+sha = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+(folder / (name + ".sha256")).write_text(f"{sha(folder / name)}  {name}\n")
+(folder / "SHA256SUMS").write_text("".join(f"{sha(p)}  {p.name}\n" for p in sorted(folder.iterdir()) if p.name != "SHA256SUMS"))
+PY
+stays other-archive "$key" 'do not name the same archive'
+cat "$repo/release-signers" > "$root/set-aside.signers"
+for extra in '' "$(cat "$repo/release-signers")"; do
+    printf '%s\n' "$extra" >> "$repo/release-signers"
+    stays empty-line "$key" 'release-signers is not as'
+    cat "$root/set-aside.signers" > "$repo/release-signers"
+done
 # As the owner does it: ssh-keygen asks for the passphrase on the terminal.
 cp -p "$key" "$root/keys/locked"
 ssh-keygen -q -p -P '' -N 'made up words' -f "$root/keys/locked" >/dev/null
