@@ -403,9 +403,13 @@ fn refine(
             });
             // The row Codex draws its status on: the first line above the
             // composer that is not a queued message or a separator rule.
-            let status = recent[prompt + 1..].iter().copied().find(|s| {
-                !s.starts_with('↳') && !(s.starts_with("────") && s.chars().all(|c| c == '─'))
-            });
+            let mut above = recent[prompt + 1..]
+                .iter()
+                .copied()
+                .filter(|s| !(s.starts_with("────") && s.chars().all(|c| c == '─')))
+                .peekable();
+            let queued = above.peek().is_some_and(|s| s.starts_with('↳'));
+            let status = above.find(|s| !s.starts_with('↳'));
             let reading = status.and_then(manifest::final_timer_is_live);
             // A finished summary may quote the hint before its own duration (#48).
             let timer = reading != Some(false)
@@ -420,12 +424,8 @@ fn refine(
             // that a turn runs: working only under a live timer or Codex's own
             // "Working (12s)" status, never under a bare duration, which also
             // ends finished summaries.
-            if recent.get(prompt + 1).is_some_and(|s| s.starts_with('↳')) {
-                let above = recent[prompt + 1..]
-                    .iter()
-                    .copied()
-                    .find(|s| !s.starts_with('↳'));
-                if above.is_some_and(|s| {
+            if queued {
+                if status.is_some_and(|s| {
                     manifest::final_timer_is_live(s) == Some(true)
                         || manifest::hintless_working_timer(s)
                 }) {
@@ -2053,4 +2053,20 @@ fn codex_rule_separated_activity_without_a_title() {
         "working"
     );
     assert_eq!(classify("codex", base, "").0, "idle");
+}
+
+#[test]
+fn hunt_codex_queue_above_box_stays_pending() {
+    let frame =
+        "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n? for shortcuts";
+    assert_eq!(classify("codex", frame, "").0, "idle");
+    let queued = format!("↳ next task\n{frame}");
+    assert_eq!(
+        classify("codex", &queued, ""),
+        ("unknown".into(), "codex_queued_input".into())
+    );
+    assert_eq!(
+        classify("codex", &format!("• Working (12s)\n{queued}"), "").0,
+        "working"
+    );
 }
