@@ -636,8 +636,17 @@ KOVAN starts these verbs for itself. They check that they run in the expected co
 | `machine-welcome` | `desk --machines` | Placeholder right pane. |
 | `machine-inventory` | `machines`, machine desk | Prints the inventory JSON of the selected server. |
 | `machine-join PIN --interactive` | machine desk | Requires an explicit input request. Rechecks the pin, refuses managed sockets and attaches with `-E -f ignore-size`. |
+| `machine-join PIN --interactive --own-window` | terminal | Open a private view of one pinned pane. Use `--operator` instead of `--interactive` when the original session has an operator keyboard grant. |
 | `machine-receive PIN` | `transfer` | Reads a proposal from stdin and prints a receipt, or `refused` with exit 0. |
 | `machine-flow` | `flow --via` | Reads a JSON argument array from stdin and prints the flow reply. |
+
+### Independent keyboard view
+
+Use `kovan -S SOCKET machine-join PIN --interactive --own-window` with the six numeric pin fields from the inventory. Press Ctrl-] to leave. Without `--own-window`, the normal shared attachment is unchanged.
+
+The independent view shows plain text, clipped to the terminal width and following the cursor row. It polls the source and forwards keyboard bytes directly to the pinned pane. It creates no source session or attached client, changes no selection or size, and offers no tmux prefix commands or scrollback. Another client can change windows without redirecting this keyboard.
+
+Only a live, single-pane window with input enabled and pane synchronization off is eligible. Splitting it, entering copy mode, replacing the pinned process or closing its pane ends the view. A managed server still refuses interactive access. Operator access uses the original socket and session name. Rejoin explicitly with a fresh pin after a change.
 
 ## Pane options
 
