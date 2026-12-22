@@ -410,6 +410,14 @@ fn refine(
                 .peekable();
             let queued = above.peek().is_some_and(|s| s.starts_with('↳'));
             let status = above.find(|s| !s.starts_with('↳'));
+            // A single Codex tip can sit between the live timer and the input box.
+            if status.is_some_and(|s| s.starts_with("└ Tip: "))
+                && above.next().is_some_and(|s| {
+                    s.starts_with("• Working (") && manifest::final_timer_is_live(s) == Some(true)
+                })
+            {
+                return ("working".into(), "codex_active_footer".into());
+            }
             // Ignore the right border only on a confirmed side-panel frame.
             let status = status.map(|line| {
                 if side_placeholder(recent[prompt]) {
@@ -2088,5 +2096,22 @@ fn hunt_side_panel_border_does_not_hide_a_turn_timer() {
     assert_eq!(
         read("• Running tests (12s • ctrl+x to interrupt)"),
         "working"
+    );
+}
+
+#[test]
+fn live_codex_tip_below_current_turn() {
+    let frame = "• Working (52s • esc to interrupt) · 1 background terminal running · ↓ to view\n  └ Tip: Use the menu\n──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · project\n← for agents · ? for shortcuts";
+    for title in ["⠋ project", ""] {
+        assert_eq!(classify("codex", frame, title).0, "working");
+    }
+    assert_eq!(
+        classify(
+            "codex",
+            &frame.replace("  └ Tip: Use the menu", "• Finished."),
+            ""
+        )
+        .0,
+        "idle"
     );
 }
