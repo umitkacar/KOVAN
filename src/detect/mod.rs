@@ -410,13 +410,21 @@ fn refine(
                 .peekable();
             let queued = above.peek().is_some_and(|s| s.starts_with('↳'));
             let status = above.find(|s| !s.starts_with('↳'));
+            // Ignore the right border only on a confirmed side-panel frame.
+            let status = status.map(|line| {
+                if side_placeholder(recent[prompt]) {
+                    line.trim_end_matches('│').trim_end()
+                } else {
+                    line
+                }
+            });
             let reading = status.and_then(manifest::final_timer_is_live);
             // A finished summary may quote the hint before its own duration (#48).
             let timer = reading != Some(false)
                 && status.is_some_and(|s| {
                     s.starts_with("• ") && s.contains(" (") && s.contains("esc to interrupt)")
                 });
-            if active_hint || timer {
+            if active_hint || timer || reading == Some(true) {
                 return ("working".into(), "codex_active_footer".into());
             }
             // A queued message directly above the composer is never refined to
@@ -2067,6 +2075,18 @@ fn hunt_codex_queue_above_box_stays_pending() {
     );
     assert_eq!(
         classify("codex", &format!("• Working (12s)\n{queued}"), "").0,
+        "working"
+    );
+}
+
+#[test]
+fn hunt_side_panel_border_does_not_hide_a_turn_timer() {
+    let footer = "› Ask Codex to do anything   │\nGPT-6.3-Astra medium · 36% left   │\n← for agents · ^/ for side   │";
+    let read = |status| classify("codex", &format!("{status}   │\n{footer}"), "").0;
+    assert_eq!(read("• Build finished (12s)"), "idle");
+    assert_eq!(read("• Working (12s)"), "unknown");
+    assert_eq!(
+        read("• Running tests (12s • ctrl+x to interrupt)"),
         "working"
     );
 }
