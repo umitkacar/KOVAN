@@ -30,6 +30,8 @@ everything has been written. Before that the view may not leave.
 """
 import contextlib
 import fcntl
+import hashlib
+import json
 import os
 import pty
 import re
@@ -79,9 +81,10 @@ ROWS, COLUMNS = 20, 72
 SIZE = struct.pack("HHHH", ROWS, COLUMNS, 0, 0)
 
 command = [kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"]
+name = "%032x" % os.getpid()
 if how in ("lines", "opened-lines", "passed-lines"):
     # Behind a shell the word alone changes nothing.
-    command += ["--view", "%032x" % os.getpid()]
+    command += ["--view", name]
 elif how == "last-lines":
     command += ["--last"]
 screen = None
@@ -164,6 +167,13 @@ def content(path):
         return file.read()
 
 
+if how == "opened-lines":
+    # A window asks for the view that it has opened as soon as something comes. What is not listed then gets no key.
+    while not seen:
+        step(seconds=0.001)
+    listed = json.loads(subprocess.run([kovan, "-S", socket, "snapshot", "--views"], capture_output=True, check=True, env=env).stdout)
+    if hashlib.sha256(name.encode()).hexdigest() not in [view["word_hash"] for view in listed["views"]]:
+        stop("the view is not listed at its first byte")
 while b"ASK" not in seen or waiting:
     step()
 wait(0.3)

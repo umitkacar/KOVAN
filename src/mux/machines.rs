@@ -1080,6 +1080,13 @@ impl OwnWindow<'_> {
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(io::Error::other("--own-window requires a terminal"));
         }
+        // Before the first byte: a window that opened this view asks for its name as soon as something comes. When it is not
+        // there yet, the window waits for its next reading, and takes no key until then.
+        let frame = self.look(None)?;
+        if let Some(word) = view {
+            let job = self.subject.unwrap_or(super::snapshot::views::ANY);
+            self.pin.reserve_view(word, Some(job))?;
+        }
         use rustix::termios::{self, OptionalActions};
         struct Reset(termios::Termios);
         impl Drop for Reset {
@@ -1121,7 +1128,7 @@ impl OwnWindow<'_> {
         let mut out = io::stdout();
         let mut pasting = false;
         let ended = self
-            .watch(view, &mut out, &mut typed, &mut pasting)
+            .watch(frame, &mut out, &mut typed, &mut pasting)
             .map_err(|why| self.ended(why));
         if pasting {
             // The program waits for the end mark, and would take the next keys of somebody else as text. The same
@@ -1176,7 +1183,7 @@ impl OwnWindow<'_> {
     /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
     fn watch(
         &self,
-        view: Option<&str>,
+        mut frame: Frame,
         out: &mut io::Stdout,
         typed: &mut Typed,
         pasting: &mut bool,
@@ -1192,12 +1199,6 @@ impl OwnWindow<'_> {
         write!(out, "{}{FIRST}", Screen::NO_ARROWS)?;
         out.flush()?;
         typed.asked(false);
-        self.check()?;
-        let mut frame = self.look(None)?;
-        if let Some(word) = view {
-            let job = self.subject.unwrap_or(super::snapshot::views::ANY);
-            self.pin.reserve_view(word, Some(job))?;
-        }
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
