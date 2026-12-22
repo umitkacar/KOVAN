@@ -1,6 +1,11 @@
 //! One message catalog for the user-visible text, in English and Turkish (#175).
 //! A call site names a key and never branches on the language.
 
+/// Match both spellings of dotted capital I without stripping unrelated accents.
+pub(crate) fn search_text(text: &str) -> String {
+    text.to_lowercase().replace("i\u{307}", "i")
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Lang {
     #[default]

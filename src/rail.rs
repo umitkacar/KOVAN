@@ -279,7 +279,7 @@ impl Rail {
     }
 
     fn rebuild(&mut self) {
-        let needle = self.query.to_lowercase();
+        let needle = i18n::search_text(&self.query);
         self.visible.clear();
         self.lines.clear();
         // Group in first-seen order. Duplicate labels and pane ids across
@@ -297,7 +297,7 @@ impl Rail {
             if !needle.is_empty()
                 && ![&item.group, &item.label, &item.state]
                     .iter()
-                    .any(|s| s.to_lowercase().contains(&needle))
+                    .any(|s| i18n::search_text(s).contains(&needle))
             {
                 continue;
             }
@@ -1001,6 +1001,20 @@ mod tests {
     }
     fn key(r: &mut Rail, c: KeyCode) -> Action {
         r.key(KeyEvent::from(c), 10)
+    }
+
+    #[test]
+    fn rail_search_matches_dotted_i() {
+        let mut rail = Rail::default();
+        rail.replace(Ok(vec![
+            item("İnceleme", "first", false),
+            item("Other", "second", true),
+        ]));
+        for query in ["ince", "İNCE", "I\u{307}nce"] {
+            rail.query = query.into();
+            rail.rebuild();
+            assert_eq!(rail.visible, [0], "{query}");
+        }
     }
 
     #[test]

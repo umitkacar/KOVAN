@@ -87,7 +87,7 @@ impl Row {
                 self.badge().0,
             ]
             .iter()
-            .any(|s| s.to_lowercase().contains(needle))
+            .any(|s| crate::i18n::search_text(s).contains(needle))
     }
 }
 
@@ -250,7 +250,7 @@ impl List {
     }
 
     fn filter(&mut self) {
-        let needle = self.query.to_lowercase();
+        let needle = crate::i18n::search_text(&self.query);
         self.visible = self
             .rows
             .iter()
@@ -975,6 +975,19 @@ mod tests {
             if cols >= 3 {
                 assert!(String::from_utf8_lossy(&frame).contains("BG"));
             }
+        }
+    }
+
+    #[test]
+    fn sidebar_search_matches_dotted_i() {
+        let mut list = List::default();
+        let mut target = row("%1", "working", false);
+        target.name = "İnceleme".into();
+        list.replace(vec![target, row("%2", "idle", true)]);
+        for query in ["ince", "İNCE", "I\u{307}nce"] {
+            list.query = query.into();
+            list.filter();
+            assert_eq!(list.visible, [0], "{query}");
         }
     }
 
