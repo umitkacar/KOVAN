@@ -3,6 +3,7 @@
 // Kovan changes: normalize names without inspecting processes, omit agents
 // without bundled screen rules, classify only the supplied tmux snapshot.
 
+pub(crate) mod claude_capture;
 pub mod launcher;
 mod manifest;
 mod startup;
@@ -338,15 +339,15 @@ fn refine(
     {
         return ("unknown".into(), "title_screen_conflict".into());
     }
-    if id == "claude" && state == "idle" && manifest::running_shells(screen) {
-        return ("working".into(), "background_footer_working".into());
-    }
     if state == "idle"
         && rule == "live_prompt_box"
         && id == "claude"
         && manifest::prompt_box_body(screen).is_none_or(|s| s.trim() != "❯")
     {
         return ("unknown".into(), "composer_has_text".into());
+    }
+    if id == "claude" && state == "idle" && manifest::running_shells(screen) {
+        return ("working".into(), "background_footer_working".into());
     }
     if state == "idle" && rule == "composer_idle" && id == "qwen" {
         let prompt = screen

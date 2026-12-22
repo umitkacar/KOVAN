@@ -790,8 +790,14 @@ impl Mux {
         } else if let Some(kind) = agent {
             let target = format!("{}:{}.{}", entry.session, entry.window, entry.id);
             cache::detect(self, entry, kind, || {
-                self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
-                    .ok()
+                if kind == "claude" {
+                    self.query_with_timeout(&["capture-pane", "-p", "-e", "-t", &target], timeout)
+                        .ok()
+                        .map(|screen| detect::claude_capture::screen(&screen))
+                } else {
+                    self.query_with_timeout(&["capture-pane", "-p", "-t", &target], timeout)
+                        .ok()
+                }
             })
         } else if kind == Kind::Terminal {
             ("unknown".into(), "terminal process".into(), ReadStatus::Ok)
