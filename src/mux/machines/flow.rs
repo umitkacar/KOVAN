@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod claims;
 mod desk;
 const STALE: u64 = 5000;
 const LEASE: u64 = 300_000;
@@ -623,6 +624,9 @@ pub(super) fn empty_composer(kind: &str, screen: &str) -> bool {
 
 fn execute(mux: &Mux, project: &str, args: &[&str]) -> io::Result<Value> {
     session_name(project)?;
+    if let Some(answer) = claims::run(mux, project, args) {
+        return answer;
+    }
     let dir = journal::directory()?;
     for _ in 0..4 {
         let (lock, mut db) = store_at(&dir)?;
@@ -1102,6 +1106,10 @@ pub(super) fn receive(mux: &Mux) -> io::Result<()> {
     check(
         !matches!(cmd.first(), Some(&"verify")),
         "verify is local only",
+    )?;
+    check(
+        !cmd.first().is_some_and(|op| claims::is_claim_command(op)),
+        "claim and release are local only",
     )?;
     let result = execute(mux, project, cmd);
     let mut value = match result {

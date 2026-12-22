@@ -53,6 +53,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_shared.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/sidebar_race.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/flow.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/flow_claims.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/machines.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/install.sh
 
