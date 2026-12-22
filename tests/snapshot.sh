@@ -97,3 +97,40 @@ rc=0
 "$bin" -S "$one" snapshot --all > "$dir/none.json" 2>/dev/null || rc=$?
 [[ $rc == 1 && ! -s $dir/none.json ]] || fail "an unknown flag was accepted (rc $rc)"
 echo "PASS  identity, state, reason and read time come from one pass"
+
+# Compare only the app-specific value, never log the system identifier.
+app=04d65a48851b49bc8ed90017ef1858a4
+if [[ $(uname -s) == Linux ]] && expected=$(/usr/bin/systemd-id128 --app-specific="$app" machine-id 2>/dev/null); then
+    jq -es --arg expected "$expected" '
+        all(.[]; .version == 1 and .host == $expected and (.host | test("^[0-9a-f]{32}$")))
+    ' "$dir/one.json" "$dir/two.json" >/dev/null || fail "missing or wrong application-specific host"
+    tmux -S "$two" kill-session -t '=snap'
+    tmux -S "$two" -f /dev/null new-session -d -s snap /bin/cat
+    "$bin" -S "$two" snapshot --names --clients > "$dir/restarted.json"
+    jq -es '.[0].host == .[1].host and .[0].panes[0].pin.server != .[1].panes[0].pin.server' \
+        "$dir/two.json" "$dir/restarted.json" >/dev/null || fail "host changed with the server"
+    echo "PASS  host stays stable across servers and restart"
+else
+    jq -e 'has("host") | not' "$dir/one.json" >/dev/null || fail "unexpected host"
+fi
+
+# In a private mount namespace use a known test value, then an empty ID.
+if [[ $(uname -s) == Linux && -x /usr/bin/systemd-id128 ]] && command -v bwrap >/dev/null &&
+    bwrap --ro-bind / / --dev /dev --proc /proc --ro-bind /dev/null /etc/machine-id /bin/true 2>/dev/null; then
+    marker_id=1234567890abcdef1234567890abcdef
+    printf '%s\n' "$marker_id" > "$dir/id"
+    private_snapshot() {
+        bwrap --ro-bind / / --dev /dev --proc /proc --ro-bind "$dir/id" /etc/machine-id \
+            "$bin" -S "$one" snapshot > "$dir/private.json" 2>"$dir/private.err"
+        if grep -Fqi "$marker_id" "$dir/private.json" "$dir/private.err"; then fail "system ID exposed"; fi
+    }
+    private_snapshot
+    jq -e '.host | test("^[0-9a-f]{32}$")' "$dir/private.json" >/dev/null || fail "no derived host"
+    : > "$dir/id"
+    private_snapshot
+    jq -e '.version==1 and (has("host")|not)' "$dir/private.json" >/dev/null || fail "empty ID"
+    [[ ! -s $dir/private.err ]] || fail "host lookup leaked diagnostics"
+    echo "PASS  private machine ID stays private, empty ID omits host"
+else
+    echo "SKIP  private machine ID checks need systemd-id128 and a private mount namespace"
+fi
