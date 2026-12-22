@@ -414,10 +414,10 @@ fn refine(
                 .peekable();
             let queued = above.peek().is_some_and(|s| s.starts_with('↳'));
             let status = above.find(|s| !s.starts_with('↳'));
-            // A single Codex tip can sit between the live timer and the input box.
-            if status.is_some_and(|s| s.starts_with("└ Tip: "))
+            // A single Codex detail row can sit between the live timer and the input box.
+            if status.is_some_and(|s| s.starts_with("└ "))
                 && above.next().is_some_and(|s| {
-                    s.starts_with("• Working (") && manifest::final_timer_is_live(s) == Some(true)
+                    s.starts_with("• ") && manifest::final_timer_is_live(s) == Some(true)
                 })
             {
                 return ("working".into(), "codex_active_footer".into());
@@ -2180,5 +2180,32 @@ fn packet_quoted_timer_is_not_live() {
     ] {
         let screen = format!("{prose}\n──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts");
         assert_eq!(classify("codex", &screen, "host").0, "unknown");
+    }
+}
+
+#[test]
+fn packet_corner_detail_below_live_status() {
+    let box_rows =
+        "──────────\n› Ask Codex to do anything\n──────────\nGPT-6 · studio\n? for shortcuts";
+    for label in [
+        "Working",
+        "Running tests",
+        "Waiting for background terminal",
+    ] {
+        for detail in ["cargo test", "Tip: check help"] {
+            let screen=format!("• {label} (3m 53s • esc to interrupt) · 2 background terminals running …\n  └ {detail}\n{box_rows}");
+            for title in ["", "⠋ project"] {
+                assert_eq!(classify("codex", &screen, title).0, "working");
+            }
+        }
+    }
+    for summary in [
+        "• Build passed (12s)",
+        "It showed Working (12s • esc to interrupt)",
+    ] {
+        assert_ne!(
+            classify("codex", &format!("{summary}\n  └ details\n{box_rows}"), "").0,
+            "working"
+        );
     }
 }
