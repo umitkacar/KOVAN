@@ -15,6 +15,9 @@ Install KOVAN on this computer for me. First read
 https://raw.githubusercontent.com/umitkacar/kovan-z/main/docs/from-zero.md
 and follow it for my system, macOS or Ubuntu.
 
+- Show me each command, and what it changes, before you run it.
+- Read install.sh before you run it, and tell me in two sentences
+  what it does.
 - Look at what is there already and install only what is missing.
 - I run everything with sudo and the Homebrew installer myself:
   give me the command, then wait.
@@ -22,10 +25,13 @@ and follow it for my system, macOS or Ubuntu.
 - Add the PATH line only when it is not there yet.
 - In your own shell call kovan by the full path that the installer
   printed behind "Verified installation".
-- When a step fails, stop and show me the message. Do not work around
-  a check of the installer.
+- Run the installer with a short TMPDIR: curl ... | TMPDIR=/tmp sh
+- Switch no protection off: no permission mode, no firewall, no
+  keychain, no check of the installer. If a step seems to need that,
+  stop and tell me.
+- When a step fails, stop and show me the message.
 - At the end run "doctor --smoke" with that path, show me the result,
-  and tell me how I open my first session.
+  tell me how I open my first session, and how I take it all off again.
 ```
 
 The steps below are the same ones, by hand.
@@ -45,9 +51,10 @@ KOVAN is built on your computer. That takes a few tools.
 brew install rust pkgconf bison libevent
 ```
 
-**Ubuntu 24.04.** The first line asks for your password. The second is the [Rust installer](https://rustup.rs): press <kbd>Enter</kbd> when it asks. The Rust of Ubuntu itself is too old.
+**Ubuntu 24.04.** The first line asks for your password. When the second asks `Do you want to continue? [Y/n]`, press <kbd>Enter</kbd>. The third is the [Rust installer](https://rustup.rs): press <kbd>Enter</kbd> when it asks. The Rust of Ubuntu itself is too old.
 
 ```sh
+sudo apt update
 sudo apt install curl git build-essential pkg-config bison libevent-dev libncurses-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
@@ -58,7 +65,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 ```
 
-It checks the tools, builds for two to five minutes and tests the result. At the end stands:
+You can [read the script](../install.sh) first. It checks the tools, takes one fixed state of the source, compares its checksum, builds for two to five minutes and tests the result. At the end stands:
 
 ```text
 Verified installation: /Users/you/.local/bin/kovan
@@ -95,9 +102,10 @@ The first line answers `kovan 0.9.0-alpha.5`. The second opens a sample with thr
 
 ## 5. Your first agent
 
-Go into the folder of a project and start:
+Go into the folder of a project and start. The first line makes an empty one, if you have none yet:
 
 ```sh
+mkdir -p ~/my-project
 cd ~/my-project
 kovan start
 ```
@@ -113,6 +121,10 @@ The agent appears in the sidebar: working, done, or needs you.
 ## 6. On your phone
 
 [Hive-Z](https://github.com/umitkacar/kovan-z-app) shows the same agents on an iPhone. Its [start page](https://github.com/umitkacar/kovan-z-app/blob/main/docs/start.md) goes on where this one ends.
+
+## Take it off again
+
+[Remove KOVAN](install.md#remove-kovan) says what to close first and which files belong to it. Then open `~/.zshrc` (Ubuntu: `~/.bashrc`) and take out the line from step 4. Rust and the other tools can stay; KOVAN does not need them to run.
 
 ## When something is in the way
 

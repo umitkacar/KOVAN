@@ -15,6 +15,10 @@ Bu bilgisayara benim için KOVAN'ı kur. Önce şu sayfayı oku ve
 sistemime (macOS ya da Ubuntu) uyan adımları izle:
 https://raw.githubusercontent.com/umitkacar/kovan-z/main/docs/tr/from-zero.md
 
+- Her komutu, neyi değiştireceğiyle birlikte, çalıştırmadan önce
+  bana göster.
+- install.sh dosyasını çalıştırmadan önce oku ve ne yaptığını bana
+  iki cümleyle anlat.
 - Önce neyin kurulu olduğuna bak, yalnızca eksikleri kur.
 - sudo isteyen her şeyi ve Homebrew kurulumunu ben çalıştırırım:
   komutu ver, sonra bekle.
@@ -22,10 +26,13 @@ https://raw.githubusercontent.com/umitkacar/kovan-z/main/docs/tr/from-zero.md
 - PATH satırını yalnızca henüz yoksa ekle.
 - Kendi kabuğunda kovan'ı, kurulumun "Verified installation"
   yanında yazdığı tam yolla çağır.
-- Bir adım olmazsa dur ve bana mesajı göster. Kurulumun bir
-  denetimini atlatmaya çalışma.
-- En sonda o yolla "doctor --smoke" çalıştır, sonucu göster ve
-  ilk oturumumu nasıl açacağımı söyle.
+- Kurulumu kısa bir TMPDIR ile çalıştır: curl ... | TMPDIR=/tmp sh
+- Hiçbir korumayı kapatma: izin kipi, güvenlik duvarı, anahtarlık,
+  kurulumun denetimleri. Bir adım bunu gerektiriyor gibiyse dur ve
+  bana söyle.
+- Bir adım olmazsa dur ve bana mesajı göster.
+- En sonda o yolla "doctor --smoke" çalıştır ve sonucu göster. İlk
+  oturumumu nasıl açacağımı ve hepsini nasıl kaldıracağımı söyle.
 ```
 
 Aşağıdakiler aynı adımların elle yapılanıdır.
@@ -45,9 +52,10 @@ KOVAN sizin bilgisayarınızda derlenir. Bunun için birkaç araç gerekir.
 brew install rust pkgconf bison libevent
 ```
 
-**Ubuntu 24.04.** İlk satır parolanızı ister. İkincisi [Rust kurulumudur](https://rustup.rs): sorduğunda <kbd>Enter</kbd>'a basın. Ubuntu'nun kendi Rust'ı bu iş için eskidir.
+**Ubuntu 24.04.** İlk satır parolanızı ister. İkincisi `Do you want to continue? [Y/n]` diye sorarsa <kbd>Enter</kbd>'a basın. Üçüncüsü [Rust kurulumudur](https://rustup.rs): sorduğunda yine <kbd>Enter</kbd>'a basın. Ubuntu'nun kendi Rust'ı bu iş için eskidir.
 
 ```sh
+sudo apt update
 sudo apt install curl git build-essential pkg-config bison libevent-dev libncurses-dev
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
@@ -58,7 +66,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 ```
 
-Araçları denetler, iki ile beş dakika arasında derler ve sonucu dener. En sonda şu yazar:
+İsterseniz önce [betiği okuyun](../../install.sh). Araçları denetler, kaynağın sabit bir halini alır, sağlama toplamını karşılaştırır, iki ile beş dakika arasında derler ve sonucu dener. En sonda şu yazar:
 
 ```text
 Verified installation: /Users/siz/.local/bin/kovan
@@ -95,9 +103,10 @@ kovan demo
 
 ## 5. İlk ajanınız
 
-Bir projenizin klasörüne gidip başlatın:
+Bir projenizin klasörüne gidip başlatın. Henüz yoksa ilk satır boş bir klasör açar:
 
 ```sh
+mkdir -p ~/projem
 cd ~/projem
 kovan start
 ```
@@ -113,6 +122,10 @@ Ajan kenar çubuğunda belirir: çalışıyor, bitti ya da sizi bekliyor.
 ## 6. Telefonunuzda
 
 [Kovan-Z](https://github.com/umitkacar/kovan-z-app) aynı ajanları iPhone'da gösterir. Onun [başlangıç sayfası](https://github.com/umitkacar/kovan-z-app/blob/main/docs/tr/start.md) bu sayfanın bittiği yerden sürer.
+
+## Kaldırmak isterseniz
+
+Önce neyin kapatılacağını ve hangi dosyaların KOVAN'a ait olduğunu [kaldırma sayfası (İngilizce)](../install.md#remove-kovan) anlatır. Sonra `~/.zshrc` dosyasını (Ubuntu'da `~/.bashrc`) açıp 4. adımdaki satırı çıkarın. Rust ve öteki araçlar kalabilir; KOVAN çalışmak için onlara ihtiyaç duymaz.
 
 ## Bir şey yolunda gitmezse
 
