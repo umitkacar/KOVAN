@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # kovan question: what an agent asks, read from its screen. Stand-in agents with made-up screens on a private server.
 set -euo pipefail
+source "$(dirname "$0")/stand-in.sh"
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,10 +27,7 @@ if printf '  Earlier messages available\n' | "$bin" classify --agent codex --que
 
 # The agent is a shell with the name of the program. It draws a screen and waits.
 mkdir -p "$dir/bin"
-cp /bin/bash "$dir/bin/claude"
-cp /bin/bash "$dir/bin/codex"
-# macOS ends a copy of its own bash at once; signed again, here, it runs.
-if [[ $(uname) == Darwin ]]; then codesign -s - -f "$dir/bin/claude" "$dir/bin/codex" 2>/dev/null; fi
+stand_in "$dir/bin/claude" "$dir/bin/codex"
 cat > "$dir/agent.sh" <<'EOF'
 stty -echo
 echo $$ > "$1.pid"
@@ -97,20 +95,18 @@ tell claude "$here/questions/claude-none.txt"
 shows claude claude-none
 [[ $(jq -c .question "$dir/doc") == null ]] || fail "$(cat "$dir/doc")"
 
-# The time comes from the hook alone, and only on Linux.
+# The time comes from the hook alone.
 tell claude "$here/questions/claude-command.txt"
 shows claude claude-command
-if [[ $(uname) == Linux ]]; then
-    before=$(date +%s%3N)
-    tell claude 'hook {"hook_event_name":"PermissionRequest","tool_name":"Bash"}'
-    question claude > "$dir/doc"
-    jq -e --argjson before "$before" '.question.since_ms >= $before - 1000 and .question.since_ms <= .captured_ms' "$dir/doc" >/dev/null ||
-        fail "$(cat "$dir/doc")"
-    jq -e --slurpfile want "$here/questions/claude-command.json" '(.question|del(.since_ms)) == $want[0]' "$dir/doc" >/dev/null || fail "more than the time"
-    # Two at once: nobody can tell which one is on the screen.
-    tell claude 'hook {"hook_event_name":"PermissionRequest","agent_id":"x","tool_name":"Read"}'
-    question claude | jq -e '.question|has("since_ms")|not' >/dev/null || fail "a guessed time"
-fi
+before=$(eval "$now_ms")
+tell claude 'hook {"hook_event_name":"PermissionRequest","tool_name":"Bash"}'
+question claude > "$dir/doc"
+jq -e --argjson before "$before" '.question.since_ms >= $before - 1000 and .question.since_ms <= .captured_ms' "$dir/doc" >/dev/null ||
+    fail "$(cat "$dir/doc")"
+jq -e --slurpfile want "$here/questions/claude-command.json" '(.question|del(.since_ms)) == $want[0]' "$dir/doc" >/dev/null || fail "more than the time"
+# Two at once: nobody can tell which one is on the screen.
+tell claude 'hook {"hook_event_name":"PermissionRequest","agent_id":"x","tool_name":"Read"}'
+question claude | jq -e '.question|has("since_ms")|not' >/dev/null || fail "a guessed time"
 
 # No evidence is not "no question".
 keys=$(tmux -S "$socket" display-message -p -t '=ask:claude' '#{history_size}.#{cursor_x}.#{cursor_y}')

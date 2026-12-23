@@ -2,13 +2,10 @@
 # Two agents of one kind in one folder, and the hook of one of them does not run. A record belongs to the process
 # that left it: never to its folder, to its place in the window or to the pane alone. Stand-in agents, own server.
 set -euo pipefail
+source "$(dirname "$0")/stand-in.sh"
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[*]}" "$*" >&2; exit 1; }
-if [[ $(uname) != Linux ]]; then
-    echo "NOT RUN  ${0##*/}: a hook finds its agent on Linux only"
-    exit 0
-fi
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
-dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-same.XXXXXX")
+dir=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/kv-same.XXXXXX")" && pwd -P)   # /tmp of macOS is another folder
 bin=$(realpath "${KOVAN_BIN:-"$PWD/target/debug/kovan"}")
 export HOME="$dir" SHELL=/bin/sh
 socket="$dir/s"
@@ -16,7 +13,7 @@ t() { tmux -S "$socket" "$@"; }
 trap 'if [[ -S $socket ]]; then t kill-session -t "=r${round:-0}" 2>/dev/null || true; fi' EXIT
 
 mkdir -p "$dir/bin" "$dir/one folder"
-cp /bin/bash "$dir/bin/claude"
+stand_in "$dir/bin/claude"
 cat > "$dir/agent.sh" <<'EOF'
 kovan=$1 in=$2
 mkfifo "$in/pause"
@@ -32,23 +29,25 @@ while :; do
 done
 EOF
 agents=0 looks=0 count=0
-# start COMMAND...: a new agent in the one folder. Sets `pane` and `in[pane]`.
-declare -A in
+# start COMMAND...: a new agent in the one folder. Sets `pane` and `in[]`, by the number of the pane.
+in=()
 start() {
     agents=$((agents + 1))
     mkdir -p "$dir/in$agents"
     t -f /dev/null "$@" -c "$dir/one folder" "$dir/bin/claude" "$dir/agent.sh" "$bin" "$dir/in$agents" > "$dir/pane"
     pane=$(< "$dir/pane")
-    in[${pane:-$seen}]="$dir/in$agents"
+    local key=${pane:-$seen}
+    in[${key#%}]="$dir/in$agents"
 }
 new=(-P -F '#{pane_id}')
 # hook PANE EVENT [MORE]: both agents name the same folder and the same conversation.
 hook() {
     count=$((count + 1))
     jq -nc --arg event "$2" --arg cwd "$dir/one folder" "{hook_event_name:\$event,cwd:\$cwd,session_id:\"one\"${3:+,$3}}" > "$dir/doc"
-    printf '"$kovan" hook claude < %q\n' "$dir/doc" > "${in[$1]}/$count.tmp"
-    mv "${in[$1]}/$count.tmp" "${in[$1]}/$count.job"
-    for _ in {1..200}; do [[ -e ${in[$1]}/$count.job.done ]] && return 0; sleep 0.02; done
+    local box=${in[${1#%}]}
+    printf '"$kovan" hook claude < %q\n' "$dir/doc" > "$box/$count.tmp"
+    mv "$box/$count.tmp" "$box/$count.job"
+    for _ in {1..200}; do [[ -e $box/$count.job.done ]] && return 0; sleep 0.02; done
     fail "the agent did not run its hook"
 }
 # expect PANE STATE PANE STATE: in one snapshot, the state and every fact that a hook told. `none` is a row without any.

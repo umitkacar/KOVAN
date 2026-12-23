@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # kovan snapshot joins the screen with the record of the agent's hooks. Stand-in agents whose screen says nothing.
 set -euo pipefail
+source "$(dirname "$0")/stand-in.sh"
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-join.XXXXXX")
@@ -25,7 +26,7 @@ while :; do
 done
 EOF
 for agent in claude codex; do
-    cp /bin/bash "$dir/bin/$agent"
+    stand_in "$dir/bin/$agent"
     mkdir -p "$dir/$agent"
     tmux -S "$socket" -f /dev/null new-session -d -s $agent -n work -x 100 -y 30 "$dir/bin/$agent" "$dir/agent.sh" "$bin" "$dir/$agent"
 done

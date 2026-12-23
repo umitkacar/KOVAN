@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # An agent whose window was opened with a shell command is an agent, on Linux and on macOS. Stand-ins on a private server.
 set -euo pipefail
+source "$(dirname "$0")/stand-in.sh"
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 bin=$(realpath "${KOVAN_BIN:-"$PWD/target/debug/kovan"}")
@@ -10,9 +11,7 @@ socket="$dir/s"
 trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=behind" 2>/dev/null || true; fi' EXIT
 
 mkdir "$dir/bin"
-for name in claude codex helper; do cp /bin/bash "$dir/bin/$name"; done
-# macOS ends a copy of its own bash at once. Signed again, here, it runs.
-if [[ $(uname) == Darwin ]]; then codesign -s - -f "$dir/bin/claude" "$dir/bin/codex" "$dir/bin/helper" 2>/dev/null; fi
+stand_in "$dir/bin/claude" "$dir/bin/codex" "$dir/bin/helper"
 # It says that it is there, and waits.
 cat > "$dir/wait.sh" <<'E2'
 : > "$1"
