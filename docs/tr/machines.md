@@ -70,6 +70,18 @@ name = "Mac"
 ssh = ["Mac-ethernet", "Mac-wifi", "Mac-ts"]
 ```
 
+Aynı bilgisayara giden bütün takma adlara SSH ayarınızda aynı `HostKeyAlias` değerini verin:
+
+```
+Host Mac-ethernet Mac-wifi Mac-ts
+  HostKeyAlias my-mac
+```
+
+SSH böylece her yolda sunucu anahtarını `my-mac` için bildiği anahtarla karşılaştırır
+ve başka bir bilgisayara çıkan takma adı reddeder. Etkileşimli bağlantı ve görev devri
+hedef bölmeyi ayrıca denetler. Flow'un bunu fark etmesinin başka yolu yoktur.
+SSH anahtarı yeni adla sakladığı için değişiklikten sonra bir kez elle bağlanın.
+
 KOVAN verdiğiniz sırayı izler. Boş liste, boş takma ad ve yinelenen yol
 kabul edilmez. SSH bağlantı süresi son yol için dört, diğerleri için iki saniyedir.
 Masaüstü son başarılı yolu bellekte tutar. Daha öncelikli yolları en fazla

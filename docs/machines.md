@@ -158,6 +158,18 @@ name = "Mac"
 ssh = ["Mac-ethernet", "Mac-wifi", "Mac-ts"]
 ```
 
+Give all aliases of one computer the same `HostKeyAlias` in your SSH configuration:
+
+```
+Host Mac-ethernet Mac-wifi Mac-ts
+  HostKeyAlias my-mac
+```
+
+SSH then compares the host key on each route with the one it knows for `my-mac`,
+and refuses an alias that leads to another computer. A join and a transfer also
+check the exact pane. Flow has no other way to notice it. Connect once by hand
+after the change, because SSH keeps the key under the new name.
+
 KOVAN follows the order you supply. Empty lists, blank aliases and duplicate
 routes are invalid. Each route gets a two-second SSH connection timeout,
 except the last (four seconds). The desk remembers the last connected route
