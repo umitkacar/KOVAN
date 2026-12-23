@@ -66,7 +66,7 @@ def checks(home: Path, kovan: str | None = None, machines_file: str | None = Non
             count = len(machines_mod.load(machines_file, kovan_executable(kovan)))
             out.append((True, "machines file", f"{machines_file}: {count} machine(s)"))
         except (LinkError, OSError) as exc:
-            out.append((False, "machines file", f"{machines_file}: {exc}"))
+            out.append((False, "machines file", str(exc)))
     return out
 
 

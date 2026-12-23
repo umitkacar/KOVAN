@@ -116,10 +116,13 @@ program = "/opt/lab/bin/kovan"
     def test_file_rules(self):
         (self.root / "dir.toml").mkdir()
         for path in (write(self.root / "big.toml", "#" * 65537), self.root / "dir.toml"):
-            with self.subTest(path=path.name), self.assertRaisesRegex(LinkError, "^expected a regular machines file"):
+            with self.subTest(path=path.name), self.assertRaises(LinkError) as caught:
                 mm.load(path, KOVAN)
-        with self.assertRaisesRegex(LinkError, "No such file"):
-            mm.load(self.root / "none.toml", KOVAN)
+            self.assertIn(f"{path}: expected a regular machines file", str(caught.exception))
+        missing = self.root / "none.toml"
+        with self.assertRaises(LinkError) as caught:
+            mm.load(missing, KOVAN)
+        self.assertIn(f"{missing}: No such file", str(caught.exception), "the file is missing, not the kovan")
 
     def test_the_front_end_holds_what_kovan_prints(self):
         file = write(self.root / "m.toml", f"""
