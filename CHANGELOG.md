@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **One removed folder no longer holds up a workspace.** It stopped the automatic checkpoint of the whole session without a word, and recovery refused everything. Now the others are saved and come back; a pane whose folder is gone opens in the nearest one above, and recovery names it. An odd window name, task or lane set through tmux stops nothing either.
 - **The same package twice.** A package holds the time of its commit and not that of the build. Whoever builds the same commit with the same tools can compare one number with that of the published file.
 - **What does this agent ask?** `kovan question PIN` prints the question on the screen of Claude Code or Codex: its heading, the command, the choices. It reads only, every row is as it stands there, and it says when something is missing. [Fields](docs/json-api.md#question)
 - **A question is not hidden by its own words.** A row inside a dialog of Claude Code that looks like a running turn made KOVAN say WORKING while the dialog waited. It reads NEEDS YOU now.

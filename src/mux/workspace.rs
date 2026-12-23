@@ -288,6 +288,32 @@ fn field(s: &str) -> bool {
     s.is_empty() || (journal::printable(s, 256) && !s.ends_with(';'))
 }
 
+/// A text as recovery takes it. Somebody can set anything through tmux, and one odd name never stops the save of the rest.
+fn kept(s: &str) -> String {
+    let text: String = s.chars().filter(|c| !c.is_control()).take(256).collect();
+    let text = text.trim_end_matches(';');
+    if field(text) {
+        text.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// A folder that can be handed to tmux: it reads a word that ends in `;` as the end of a command.
+fn usable(dir: &str) -> bool {
+    dir.starts_with('/') && !dir.ends_with(';') && !dir.chars().any(char::is_control)
+}
+
+/// The folder of a pane as recovery takes it. Linux names a folder that was removed `PATH (deleted)`.
+fn folder(dir: &str) -> String {
+    let dir = match dir.strip_suffix(" (deleted)") {
+        Some(before) if !Path::new(dir).is_dir() => before,
+        _ => dir,
+    };
+    let mut above = Path::new(dir).ancestors().filter_map(Path::to_str);
+    above.find(|d| usable(d)).unwrap_or("/").to_owned()
+}
+
 fn validate(windows: &[Window]) -> io::Result<()> {
     require(
         (1..=64).contains(&windows.len())
@@ -312,13 +338,7 @@ fn validate(windows: &[Window]) -> io::Result<()> {
             "expected tmux 3.8a layout",
         )?;
         for p in &w.panes {
-            require(
-                Path::new(&p.dir).is_absolute()
-                    && Path::new(&p.dir).is_dir()
-                    && !p.dir.chars().any(char::is_control)
-                    && !p.dir.ends_with(';'),
-                "a working directory is missing or invalid",
-            )?;
+            require(usable(&p.dir), "invalid working directory")?;
             require(
                 field(&p.task)
                     && field(&p.label)
@@ -353,7 +373,9 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
         if windows.last().is_none_or(|w| w.index != index) {
             windows.push(Window {
                 index,
-                name: title.to_string(),
+                name: Some(kept(title))
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| "window".into()),
                 layout: layout.to_string(),
                 current: *current == "1",
                 sidebar: false,
@@ -369,10 +391,13 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
             w.sidebar = true;
         } else {
             w.panes.push(Pane {
-                dir: dir.to_string(),
-                task: task.to_string(),
-                lane: lane.to_string(),
-                label: label.to_string(),
+                dir: folder(dir),
+                task: kept(task),
+                lane: Some(*lane)
+                    .filter(|lane| matches!(*lane, "todo" | "doing" | "review" | "done"))
+                    .unwrap_or_default()
+                    .to_owned(),
+                label: kept(label),
                 active: *active == "1",
             });
         }
@@ -693,8 +718,9 @@ impl AutoCheckpoint {
 }
 
 /// #12: keep `file` equal to `data` and remember it in `saved`. Nothing is written while the
-/// remembered name and bytes are unchanged and the file is still there. A file that went
-/// missing (a recovery retired it, or another session's rename removed it) is written again.
+/// remembered name and bytes are unchanged and the file holds them. A file that went missing
+/// (a recovery retired it, or another session's rename removed it) or holds something else (a
+/// second sidebar was about to end with an older save) is written again.
 /// After a session rename the file under the old name is removed, unless `claimed` reports
 /// that a session checkpoints under that name now: a new session may have taken it.
 fn store(
@@ -704,11 +730,14 @@ fn store(
     data: Vec<u8>,
     claimed: impl FnOnce(&str) -> bool,
 ) -> io::Result<bool> {
-    let present = fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file());
-    if present
-        && saved
-            .as_ref()
-            .is_some_and(|(n, d)| n == &name && d == &data)
+    let held = || {
+        fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file())
+            && fs::read(file).is_ok_and(|bytes| bytes == data)
+    };
+    if saved
+        .as_ref()
+        .is_some_and(|(n, d)| n == &name && d == &data)
+        && held()
     {
         return Ok(false);
     }
@@ -737,6 +766,25 @@ fn store(
     Ok(true)
 }
 
+/// Folders are removed while nobody looks, and that is no reason to refuse all the others: such a pane opens in the nearest
+/// folder above that is still there. One line for each says so.
+fn stand_in(windows: &mut [Window]) -> Vec<String> {
+    let mut gone = vec![];
+    for w in windows {
+        for p in &mut w.panes {
+            let mut above = Path::new(&p.dir).ancestors().filter_map(Path::to_str);
+            let there = above.find(|d| usable(d) && Path::new(d).is_dir());
+            let there = there.unwrap_or("/").to_owned();
+            if there != p.dir {
+                let line = format!("{}:{}  {} -> {there}", w.index, w.name, p.dir);
+                gone.push(super::clean(&line));
+                p.dir = there;
+            }
+        }
+    }
+    gone
+}
+
 pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
     session_name(session)?;
     let file = path(mux, name)?;
@@ -745,8 +793,9 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         meta.is_file() && meta.len() <= 4 * 1024 * 1024 && meta.permissions().mode() & 0o077 == 0,
         "expected private checkpoint",
     )?;
-    let windows: Vec<Window> = serde_json::from_reader(File::open(file)?)?;
+    let mut windows: Vec<Window> = serde_json::from_reader(File::open(file)?)?;
     validate(&windows)?;
+    let gone = stand_in(&mut windows);
     let _lock = Mux::launch_lock()?;
     super::launch::check_server(mux)?;
     let first = &windows[0];
@@ -796,7 +845,13 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         "Restored {} windows in {session}. Shells only. Reopen agents manually.",
         windows.len()
     );
-    if name.starts_with("auto-") {
+    if !gone.is_empty() {
+        println!("These folders are gone. Each pane opened in the nearest folder above:");
+        for line in &gone {
+            println!("  {line}");
+        }
+        println!("The checkpoint {name} is kept, for another try when they are back.");
+    } else if name.starts_with("auto-") {
         // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
         if fs::remove_file(path(mux, name)?).is_ok() {
             println!("The automatic checkpoint {name} is retired.");
@@ -1057,6 +1112,36 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
+    fn an_odd_name_or_folder_is_saved_as_recovery_takes_it() {
+        for (text, saved) in [
+            ("Tune labels", "Tune labels"),
+            ("build;;", "build"),
+            (";", ""),
+            ("bahçe\u{7}", "bahçe"),
+            (&"ş".repeat(300), &"ş".repeat(256)),
+        ] {
+            assert_eq!(kept(text), saved);
+            assert!(field(&kept(text)));
+        }
+        let dir = scratch("folder");
+        let real = dir.join("clone (deleted)");
+        fs::create_dir_all(&real).unwrap();
+        let (dir, real) = (dir.to_str().unwrap(), real.to_str().unwrap());
+        for (there, saved) in [
+            (dir.to_owned(), dir),
+            (format!("{dir}/gone (deleted)"), &*format!("{dir}/gone")),
+            // A folder can really have such a name.
+            (real.to_owned(), real),
+            (format!("{dir}/a;/b"), &*format!("{dir}/a;/b")),
+            (format!("{dir}/a;"), dir),
+            (format!("{dir}/a\nb/c"), dir),
+            (String::new(), "/"),
+        ] {
+            assert_eq!(folder(&there), saved, "{there}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn an_unchanged_checkpoint_is_written_again_only_when_its_file_is_gone() {
         let dir = scratch("heal");
         let file = dir.join("workspace-v1-x-main.json");
@@ -1067,6 +1152,11 @@ mod tests {
         // A recovery retired the file of a live session: the next tick writes it again.
         fs::remove_file(&file).unwrap();
         assert!(put(&dir, &mut saved, "x-main", b"two", ""));
+        assert_eq!(fs::read(&file).unwrap(), b"two".to_vec());
+        // Another sidebar has put an older save on top.
+        fs::write(&file, b"one").unwrap();
+        assert!(put(&dir, &mut saved, "x-main", b"two", ""));
+        assert!(!put(&dir, &mut saved, "x-main", b"two", ""));
         assert_eq!(fs::read(&file).unwrap(), b"two".to_vec());
         // Only the checkpoint is left: no partial file.
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
