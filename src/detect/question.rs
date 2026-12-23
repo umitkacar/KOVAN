@@ -123,23 +123,59 @@ pub fn read(agent: &str, screen: &str, title: &str, progress: &str) -> Reading {
         // They count when the whole dialog is one that is known here. A title alone does not speak against them.
         rule = classify_with_progress(agent, screen, "", "").1;
         // In a narrow pane the marked choice of Codex looks like a draft.
-        if rule != "no_match" && (claude || rule != "composer_has_text") {
+        // A row of the agent inside the dialog can look like a turn or like a draft. It takes no known dialog away.
+        let known = if claude {
+            claude_known(&rows)
+        } else {
+            rule == "composer_has_text"
+        };
+        if rule != "no_match" && !known {
             return Reading::Nothing;
         }
     }
     let dialog = if claude {
         claude_dialog(&rows, &rule).filter(|d| {
             let head = d.title.first().map_or("", String::as_str);
-            state == "blocked" || head.starts_with("Ask ") || starts(head)
+            state == "blocked" || known_head(head)
         })
     } else {
         codex_dialog(&rows)
     };
     match dialog {
         Some(dialog) => Reading::Asked(Box::new(finish(dialog))),
-        None if state == "blocked" => Reading::Asked(Box::new(unknown())),
+        None if state == "blocked" || stands(&rows, claude) => Reading::Asked(Box::new(unknown())),
         None => Reading::Nothing,
     }
+}
+
+/// A known dialog stands at the end of the screen, also when it cannot be taken apart.
+fn stands(rows: &[&str], claude: bool) -> bool {
+    if claude {
+        return claude_known(rows);
+    }
+    footer(rows, false).is_some_and(|(end, _)| {
+        rows[..end].iter().any(|r| {
+            let words = r.trim_start();
+            indent(r) == 2
+                && (numbered_page(words)
+                    || CODEX_HEADINGS.iter().any(|(h, _)| words.starts_with(h)))
+        })
+    })
+}
+
+fn known_head(heading: &str) -> bool {
+    let heads = ["Ask ", "Bash command", "Tool use"];
+    heads.iter().any(|s| heading.starts_with(s)) || starts(heading)
+}
+
+/// A dialog of Claude Code with a known heading below its frame, and its last rows at the end of the screen.
+fn claude_known(rows: &[&str]) -> bool {
+    let Some((end, _)) = footer(rows, true) else {
+        return false;
+    };
+    let top = rows[..end].iter().rposition(|r| frame(r));
+    top.and_then(|n| rows[n + 1..end].iter().find(|r| !r.is_empty()))
+        .is_some_and(|r| known_head(r.trim_start()))
 }
 
 fn unknown() -> Question {
@@ -153,10 +189,23 @@ fn unknown() -> Question {
     })
 }
 
+/// Without the marks that `clean` replaces, and without characters that nobody sees or that look like a blank. The two joiners
+/// U+200C and U+200D stay: writing needs them, and emoji.
+fn visible(row: &str) -> String {
+    let hidden = |c| {
+        matches!(
+            c,
+            '\u{ad}' | '\u{200b}' | '\u{2060}' | '\u{feff}' | '\u{3164}' | '\u{2800}' | '\u{e0000}'
+                ..='\u{e007f}'
+        )
+    };
+    clean(row).replace(hidden, "\u{fffd}")
+}
+
 fn finish(dialog: Dialog) -> Question {
     let (mut truncated, mut altered) = (dialog.truncated, false);
     let mut field = |text: String| {
-        let mut shown = text.split('\n').map(clean).collect::<Vec<_>>().join("\n");
+        let mut shown = text.split('\n').map(visible).collect::<Vec<_>>().join("\n");
         altered |= shown != text;
         if shown.len() > LIMIT {
             truncated = true;
@@ -357,11 +406,15 @@ fn numbered_choices(rows: &[&str], end: usize) -> Option<(usize, Vec<Choice>)> {
         }
     }
     let first = first?;
+    // The agent writes the further rows of a choice. One that begins with the next number stands further in.
+    let numbers = numbered(rows[first])?.1;
     let mut found: Vec<Choice> = Vec::new();
     let mut boxes = None;
     let mut want = 1;
     for row in &rows[first..end] {
-        if let Some((number, column, marked, label)) = numbered(row).filter(|c| c.0 == want) {
+        if let Some((number, column, marked, label)) =
+            numbered(row).filter(|c| c.0 == want && c.1.abs_diff(numbers) <= 1)
+        {
             want += 1;
             // `[ ] Label`: several can be taken, and the row that sends them has no number.
             boxes = (label.starts_with('[') && label.chars().nth(2) == Some(']'))
@@ -542,6 +595,9 @@ fn claude_dialog(rows: &[&str], rule: &str) -> Option<Dialog> {
     };
     // Two lines of the program set the command apart.
     let lines: Vec<usize> = (begin..body.len()).filter(|n| line(*n)).collect();
+    if head.starts_with("Bash command") && lines.len() > 2 {
+        return None;
+    }
     let command = match lines[..] {
         [from, to] if whole && head.starts_with("Bash command") => from + 1..to,
         _ => 0..0,
@@ -623,16 +679,25 @@ fn codex_dialog(rows: &[&str]) -> Option<Dialog> {
         .iter()
         .rposition(|r| r.starts_with(|c: char| c != ' ') && !is_head(r))
         .map_or(0, |n| n + 1);
-    let head = (above..first).find(|n| is_head(rows[*n]))?;
+    // The message of the agent above the dialog has the same margin, and so has the command. With two headings nobody can tell
+    // which one is the program's.
+    let mut heads = (above..first).filter(|n| is_head(rows[*n]));
+    let head = heads.next()?;
+    if heads.next().is_some() {
+        return None;
+    }
     let gap = (head..first).find(|n| rows[*n].is_empty()).unwrap_or(first);
     let title = if kind != Kind::Permission {
         head..head + 1
     } else {
         head..gap
     };
-    // From the first one: a command can hold such a row too.
+    // From the first one: a command can hold such a row too. The reason above it is the agent's, and a wrapped row of it can
+    // begin like that, but no empty row stands before that one.
     let from = (title.end..first)
-        .find(|n| kind == Kind::Permission && rows[*n].starts_with("  $ "))
+        .find(|n| {
+            kind == Kind::Permission && rows[*n].starts_with("  $ ") && rows[*n - 1].is_empty()
+        })
         .unwrap_or(first);
     let mut command: Vec<String> = rows[from..first]
         .iter()

@@ -158,17 +158,17 @@ When the present screen cannot be seen there is no answer, but exit 1 without JS
 | Question field | Type | Meaning |
 | --- | --- | --- |
 | `hash` | string | Names the words of the question, see below. |
-| `kind` | string | `permission`: to run a command, to change a file or to use another tool. `choice`: the agent's own question, or a plan. `start`: a question before the first task. `unknown`: there is a question that KOVAN cannot take apart; then every text is empty, `choices` is empty and `truncated` is `true`. |
+| `kind` | string | `permission`: to run a command, to change a file or to use another tool. `choice`: the agent's own question, or a plan. `start`: a question before the first task. `unknown`: there is a question that KOVAN cannot take apart; then every text is empty, `choices` is empty and `truncated` is `true`. That is also the answer when words of the agent could be taken for the dialog itself. |
 | `title` | string | The heading of the dialog, without the hint of a key at its right end. When it is not on the screen, the row that asks. |
 | `detail` | string | All other rows between the heading and the choices, without empty ones and without the frame. The rows of an edit or of a plan are here. |
 | `command` | string | Only what the program itself sets apart as the command. |
 | `choices` | array | `n`: the number on the screen, or `null` where none stands. `label`: all rows of this choice. `marked`: the cursor is on it. |
 | `since_ms` | integer, optional | Since when it is open, in Unix milliseconds. Only from the agent's own [hooks](live-events.md), and only when they know exactly one open question that fits. |
 | `truncated` | bool | Something is missing: the dialog is higher than the screen, the program says that it left rows out or left out a choice, or a field was longer than 8192 bytes. |
-| `altered` | bool | A control character, or a mark that turns the direction of the writing, was replaced by U+FFFD. |
+| `altered` | bool | Something was replaced by U+FFFD: a control character, a mark that turns the direction of the writing, or a character that nobody sees (U+00AD, U+200B, U+2060, U+FEFF, U+3164, U+2800 and the tags U+E0000 to U+E007F). The joiners U+200C and U+200D stay, because writing and emoji need them. |
 | `source` | string | `screen`. |
 
-A text that is not there is `""`. Rows are joined by a line feed. Each row stands on the screen as it is here, without the margin and the frame of the dialog. A command that the program itself has wrapped keeps those rows: on a screen nobody can tell a wrapped row from a new line.
+A text that is not there is `""`. Rows are joined by a line feed. Each row stands on the screen as it is here, without the margin and the frame of the dialog. A command that the program itself has wrapped keeps those rows: on a screen nobody can tell a wrapped row from a new line. For the same reason do not put a blank between the rows of a label when you join them: the program can break a path in the middle of a word.
 
 **The hash names a question, not its asking**: the same command asked twice has the same hash. No answer may rest on the hash alone. All questions of the kind `unknown` share one hash, too.
 

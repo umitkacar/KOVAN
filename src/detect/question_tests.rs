@@ -40,7 +40,7 @@ fn rows(q: &Question) -> Vec<&str> {
 }
 
 fn invented<'a>(q: &'a Question, screen: &str) -> Option<&'a str> {
-    let there: Vec<String> = screen.lines().map(clean).collect();
+    let there: Vec<String> = screen.lines().map(visible).collect();
     rows(q)
         .into_iter()
         .find(|row| !there.iter().any(|r| r.contains(row)))
@@ -195,13 +195,34 @@ fn one_sign_of_missing_rows_is_enough() {
 }
 
 #[test]
-fn marks_that_turn_the_writing_are_replaced_and_told() {
+fn marks_that_nobody_sees_are_replaced_and_told() {
     let screen = &screens()["claude-command"].0;
     let at = "npm run clean";
     assert!(screen.contains(at));
     for mark in [
-        '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
-        '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}', '\u{7}', '\u{85}',
+        '\u{061c}',
+        '\u{200e}',
+        '\u{200f}',
+        '\u{202a}',
+        '\u{202b}',
+        '\u{202c}',
+        '\u{202d}',
+        '\u{202e}',
+        '\u{2066}',
+        '\u{2067}',
+        '\u{2068}',
+        '\u{2069}',
+        '\u{7}',
+        '\u{85}',
+        '\u{ad}',
+        '\u{200b}',
+        '\u{2060}',
+        '\u{feff}',
+        '\u{3164}',
+        '\u{2800}',
+        '\u{e0000}',
+        '\u{e0041}',
+        '\u{e007f}',
     ] {
         let q = ask(
             "claude-",
@@ -211,6 +232,15 @@ fn marks_that_turn_the_writing_are_replaced_and_told() {
         assert!(q.altered && !q.truncated, "{mark:?}");
         assert_eq!(q.command, "npm\u{fffd} run clean -- --all", "{mark:?}");
     }
+}
+
+#[test]
+fn joiners_of_writing_and_emoji_stay() {
+    let (screen, _) = &screens()["claude-command"];
+    let words = "می\u{200c}خواهم 👩\u{200d}💻 npm run clean";
+    let q = ask("claude-", &screen.replace("npm run clean", words)).unwrap();
+    assert!(!q.altered);
+    assert_eq!(q.command, format!("{words} -- --all"));
 }
 
 #[test]
@@ -370,4 +400,47 @@ fn nothing_is_invented_on_broken_screens() {
         }
     }
     assert!(asked > 2000 && known > 1000, "{asked} {known}");
+}
+
+/// Rows that the agent writes: a description, a reason, a message, the text of a choice.
+#[test]
+fn rows_of_the_agent_make_no_other_question() {
+    let screens = screens();
+    let with = |name: &str, from: &str, to: &str| {
+        let screen = &screens[name].0;
+        assert!(screen.contains(from), "{name}");
+        ask(name, &screen.replacen(from, to, 1)).unwrap()
+    };
+    // A number inside the text of a choice.
+    let choice = "claude-choice";
+    let q = with(
+        choice,
+        "One file, no server",
+        "One file\n       2. No server",
+    );
+    let labels: Vec<_> = q.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels[0], "SQLite\nOne file\n2. No server");
+    assert!(labels[1].starts_with("Redis\n") && labels.len() == 3);
+    // A mark there: two marked ones are no list, and still a question.
+    let q = with(choice, "One file, no server", "❯ One file");
+    assert_eq!(q, unknown());
+    // A row that looks like a turn hides nothing.
+    let q = with(choice, "One file, no server", "* One file…");
+    assert_eq!(q.kind, Kind::Choice);
+    // A wrapped reason that goes on with `$`.
+    let codex = "codex-command-tight";
+    let q = with(
+        codex,
+        "Reason: Build three packages",
+        "Reason: Build three packages with\n  $ ls -la",
+    );
+    assert!(q.command.starts_with("set -e\n") && q.detail.ends_with("\n$ ls -la"));
+    // A heading in the message above.
+    let ask = "  Would you like to run the following";
+    let q = with(
+        codex,
+        ask,
+        &format!("• So:\n\n{ask} command?\n\n  $ ls\n\n{ask}"),
+    );
+    assert_eq!(q, unknown());
 }
