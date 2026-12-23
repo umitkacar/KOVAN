@@ -884,11 +884,11 @@ tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  25 a pane gets the size of the view that is used, while nobody else looks at it'
 # With --sight the terminal around the view says whether somebody sees it. Nobody: one look in five seconds, and nothing of
-# the words reaches the pane. Somebody again: at once.
+# the words reaches the pane. Somebody again: at once. With --fit, and the pane has the size already: it rests all the same.
 dark=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s unseen -x 72 -y 20 -c "$socket_dir" 'stty raw -echo; printf ASK; exec cat > unseen')
 tty=$(tmux -S "$s" display-message -p -t "$dark" '#{pane_tty}')
 tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
-    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --last
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --fit --sight --last
 seen one ASK
 tmux -S "$v" pipe-pane -t '=one:' "cat > '$socket_dir/quiet'"
 says() { tmux -S "$v" send-keys -t '=one:' -H 1b 5b "$1" 74; }
@@ -934,6 +934,19 @@ for _ in {1..20}; do
     sleep .05
 done
 if kill -s 0 "$view" 2>/dev/null; then fail "a view that nobody sees goes on after TERM"; fi
+gone one
+# A terminal that is too small to work in asks for no size, and rests as well.
+tmux -S "$v" new-session -d -s one -x 36 -y 9 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --fit --sight --last
+seen one MENU
+says 32
+sleep .3
+printf 'THIN' > "$tty"
+sleep 1
+if shows THIN; then fail "a small view that nobody sees looked at the pane"; fi
+says 31
+seen one THIN
+tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'
 # With --present it says when the picture of now is there: once for each word, also when nothing has changed, and behind the

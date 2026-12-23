@@ -880,8 +880,15 @@ impl Fit {
         }
     }
 
-    /// `typed`: keys have just gone to the program.
-    fn due(&mut self, size: (u16, u16), pane: (usize, usize), typed: bool, now: Instant) -> bool {
+    /// `typed`: keys have just gone to the program. `looked`: when the pane had the size that is given here.
+    fn due(
+        &mut self,
+        size: (u16, u16),
+        pane: (usize, usize),
+        typed: bool,
+        now: Instant,
+        looked: Instant,
+    ) -> bool {
         if self.size != size {
             *self = Self {
                 size,
@@ -892,6 +899,11 @@ impl Fit {
         // would keep the size when it is closed.
         let small = size.0 < 40 || size.1 < 10;
         if small || pane == (size.0.into(), size.1.into()) {
+            // There is nothing to ask for this size any more. If somebody changes the pane later, only typing asks again.
+            // An older picture is no proof: the pane may have got the size before this one meanwhile, by our own wish.
+            if small || looked >= self.since {
+                self.asked.get_or_insert(now);
+            }
             return false;
         }
         let due = match self.asked {
@@ -1341,7 +1353,7 @@ impl OwnWindow<'_> {
             let size = terminal::size()?;
             let typed_now = std::mem::take(&mut typing);
             if let Some(fit) = fit.as_mut().filter(|_| past.below().is_none()) {
-                if fit.due(size, frame.size(), typed_now, Instant::now()) {
+                if fit.due(size, frame.size(), typed_now, Instant::now(), looked) {
                     // Refused: somebody looks at it. It may also fail, for example by a hook of the user. The view is good
                     // without it, and the next look says what is really wrong.
                     if let Some(window) = frame.window_for(size).filter(|_| !self.fixed()) {
@@ -2078,22 +2090,40 @@ mod tests {
         let mut fit = Fit::new(start);
         // A window that is pulled: only the size at which it stops.
         for (ms, width) in [(0, 90), (50, 120), (100, 160), (150, 200)] {
-            assert!(!fit.due((width, 50), pane, false, at(ms)) && fit.waits());
+            assert!(!fit.due((width, 50), pane, false, at(ms), at(ms)) && fit.waits());
         }
-        assert!(!fit.due(large, pane, false, at(200)) && fit.waits());
-        assert!(fit.due(large, pane, false, at(271)) && !fit.waits());
+        assert!(!fit.due(large, pane, false, at(200), at(200)) && fit.waits());
+        assert!(fit.due(large, pane, false, at(271), at(271)) && !fit.waits());
         // Somebody else has the pane: once, and then at most once in a second, for keys alone.
-        assert!(!fit.due(large, pane, false, at(5000)));
-        assert!(fit.due(large, pane, true, at(5001)));
-        assert!(!fit.due(large, pane, true, at(5900)));
-        assert!(fit.due(large, pane, true, at(6002)));
-        // It fits, or our terminal is no place to work in.
-        assert!(!fit.due(large, (200, 50), true, at(9000)));
+        assert!(!fit.due(large, pane, false, at(5000), at(5000)));
+        assert!(fit.due(large, pane, true, at(5001), at(5001)));
+        assert!(!fit.due(large, pane, true, at(5900), at(5900)));
+        assert!(fit.due(large, pane, true, at(6002), at(6002)));
+        // It fits, or our terminal is no place to work in. Then there is nothing to wait for, and the view may rest.
+        assert!(!fit.due(large, (200, 50), true, at(9000), at(9000)));
         for size in [(0, 0), (39, 50), (200, 9)] {
-            assert!(!fit.due(size, pane, true, at(9001)));
-            assert!(!fit.due(size, pane, true, at(19_000)));
+            assert!(!fit.due(size, pane, true, at(9001), at(9001)) && !fit.waits());
+            assert!(!fit.due(size, pane, true, at(19_000), at(19_000)));
         }
-        assert!(!fit.due(small, pane, true, at(20_000)));
+        assert!(!fit.due(small, pane, true, at(20_000), at(20_000)) && !fit.waits());
+        // A pane that has the size from the beginning, for example because an agent is opened again. When another view gives
+        // it another size later, that one keeps it until somebody types here.
+        let mut fit = Fit::new(start);
+        assert!(!fit.due(small, pane, false, at(0), at(0)) && !fit.waits());
+        assert!(!fit.due(small, (100, 30), false, at(5000), at(5000)) && !fit.waits());
+        assert!(fit.due(small, (100, 30), true, at(5001), at(5001)));
+        // Back to the first size as soon as the pane has got the other one. The picture is from before that.
+        let mut fit = Fit::new(start);
+        assert!(
+            !fit.due(large, pane, false, at(0), at(0))
+                && fit.due(large, pane, false, at(120), at(100))
+        );
+        assert!(!fit.due(small, pane, false, at(130), at(100)) && fit.waits());
+        assert!(!fit.due(small, (200, 50), false, at(170), at(170)) && fit.waits());
+        assert!(fit.due(small, (200, 50), false, at(250), at(210)));
+        // Another size, and back to the one that the pane has.
+        assert!(!fit.due(large, pane, false, at(9000), at(9000)) && fit.waits());
+        assert!(!fit.due(small, pane, false, at(9050), at(9050)) && !fit.waits());
     }
 
     #[test]
