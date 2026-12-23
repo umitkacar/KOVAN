@@ -185,7 +185,9 @@ pub(super) fn claude_waits(screen: &str) -> bool {
 
 /// A dialog of Claude Code with a known heading below its frame, and its last rows at the end of the screen.
 fn claude_known(rows: &[&str]) -> bool {
-    let Some((end, _)) = footer(rows, true) else {
+    // A sentence of the agent says "Press enter to …". The last row of a dialog does not.
+    let Some((end, _)) = footer(rows, true).filter(|(_, words)| !words.starts_with("press "))
+    else {
         return false;
     };
     let top = rows[..end].iter().rposition(|r| frame(r));
