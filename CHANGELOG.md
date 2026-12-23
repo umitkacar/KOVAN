@@ -25,7 +25,7 @@
 - **Task tracking and display.** The Turkish interface distinguishes an idle agent from one waiting for helpers. [Flow](docs/flow.md) alerts the origin once per overdue offer on a scheduler tick. Pane reports distinguish waiting and paused, and waits preserve their deadline across temporary read timeouts.
 - **Recovery.** Disable automatic saves with `KOVAN_CHECKPOINTS=off`. Preview old layouts with `kovan checkpoints --clean`. Check [the recovery limits](docs/workspace-recovery.md) before removing any files.
 - **Signed releases.** From this release on the owner signs the list of files. The `install.sh` of a release has the public key inside and refuses a missing or wrong signature before it installs anything. An installer made without the key says that the release is not signed. The fingerprint of the key is in the [README](README.md). The source installer below checks the SHA-256 of its pinned source instead. [Check a download](docs/install.md#check-the-signature)
-- **Installation.** Build this candidate from the checkout with `bash Install.command`. The network bootstrap verifies the [pinned source archive](https://github.com/umitkacar/KOVAN/commit/95b01d3dc711a97189ac17f7a484cb9e01c4cb9c) before building. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
+- **Installation.** Build this candidate from the checkout with `bash Install.command`. The network bootstrap verifies the [pinned source archive](https://github.com/umitkacar/KOVAN/commit/92dc609616e687a998999e6f64656521a0976774) before building. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
 
 ### Before you update
 
