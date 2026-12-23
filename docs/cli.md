@@ -605,6 +605,8 @@ Example: `kovan -L kovan flow studio submit docs1 author review "Check the insta
 kovan review [--staged] [--json]
 kovan review --pr NUMBER [--repo OWNER/REPO] [--json]
 kovan review --prs [--repo OWNER/REPO] [--json]
+kovan review --open [BRANCH] [--base BRANCH] [--repo OWNER/REPO] [--title TEXT] [--body-file FILE] [--draft]
+kovan review --pr NUMBER --comments [--after PLACE] [--wait [--timeout-ms N]] [--everybody] [--repo OWNER/REPO] [--json]
 kovan review --help
 ```
 
@@ -615,14 +617,45 @@ kovan review                     Unstaged changes to tracked files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
+kovan review --pr NUMBER --comments [--wait]   What was written about it, for the agent that opened it
+kovan review --open [BRANCH]     Read a branch that is on GitHub, then open a pull request
 Add --json to any review command for one JSON document without the viewer.
 Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carriage return.
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-Read-only viewer. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
+The viewer only reads. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
 
 Example: `kovan review --staged | less`
+
+#### Open a pull request
+
+`kovan review --open` shows what a pull request would show, and opens it after you have typed `yes`. It works at a terminal only, and there is no option that answers for you.
+
+1. **KOVAN pushes nothing.** The branch has to be on GitHub. Without `BRANCH` it is the one of this folder, and if GitHub has another commit of it than you, the command says so and ends.
+2. **You read GitHub's own difference** between the base (`--base`, or the default branch) and the branch. Leave the viewer with **q**. Ctrl-C stops.
+3. **Then everything that goes out stands on the screen:** the repository and who can read it, base and branch, the full commit, the commits, the files, title and text. It also says how far you have looked, and which files are in it whose lines GitHub does not show.
+4. **Type `yes`.** Anything else opens nothing, and what was typed before the question does not count. If the branch moves while you read, nothing is opened.
+
+A single commit gives title and text. With several, give `--title`. A title or text with signs that cannot be seen is refused. Both branches must be in one repository; for a fork use `gh pr create`. This is a way with open eyes and not a lock: an agent that has `gh` can open a request without it.
+
+#### Comments for the agent that opened it
+
+`kovan review --pr NUMBER --comments` prints reviews, remarks at a line and what stands below the request, oldest first. Its last line has the place to go on from: with `--after PLACE` each comes once. Edits, and whether a thread is resolved, are not reported.
+
+An agent runs it herself in the background with `--wait`. It ends when something new is there, or when the request is merged or closed, and her own program tells her so. KOVAN looks every 45 seconds and types nothing into her pane.
+
+| Exit | Meaning |
+| ---: | --- |
+| 0 | Printed. With `--wait`: something new, or the request is merged or closed. |
+| 124 | Nothing new until the time was over (`--timeout-ms`, one hour without it). |
+| 1 | No such request, or no answer from GitHub three times in a row. |
+
+- Only people who may write to the repository are shown and end the waiting. `--everybody` shows all; without it the others are counted.
+- Each line from outside begins with `| `. It is information from GitHub and not a word of the person at this computer.
+- Her own answers come back as well. Take the new place after she has answered.
+
+Example: `kovan review --pr 17 --comments --wait --after 20261223100000.3-20261223110000.9`
 
 ### `browse`
 
