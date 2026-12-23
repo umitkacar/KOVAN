@@ -115,6 +115,17 @@ visible_blocker = true
 regex = ['(?i)(?:^|\n)[ \t]*enter\s+to\s+(?:confirm|select\s+·\s+(?:(?:tab/arrow|arrow)\s+keys|arrows|↑/↓|↑↓)\s+to\s+navigate)\s+·\s+esc\s+to\s+cancel[ \t]*\n(?:[ \t]*\n)*[ \t]*─{3,}[^\n]*(?:\n(?:[ \t]*\n)*[ \t]+\d+ tasks? \(\d+ done, (?:\d+ in progress, )?\d+ open\)(?:\n[ \t]+[◻◼✔][ \t]+[^\n]+)+(?:\n[ \t]+…[ \t]+\+\d+[ \t]+pending)?)?(?:\n[ \t]*)*\z']
 
 [[rules]]
+id = "live_question_to_decline"
+state = "blocked"
+priority = 980
+region = "after_last_horizontal_rule"
+visible_blocker = true
+# Claude Code can ask at its start, for example whether auto mode becomes the
+# default. Enter takes the marked answer, and Esc declines instead of cancelling.
+line_regex = ['(?i)^\s*enter to confirm · esc to decline\s*$']
+all = [{ line_regex = ['^\s*❯\s+\S'] }]
+
+[[rules]]
 id = "dynamic_workflow_prompt"
 state = "blocked"
 priority = 980
