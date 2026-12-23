@@ -315,15 +315,17 @@ fn folder(dir: &str) -> String {
 }
 
 fn validate(windows: &[Window]) -> io::Result<()> {
+    require(windows.len() <= 64, "more than 64 windows")?;
     require(
-        (1..=64).contains(&windows.len())
+        !windows.is_empty()
             && windows.iter().filter(|w| w.current).count() == 1
             && windows.windows(2).all(|pair| pair[0].index < pair[1].index),
         "invalid window inventory",
     )?;
     for w in windows {
+        require(w.panes.len() <= 32, "a window has more than 32 panes")?;
         require(
-            (1..=32).contains(&w.panes.len())
+            !w.panes.is_empty()
                 && field(&w.name)
                 && !w.name.is_empty()
                 && w.panes.iter().filter(|p| p.active).count() <= 1,
@@ -654,13 +656,7 @@ impl Instance {
         let mut lines =
             vec!["Layouts saved automatically by earlier servers of this socket:".to_owned()];
         for (name, age) in previous {
-            let minutes = age.as_secs() / 60;
-            let age = match minutes {
-                0 => "just now".to_owned(),
-                m if m < 120 => format!("{m} min ago"),
-                m if m < 48 * 60 => format!("{} h ago", m / 60),
-                m => format!("{} days ago", m / 60 / 24),
-            };
+            let age = ago(age);
             lines.push(format!(
                 "  kovan -S {socket} recover-workspace {name} NEW-NAME   ({age})"
             ));
@@ -676,29 +672,124 @@ fn fnv1a(bytes: &[u8]) -> u32 {
     })
 }
 
+/// Why the sidebar of this pane cannot save the layout. Empty or absent: it can.
+const UNSAVED: &str = "@kovan-unsaved";
+
+fn to_say(missed: u32, saved: bool) -> bool {
+    missed > 1 || (missed == 1 && !saved)
+}
+
+fn ago(age: Duration) -> String {
+    match age.as_secs() / 60 {
+        0 => "just now".to_owned(),
+        m if m < 120 => format!("{m} min ago"),
+        m if m < 48 * 60 => format!("{} h ago", m / 60),
+        m => format!("{} days ago", m / 60 / 24),
+    }
+}
+
+/// `kovan -L SERVER checkpoints`: for each session of one running server, when its layout was saved last, or why it is not.
+pub(super) fn saved(mux: &Mux) -> io::Result<()> {
+    let sessions = mux.query(&["-N", "list-sessions", "-F", "#{session_id} #{session_name}"])?;
+    let mut out = io::stdout().lock();
+    if sessions.is_empty() {
+        writeln!(out, "No session is open on this server.")?;
+    }
+    for (sid, session) in sessions.lines().filter_map(|row| row.split_once(' ')) {
+        let instance = Instance::of(mux, sid)
+            .ok_or_else(|| io::Error::other("could not identify the server"))?;
+        let format = format!("#{{?@kovan-sidebar,1,0}}#{{{UNSAVED}}}");
+        let panes = mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", &format])?;
+        let mut sidebars = panes
+            .lines()
+            .filter_map(|row| row.strip_prefix('1'))
+            .peekable();
+        let file = path(&instance.server, &instance.name(session))?;
+        let last = fs::symlink_metadata(file)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .map(|time| ago(time.elapsed().unwrap_or_default()));
+        let now = if sidebars.peek().is_none() {
+            "NOT SAVED: no sidebar is open in it".to_owned()
+        } else if let Some(reason) = sidebars.find(|reason| !reason.is_empty()) {
+            format!("NOT SAVED: {}", super::clean(reason))
+        } else if last.is_some() {
+            "saved".to_owned()
+        } else {
+            "no save yet".to_owned()
+        };
+        let last = last.map_or(String::new(), |age| format!(", last change written {age}"));
+        writeln!(out, "{}: {now}{last}", super::clean(session))?;
+    }
+    Ok(())
+}
+
 /// #12: the sidebar's automatic checkpoint of one session. `tick` does nothing until
 /// AUTO_EVERY has passed since its last attempt (no syscall), then replaces the file
 /// atomically if the session's layout or task metadata changed.
 pub(super) struct AutoCheckpoint {
     instance: Instance,
     window: String,
+    pane: String,
     last: Option<Instant>,
     saved: Option<(String, Vec<u8>)>,
+    missed: u32,
+    said: bool,
+    shown: bool,
 }
 
 impl AutoCheckpoint {
     /// The checkpoint kept by the sidebar of `window`; it writes only while that window holds
     /// the session's first sidebar, and follows a renamed session.
-    pub(super) fn new(instance: Instance, window: &str) -> Self {
+    pub(super) fn new(instance: Instance, window: &str, pane: &str) -> Self {
         Self {
             instance,
             window: window.to_owned(),
+            pane: pane.to_owned(),
             last: None,
             saved: None,
+            missed: 0,
+            said: false,
+            shown: false,
         }
     }
 
-    pub(super) fn tick(&mut self) -> io::Result<bool> {
+    /// Save when it is time, and answer whether the sidebar has to say that this layout is not saved: at once while there is
+    /// no save yet, else from the second failure on, because a busy server can miss one. The reason goes to the sidebar's
+    /// own pane, where `kovan -L SERVER checkpoints` and the session's other sidebars find it: a person looks at the one in
+    /// front of them, and only the first one writes. A full disk has no room for it, tmux has.
+    pub(super) fn unsaved(&mut self) -> bool {
+        let before = self.last;
+        let result = self.tick();
+        if self.last == before {
+            return self.shown;
+        }
+        self.missed = if result.is_err() { self.missed + 1 } else { 0 };
+        let say = to_say(self.missed, self.saved.is_some());
+        if say || self.said {
+            let reason = result.err().map(|e| kept(&super::clean(&e.to_string())));
+            let reason = reason.unwrap_or_default();
+            let _ = self.instance.server.query(&[
+                "set-option",
+                "-pt",
+                &self.pane,
+                "--",
+                UNSAVED,
+                &reason,
+            ]);
+        }
+        self.said = say;
+        let format = format!("#{{{UNSAVED}}}");
+        let sid = self.instance.server.anchor.as_deref().unwrap_or_default();
+        let all = self
+            .instance
+            .server
+            .query(&["list-panes", "-s", "-t", sid, "-F", &format]);
+        self.shown = say || all.is_ok_and(|rows| rows.lines().any(|row| !row.is_empty()));
+        self.shown
+    }
+
+    fn tick(&mut self) -> io::Result<bool> {
         if self.last.is_some_and(|t| t.elapsed() < AUTO_EVERY) {
             return Ok(false);
         }
@@ -807,6 +898,7 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
             .clamp(10, 4096)
             .to_string()
     };
+    // No command: tmux opens the shell of the person, as it does for `kovan start`.
     let shell_dir = |p: &Pane| p.dir.replace('#', "##");
     let initial = mux.query(&[
         "-f",
@@ -826,8 +918,6 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         "-P",
         "-F",
         "#{session_id} #{window_id}",
-        "/bin/sh",
-        "-i",
     ])?;
     let (sid, first_id) = initial
         .split_once(' ')
@@ -891,8 +981,6 @@ fn restore_windows(
                 "-P",
                 "-F",
                 "#{window_id}",
-                "/bin/sh",
-                "-i",
             ])?;
             require(valid_id(&id, '@'), "missing window identity")?;
             format!("{sid}:{id}")
@@ -914,8 +1002,6 @@ fn restore_windows(
                     "-P",
                     "-F",
                     "#{pane_id}",
-                    "/bin/sh",
-                    "-i",
                 ])?;
                 mux.query(&["select-layout", "-t", &win, "tiled"])?;
             }
@@ -1110,6 +1196,18 @@ mod tests {
         assert!(put(&dir, &mut renamed, "x-next", b"one", ""));
         assert!(!at("x-work").exists() && at("x-main").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn a_layout_that_is_not_saved_is_said_soon_and_one_missed_save_is_not() {
+        for (missed, saved, say) in [
+            (0, false, false),
+            (1, false, true),
+            (0, true, false),
+            (1, true, false),
+            (2, true, true),
+        ] {
+            assert_eq!(to_say(missed, saved), say, "{missed} {saved}");
+        }
     }
     #[test]
     fn an_odd_name_or_folder_is_saved_as_recovery_takes_it() {

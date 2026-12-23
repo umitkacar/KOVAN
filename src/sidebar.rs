@@ -640,16 +640,20 @@ impl List {
                     put("", w, MUTED, NIGHT, false)?;
                 }
             } else {
+                let unsaved = UNSAVED.load(Ordering::Relaxed);
                 let hint = if self.zoom_hint {
                     Msg::SidebarZoom.text(self.lang)
                 } else if self.editing {
                     Msg::SidebarFind.text(self.lang)
+                } else if unsaved {
+                    Msg::SidebarUnsaved.text(self.lang)
                 } else if w < 25 {
                     Msg::SidebarKeys.text(self.lang)
                 } else {
                     Msg::SidebarFull.text(self.lang)
                 };
-                put(hint, w, MUTED, SLATE, false)?;
+                let color = if unsaved { CORAL } else { MUTED };
+                put(hint, w, color, SLATE, unsaved)?;
             }
         }
         Ok(())
@@ -846,6 +850,9 @@ pub fn previous(rows: &str, sidebar: &str) -> io::Result<String> {
         .map(str::to_owned)
         .ok_or_else(|| io::Error::other("No previous pane"))
 }
+
+/// The layout of this session cannot be saved. Set by the scan, shown in the last row.
+pub static UNSAVED: AtomicBool = AtomicBool::new(false);
 
 /// Why the sidebar stopped. Only a close the user asked for earns a hint.
 #[derive(Debug, PartialEq, Eq)]

@@ -733,7 +733,7 @@ The window must have exactly one live pane with input enabled; KOVAN's own sideb
 
 ## Pane options
 
-KOVAN stores its per-pane state as tmux user options. Wrappers may set `@kovan-agent` (agent name used for detection) and `@kovan-name` (display label). The others are written by KOVAN: `@kovan-sidebar`, `@kovan-session`, `@kovan-ending`, `@kovan-sample`, `@kovan-report`, `@kovan-task`, `@kovan-lane`. <!-- src/mux.rs:315-322 -->
+KOVAN stores its per-pane state as tmux user options. Wrappers may set `@kovan-agent` (agent name used for detection) and `@kovan-name` (display label). The others are written by KOVAN: `@kovan-sidebar`, `@kovan-session`, `@kovan-ending`, `@kovan-sample`, `@kovan-report`, `@kovan-task`, `@kovan-lane`, `@kovan-unsaved` (why the layout is not saved). <!-- src/mux.rs:315-322 -->
 
 ## Activity and the read-only desk
 
