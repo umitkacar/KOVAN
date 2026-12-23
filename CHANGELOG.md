@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **What does this agent ask?** `kovan question PIN` prints the question on the screen of Claude Code or Codex: its heading, the command, the choices. It reads only, every row is as it stands there, and it says when something is missing. [Fields](docs/json-api.md#question)
+- **A question is not hidden by its own words.** A row inside a dialog of Claude Code that looks like a running turn made KOVAN say WORKING while the dialog waited. It reads NEEDS YOU now.
 - **One agent in one terminal, on macOS, too.** `machine-join PIN --interactive --own-window` opens there with every flag and ends when its agent ends. `kovan snapshot` names the agent process on macOS, and `snapshot --views` lists the open views. `kovan timeline` still needs Linux and says so.
 
 ## 0.9.0-alpha.5 · desktop candidate (unreleased)

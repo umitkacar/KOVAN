@@ -164,8 +164,23 @@ fn stands(rows: &[&str], claude: bool) -> bool {
 }
 
 fn known_head(heading: &str) -> bool {
-    let heads = ["Ask ", "Bash command", "Tool use"];
+    // The last one stands below a line of its own, with the plan above it.
+    let heads = [
+        "Ask ",
+        "Bash command",
+        "Tool use",
+        "Edit file",
+        "Create file",
+        "Fetch",
+        "Ready to code?",
+        "Would you like to proceed?",
+    ];
     heads.iter().any(|s| heading.starts_with(s)) || starts(heading)
+}
+
+/// The same for the state: `screen` without attributes.
+pub(super) fn claude_waits(screen: &str) -> bool {
+    claude_known(&screen.lines().map(str::trim_end).collect::<Vec<_>>())
 }
 
 /// A dialog of Claude Code with a known heading below its frame, and its last rows at the end of the screen.

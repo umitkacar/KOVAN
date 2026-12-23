@@ -350,6 +350,10 @@ pub fn classify_with_progress(
             osc_progress: progress,
         },
     );
+    // The agent writes a part of its dialog, and a row of that can look like a turn that runs.
+    if id == "claude" && state != "blocked" && question::claude_waits(screen) {
+        return ("blocked".into(), "known_dialog".into());
+    }
     // A live turn, approval or transcript still wins over the retry hint.
     if rule == "live_prompt_box" && capture.as_ref().is_some_and(|c| c.retry) {
         return ("unknown".into(), "last_turn_failed".into());
@@ -730,6 +734,33 @@ mod tests {
             format!("{rule}\n  Make it the default?{footer}"),
         ] {
             assert_ne!(classify("claude", &quiet, "").0, "blocked", "{quiet}");
+        }
+    }
+
+    #[test]
+    fn a_row_like_a_turn_inside_a_dialog_hides_no_question() {
+        let (line, cut) = ("─".repeat(80), "╌".repeat(80));
+        let turn = "* Searching the tree…";
+        let command = format!(" Bash command\n {turn}\n{cut}\n make install\n{cut}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel");
+        let plan = format!(" Ready to code?\n{cut}\n {turn}\n{cut}\n{line}\n Would you like to proceed?\n ❯ 1. Yes\n   2. No\n\n ctrl+g to edit in VS Code · esc to cancel");
+        let ask = format!("  Ask · Store\n\n  Which one?\n  ❯ 1. SQLite\n       {turn}\n    2. Redis\n\n  space to toggle · esc to cancel");
+        for dialog in [command, plan, ask] {
+            for title in ["", "✳ Claude Code", "⠂ Tidy the parser"] {
+                let screen = format!("● Look:\n{line}\n{dialog}\n");
+                assert_eq!(
+                    classify("claude", &screen, title).0,
+                    "blocked",
+                    "{title}\n{screen}"
+                );
+            }
+            // The agent only prints it, and its own box or a turn that runs stands below.
+            for below in [
+                format!("{line}\n❯ \n{line}\n  ? for shortcuts"),
+                format!("✻ Cooking… (3s · esc to interrupt)\n\n{line}\n❯ \n{line}\n  ⏵⏵ accept edits on · esc to interrupt"),
+            ] {
+                let screen = format!("● It looks like this:\n{line}\n{dialog}\n\n{below}");
+                assert_ne!(classify("claude", &screen, "").0, "blocked", "{screen}");
+            }
         }
     }
 
