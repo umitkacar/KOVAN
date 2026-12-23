@@ -108,6 +108,30 @@ done
 for item in studio:first studio:third other:second; do
     [[ $(tmux -S "$source_socket" capture-pane -p -t "$item") == "typed-${item#*:}" ]] || fail
 done
+# F9 and F10 name a side. Pressed again they stay there, so no key for the rail reaches an agent.
+input F10
+input F10
+sleep .15
+input -l " twice"
+wait_text "typed-third twice"
+input F9
+input F9
+sleep .15
+input / first
+wait_text "/ first"
+[[ $(tmux -S "$source_socket" capture-pane -p -t studio:third) == "typed-third twice" ]] || fail "a key for the rail reached the terminal"
+# The desk's own menu can zoom the terminal. F9 still leads back to the rail.
+input F10
+sleep .15
+pid=$(tmux -S "$display" display-message -p -t '=display:' '#{pane_pid}')
+own=$(ps -ax -o ppid=,args= | awk -v p="$pid" '$1==p {for (i=2;i<NF;i++) if ($i=="-L") print $(i+1)}')
+[[ $own == kovan-desk-* ]] || fail "the server of the desk was not found: $own"
+tmux -L "$own" resize-pane -Z -t desk:.1
+input F9
+sleep .15
+[[ $(tmux -L "$own" display-message -p -t desk: '#{pane_index} #{window_zoomed_flag}') == '0 0' ]] || fail "F9 stays in a zoomed terminal"
+input F10
+sleep .15
 input C-b d
 for try in {1..100}; do
     [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] && break

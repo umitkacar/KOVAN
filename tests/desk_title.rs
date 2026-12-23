@@ -395,8 +395,7 @@ fn the_operator_desk_keeps_a_launcher_prefix_and_restores_the_title() {
         1
     );
 
-    // The operator layout starts on the rail, so `q` goes to the rail. F9
-    // from the rail would wrap to the terminal on the right.
+    // The operator layout starts on the rail, so `q` goes to the rail.
     studio.keys(&["q"]);
     studio.eventually("the restored title", || studio.title() == before);
     let typed = studio.tmux("work", &["capture-pane", "-p", "-t", "=studio:"]);
