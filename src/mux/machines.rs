@@ -848,6 +848,12 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
+/// While only the program writes, twelve pictures in a second are enough for text. Behind a key it is FLOWING.
+const HANDS: Duration = Duration::from_secs(1);
+const WRITING: Duration = Duration::from_millis(80);
+/// Nobody sees our terminal. Each look starts a program, and many views stay open for hours behind the one in front. The
+/// first look when somebody sees it again comes at once.
+const UNSEEN: Duration = Duration::from_secs(5);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
 
@@ -919,7 +925,13 @@ enum Ask<'a> {
 // entirely local instead. Never attach an input-capable client to the source.
 /// What `machine-join` takes for an own view on this system, for a program that opens one. It is named by `snapshot --views`.
 pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
-    &["--own-window", "--follow-pane", "--fit", "--last"]
+    &[
+        "--own-window",
+        "--follow-pane",
+        "--fit",
+        "--sight",
+        "--last",
+    ]
 } else {
     &[]
 };
@@ -931,6 +943,8 @@ struct OwnWindow<'a> {
     subject: Option<(u32, u64)>,
     /// Whether the pane gets the size of our terminal while nobody else looks at it.
     fit: bool,
+    /// Whether our terminal says who sees it.
+    sight: bool,
     /// Who started this view says that nothing reads the terminal after it.
     last: bool,
     stopping: Arc<AtomicBool>,
@@ -1194,6 +1208,24 @@ impl OwnWindow<'_> {
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
         let (tx, rx) = sync_channel(16 * 1024 / CHUNK);
+        // Another size of our terminal is an empty read, and so is the wish to stop: the view may rest for seconds. When the
+        // terminal is gone both threads end, and the channel with them.
+        let wakes = [
+            signal_hook::consts::SIGWINCH,
+            SIGTERM,
+            SIGHUP,
+            SIGINT,
+            SIGQUIT,
+        ];
+        let mut signals = signal_hook::iterator::Signals::new(wakes)?;
+        let (gone, woken) = (signals.handle(), tx.clone());
+        thread::spawn(move || {
+            for _ in signals.forever() {
+                if woken.send(Vec::new()).is_err() {
+                    break;
+                }
+            }
+        });
         thread::spawn(move || {
             let mut buf = [0; CHUNK];
             let mut stdin = io::stdin().lock();
@@ -1202,8 +1234,12 @@ impl OwnWindow<'_> {
                     break;
                 }
             }
+            gone.close();
         });
         let mut typed = Typed::new(rx);
+        if self.sight {
+            typed.sight();
+        }
         let mut out = io::stdout();
         let mut pasting = false;
         let ended = self
@@ -1290,9 +1326,12 @@ impl OwnWindow<'_> {
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
+        // When somebody typed last.
+        let mut hands = looked;
         let mut tries = 0;
         let mut past = Past::default();
         let mut typing = false;
+        let mut unseen = false;
         let mut fit = self.fit.then(|| Fit::new(Instant::now()));
         let lang = crate::i18n::Lang::from_env();
         loop {
@@ -1323,17 +1362,37 @@ impl OwnWindow<'_> {
                 typed.asked(marks);
             }
             match typed.next(wait) {
+                Ok(batch) if batch.kind == Kind::Unseen => {
+                    unseen = true;
+                    wait = UNSEEN;
+                    continue;
+                }
+                // Somebody who pulls at the edge of a window makes many sizes in a moment.
+                Ok(batch) if batch.kind == Kind::Woken => {
+                    self.check_subject()?;
+                    wait = wait.min(FLOWING.saturating_sub(looked.elapsed()).max(SOON));
+                    continue;
+                }
+                Ok(batch) if batch.kind == Kind::Seen => unseen = false,
                 Ok(mut batch) => {
+                    hands = Instant::now();
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
                     }
+                    // Who types is there, also when our terminal forgets to say so. What came meanwhile is not on the screen.
+                    let old = std::mem::take(&mut unseen) && {
+                        let next = self.look_at(&mut past, rows)?;
+                        looked = Instant::now();
+                        std::mem::replace(&mut frame, next) != frame
+                    };
                     let pane = (!frame.other_screen).then_some(frame.lengths);
                     let looking = past.below().is_some();
                     if batch.kind == Kind::Marked {
                         past.leave();
                     } else {
-                        let (first, view) = past.takes(&batch.bytes, pane, rows, screen.mouse());
+                        let (first, view) =
+                            past.takes(&batch.bytes, pane, rows, screen.mouse(), old);
                         typed.split(&mut batch, first);
                         if view {
                             // For the view alone. The picture of it is the next one.
@@ -1384,10 +1443,16 @@ impl OwnWindow<'_> {
             }
             let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
-            wait = if next == frame {
-                LONGEST.min(wait * 2)
+            wait = if unseen {
+                UNSEEN
+            } else if next != frame {
+                if hands.elapsed() < HANDS {
+                    FLOWING
+                } else {
+                    WRITING
+                }
             } else {
-                FLOWING
+                LONGEST.min(wait * 2)
             };
             frame = next;
         }
@@ -1446,7 +1511,8 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (mut own, mut follow, mut fit, mut last) = (false, false, false, false);
+            let (mut own, mut follow, mut fit, mut sight, mut last) =
+                (false, false, false, false, false);
             let mut view = None;
             let mut rest = extra;
             while !rest.is_empty() {
@@ -1463,6 +1529,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                         fit = true;
                         rest
                     }
+                    ["--sight", rest @ ..] if !sight => {
+                        sight = true;
+                        rest
+                    }
                     ["--last", rest @ ..] if !last => {
                         last = true;
                         rest
@@ -1474,9 +1544,9 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     _ => return Err(io::Error::other("invalid machine-join flags")),
                 };
             }
-            if (follow || fit || last) && !own {
+            if (follow || fit || sight || last) && !own {
                 return Err(io::Error::other(
-                    "--follow-pane, --fit and --last need --own-window",
+                    "--follow-pane, --fit, --sight and --last need --own-window",
                 ));
             }
             let p = Pin::parse(encoded)?;
@@ -1516,6 +1586,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     closing: Cell::new(false),
                     subject: subject.filter(|_| !follow),
                     fit,
+                    sight,
                     last,
                     socket: &socket,
                     operator_session,

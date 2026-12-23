@@ -60,18 +60,19 @@ impl Past {
     /// The first keys of a read are for the view, which follows them here, or for the program. How many bytes these are,
     /// and whether they were for the view. What is behind them is asked for again, as if it had come later.
     /// `pane`: none while a program has the other screen, which keeps no lines. `mouse`: our terminal sends what the mouse
-    /// does for the program.
+    /// does for the program. `old`: something has changed behind the picture that these keys were typed at.
     pub(super) fn takes(
         &mut self,
         keys: &[u8],
         pane: Option<Lengths>,
         rows: usize,
         mouse: bool,
+        old: bool,
     ) -> (usize, bool) {
         let (mut at, mut view) = (0, false);
         while at < keys.len() {
             let length = key(&keys[at..]);
-            let step = self.step(&keys[at..], length, pane.is_some(), mouse);
+            let step = self.step(&keys[at..], length, pane.is_some(), mouse, old && at == 0);
             if at > 0 && step.is_some() != view {
                 break;
             }
@@ -87,7 +88,14 @@ impl Past {
     }
 
     /// What the first of these keys does to the view. None: it is for the program.
-    fn step(&self, keys: &[u8], length: usize, history: bool, mouse: bool) -> Option<Step> {
+    fn step(
+        &self,
+        keys: &[u8],
+        length: usize,
+        history: bool,
+        mouse: bool,
+        old: bool,
+    ) -> Option<Step> {
         let key = &keys[..length];
         let named = |names: &[(&[u8], Step)]| {
             let mut names = names.iter();
@@ -98,17 +106,18 @@ impl Past {
         if turned.is_some() {
             return turned;
         }
-        if self.below.is_none() {
+        if self.below.is_none() && !old {
             return named(&ALWAYS).filter(|_| history);
         }
         // Something the mouse did for the program was on its way when somebody began to look back. It is no key.
         if key.starts_with(b"\x1b[<") || key.starts_with(b"\x1b[M") {
             return Some(Lines(0));
         }
-        // Any other key only comes back to the present. It could answer something that is not on the screen: Enter confirms
-        // what is marked in a menu, one letter can be the whole answer, Escape stops an agent. Ctrl-C means the same
-        // everywhere. A paste goes whole: its rest would begin in the middle of a line.
-        let known = named(&ALWAYS).or_else(|| named(&LOOKING));
+        // Any other key only comes back to the present, or shows it for the first time. It could answer something that is not
+        // on the screen: Enter confirms what is marked in a menu, one letter can be the whole answer, Escape stops an agent.
+        // Ctrl-C means the same everywhere. A paste goes whole: its rest would begin in the middle of a line.
+        let looking = named(&LOOKING).filter(|_| self.below.is_some());
+        let known = named(&ALWAYS).or(looking);
         known.or_else(|| (key != b"\x03" && !pasted(keys)).then_some(Newest))
     }
 
@@ -225,7 +234,7 @@ mod tests {
         fn read(&mut self, read: &[u8], pane: Option<Lengths>, mouse: bool) -> Vec<u8> {
             let (mut at, mut program) = (0, Vec::new());
             while at < read.len() {
-                let (length, view) = self.takes(&read[at..], pane, 20, mouse);
+                let (length, view) = self.takes(&read[at..], pane, 20, mouse, false);
                 assert!(length > 0, "{read:?}");
                 if !view {
                     program.extend(&read[at..at + length]);
@@ -326,8 +335,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_key_at_an_old_picture_only_shows_the_present() {
+        let old = |past: &mut Past, keys: &[u8], pane| past.takes(keys, pane, 20, false, true);
+        for pane in [Some(PANE), None] {
+            // An arrow would move in a menu that nobody has seen. It is not the beginning of a look back either.
+            for key in [
+                &b"\r"[..],
+                b"y",
+                b"\x1b",
+                b"\x1b[A",
+                b"\x1b[B",
+                b"\x1b[<0;3;4M",
+            ] {
+                let mut past = Past::default();
+                let both = [key, b"\x1b[C"].concat();
+                assert_eq!(old(&mut past, &both, pane), (key.len(), true), "{key:?}");
+                assert_eq!(past.below(), None);
+            }
+            // As when somebody looks back: these mean the same everywhere.
+            let paste = b"echo do not start 000 ; start 000\recho do";
+            for all in [&b"\x03"[..], paste] {
+                assert_eq!(old(&mut Past::default(), all, pane), (all.len(), false));
+            }
+        }
+        let mut past = Past::default();
+        assert_eq!(old(&mut past, BEGIN, Some(PANE)), (BEGIN.len(), true));
+        assert_eq!(past.below(), Some(19));
+    }
+
     /// What the program gets and the place at the end when the keys come in these reads, with the reader in front as in the
-    /// loop of the view.
+    /// loop of the view. Behind the word that nobody sees it something new is on the screen.
     fn seen(reads: &[Vec<u8>]) -> (Vec<u8>, Option<usize>) {
         let (to, from) = channel();
         for read in reads {
@@ -335,12 +373,18 @@ mod tests {
         }
         drop(to);
         let mut typed = Typed::new(from);
-        let (mut past, mut program) = (Past::default(), Vec::new());
+        typed.sight();
+        let (mut past, mut program, mut unseen) = (Past::default(), Vec::new(), false);
         while let Ok(mut batch) = typed.next(Duration::from_secs(5)) {
+            if matches!(batch.kind, Kind::Seen | Kind::Unseen) {
+                unseen = batch.kind == Kind::Unseen;
+                continue;
+            }
+            let old = std::mem::take(&mut unseen);
             if batch.kind == Kind::Marked {
                 past.leave();
             } else {
-                let (first, view) = past.takes(&batch.bytes, Some(PANE), 20, false);
+                let (first, view) = past.takes(&batch.bytes, Some(PANE), 20, false, old);
                 typed.split(&mut batch, first);
                 if view {
                     continue;
@@ -353,7 +397,11 @@ mod tests {
 
     #[test]
     fn how_the_line_cuts_the_keys_changes_nothing() {
-        let keys: [&[u8]; 24] = [
+        let keys: [&[u8]; 28] = [
+            b"\x1b[2t",
+            b"\x1b[2t",
+            b"\x1b[2t",
+            b"\x1b[1t",
             BEGIN,
             BEGIN,
             BEGIN,
