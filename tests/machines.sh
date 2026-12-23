@@ -7,6 +7,7 @@ fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 source "$(dirname "$0")/test-root.sh"
+room_for_desk kv-host
 test_root kv-host
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$root/state" TMUX_TMPDIR="$root"
 # Transfer request IDs are intentionally repeated in each test run.

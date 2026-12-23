@@ -2,6 +2,8 @@
 # Exercise the opt-in pinned terminal with real clients and independent receipts.
 set -euo pipefail
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
+# A view that a program opened leaves at once only where nothing says that its keys come from another terminal.
+unset SSH_CONNECTION SSH_TTY STY ZELLIJ
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 fail() { echo "own-window: $*" >&2; exit 1; }
 source "$(dirname "$0")/test-root.sh"
@@ -757,6 +759,11 @@ for _ in {1..100}; do
 done
 [[ $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_shape}') == bar ]] || fail "the cursor has lost its shape"
 types -H 1b 5b 42 1b 5b 42 1b 5b 42 1b 5b 42
+# Until the shell reads again its terminal is raw, and an Enter that comes now ends no line.
+for _ in {1..100}; do
+    if [[ $(tmux -S "$v" capture-pane -p -t '=four:' | grep -v '^ *$' | tail -n 1) == READY ]]; then break; fi
+    sleep .05
+done
 types again Enter
 seen four 'GOT again'
 [[ $(od -An -c "$socket_dir/wheel" | tr -d ' \n') == '033[B033[B033[B033[B' ]] || fail "the wheel on the other screen: $(od -c "$socket_dir/wheel")"

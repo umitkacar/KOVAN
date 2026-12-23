@@ -109,6 +109,39 @@ class Cli(unittest.TestCase):
                          self.kovan("-S", self.socket, "-t", "t1", "preview", "%999999", "--json").returncode,
                          "a missing pane fails exactly as KOVAN fails")
 
+    def test_verb_snapshot_l74(self):
+        # docs/json-api.md `snapshot` (PARITY 175): read only, no consumer in the front end, so it passes through
+        # unchanged. Compared by schema version and by the set of pane pins (times differ between two reads).
+        if "snapshot" not in self.kovan("--help").stdout:
+            self.skipTest("NOT RUN: this kovan has no snapshot verb")
+        self.started("t1")
+        mine, theirs = self.cli("-S", self.socket, "snapshot"), self.kovan("-S", self.socket, "snapshot")
+        self.assertEqual(mine.returncode, theirs.returncode, mine.stderr)
+        a, b = json.loads(mine.stdout), json.loads(theirs.stdout)
+        self.assertEqual((a["version"], b["version"]), (1, 1))
+        pins = lambda doc: sorted(json.dumps(p["pin"], sort_keys=True) for p in doc["panes"])
+        self.assertTrue(pins(b), "the started session has panes")
+        self.assertEqual(pins(a), pins(b))
+
+    def test_verb_timeline_l121(self):
+        # docs/json-api.md `timeline` (PARITY 176): read only, no consumer in the front end, so it passes through.
+        if "timeline" not in self.kovan("--help").stdout:
+            self.skipTest("NOT RUN: this kovan has no timeline verb")
+        self.started("t1")
+        pin = json.loads(self.kovan("-S", self.socket, "snapshot").stdout)["panes"][0]["pin"]
+        encoded = ".".join(str(pin[k]) for k in ("server", "started", "session", "window", "pane", "pid"))
+        mine = self.cli("-S", self.socket, "timeline", encoded)
+        theirs = self.kovan("-S", self.socket, "timeline", encoded)
+        self.assertEqual(mine.returncode, theirs.returncode, mine.stderr)
+        if theirs.returncode == 0:
+            a, b = json.loads(mine.stdout), json.loads(theirs.stdout)
+            self.assertEqual((a["version"], a["pin"]), (b["version"], b["pin"]))
+            self.assertTrue(a["segments"], "at least one segment")
+        gone = "1.1.1.1.999999.1"
+        self.assertEqual(self.cli("-S", self.socket, "timeline", gone).returncode,
+                         self.kovan("-S", self.socket, "timeline", gone).returncode,
+                         "a pin that is gone fails exactly as KOVAN fails")
+
     def test_verb_wait_l265(self):
         self.started("t1")
         pane = self.ids_states(self.kovan("-S", self.socket, "-t", "t1", "list").stdout)[0][0]
