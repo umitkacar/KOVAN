@@ -935,6 +935,19 @@ for _ in {1..20}; do
 done
 if kill -s 0 "$view" 2>/dev/null; then fail "a view that nobody sees goes on after TERM"; fi
 gone one
+# A terminal that is too small to work in asks for no size, and rests as well.
+tmux -S "$v" new-session -d -s one -x 36 -y 9 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --fit --sight --last
+seen one MENU
+says 32
+sleep .3
+printf 'THIN' > "$tty"
+sleep 1
+if shows THIN; then fail "a small view that nobody sees looked at the pane"; fi
+says 31
+seen one THIN
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
 echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'
 # With --present it says when the picture of now is there: once for each word, also when nothing has changed, and behind the
 # picture. Without the flag it says nothing.
