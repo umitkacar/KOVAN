@@ -195,6 +195,16 @@ class Cli(unittest.TestCase):
             self.assertEqual((mine.returncode, mine.stdout), (theirs.returncode, theirs.stdout), "no agent, or gone: as KOVAN")
             self.assertEqual((mine.returncode, mine.stdout), (1, ""))
 
+    def test_verb_hook_l305(self):
+        # docs/cli.md `hook`: it prints settings that name KOVAN itself, or takes one document of an agent and is silent.
+        for args in (("--print", "claude"), ("--print", "codex"), ("--print", "nobody"), ()):
+            mine, theirs = self.cli("hook", *args), self.kovan("hook", *args)
+            self.assertEqual((mine.returncode, mine.stdout, mine.stderr), (theirs.returncode, theirs.stdout, theirs.stderr), args)
+        mine = self.cli("hook", "--print", "claude")
+        self.assertEqual(mine.returncode, 0, mine.stderr)
+        self.assertIn("hooks", json.loads(mine.stdout))
+        self.assertNotIn("kovan-iterm2", mine.stdout, "an agent waits for its hooks: they call KOVAN, not the front end")
+
     def test_verb_wait_l265(self):
         self.started("t1")
         pane = self.ids_states(self.kovan("-S", self.socket, "-t", "t1", "list").stdout)[0][0]

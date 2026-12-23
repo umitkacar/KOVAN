@@ -48,7 +48,7 @@ from . import __version__
 from . import core_link as cl
 
 PASS_THROUGH = ("list", "classify", "wait", "report", "flow", "save-workspace", "preview", "snapshot", "timeline",
-                "question")
+                "question", "hook")
 OWN = ("open", "machines", "doctor", "toolbelt", "zoom", "check-up", "keys")
 DEMO_SERVER, DEMO_SESSION = "kovan-demo", "demo"
 DEFAULT_SERVER = "kovan"      # where `kovan start` keeps a session when no server option is given (src/mux.rs)
