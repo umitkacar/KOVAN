@@ -105,9 +105,10 @@ impl Outcome {
     }
     fn of(state: &str) -> Self {
         match state {
-            "blocked" => Self::NeedsYou,
+            // `waiting` is KOVAN's word for an agent who waits for input.
+            "blocked" | "waiting" => Self::NeedsYou,
             "down" => Self::Ended,
-            "working" | "background" | "waiting" | "done" => Self::Begun,
+            "working" | "background" | "done" => Self::Begun,
             _ => Self::NotKnown,
         }
     }
@@ -379,7 +380,8 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
         args.extend(["--", task]);
     }
     if asked.wait {
-        // In the same breath, so that also a program that ends at once leaves its last line.
+        // In the same breath, so that also a program that ends at once leaves its last line. When the
+        // look itself fails, because the server has gone, the option goes with its pane.
         args.extend([";", "set-option", "-p", "-t", &made, "remain-on-exit", "on"]);
     }
     let created = mux.query(&args)?;
@@ -622,6 +624,7 @@ mod tests {
             assert_eq!(Outcome::of(state), Outcome::NotKnown, "{state}");
         }
         assert_eq!(Outcome::of("blocked").code(), 3);
+        assert_eq!(Outcome::of("waiting").code(), 3);
         assert_eq!(Outcome::of("down").code(), 1);
         assert_eq!(Outcome::of("working").code(), 0);
         assert_eq!(Outcome::NotKnown.code(), 124);
