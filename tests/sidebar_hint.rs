@@ -72,6 +72,7 @@ impl Studio {
             .env("TMPDIR", &self.dir)
             .env("SHELL", "/bin/sh")
             .env("TERM", "xterm-256color")
+            .env("KOVAN_LANGUAGE", "en")
             .env("PATH", search)
             .arg("-S")
             .arg(self.socket(server));
@@ -175,6 +176,65 @@ impl Studio {
         let target = format!("={screen}:");
         self.run("tmux", "screen", &["capture-pane", "-p", "-t", &target])
     }
+}
+
+#[test]
+fn a_turkish_client_can_open_a_sidebar_on_an_english_server() {
+    let Some(studio) = Studio::start() else {
+        return;
+    };
+    studio.tmux(&[
+        "-f",
+        "/dev/null",
+        "new-session",
+        "-d",
+        "-s",
+        "garden",
+        "-x",
+        "104",
+        "-y",
+        "32",
+        "/bin/cat",
+    ]);
+    let turkish = |args: &[&str]| {
+        let result = studio
+            .command(KOVAN, "work")
+            .env("KOVAN_LANGUAGE", "tr")
+            .args(["-t", "garden"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap()
+    };
+    turkish(&["open"]);
+    studio.eventually("the Turkish sidebar", || {
+        let Some(id) = studio.sidebars().into_iter().next() else {
+            return false;
+        };
+        let pane = studio.tmux(&["capture-pane", "-p", "-t", &id]);
+        pane.contains("ajanlar") && pane.contains("pencereler") && pane.contains("Tuşlar")
+    });
+    let report = turkish(&["board", "--print"]);
+    for heading in [
+        "GÖREV PANOSU",
+        "YAPILACAK",
+        "YAPILIYOR",
+        "İNCELEME",
+        "BİTTİ",
+    ] {
+        assert!(report.contains(heading), "{heading} in {report}");
+    }
+    let english = studio.run(KOVAN, "work", &["-t", "garden", "board", "--print"]);
+    assert!(english.contains("TASK BOARD") && english.contains("REVIEW"));
+    assert_eq!(
+        studio.tmux(&["show-environment", "-g", "KOVAN_LANGUAGE"]),
+        "KOVAN_LANGUAGE=en"
+    );
 }
 
 impl Drop for Studio {
