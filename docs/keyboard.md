@@ -171,9 +171,18 @@ These keys work inside the example panes started by `kovan demo`. The sidebar be
 | --- | --- |
 | **Ctrl-b d** | Detach. Run `kovan start NAME` again to return |
 | **Ctrl-b c** | New window. Run `kovan open` in it for a sidebar |
+| **Ctrl-b ←** | Go into the sidebar. **Tab** there goes back to the pane you left |
 | **Ctrl-b z** | Zoom or unzoom the current pane |
 
 The mouse is enabled in managed sessions. Sessions on your own tmux server keep your own configuration.
+
+## Without a mouse
+
+Each click has a key. A window name at the top of the sidebar: **Ctrl-b** and the number of the window. A workspace after the ninth in Home: **/** and its name.
+
+## Without colours
+
+Set `NO_COLOR=1` ([no-color.org](https://no-color.org)) and KOVAN's own screens draw without colours. States are words, **▌** marks the selection and **▸** or **▶** the active pane. A sidebar takes the setting of the `kovan open` or `kovan start` that opens it; press **q** in an open one and run `kovan open` again. The live terminal and previews in colour keep the colours of the program that runs there.
 
 ## Text size
 

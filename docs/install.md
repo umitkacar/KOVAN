@@ -111,6 +111,50 @@ sha256sum -c "$file.sha256" &&
 
 APT manages `/usr/bin/kovan`, `/usr/lib/kovan/tmux` and notices in `/usr/share/doc/kovan`. A previous user install earlier on PATH can take precedence. Check with `command -v kovan`. The package leaves the system tmux command alone.
 
+## Update from an older version
+
+The one command and `Install.command` never replace a program that is there. The one command puts the new version beside it, and the word `kovan` goes on starting the older one. To change over, put the older program aside and the new one in its place. Nothing has to be closed: agents, shells and the tmux server run on, and your records in `~/.local/state/kovan/` stay where they are.
+
+1. Run the [one command](#install-from-source). Its last line names the new folder, `~/.local/kovan-REVISION`. Put it into the first line here. Both files are copied before anything is moved, so a wrong name or a full disk leaves the older version as it is, and a second run changes nothing:
+
+   ```sh
+   new="$HOME/.local/kovan-REVISION"
+   old="$HOME/.local/kovan-before"
+   bin="$HOME/.local/bin" lib="$HOME/.local/lib/kovan"
+   "$new/bin/kovan" --version && ! cmp -s "$new/bin/kovan" "$bin/kovan" && mkdir -p "$old/bin" "$old/lib/kovan" &&
+     cp "$new/bin/kovan" "$bin/kovan.new" && cp "$new/lib/kovan/tmux" "$lib/tmux.new" &&
+     mv "$lib/tmux" "$old/lib/kovan/tmux" && mv "$lib/tmux.new" "$lib/tmux" &&
+     mv "$bin/kovan" "$old/bin/kovan" && mv "$bin/kovan.new" "$bin/kovan"
+   "$bin/kovan" --version
+   ```
+
+2. A sidebar or desk that is open is still the older program. Press **q** in it and open it again, for a sidebar with `kovan open`.
+3. To go back, start `~/.local/kovan-before/bin/kovan`, or move its two files back in the same way. That folder holds one version, the last one that you put aside. When you no longer want it, delete `~/.local/kovan-before/`, and `~/.local/kovan-REVISION/` too.
+
+`machine-operator.toml` and `activity.toml` lie in `~/.local/lib/kovan/`. They stay there, and only a program in `~/.local` reads them. With the Ubuntu package, install the newer `.deb` over the older one instead.
+
+### The Ubuntu package and a copy of your own
+
+The one command does not look for the package. With both on the computer, `kovan` starts the one that comes first on PATH, and on Ubuntu that is `~/.local/bin`. An update of the package then changes nothing that you see. Ask which ones are there:
+
+```sh
+type -a kovan          # the first line is the one that starts
+/usr/bin/kovan --version
+```
+
+Both work on the same sessions and the same records, so you can change over with a session open. To use the package, put your own copy aside:
+
+```sh
+old="$HOME/.local/kovan-before"
+mkdir -p "$old/bin" "$old/lib/kovan" &&
+  mv "$HOME/.local/bin/kovan" "$old/bin/kovan" &&
+  mv "$HOME/.local/lib/kovan/tmux" "$old/lib/kovan/tmux"
+hash -r                # a terminal that is open still looks in the old place
+kovan --version
+```
+
+The package does not read `~/.local/lib/kovan/machine-operator.toml` or `activity.toml` there. To use your own copy instead, run `sudo apt remove kovan`.
+
 ## Remove KOVAN
 
 KOVAN has no background service and does not edit your shell profile. Removing it means closing its sessions and deleting its files.

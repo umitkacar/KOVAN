@@ -54,3 +54,11 @@ Makine masasında ayrıca **1**–**9** makineye atlar, **▾ / ▸** bir makine
 | **1 2 3 4** | Kartı yapılacak, yapılıyor, inceleme, bitti şeridine taşı |
 | **Enter** | Kartın paneline odaklan ve panoyu kapat |
 | **q** · **Esc** | Panoyu kapat |
+
+## Faresiz kullanım
+
+Her tıklamanın bir tuşu var. `kovan start` ile açılan oturumda **Ctrl-b ←** kenar çubuğuna geçirir; oradan **Tab** çıktığınız panele döndürür. Kenar çubuğunun üstündeki pencere adları için **Ctrl-b** ve pencerenin numarası, Ana ekranda dokuzuncudan sonraki çalışma alanları için **/** ve adı.
+
+## Renksiz kullanım
+
+`NO_COLOR=1` ([no-color.org](https://no-color.org)) ayarlıysa KOVAN kendi ekranlarını renksiz çizer. Durumlar sözle yazılır, **▌** seçimi, **▸** ya da **▶** etkin paneli gösterir. Kenar çubuğu, onu açan `kovan open` ya da `kovan start` komutunun ayarını alır; açık olanda **q** tuşuna basıp `kovan open` ile yeniden açın. Canlı terminal ve renkli önizlemeler, orada çalışan programın renklerini korur.
