@@ -395,15 +395,13 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
         println!("{}", fill(Msg::LaunchCreated.text(lang), &[&name, pane]));
     }
     mux.anchor = Some(format!("{sid}:"));
-    mux.task(pane, task)?;
-    if agent != "shell" {
-        // #39: the pane names its agent, whatever process name the agent shows.
-        mux.query(&["set-option", "-p", "-t", pane, "@kovan-agent", agent])?;
-    }
-    mux.query(&["set-option", "-t", sid, "@kovan-session", "1"])?;
-    mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
-    mux.open_locked()?;
+    let marked = mark(&mut mux, sid, pane, agent, task);
     drop(lock);
+    // A program can end before, between and after the marks, and a pane that is dead takes none.
+    // With --wait that is an outcome like the others, and no fault of ours.
+    if !(asked.wait && marked.is_err() && dead(&mux, pane)) {
+        marked?;
+    }
     if asked.wait {
         let new = New {
             name: &name,
@@ -426,6 +424,22 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
     Ok(0)
 }
 
+fn mark(mux: &mut Mux, sid: &str, pane: &str, agent: &str, task: &str) -> io::Result<()> {
+    mux.task(pane, task)?;
+    if agent != "shell" {
+        // #39: the pane names its agent, whatever process name the agent shows.
+        mux.query(&["set-option", "-p", "-t", pane, "@kovan-agent", agent])?;
+    }
+    mux.query(&["set-option", "-t", sid, "@kovan-session", "1"])?;
+    mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
+    mux.open_locked()
+}
+
+fn dead(mux: &Mux, pane: &str) -> bool {
+    mux.query(&["-N", "display-message", "-p", "-t", pane, "#{pane_dead}"])
+        .is_ok_and(|said| said.trim_end() == "1")
+}
+
 struct New<'a> {
     name: &'a str,
     sid: &'a str,
@@ -442,8 +456,9 @@ fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked) -> io::Result<u8> {
     let mut last = String::new();
     let mut question = None;
     if how == Outcome::Ended {
+        // tmux writes a line of its own below her last one, and what stood on top can scroll away.
         let screen = mux
-            .query(&["-N", "capture-pane", "-p", "-t", new.pane])
+            .query(&["-N", "capture-pane", "-p", "-S", "-", "-t", new.pane])
             .unwrap_or_default();
         last = screen
             .lines()
