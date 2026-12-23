@@ -1,5 +1,9 @@
-//! Read-only local and GitHub reviews. Git and gh produce plain output;
-//! the renderer owns all terminal control sequences.
+//! Local and GitHub reviews. Git and gh produce plain output; the renderer owns all terminal control sequences.
+//! All of it only reads, but `--open`, which opens a pull request after a typed yes.
+mod comments;
+mod github;
+mod open;
+
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -14,7 +18,7 @@ use std::{
     process::{Command, Stdio},
     sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wait_timeout::ChildExt;
@@ -23,6 +27,8 @@ const HELP: &str = "kovan review                     Unstaged changes to tracked
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
+kovan review --pr NUMBER --comments [--wait]   What was written about it, for the agent that opened it
+kovan review --open [BRANCH]     Read a branch that is on GitHub, then open a pull request
 Add --json to any review command for one JSON document without the viewer.
 Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carriage return.
 GitHub views use the configured gh CLI. Pipe output for plain text.";
@@ -54,17 +60,8 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Source<'a>> {
     let repo = match rest {
         [] => None,
         ["--repo", name] => {
-            let (owner, project) = name.split_once('/').ok_or_else(invalid)?;
-            for part in [owner, project] {
-                if part.is_empty()
-                    || part.starts_with('-')
-                    || matches!(part, "." | "..")
-                    || !part
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
-                {
-                    return Err(invalid());
-                }
+            if !is_repo(name) {
+                return Err(invalid());
             }
             Some(*name)
         }
@@ -73,14 +70,47 @@ fn parse<'a>(args: &[&'a str]) -> io::Result<Source<'a>> {
     Ok(Source::Github { number, repo })
 }
 
-// Drain concurrently so a large patch cannot fill the pipe and stall the child.
+fn is_repo(name: &str) -> bool {
+    let part = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && !matches!(part, "." | "..")
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+    };
+    name.split_once('/')
+        .is_some_and(|(owner, project)| part(owner) && part(project))
+}
+
 fn capture(cmd: &mut Command, failure: &'static str) -> io::Result<Vec<u8>> {
+    match output(cmd, None, failure)? {
+        (true, bytes) => Ok(bytes),
+        _ => Err(io::Error::other(failure)),
+    }
+}
+
+/// Whether it ended well, and what it printed.
+// Drain concurrently so a large patch cannot fill the pipe and stall the child.
+fn output(
+    cmd: &mut Command,
+    input: Option<Vec<u8>>,
+    failure: &'static str,
+) -> io::Result<(bool, Vec<u8>)> {
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|_| io::Error::other(failure))?;
+    if let (Some(input), Some(mut pipe)) = (input, child.stdin.take()) {
+        // One that ends without reading all of it says so by its end.
+        thread::spawn(move || pipe.write_all(&input));
+    }
     let mut output = child.stdout.take().unwrap().take((LIMIT + 1) as u64);
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -105,10 +135,7 @@ fn capture(cmd: &mut Command, failure: &'static str) -> io::Result<Vec<u8>> {
             "review exceeds 4 MiB; use git or gh directly",
         ));
     }
-    if !status.success() {
-        return Err(io::Error::other(failure));
-    }
-    Ok(bytes)
+    Ok((status.success(), bytes))
 }
 
 fn git() -> Command {
@@ -199,18 +226,38 @@ impl Pull {
     }
 }
 
+/// Every sign that turns a line round, or that nobody sees, becomes one that everybody sees. A text may be read by an agent,
+/// too, and a model reads the letters that a glass does not show.
 fn clean(s: &str) -> String {
+    let mut chosen = false;
     s.chars()
-        .map(|c| match c {
-            '\t' => '␉',
-            '\r' => '␍',
-            '\u{061c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => '�',
-            c if c.is_control() => '�',
-            _ => c,
+        .map(|c| {
+            // One selector chooses the look of the sign before it. A row of them carries hidden bytes.
+            let selector = matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}');
+            let again = selector && chosen;
+            chosen = selector;
+            match c {
+                '\t' => '␉',
+                '\r' => '␍',
+                '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}' => '�',
+                '\u{ad}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{180e}'
+                | '\u{200b}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{3164}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}' => '�',
+                c if again || c.is_control() => '�',
+                _ => c,
+            }
         })
         .collect()
 }
@@ -593,13 +640,22 @@ fn file_step(files: &[usize], top: usize, next: bool) -> usize {
     }
 }
 
-fn interactive(view: Review) -> io::Result<()> {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Leave {
+    Quit,
+    /// A question follows. Whatever is still being typed is no answer to it.
+    GoOn,
+}
+
+/// How many lines were on the screen, counted from the first. None when the person has stopped with Ctrl-C.
+fn interactive(view: &Review, leave: Leave) -> io::Result<Option<usize>> {
     let mut out = io::stdout();
     terminal::enable_raw_mode()?;
     let _screen = Screen;
     execute!(out, EnterAlternateScreen, Hide)?;
     let (mut top, mut offset) = (0usize, 0usize);
     let mut help = false;
+    let mut seen = 0;
     let longest = view
         .lines
         .iter()
@@ -632,8 +688,14 @@ fn interactive(view: Review) -> io::Result<()> {
             "n/p            next/previous file",
             "g/G            first/last line",
             "?              toggle keys",
-            "q, Esc         quit",
+            match leave {
+                Leave::Quit => "q, Esc         quit",
+                Leave::GoOn => "q, Esc         go on to the question; Ctrl-C stops",
+            },
         ];
+        if !help {
+            seen = seen.max((top + height).min(last + 1));
+        }
         for i in 0..height {
             let line = if help {
                 hints.get(i).copied()
@@ -646,7 +708,10 @@ fn interactive(view: Review) -> io::Result<()> {
             queue!(frame, MoveTo(0, y), Print(text.with(color(line))))?;
         }
         if rows >= 2 {
-            let bar = " j/k Scroll   h/l Pan   n/p File   ? Keys   q Quit";
+            let bar = match leave {
+                Leave::Quit => " j/k Scroll   h/l Pan   n/p File   ? Keys   q Quit",
+                Leave::GoOn => " j/k Scroll   h/l Pan   n/p File   ? Keys   q Go on",
+            };
             queue!(
                 frame,
                 MoveTo(0, rows - 1),
@@ -662,7 +727,7 @@ fn interactive(view: Review) -> io::Result<()> {
             continue;
         }
         match key.code {
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return Ok(None),
             KeyCode::Char('q') | KeyCode::Esc => break,
             KeyCode::Char('?') => help = !help,
             _ if help => continue,
@@ -683,13 +748,27 @@ fn interactive(view: Review) -> io::Result<()> {
             _ => continue,
         }
     }
-    Ok(())
+    let since = Instant::now();
+    while leave == Leave::GoOn && event::poll(Duration::from_millis(250))? {
+        event::read()?;
+        if since.elapsed() > Duration::from_secs(5) {
+            return Err(io::Error::other("something keeps typing; nothing was done"));
+        }
+    }
+    Ok(Some(seen))
 }
 
 pub fn run(args: &[&str]) -> io::Result<()> {
-    if matches!(args, ["-h" | "--help"]) {
-        println!("{HELP}");
-        return Ok(());
+    match args {
+        ["-h" | "--help"] => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        ["--open", rest @ ..] => return open::run(rest),
+        ["--pr", number, rest @ ..] if rest.contains(&"--comments") => {
+            return comments::run(number, rest)
+        }
+        _ => {}
     }
     if let Some(index) = args.iter().position(|s| *s == "--json") {
         let mut flags = args.to_vec();
@@ -699,7 +778,7 @@ pub fn run(args: &[&str]) -> io::Result<()> {
     }
     let view = Review::load(parse(args)?)?;
     if io::stdin().is_terminal() && io::stdout().is_terminal() {
-        return interactive(view);
+        return interactive(&view, Leave::Quit).map(|_| ());
     }
     let mut out = io::stdout().lock();
     writeln!(out, "KOVAN · {}", view.heading)?;

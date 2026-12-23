@@ -76,6 +76,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan task --clear %ID               Remove a task title
   kovan lane %ID LANE                  todo, doing, review, done or auto
   kovan review [--staged|--pr N|--prs] Read local or GitHub changes
+  kovan review --open [BRANCH]         Read a branch on GitHub, then open a pull request
   kovan browse [URL]                   Optional Linux WebKit window
   kovan remote [--print] HOST [NAME]   Start or resume KOVAN over SSH
   kovan inbox [--all] [--stale] [--json]         Attention items and pending handoffs
@@ -134,6 +135,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan task --clear %ID               Görev başlığını kaldır
   kovan lane %ID LANE                  todo, doing, review, done veya auto
   kovan review [--staged|--pr N|--prs] Yerel veya GitHub değişikliklerini oku
+  kovan review --open [BRANCH]         GitHub'daki bir dalı oku, sonra pull request aç
   kovan browse [URL]                   İsteğe bağlı Linux WebKit penceresi
   kovan remote [--print] HOST [NAME]   KOVAN'ı SSH üzerinden başlat veya sürdür
   kovan inbox [--all] [--stale] [--json]         Dikkat gerektirenler ve bekleyen devirler
