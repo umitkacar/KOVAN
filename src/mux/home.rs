@@ -414,7 +414,7 @@ impl Home {
                     ]
                     .iter()
                     .any(|x| crate::i18n::search_text(x).contains(&q))
-                    && !self.says(p, &q)
+                    && !self.says(s, p, &q)
                 {
                     continue;
                 }
@@ -424,10 +424,14 @@ impl Home {
         rows
     }
     /// Whether the state of this pane is shown with these words. Only the words of the screen fold the dotless i.
-    fn says(&self, p: &Pane, query: &str) -> bool {
+    fn says(&self, s: &Space, p: &Pane, query: &str) -> bool {
         let code = crate::i18n::shown(badge(p).0, crate::i18n::is_permission(&p.state, &p.detail));
-        crate::i18n::panel_label(code, self.lang, usize::MAX)
-            .is_some_and(|word| crate::i18n::search_text(word).contains(&query.replace('ı', "i")))
+        let word = if s.stale {
+            Some(Msg::Stale.text(self.lang))
+        } else {
+            crate::i18n::panel_label(code, self.lang, usize::MAX)
+        };
+        word.is_some_and(|word| crate::i18n::search_text(word).contains(&query.replace('ı', "i")))
     }
     fn current(&self) -> Option<(&Space, &Pane)> {
         let (i, j) = *self.filtered().get(self.selected)?;
@@ -1710,14 +1714,19 @@ mod tests {
         assert!(crate::i18n::untranslated(&empty(Lang::En), &empty(Lang::Tr), &[]).is_empty());
 
         let mut view = full(Lang::Tr);
-        for query in ["çalışıyor", "ÇALIŞ", "working"] {
+        for query in ["çalışıyor", "ÇALIŞ", "working", "beklemede", "eski"] {
             view.query = query.into();
             assert_eq!(view.filtered().len(), 1, "{query}");
         }
         view.query = "zzz".into();
         assert!(view.filtered().is_empty());
         let mut english = full(Lang::En);
-        for (query, found) in [("çalışıyor", 0), ("stand", 1), ("needs you", 1)] {
+        for (query, found) in [
+            ("çalışıyor", 0),
+            ("stand", 1),
+            ("needs you", 1),
+            ("stale", 1),
+        ] {
             english.query = query.into();
             assert_eq!(english.filtered().len(), found, "{query}");
         }
