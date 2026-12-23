@@ -426,6 +426,10 @@ fn marked_choices(rows: &[&str], end: usize) -> Option<(usize, Vec<Choice>)> {
             && row.starts_with(char::is_lowercase)
             && width.is_some_and(|w| rows[n - 1].chars().count() + 1 + word + 2 > w)
     };
+    // A list with numbers that did not hold as one is no list without them.
+    if rows[first..end].iter().any(|r| numbered(r).is_some()) {
+        return None;
+    }
     let mut found: Vec<Choice> = Vec::new();
     for (n, row) in rows.iter().enumerate().take(end).skip(first) {
         let text = row.trim_start();
@@ -637,11 +641,11 @@ fn codex_dialog(rows: &[&str]) -> Option<Dialog> {
     if let Some(row) = command.first_mut() {
         row.drain(..2);
     }
+    command.retain(|r| !left_out(r));
     while command.last().is_some_and(String::is_empty) {
         command.pop();
     }
     cut |= rows[head..first].iter().any(|r| left_out(r));
-    command.retain(|r| !left_out(r));
     Some(Dialog {
         kind,
         truncated: cut,

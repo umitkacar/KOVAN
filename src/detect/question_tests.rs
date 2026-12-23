@@ -143,6 +143,57 @@ fn a_dialog_without_some_of_its_rows_never_claims_to_be_a_command_it_is_not() {
     assert!(cut.truncated && cut.choices.len() == 2);
 }
 
+/// Each sign that something is missing counts alone.
+#[test]
+fn one_sign_of_missing_rows_is_enough() {
+    let screens = screens();
+    for (name, from, to) in [
+        (
+            "claude-plan-lines",
+            " 1. Dig\n",
+            " 1. Dig                    ↓\n",
+        ),
+        (
+            "claude-command",
+            "\n tab to amend",
+            " ↑ 3 more lines\n tab to amend",
+        ),
+        ("codex-command", "\n  Press enter", "↓\n  Press enter"),
+        (
+            "codex-command",
+            "\n› 1. Yes",
+            "  [… 65 lines] ^a view all\n\n› 1. Yes",
+        ),
+    ] {
+        let (screen, _) = &screens[name];
+        let whole = ask(name, screen).unwrap();
+        assert!(screen.contains(from) && !whole.truncated, "{name}");
+        let want = Question {
+            truncated: true,
+            ..whole
+        };
+        assert_eq!(
+            ask(name, &screen.replace(from, to)),
+            Some(want),
+            "{name} {to}"
+        );
+    }
+    // A choice in the middle is gone: no list that anybody could answer.
+    for (name, gone) in [
+        ("claude-command-rows", "   2. Yes, and"),
+        ("codex-edit", "  2. Yes, and"),
+    ] {
+        let rows: Vec<&str> = screens[name].0.lines().collect();
+        let left: Vec<&str> = rows
+            .iter()
+            .filter(|r| !r.starts_with(gone))
+            .copied()
+            .collect();
+        assert_eq!(left.len() + 1, rows.len(), "{name}");
+        assert_eq!(ask(name, &left.join("\n")), Some(unknown()), "{name}");
+    }
+}
+
 #[test]
 fn marks_that_turn_the_writing_are_replaced_and_told() {
     let screen = &screens()["claude-command"].0;
@@ -207,6 +258,22 @@ fn an_older_part_of_the_screen_is_no_answer() {
     assert_eq!(read("codex", scrolled, "", ""), Reading::Hidden);
     let transcript = "● Done\n  Showing detailed transcript · ctrl+o to toggle";
     assert_eq!(read("claude", transcript, "", ""), Reading::Hidden);
+}
+
+#[test]
+fn a_menu_that_a_person_opened_is_no_question() {
+    let line = "─".repeat(60);
+    let menu = format!(
+        "{line}\n  Plugins\n\n  ❯ 1. garden\n    2. tree\n\n  space to toggle · esc to cancel\n"
+    );
+    assert_eq!(read("claude", &menu, "", ""), Reading::Nothing);
+}
+
+#[test]
+fn a_command_begins_at_its_first_row() {
+    let (screen, _) = &screens()["codex-command-deceptive"];
+    let q = ask("codex-", &screen.replace("\n    $ ls\n", "\n  $ ls\n")).unwrap();
+    assert!(q.command.starts_with("cat <<'X'\n") && q.command.contains("\n$ ls\n"));
 }
 
 #[test]

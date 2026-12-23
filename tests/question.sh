@@ -8,7 +8,11 @@ bin=$(realpath "${KOVAN_BIN:-"$PWD/target/debug/kovan"}")
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-ask.XXXXXX")
 export HOME="$dir" SHELL=/bin/sh TERM=xterm-256color
 socket="$dir/s"
-trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=ask" 2>/dev/null || true; fi' EXIT
+over() {
+    if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=ask" 2>/dev/null || true; fi
+    if [[ -f $dir/app/bin/kovan ]]; then : > "$dir/app/bin/kovan"; fi
+}
+trap over EXIT
 
 # Without a pane: each screen has its whole answer.
 for screen in "$here"/questions/*.txt; do
@@ -26,6 +30,7 @@ cp /bin/bash "$dir/bin/claude"
 cp /bin/bash "$dir/bin/codex"
 cat > "$dir/agent.sh" <<'EOF'
 stty -echo
+echo $$ > "$1.pid"
 draw() { printf '\033[H\033[2J\033[3J'; printf '%s' "$(cat "$1")"; }
 draw "$1"
 while IFS= read -r next; do
@@ -120,6 +125,43 @@ old=$(pin codex)
 tmux -S "$socket" respawn-pane -k -t '=ask:codex' "'$dir/bin/codex' '$dir/agent.sh' '$(mark codex)'"
 refuses 'target moved, closed or unavailable' "$old"
 shows codex codex-choice
+# The pane, or only the agent in it, is another one before the screen is read: no word of it comes out.
+mkdir -p "$dir/app/bin" "$dir/app/lib/kovan"
+cp "$bin" "$dir/app/bin/kovan"
+cat > "$dir/app/lib/kovan/tmux" <<CORE
+#!/bin/sh
+for word do
+    if [ "\$word" = capture-pane ] && [ -s '$dir/swap' ]; then
+        name=\$(cat '$dir/swap')
+        : > '$dir/swap'
+        old=\$(cat "$dir/\$name.pid")
+        if [ "\$name" = codex ]; then
+            '$(command -v tmux)' -S '$socket' respawn-pane -k -t '=ask:codex'
+        else
+            kill "\$old"
+        fi
+        while [ "\$(cat "$dir/\$name.pid")" = "\$old" ]; do sleep 0.02; done
+    fi
+done
+exec '$(command -v tmux)' "\$@"
+CORE
+chmod +x "$dir/app/lib/kovan/tmux"
+cp "$here/questions/claude-command.txt" "$(mark two)"
+one="'$dir/bin/claude' '$dir/agent.sh' '$(mark two)'"
+tmux -S "$socket" new-window -d -t ask: -n two "$one; $one; sleep 60"
+shows two claude-command
+plain=$bin
+bin="$dir/app/bin/kovan"
+: > "$dir/swap"
+shows two claude-command
+for name in codex two; do
+    now=$(pin "$name")
+    echo "$name" > "$dir/swap"
+    refuses 'target moved, closed or unavailable' "$now"
+    [[ ! -s $dir/swap ]] || fail "$name was not replaced"
+done
+shows two claude-command
+bin=$plain
 # It only reads.
 [[ $(tmux -S "$socket" display-message -p -t '=ask:claude' '#{history_size}.#{cursor_x}.#{cursor_y}') == "$keys" ]] || fail "the pane changed"
 echo 'PASS  the question of an agent from its screen, its time from the hook, and an error where nothing can be seen'
