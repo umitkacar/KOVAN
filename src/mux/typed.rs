@@ -30,6 +30,10 @@ const ARROWS: &[u8] = b"1007";
 /// by itself, whenever somebody begins to see it or nobody does any more. No key sends them.
 const SEEN: &[u8] = b"\x1b[1t";
 const UNSEEN: &[u8] = b"\x1b[2t";
+/// Our answer to the first of the two, when somebody wants one: the picture of now stands on the screen. What came before it
+/// can be as old as the rest was, also bytes that came behind the word: another size draws the old picture anew. Terminals
+/// pass over a number that they do not know. These four digits are KOVA on the keys of a phone.
+pub(super) const PRESENT: &str = "\x1b]5682;present\x1b\\";
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
 /// On the way out: the moment without a byte that ends it, the first pause before we ask again, and how long a
