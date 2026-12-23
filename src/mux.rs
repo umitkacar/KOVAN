@@ -19,6 +19,7 @@ mod tasks;
 mod timeline;
 mod typed;
 mod wait;
+mod whole;
 mod workspace;
 use crate::{
     detect,
@@ -374,7 +375,27 @@ impl Mux {
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, Duration::from_secs(3))
     }
+    /// One question. A reading that tmux did not fill in to its end is taken again, see `whole`.
     fn query_with_timeout(&self, args: &[&str], timeout: Duration) -> io::Result<String> {
+        let trimmed = |reply: &str| reply.trim_end_matches('\n').to_owned();
+        let Some(question) = whole::marked(args) else {
+            return self.query_once(args, timeout).map(|reply| trimmed(&reply));
+        };
+        let end = std::time::Instant::now() + timeout;
+        let rest = || end.saturating_duration_since(std::time::Instant::now());
+        let mut args = args.to_vec();
+        args[question.at] = &question.format;
+        for _ in 0..whole::TRIES {
+            let reply = self.query_once(&args, rest())?;
+            if question.is_whole(&reply) {
+                return Ok(trimmed(&whole::unmarked(&reply)));
+            }
+            thread::sleep(whole::PAUSE.min(rest()));
+        }
+        Err(whole::unanswered())
+    }
+    /// The answer as tmux wrote it, with its line ends.
+    fn query_once(&self, args: &[&str], timeout: Duration) -> io::Result<String> {
         let start = std::time::Instant::now();
         if timeout.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
@@ -384,7 +405,7 @@ impl Mux {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
         let mut command = self.client(args);
-        let discover = args.starts_with(&["-N", "list-sessions"]) || args == launch::SHARING_QUERY;
+        let discover = args.starts_with(&["-N", "list-sessions"]) || launch::asks_sharing(args);
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -438,9 +459,7 @@ impl Mux {
             }
             return Err(io::Error::other(failure_message(args, &message)));
         }
-        Ok(String::from_utf8_lossy(&data)
-            .trim_end_matches('\n')
-            .to_owned())
+        Ok(String::from_utf8_lossy(&data).into_owned())
     }
 
     fn window(&self) -> io::Result<String> {

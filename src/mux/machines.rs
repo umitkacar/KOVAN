@@ -1082,6 +1082,7 @@ impl OwnWindow<'_> {
     // bytes enter the command. No key material goes in the process arguments.
     // None: tmux refused, and nothing was sent.
     fn guarded(&self, ask: Ask) -> io::Result<Option<String>> {
+        use super::whole;
         let p = self.pin;
         let dest = p.dest();
         let mut fields = concat!(
@@ -1135,25 +1136,44 @@ impl OwnWindow<'_> {
                     .map(|(first, last)| format!(" -S {first} -E {last}"))
                     .unwrap_or_default();
                 format!(
-                    "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}' ; capture-pane -e -N -p -t '{dest}'{lines}",
-                    Frame::format()
+                    "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}{}' ; capture-pane -e -N -p -t '{dest}'{lines}",
+                    Frame::format(),
+                    whole::MARK
                 )
             }
         };
-        let request = format!("if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ display-message -p refused }}\n");
-        self.check_subject()?;
-        let reply = exchange_with_timeout(
-            self.mux.client(&["-N", "source-file", "-"]),
-            Some(request.into_bytes()),
-            Duration::from_secs(3),
-        )?;
-        match String::from_utf8_lossy(&reply) {
-            reply if reply == "refused\n" => Ok(None),
-            reply if matches!(ask, Ask::Picture(_)) || reply == "ok\n" => {
-                Ok(Some(reply.into_owned()))
+        // tmux can leave the condition unfinished, too, and that is no refusal. So the other branch says 'refused' only when
+        // it has worked out to the end that something differs. Until then neither branch has done anything, and the same is
+        // asked again.
+        let request = format!(
+            "if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ \
+             if-shell -F -t '{dest}' '#{{&&:#{{!=:{fields},{expected}}},#{{?pid,1,}}}}' \
+             {{ display-message -p refused }} {{ display-message -p cut }} }}\n"
+        );
+        for _ in 0..whole::TRIES {
+            self.check_subject()?;
+            let reply = exchange_with_timeout(
+                self.mux.client(&["-N", "source-file", "-"]),
+                Some(request.clone().into_bytes()),
+                Duration::from_secs(3),
+            )?;
+            let reply = String::from_utf8_lossy(&reply);
+            match (&*reply, ask) {
+                ("refused\n", _) => return Ok(None),
+                ("cut\n", _) => {}
+                (_, Ask::Picture(_)) => {
+                    // The second line is the one of `Frame::format`. What a pane shows is copied, and not worked out.
+                    let line = reply.split('\n').nth(1);
+                    if line.is_none_or(whole::line_is_whole) {
+                        return Ok(Some(reply.replacen(whole::SHOWN, "", 1)));
+                    }
+                }
+                ("ok\n", _) => return Ok(Some(reply.into_owned())),
+                _ => return Err(io::Error::other("unexpected answer from tmux")),
             }
-            _ => Err(io::Error::other("unexpected answer from tmux")),
+            thread::sleep(whole::PAUSE);
         }
+        Err(whole::unanswered())
     }
 
     fn look(&self, lines: Option<(isize, isize)>) -> io::Result<Frame> {

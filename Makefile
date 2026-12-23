@@ -40,6 +40,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/behind_shell.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/screens.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/cut_answers.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/printed.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot_operator.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/views.sh

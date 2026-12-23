@@ -196,7 +196,7 @@ fn program(agent: &str) -> io::Result<String> {
 const SHARING_FORMAT: &str = concat!(
     "#{pane_dead}\t#{?@kovan-sidebar,1,0}\t#{s/[\x01-\x1f\x7f]/ /:@kovan-agent}\t",
     "#{s/[\x01-\x1f\x7f]/ /:pane_current_command}\t#{pane_pid}\t",
-    "#{s/[\x01-\x1f\x7f]/ /:session_name}\t#{pane_id}\t#{pane_current_path}"
+    "#{s/[\x01-\x1f\x7f]/ /:session_name}\t#{pane_id}\t#{s/\n/\t/:pane_current_path}"
 );
 
 /// #39: one `SHARING_FORMAT` row as "AGENT in SESSION PANE" when it is a live, non-sidebar
@@ -234,12 +234,13 @@ fn shared_row(row: &str, folder: &Path, lang: Lang) -> Option<String> {
 
 /// #39: the panes of a `SHARING_FORMAT` listing that share `folder` (see `shared_row`), and
 /// how many rows are not pane rows at all. A row with too few fields means tmux did not
-/// print the format as asked, so it must not pass for "no agent here".
+/// print the format as asked, so it must not pass for "no agent here". One with too many has a
+/// line end or a tab in the name of its folder, which could not be compared.
 fn shared_rows(rows: &str, folder: &Path, lang: Lang) -> (Vec<String>, usize) {
     let mut shared = Vec::new();
     let mut unread = 0;
     for row in rows.lines().filter(|row| !row.is_empty()) {
-        if row.matches('\t').count() < 7 {
+        if row.matches('\t').count() != 7 {
             unread += 1;
         } else if let Some(found) = shared_row(row, folder, lang) {
             shared.push(found);
@@ -276,7 +277,16 @@ fn sharing(mux: &Mux, folder: &Path) -> String {
     sharing_notice(listed, folder, Lang::from_env())
 }
 
-pub(super) const SHARING_QUERY: &[&str] = &["-N", "list-panes", "-a", "-F", SHARING_FORMAT];
+const SHARING_QUERY: &[&str] = &["-N", "list-panes", "-a", "-F", SHARING_FORMAT];
+
+/// Whether this is `SHARING_QUERY`, also with the mark of `whole` behind it.
+pub(super) fn asks_sharing(args: &[&str]) -> bool {
+    args.len() == SHARING_QUERY.len()
+        && args
+            .iter()
+            .zip(SHARING_QUERY)
+            .all(|(arg, own)| arg.starts_with(own))
+}
 
 pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Result<u8> {
     let asked = parse(flags)?;
