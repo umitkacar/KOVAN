@@ -63,7 +63,7 @@ def checks(home: Path, kovan: str | None = None, machines_file: str | None = Non
                 f"{launcher} is missing or not written by install.sh: run integrations/iterm2/install.sh"))
     if machines_file:
         try:
-            count = len(machines_mod.load(machines_file))
+            count = len(machines_mod.load(machines_file, kovan_executable(kovan)))
             out.append((True, "machines file", f"{machines_file}: {count} machine(s)"))
         except (LinkError, OSError) as exc:
             out.append((False, "machines file", f"{machines_file}: {exc}"))
