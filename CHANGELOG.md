@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **F9 and F10 stay on their side.** In `kovan desk --interactive` a second F9 went from the rail to the terminal, and F10 went from the terminal to the rail, so keys meant for the rail could be typed into an agent. In a trial with random presses that was 10 of 40 letters, and 0 now.
 - **What does this agent ask?** `kovan question PIN` prints the question on the screen of Claude Code or Codex: its heading, the command, the choices. It reads only, every row is as it stands there, and it says when something is missing. [Fields](docs/json-api.md#question)
 - **A question is not hidden by its own words.** A row inside a dialog of Claude Code that looks like a running turn made KOVAN say WORKING while the dialog waited. It reads NEEDS YOU now.
 - **Three questions of Claude Code are no longer overlooked.** A question where several answers can be taken, a new MCP server at the start, and a choice in a pane of 40 columns read NEEDS YOU. Before, KOVAN showed them as unknown or as standby.
