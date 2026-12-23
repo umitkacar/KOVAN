@@ -66,7 +66,7 @@ An offer waits for its worker from the assignment on, also after it was seen. A 
 
 | Situation | Action |
 | --- | --- |
-| Lost response | Query `show ID`. A request can still arrive after a look that shows nothing, so replay the same submission with its original ID and arguments: it stays one job. Conflicting content is refused. A repeated start is refused; then look again, since the first one may have arrived. An identical result returns the recorded outcome. |
+| Lost response | Query `show ID`. A request can still arrive after a look that shows nothing, so replay the same submission with its original ID and arguments: it stays one job. Conflicting content is refused. An identical result returns the recorded outcome. `seen`, `accept`, `decline`, `started`, `cancel` and `stopped` happen once: repeated by the same actor they are refused with `this step is recorded already; look with show`, from another computer with `repeated`. Then look again, since the first one may have arrived. |
 | Read a notification | `mail NAME` returns unread events. Use `read ID NAME SEQ` to acknowledge that recipient's events through a specific sequence. Reads survive a reconnect. |
 | Quiet hours | `quiet NAME 22 7` suppresses watch output from 22:00 up to 07:00 UTC. The inbox retains messages. Clear with `quiet NAME 0 0`. Restarting watch may redisplay unacknowledged events. |
 | Offer not accepted | After five minutes from assignment in `recorded` or `seen`, the next tick sends one `unopened` event to the origin. Check `mail NAME` for the worker and elapsed time. Marking an offer seen does not restart the timer. The state and reserved slot stay unchanged. The worker can still accept or decline, and the origin can cancel. A retry has its own timer. |

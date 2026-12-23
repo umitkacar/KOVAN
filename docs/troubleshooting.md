@@ -183,6 +183,7 @@ All [Flow](flow.md) commands print JSON on success. These are the errors you are
 | `no such notification` | `read` with a sequence number not addressed to that name | Use a `seq` from `mail NAME` |
 | `expected private state directory` · `expected private ledger` | The state directory or `flow-v1.json` is readable by others | Restore 0700 / 0600 permissions |
 | `delivery unconfirmed; inspect the same task ID before retrying` | A `--via` request got no matching reply | Run `show ID` through the same coordinator before you retry |
+| `this step is recorded already; look with show` · `coordinator refused request: repeated` | You have sent this step before and its reply was lost. It counts once | Read `show ID` and go on from the state it shows |
 | `coordinator refused request` · `unknown coordinator` | The remote coordinator rejected the action, or the name is not in the machines file | Run the same action locally on the coordinator to see the error. Check the machine name |
 | `focus is local only` | `jump` through `--via` | Run `jump` on the coordinator itself |
 

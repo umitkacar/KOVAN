@@ -431,7 +431,7 @@ All Flow actions print JSON except `desk`. Field values are validated text. <!--
 
 Other replies: `quiet` → `[FROM, TO]`; `jump` → `{"pane": "%N"}`.
 
-**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is `conflict` (do not retry it unchanged), `busy` (retry the same command) or `unavailable` (check the pane first) when the coordinator knows the reason, otherwise a generic error category; never the message. <!-- src/mux/machines/flow.rs:772-787 -->
+**Remote exchange** (`flow --via`): the request is the JSON array `[PROJECT, ACTION, ARGS...]` (under 16 KiB) on stdin of `machine-flow`. The reply is `{"version": 1, "request": [same array], "reply": VALUE}`, or `{"version": 1, "request": [...], "refused": ERROR_KIND}` where `ERROR_KIND` is `conflict` (do not retry it unchanged), `busy` (retry the same command), `unavailable` (check the pane first) or `repeated` (this actor has recorded this step already) when the coordinator knows the reason, otherwise a generic error category; never the message. <!-- src/mux/machines/flow.rs:772-787 -->
 
 ## Files written by KOVAN
 
