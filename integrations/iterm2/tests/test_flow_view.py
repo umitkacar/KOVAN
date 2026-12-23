@@ -72,6 +72,49 @@ class FlowView(unittest.TestCase):
     def test_action_result_id_worker_attempt_status_summary__l493(self):
         self.check_view("guide", "failed", "Missing page", "Section two")
 
+    def thread_page(self, name):
+        html = _render("flow", {"report": fixture("status"), "thread": fixture(name)}, "/token/focus", "")
+        self.assertNotIn("<script", html)
+        self.assertIn("Content-Security-Policy", html)
+        return html
+
+    def test_action_result_id_worker_attempt_status_summary__l576(self):
+        # Real kovan (main) output: result ... ok ... --subject v1.2, then verify --subject v1.2 by a third pane.
+        html = self.thread_page("subject-thread")
+        self.assertIn("Version: v1.2 · Review: names this version", html)
+        self.assertIn("Section two fixed", html)
+        self.assertIn("Evidence: commit abc123", html)
+        self.assertIn("subject", html, "the subject event is listed in the thread")
+        # Without --subject: the review says so, the failed result stays visible.
+        html = self.thread_page("nosubject-thread")
+        self.assertIn("Version: not named · Review: no version given", html)
+        self.assertIn("Links broken", html)
+        # An older KOVAN sends neither field: no line, nothing invented.
+        self.assertNotIn("Version:", self.thread_page("guide"))
+
+    def test_offer_not_accepted_l72(self):
+        # Real kovan (main) output after an offer stayed unaccepted for five minutes: the next tick sent one
+        # `unopened` event to the origin; the job stays `recorded` (docs/flow.md, Offer not accepted).
+        data = {"report": fixture("status"), "mail": fixture("unopened-mail")}
+        html = _render("flow", data, "/token/focus", "")
+        self.assertIn("unopened · system → author", html)
+        self.assertIn("Offer to editor was still unaccepted after 310 seconds at the last check.", html)
+        self.assertIn("Unread 1", html)
+        thread = self.thread_page("unopened-thread")
+        self.assertIn("Thread · offer", thread)
+        self.assertIn("unopened · system → author", thread)
+        self.assertIn("Version: not named · Review: not reviewed yet", thread, "a waiting offer: nothing reviewed")
+        self.assertEqual(fixture("unopened-thread")["state"], "recorded", "the offer is not changed by the reminder")
+
+    def test_subject_line_refuses_wrong_types(self):
+        from kovan_iterm2.views import _subject_line
+        with self.assertRaises(ValueError):
+            _subject_line({"subject": 3, "review": "subject"})
+        with self.assertRaises(ValueError):
+            _subject_line({"subject": "v1", "review": ["subject"]})
+        self.assertEqual(_subject_line({"subject": "<b>v2</b>", "review": "later-word"}),
+                         "<p>Version: &lt;b&gt;v2&lt;/b&gt; · Review: later-word</p>")
+
     def test_action_retry_id_origin_attempt_new_id_l494(self):
         self.check_view("again", "Previous: guide", "Attempt 2", "declined")
 

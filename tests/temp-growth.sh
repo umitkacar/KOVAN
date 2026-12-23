@@ -50,7 +50,7 @@ probe() {
 # Compare only this user's matching siblings across the two calls.
 siblings() {
     local entry
-    for entry in "$parent/$1".* "$parent/$1"-*; do
+    for entry in "${2%/*}/$1".* "${2%/*}/$1"-*; do
         if [[ $entry != "$2" && -d $entry && -O $entry ]]; then
             printf '%q\n' "$entry"
         fi
@@ -58,7 +58,10 @@ siblings() {
 }
 
 check_reuse() {
-    local name=$1 expected="$parent/$1-$(id -u)" first second before
+    local name=$1 where first second before expected
+    # The machines have their root in /tmp when this folder is too deep for the socket of a desk.
+    where=$(TMPDIR=$parent; if [[ $name == kv-host ]]; then room_for_desk "$name"; fi; test_tmpdir)
+    expected="$where/$name-$(id -u)"
     shift
     before=$(siblings "$name" "$expected")
     probe "$@"
