@@ -95,6 +95,8 @@ shasum -a 256 -c "$name.tar.gz.sha256" &&
   bash "$name/Install.command"
 ```
 
+If another KOVAN stands in `~/.local` already, it stays as it is, and its open sessions go on. The new one goes to `~/.local/kovan-VERSION`, and the last line of the installer names it.
+
 On Linux, `sha256sum -c` also works. The archive installer verifies the platform and file hashes before installing. It requires no compiler, Rust, Cargo or network. The binaries dynamically link to system libraries. On macOS use the Apple Silicon archive. On Ubuntu install the runtime packages matching the build host, or use the Debian package to resolve dependencies automatically. To run in place, keep the extracted folder together and use `"$name/release/kovan" demo`.
 
 ## Install a local Ubuntu package

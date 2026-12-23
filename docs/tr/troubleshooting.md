@@ -207,13 +207,13 @@ Makinelerin ayarı ve kurtarılması [Makine masası](machines.md) sayfasında, 
 | `Missing TOOL. This preview builds from source.` | Kurulum betiği gereken bir aracı bulamadı. Hiçbir şey kurulmadı | [Bilgisayarı hazırlayın](install.md#bilgisayarı-hazırlayın-bir-kez), sonra aynı komutu yeniden çalıştırın |
 | `Rust 1.89 or newer is required. Update the active toolchain and retry.` | PATH'teki Rust eski; örneğin Ubuntu'nun kendi Rust'ı | Rust'ı [rustup](https://rustup.rs) ile kurun ya da `rustup update` çalıştırın |
 | `The downloaded source is not the pinned one. Nothing was installed.` | İndirilen dosya bozuk ya da betiğin adını verdiği sürüm değil | Yeniden çalıştırın. Tekrarlarsa kurmayın; [bildirin](https://github.com/umitkacar/kovan-z/issues) |
-| `Keeping the existing installation. Installing alongside it in YOL` | `~/.local/bin/kovan` zaten var | Düzeltilecek bir şey yok. `Verified installation:` satırındaki yolu kullanın |
+| `Keeping the existing installation. Installing alongside it in YOL` | `~/.local/bin/kovan` zaten var | Düzeltilecek bir şey yok. Kurulumun sonunda yazan yolu kullanın |
 | `TMPDIR path is too long for the isolated tmux socket` (`doctor --smoke` içinde) | Program kuruldu, yalnız denetimi geçmedi: tmux soket yolu kısa olmalı | `TMPDIR=/tmp "$HOME/.local/bin/kovan" doctor --smoke` ya da `Verified installation:` satırındaki yol. Yeniden kurmayın |
 | `kovan` çalıştırınca `command not found` | Kurulum PATH'inize dokunmaz | `export PATH="$HOME/.local/bin:$PATH"`, ya da `Verified installation:` satırındaki yolu kullanın |
 | `missing KOVAN tmux core; run make core` | `kovan` yanındaki tmux'u bulamıyor | `make core` çalıştırın; `core/tmux`'u `release/kovan`'ın, ya da `lib/kovan/tmux`'u `bin/kovan`'ın yanında tutun |
 | Cargo ağsız çalışırken hata veriyor | Bağımlılık önbelleği boş | Ağ varken bir kez `cargo fetch --locked` çalıştırın |
 | `make core` eksik `bison`, libevent ya da ncurses yüzünden duruyor | Derleme paketleri eksik | `bison`, `libevent-dev`, `libncurses-dev` ve `pkg-config` kurun |
-| `Installation conflict at PATH. Choose a fresh PREFIX.` | Kurulum yolunda başka bir dosya zaten var | Yeni bir `PREFIX` kullanın, örneğin her sürüme bir tane |
+| `Installation conflict at PATH. Choose a fresh PREFIX.` | Verdiğiniz `PREFIX` içinde başka bir dosya zaten var | Yeni bir `PREFIX` kullanın, örneğin her sürüme bir tane; ya da hiç vermeyin, o zaman ötekinin yanına kurulur |
 | `Expected an unlinked directory at PATH` | Kurulum klasörünün bir parçası (`bin`, `lib/kovan`, `share/doc/kovan/SÜRÜM` ve üstleri) sembolik bağ ya da dosya | Gerçek klasörlerden oluşan bir yere kurun |
 | `Binary and source versions differ. Rebuild before installing.` | `kovan --version`, `Cargo.toml`'daki sürümle uyuşmuyor | Yeniden `make`, sonra `make install` çalıştırın |
 | `Invalid install source PATH` | Kopyadaki bir lisans ya da not dosyası eksik, okunamıyor ya da bir bağ | Dosyayı temiz bir kopyadan geri getirin |

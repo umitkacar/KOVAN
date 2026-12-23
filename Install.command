@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 if [[ $# -gt 1 || ${1:-} == --help ]]; then
     echo 'Usage: bash Install.command [absolute-install-prefix]'
-    echo 'Default: $HOME/.local. Does not edit shell profiles or replace different files.'
+    echo 'Default: $HOME/.local, or $HOME/.local/kovan-VERSION beside another KOVAN. Does not edit shell profiles or replace different files.'
     echo 'On macOS set KOVAN_ITERM2=1 to include the iTerm2 preview and AutoLaunch entry.'
     exit "$(( $# > 1 ? 2 : 0 ))"
 fi
@@ -18,7 +18,10 @@ if [[ $iterm2_mode == 1 && ( $(uname -s) != Darwin || ! -f integrations/iterm2/i
     exit 2
 fi
 if [[ -f PLATFORM ]]; then
-    platform="$(uname -s)-$(uname -m)"
+    machine=$(uname -m)
+    # A shell under Rosetta calls an Apple Silicon Mac x86_64.
+    if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then machine=arm64; fi
+    platform="$(uname -s)-$machine"
     [[ $(cat PLATFORM) == "$platform" ]] || {
         echo "This package is for $(cat PLATFORM). Download the $platform package." >&2
         exit 1
@@ -31,6 +34,14 @@ if [[ -f PLATFORM ]]; then
     if [[ $platform == Darwin-* ]] && ! "$PWD/core/tmux" -V >/dev/null; then
         echo "The Mac core cannot start. Check the package architecture and macOS version." >&2
         exit 1
+    fi
+    # Like install.sh: another KOVAN in the default place stays as it is, with its open sessions, and this one goes beside it.
+    # Without the mode bit it is a copy of this package that was cut short, and scripts/install.sh completes it.
+    differs() { [[ -L $2 || ( -x $2 && ! -d $2 ) ]] && ! cmp -s "$1" "$2"; }
+    if [[ $# == 0 ]] && { differs release/kovan "$prefix/bin/kovan" || differs core/tmux "$prefix/lib/kovan/tmux"; }; then
+        version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
+        prefix="$HOME/.local/kovan-$version"
+        printf 'Keeping the existing installation. Installing alongside it in %s\n' "$prefix"
     fi
     bash scripts/install.sh "$PWD/release/kovan" "$prefix"
 else

@@ -17,7 +17,10 @@ export KOVAN_ARCHIVE_DIR="$assets" KOVAN_PREFIX="$root/local install"
 # The bootstrap deliberately makes a fresh extraction directory. Keep
 # the installed pair, but overwrite its bulky test-only duplicates with
 # receipts once each bootstrap has verified and installed the archive.
-bundle="kovan-$version-$(uname -s)-$(uname -m)"
+machine=$(uname -m)
+# A shell under Rosetta calls an Apple Silicon Mac x86_64.
+if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then machine=arm64; fi
+bundle="kovan-$version-$(uname -s)-$machine"
 bootstrap() {
     local log=$1 cache item
     sh "$assets/install.sh" > "$log"
@@ -55,7 +58,7 @@ if [[ -e $assets/SHA256SUMS.sig ]]; then
     cat "$assets/SHA256SUMS" > "$root/bad/SHA256SUMS"
     cat "$assets/SHA256SUMS.sig" > "$root/bad/SHA256SUMS.sig"
 fi
-printf 'corrupted' > "$root/bad/kovan-$version-$(uname -s)-$(uname -m).tar.gz"
+printf 'corrupted' > "$root/bad/kovan-$version-$(uname -s)-$machine.tar.gz"
 if KOVAN_ARCHIVE_DIR="$root/bad" KOVAN_PREFIX="$root/rejected" sh "$assets/install.sh" > "$root/bad.log" 2>&1; then
     echo 'Unexpected success with wrong digest' >&2
     exit 1
