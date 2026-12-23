@@ -64,7 +64,15 @@ To keep another version intact, specify a fresh absolute prefix, for example `ba
 A release has a list of its files, `SHA256SUMS`, and the owner's signature of that list, `SHA256SUMS.sig`. Together they show that the files are the ones the owner released. Take the key from this repository and not from the place of the download. `ssh-keygen` is part of macOS; on Ubuntu it comes with `openssh-client`.
 
 <!-- release-key -->
-Releases are not signed yet. Until then a checksum shows a damaged download, not who made it.
+The key has the fingerprint `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o`. In the folder with the downloaded files:
+
+```sh
+printf '%s\n' 'kovan-release namespaces="kovan-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHnFabB+ffgSQRfL9tstxwWZcJf+cxfQBt/PCAbAYR34' > kovan-signers
+ssh-keygen -Y verify -f kovan-signers -I kovan-release -n kovan-release -s SHA256SUMS.sig < SHA256SUMS &&
+  shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+Expected: `Good "kovan-release" signature`, and `OK` behind each file that you downloaded. Anything else: do not install. A file without a line of its own is not part of the release. Look at the version in the file names, too: an older release has a good signature as well.
 <!-- /release-key -->
 
 The `install.sh` of a release makes the same check before it installs anything. It cannot vouch for itself, so check it here first if you did not get it from this repository. The [source bootstrap](../install.sh) builds from a pinned revision and does not use the signature.
