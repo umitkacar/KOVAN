@@ -166,9 +166,11 @@ Host Mac-ethernet Mac-wifi Mac-ts
 ```
 
 SSH then compares the host key on each route with the one it knows for `my-mac`,
-and refuses an alias that leads to another computer. A join and a transfer also
-check the exact pane. Flow has no other way to notice it. Connect once by hand
-after the change, because SSH keeps the key under the new name.
+and refuses an alias that leads to another computer. This needs SSH's own check
+of host keys: with `StrictHostKeyChecking no` it lets the other computer in.
+A join and a transfer also check the exact pane. Flow has no other way to notice
+it. Connect once by hand after the change, because SSH keeps the key under the
+new name.
 
 KOVAN follows the order you supply. Empty lists, blank aliases and duplicate
 routes are invalid. Each route gets a two-second SSH connection timeout,
