@@ -1,5 +1,5 @@
 //! Local, read-only pane list. Only a click, Enter or Tab requests focus.
-use crate::i18n::{self, Lang};
+use crate::i18n::{self, Lang, Msg};
 use crate::rail::fit;
 use crate::zoom;
 use std::io::{self, Write};
@@ -75,6 +75,9 @@ impl Row {
     }
 
     fn shown(&self) -> &str {
+        if self.state == "unknown" && self.agent.is_none() {
+            return "shell";
+        }
         i18n::shown(&self.state, i18n::is_permission(&self.state, &self.detail))
     }
 
@@ -82,7 +85,15 @@ impl Row {
         alert(&self.state)
     }
 
-    fn matches(&self, needle: &str) -> bool {
+    fn matches(&self, needle: &str, status_needle: &str, lang: Lang, unseen: bool) -> bool {
+        // Match the visible label as well as the original state and badge.
+        // Fold dotless i only for display words, never for a user's pane name.
+        let status_matches = |code: &str| {
+            [true, false].into_iter().any(|roomy| {
+                i18n::state(code, roomy)
+                    .is_some_and(|word| i18n::search_text(word.text(lang)).contains(status_needle))
+            })
+        };
         needle.is_empty()
             || [
                 &self.name[..],
@@ -90,9 +101,12 @@ impl Row {
                 &self.id,
                 self.agent.as_deref().unwrap_or_default(),
                 self.badge().0,
+                &self.state,
             ]
             .iter()
             .any(|s| crate::i18n::search_text(s).contains(needle))
+            || status_matches(self.shown())
+            || (unseen && ("unread".contains(needle) || status_matches("unread")))
     }
 }
 
@@ -257,6 +271,7 @@ impl List {
 
     fn filter(&mut self) {
         let needle = crate::i18n::search_text(&self.query);
+        let status_needle = needle.replace('ı', "i");
         self.visible = self
             .rows
             .iter()
@@ -264,7 +279,7 @@ impl List {
             .filter_map(|(i, row)| {
                 let unseen = self.unseen.contains(&row.id);
                 ((!self.needs_you || row.attention() || unseen)
-                    && (row.matches(&needle) || (unseen && "unread".contains(&needle))))
+                    && row.matches(&needle, &status_needle, self.lang, unseen))
                 .then_some(i)
             })
             .collect();
@@ -454,6 +469,7 @@ impl List {
         let current = self.current();
         let windows = self.window_rows(l);
         let search = self.editing || !self.query.is_empty();
+        let help = self.help.then(|| help_rows(self.lang));
         for y in 0..h {
             queue!(out, MoveTo(0, y as u16))?;
             let mut left = w;
@@ -469,10 +485,10 @@ impl List {
                     .on(Color::AnsiValue(bg));
                 queue!(out, Print(if bold { segment.bold() } else { segment }))
             };
-            if self.help {
-                let (key, label) = HELP.get(y).copied().unwrap_or_default();
+            if let Some(help) = &help {
+                let (key, label) = help.get(y).copied().unwrap_or_default();
                 let bg = if y == 0 { SLATE } else { NIGHT };
-                if y == HELP.len() + 1 && current.is_some() {
+                if y == help.len() + 1 && current.is_some() {
                     let rule = current.map_or("", |r| &r.detail);
                     put(&format!(" {}", rule.replace('_', " ")), w, MUTED, bg, false)?;
                 } else {
@@ -507,10 +523,23 @@ impl List {
                 )?;
             } else if y == 0 && first >= 3 {
                 if w >= 25 && zoom::available() {
-                    put(" windows", w - zoom::WIDTH, MUTED, NIGHT, true)?;
-                    put(zoom::BUTTONS, zoom::WIDTH, GOLD, SLATE, true)?;
+                    let room = w - zoom::WIDTH;
+                    let title = if room < 11 {
+                        Msg::WindowsShort
+                    } else {
+                        Msg::Windows
+                    };
+                    put(title.text(self.lang), room, MUTED, NIGHT, true)?;
+                    put(
+                        i18n::zoom_buttons(self.lang),
+                        zoom::WIDTH,
+                        GOLD,
+                        SLATE,
+                        true,
+                    )?;
                 } else {
-                    put(" windows", 10, MUTED, NIGHT, true)?;
+                    let windows = Msg::Windows.text(self.lang);
+                    put(windows, windows.chars().count() + 2, MUTED, NIGHT, true)?;
                     put(&"─".repeat(w), w, 238, NIGHT, false)?;
                 }
             } else if y + 1 < first {
@@ -531,20 +560,20 @@ impl List {
                 }
             } else if y < first {
                 let heading = if self.needs_you {
-                    " needs you"
+                    Msg::Attention.text(self.lang)
                 } else {
-                    " agents"
+                    Msg::Agents.text(self.lang)
                 };
                 put(
                     heading,
-                    heading.len() + 2,
+                    heading.chars().count() + 2,
                     if self.needs_you { GOLD } else { MUTED },
                     NIGHT,
                     true,
                 )?;
-                if w >= heading.len() + 16 {
-                    put("▌pick  ", 7, GOLD, NIGHT, false)?;
-                    put("▸focus", w, BLUE, NIGHT, false)?;
+                if w >= heading.chars().count() + 16 {
+                    put(Msg::Pick.text(self.lang), 7, GOLD, NIGHT, false)?;
+                    put(Msg::Focus.text(self.lang), w, BLUE, NIGHT, false)?;
                 } else {
                     put(&"─".repeat(w), w, 238, NIGHT, false)?;
                 }
@@ -552,17 +581,20 @@ impl List {
                 let i = self.top + y - first;
                 if let Some(&r) = self.visible.get(i) {
                     let row = &self.rows[r];
+                    let cells = if w < 14 {
+                        3
+                    } else {
+                        w.saturating_sub(10).max(7)
+                    };
                     let (label, color) = if self.unseen.contains(&row.id) {
-                        ("UNREAD", 182)
+                        (
+                            i18n::panel_label("unread", self.lang, cells).unwrap_or("UNREAD"),
+                            182,
+                        )
                     } else {
                         let (raw, color) = row.badge();
-                        let cells = if w < 14 {
-                            3
-                        } else {
-                            w.saturating_sub(10).max(7)
-                        };
                         (
-                            i18n::pane_label(row.shown(), self.lang, cells).unwrap_or(raw),
+                            i18n::panel_label(row.shown(), self.lang, cells).unwrap_or(raw),
                             color,
                         )
                     };
@@ -591,11 +623,11 @@ impl List {
                     let msg = if let Some(e) = &self.error {
                         e
                     } else if search {
-                        " No matches"
+                        Msg::NoMatches.text(self.lang)
                     } else if self.needs_you {
-                        " All caught up"
+                        Msg::CaughtUp.text(self.lang)
                     } else {
-                        " No panes"
+                        Msg::EmptyList.text(self.lang)
                     };
                     put(
                         msg,
@@ -609,13 +641,13 @@ impl List {
                 }
             } else {
                 let hint = if self.zoom_hint {
-                    zoom::HINT
+                    Msg::SidebarZoom.text(self.lang)
                 } else if self.editing {
-                    " Enter focus   Esc clear"
+                    Msg::SidebarFind.text(self.lang)
                 } else if w < 25 {
-                    " / Find   ? Keys"
+                    Msg::SidebarKeys.text(self.lang)
                 } else {
-                    " ⬢ KOVAN   / Find  ? Keys"
+                    Msg::SidebarFull.text(self.lang)
                 };
                 put(hint, w, MUTED, SLATE, false)?;
             }
@@ -624,25 +656,27 @@ impl List {
     }
 }
 
-const HELP: &[(&str, &str)] = &[
-    (" ⬢ KOVAN", "KEYS   ? close"),
-    (" j/k  ↑↓", "Select pane"),
-    (" Enter", "Focus pane"),
-    (" /", "Search"),
-    (" Esc", "Clear filter"),
-    (" n", "Needs you"),
-    (" a", "Alert / unread"),
-    (" PgUp/Dn", "Move by page"),
-    (" Home/End", "First / last"),
-    (" r", "Refresh now"),
-    (" Click", "Focus pane"),
-    (" Scroll", "Select pane"),
-    (" ▌", "Cursor"),
-    (" ▸", "Active pane"),
-    (" Tab", "Previous pane"),
-    (" + - =", "Zoom / reset"),
-    (" q", "Quit sidebar"),
-];
+fn help_rows(lang: Lang) -> [(&'static str, &'static str); 17] {
+    [
+        (" ⬢ KOVAN", Msg::KeysTitle.text(lang)),
+        (" j/k  ↑↓", Msg::SelectPane.text(lang)),
+        (" Enter", Msg::FocusPane.text(lang)),
+        (" /", Msg::Search.text(lang)),
+        (" Esc", Msg::ClearFilter.text(lang)),
+        (" n", Msg::ShowWaiting.text(lang)),
+        (" a", Msg::NextAlert.text(lang)),
+        (" PgUp/Dn", Msg::PageMove.text(lang)),
+        (" Home/End", Msg::FirstLast.text(lang)),
+        (" r", Msg::RefreshNow.text(lang)),
+        (Msg::Click.text(lang), Msg::FocusPane.text(lang)),
+        (Msg::Scroll.text(lang), Msg::SelectPane.text(lang)),
+        (" ▌", Msg::Cursor.text(lang)),
+        (" ▸", Msg::FocusedPane.text(lang)),
+        (" Tab", Msg::PreviousPane.text(lang)),
+        (" + - =", Msg::ZoomReset.text(lang)),
+        (" q", Msg::QuitSidebar.text(lang)),
+    ]
+}
 
 enum Update {
     Input(Event),
@@ -864,7 +898,7 @@ pub fn run(
                 match result {
                     Ok(rows) => list.scanned(started, rows),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => return Ok(Exit::Ended),
-                    Err(e) => list.read_error(format!("Read: {e}")),
+                    Err(e) => list.read_error(format!("{}: {e}", Msg::ReadError.text(list.lang))),
                 }
                 dirty = true;
                 continue;
@@ -930,7 +964,7 @@ pub fn run(
                     match previous() {
                         Ok(id) if list.rows.iter().any(|r| r.id == id) => id,
                         _ => {
-                            list.error = Some("Choose a pane with Enter".into());
+                            list.error = Some(Msg::ChoosePane.text(list.lang).into());
                             let _ = wake.try_send(());
                             continue;
                         }
@@ -940,7 +974,9 @@ pub fn run(
                 } else {
                     continue;
                 };
-                list.error = focus(&id).err().map(|err| format!("Focus: {err}"));
+                list.error = focus(&id)
+                    .err()
+                    .map(|err| format!("{}: {err}", Msg::FocusError.text(list.lang)));
                 if list.error.is_none() {
                     activated = Some(Instant::now());
                     list.last_active = Some(id.clone());
@@ -1306,9 +1342,69 @@ mod tests {
     }
 
     #[test]
+    fn turkish_sidebar_translates_controls_and_keeps_state_search() {
+        let mut list = List {
+            lang: Lang::Tr,
+            ..List::default()
+        };
+        list.replace(vec![row("%1", "working", true), row("%2", "done", false)]);
+        list.unseen.insert("%2".into());
+        let draw = |list: &mut List, width| {
+            let mut frame = vec![];
+            list.draw(&mut frame, Layout::new(width, 20)).unwrap();
+            String::from_utf8(frame).unwrap()
+        };
+        let screen = draw(&mut list, 32);
+        for word in [
+            "pencereler",
+            "ajanlar",
+            "seçim",
+            "odak",
+            "ÇALIŞIYOR",
+            "OKUNMADI",
+            "Ara",
+            "Tuşlar",
+        ] {
+            assert!(screen.contains(word), "{word} in {screen:?}");
+        }
+        let compact = draw(&mut list, 16);
+        assert!(compact.contains("AKTİF") && compact.contains("YENİ"));
+        for (query, index) in [
+            ("working", 0),
+            ("çalışıyor", 0),
+            ("aktif", 0),
+            ("unread", 1),
+            ("okunmadı", 1),
+            ("yeni", 1),
+        ] {
+            list.query = query.into();
+            list.filter();
+            assert_eq!(list.visible, [index], "{query}");
+        }
+        assert_eq!(list.rows[0].state, "working");
+        list.query = "missing".into();
+        list.filter();
+        assert!(draw(&mut list, 30).contains("Eşleşme yok"));
+        list.help = true;
+        let help = draw(&mut list, 26);
+        assert!(
+            help.contains("TUŞLAR") && help.contains("Panel seç") && help.contains("Listeyi kapat")
+        );
+        for lang in [Lang::Tr, Lang::En] {
+            let buttons = i18n::zoom_buttons(lang);
+            assert!(buttons.is_ascii());
+            assert_eq!(buttons.len(), zoom::WIDTH);
+            assert!(buttons
+                .bytes()
+                .enumerate()
+                .all(|(i, b)| b == b' ' || zoom::button(i).is_some()));
+        }
+    }
+
+    #[test]
     fn tab_never_substitutes_another_pane_and_help_fits() {
         use unicode_width::UnicodeWidthStr;
-        for &(key, label) in HELP {
+        for (key, label) in [Lang::En, Lang::Tr].into_iter().flat_map(help_rows) {
             assert!(key.width() <= 10 && label.width() <= 16, "{key} {label}");
         }
         let mut list = List::default();

@@ -1,5 +1,5 @@
 //! A pane is a card. The lane tracks the task, independently of live agent state.
-use crate::i18n::{self, Lang};
+use crate::i18n::{self, Lang, Msg};
 use std::io::{self, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -21,6 +21,18 @@ const MUTED: u8 = 249;
 const GOLD: u8 = 221;
 const CORAL: u8 = 210;
 const LANES: [&str; 4] = ["todo", "doing", "review", "done"];
+const HEADINGS: [Msg; 4] = [
+    Msg::TodoLane,
+    Msg::DoingLane,
+    Msg::ReviewLane,
+    Msg::DoneLane,
+];
+const COMPACT: [Msg; 4] = [
+    Msg::TodoRail,
+    Msg::DoingRail,
+    Msg::ReviewRail,
+    Msg::DoneRail,
+];
 const COLORS: [u8; 4] = [250, 117, 183, 121];
 
 pub struct Card {
@@ -101,20 +113,23 @@ fn clean(text: &str) -> String {
 }
 
 pub fn summary(cards: &[Card]) -> String {
-    let lang = Lang::from_env();
-    let mut text = String::from("KOVAN   /   TASK BOARD\n");
-    for (i, lane) in LANES.iter().enumerate() {
+    summary_in(cards, Lang::from_env())
+}
+
+fn summary_in(cards: &[Card], lang: Lang) -> String {
+    let mut text = format!("KOVAN   /   {}\n", Msg::TaskBoard.text(lang));
+    for (i, heading) in HEADINGS.iter().enumerate() {
         let group = cards.iter().filter(|c| c.column() == i);
         text.push_str(&format!(
             "\n{} ({})\n",
-            lane.to_uppercase(),
+            heading.text(lang),
             group.clone().count()
         ));
         for card in group {
             let line = format!(
                 "  {}  [{}]  {}  ·  {} / {}",
                 card.id,
-                i18n::pane_label(card.shown(), lang, usize::MAX).unwrap_or(&card.state),
+                i18n::panel_label(card.shown(), lang, usize::MAX).unwrap_or(&card.state),
                 card.title(),
                 card.window,
                 card.name
@@ -128,6 +143,7 @@ pub fn summary(cards: &[Card]) -> String {
 
 #[derive(Default)]
 struct Board {
+    lang: Lang,
     columns: [Vec<Card>; 4],
     lane: usize,
     row: usize,
@@ -152,7 +168,7 @@ impl Board {
             Ok(cards) => cards,
             Err(e) => {
                 self.resume = previous;
-                self.read_error = Some(format!("Read: {e}"));
+                self.read_error = Some(format!("{}: {e}", Msg::ReadError.text(self.lang)));
                 return;
             }
         };
@@ -197,9 +213,9 @@ impl Board {
     }
 
     fn render(&self, cols: u16, rows: u16) -> Vec<Line> {
-        let lang = Lang::from_env();
+        let lang = self.lang;
         let label = |card: &Card, cells| {
-            i18n::pane_label(card.shown(), lang, cells)
+            i18n::panel_label(card.shown(), lang, cells)
                 .map(str::to_owned)
                 .unwrap_or_else(|| card.state.to_uppercase())
         };
@@ -209,24 +225,32 @@ impl Board {
         let all = w >= 76;
         let count = self.columns.iter().map(Vec::len).sum::<usize>();
         let alert = self.read_error.as_ref().or(self.notice.as_ref());
-        let title = if w >= 27 {
-            " ⬢  KOVAN   /   TASK BOARD"
-        } else {
-            " KOVAN"
-        };
         if h >= 3 {
             let n = if w >= 40 { 12 } else { 0 };
+            let full = format!(" ⬢  KOVAN   /   {}", Msg::TaskBoard.text(lang));
+            let title = if w >= 27 && full.width() <= w - n {
+                &full
+            } else {
+                " KOVAN"
+            };
             lines[0].add(title, w - n, GOLD, SLATE, true);
-            lines[0].add(&format!("{count} panes"), n, INK, SLATE, false);
+            lines[0].add(
+                &format!("{count} {}", Msg::Panes.text(lang)),
+                n,
+                INK,
+                SLATE,
+                false,
+            );
         }
         // On compact screens show only the current column. The numbered
         // navigation rail still exposes the other lane names and counts.
         let rail = !all && h >= 10;
         if rail {
-            for (i, lane) in LANES.iter().enumerate() {
+            for (i, lane) in COMPACT.iter().enumerate() {
                 let n = w * (i + 1) / 4 - w * i / 4;
-                let label = if n >= 9 {
-                    format!(" {} {}", lane, self.columns[i].len())
+                let named = format!(" {} {}", lane.text(lang), self.columns[i].len());
+                let label = if n >= 9 && named.width() <= n {
+                    named
                 } else {
                     format!(" {}·{}", i + 1, self.columns[i].len())
                 };
@@ -263,7 +287,7 @@ impl Board {
             let inner = width - gap;
             let active = self.lane == i;
             if h >= 2 {
-                let label = format!(" {} {}  {}", i + 1, LANES[i].to_uppercase(), cards.len());
+                let label = format!(" {} {}  {}", i + 1, HEADINGS[i].text(lang), cards.len());
                 lines[header].add(
                     &label,
                     inner,
@@ -303,7 +327,7 @@ impl Board {
                     }
                 } else if cards.is_empty() && offset == 0 {
                     line.add(
-                        if active { "   Empty lane" } else { "   Empty" },
+                        if active { Msg::EmptyLane } else { Msg::Empty }.text(lang),
                         inner,
                         MUTED,
                         NIGHT,
@@ -339,9 +363,9 @@ impl Board {
             } else {
                 line.add(
                     if count == 0 {
-                        " No panes"
+                        Msg::EmptyList.text(lang)
                     } else {
-                        " Use h / l to change lanes"
+                        Msg::ChangeLanes.text(lang)
                     },
                     w,
                     MUTED,
@@ -358,11 +382,11 @@ impl Board {
             lines[h - 1].add(&format!(" {msg}"), w, CORAL, SLATE, true);
         } else if bottom > 0 {
             let hint = if w >= 76 {
-                " hjkl / arrows  Move    1–4  Set lane    0  Auto    Enter  Focus    q  Quit"
+                Msg::BoardFull.text(lang)
             } else if w >= 49 {
-                " hjkl Move  1–4 Set  0 Auto  Enter Focus  q Quit"
+                Msg::BoardMedium.text(lang)
             } else {
-                " hjkl  1–4 Set  0 Auto  ↵  q"
+                Msg::BoardShort.text(lang)
             };
             lines[h - 1].add(hint, w, GOLD, NIGHT, false);
         }
@@ -504,7 +528,10 @@ pub fn run(
     let _screen = Screen;
     let mut output = io::stdout();
     execute!(output, EnterAlternateScreen, Hide)?;
-    let mut board = Board::default();
+    let mut board = Board {
+        lang: Lang::from_env(),
+        ..Board::default()
+    };
     let mut scans = Scans::start(snapshot)?;
     let mut last = Vec::new();
     let mut frame = Vec::new();
@@ -553,7 +580,10 @@ pub fn run(
                 if let Some(card) = board.current() {
                     match focus(&card.id) {
                         Ok(()) => return Ok(()),
-                        Err(e) => board.notice = Some(format!("Focus: {e}")),
+                        Err(e) => {
+                            board.notice =
+                                Some(format!("{}: {e}", Msg::FocusError.text(board.lang)))
+                        }
                     }
                 }
             }
@@ -563,7 +593,9 @@ pub fn run(
                         '0' => "auto",
                         _ => LANES[(c as u8 - b'1') as usize],
                     };
-                    board.notice = change(&card.id, lane).err().map(|e| format!("Move: {e}"));
+                    board.notice = change(&card.id, lane)
+                        .err()
+                        .map(|e| format!("{}: {e}", Msg::MoveError.text(board.lang)));
                     scans.invalidate();
                 }
             }
@@ -666,28 +698,82 @@ mod tests {
 
     #[test]
     fn board_and_summary_keep_workflow_and_runtime_separate() {
-        let mut b = Board::default();
-        let cards = vec![card("%5", "review")];
-        let text = summary(&cards);
-        let approval = match Lang::from_env() {
-            Lang::En => "APPROVAL",
-            Lang::Tr => "ONAY BEKLİYOR",
-        };
-        assert!(text.contains(&format!("REVIEW (1)\n  %5  [{approval}]  Tune labels")));
-        b.refresh(Ok(cards));
-        let screen = visible(&b, 80, 24).join("\n");
-        for marker in [
-            "TODO",
-            "DOING",
-            "REVIEW",
-            "DONE",
-            "Tune labels",
-            approval,
-            "%5",
-            "Design",
+        for (lang, lanes, approval, title, active, quit) in [
+            (
+                Lang::En,
+                ["TODO", "DOING", "REVIEW", "DONE"],
+                "APPROVAL",
+                "TASK BOARD",
+                "WORKING",
+                "q  Quit",
+            ),
+            (
+                Lang::Tr,
+                ["YAPILACAK", "YAPILIYOR", "İNCELEME", "BİTTİ"],
+                "ONAY BEKLİYOR",
+                "GÖREV PANOSU",
+                "ÇALIŞIYOR",
+                "q  Çık",
+            ),
         ] {
-            assert!(screen.contains(marker), "{marker} in {screen}");
+            let mut board = Board {
+                lang,
+                ..Board::default()
+            };
+            let mut busy = card("%6", "doing");
+            busy.state = "working".into();
+            busy.permission = false;
+            let cards = vec![card("%5", "review"), busy];
+            let text = summary_in(&cards, lang);
+            assert!(text.contains(&format!(
+                "{} (1)\n  %5  [{approval}]  Tune labels",
+                lanes[2]
+            )));
+            assert!(text.contains(if lang == Lang::Tr {
+                "[ÇALIŞIYOR]"
+            } else {
+                "[working]"
+            }));
+            board.refresh(Ok(cards));
+            board.navigate(KeyCode::Right);
+            let screen = visible(&board, 76, 24).join("\n");
+            for marker in lanes.into_iter().chain([
+                "Tune labels",
+                approval,
+                "%5",
+                "Design",
+                title,
+                active,
+                quit,
+            ]) {
+                assert!(screen.contains(marker), "{marker} in {screen}");
+            }
+            assert_eq!(board.current().unwrap().lane, "review");
+            assert_eq!(board.current().unwrap().state, "blocked");
         }
+    }
+
+    #[test]
+    fn turkish_board_keeps_counts_and_controls_when_narrow() {
+        let mut board = Board {
+            lang: Lang::Tr,
+            ..Board::default()
+        };
+        board.refresh(Ok(vec![card("%1", "todo")]));
+        for w in [1, 13, 29, 36, 40, 49, 75, 76, 120] {
+            let lines = visible(&board, w, 15);
+            assert!(lines.iter().all(|s| s.width() == w as usize));
+            if (36..76).contains(&w) {
+                assert!(lines[1].contains("sırada 1"));
+                assert!(lines[1].contains("incele 0"));
+            }
+            if w >= 49 {
+                assert!(lines.last().unwrap().contains("Çık"));
+            }
+        }
+        board.navigate(KeyCode::Right);
+        let empty = visible(&board, 56, 15).join("\n");
+        assert!(empty.contains("Sütun boş") && empty.contains("sütun değiştir"));
     }
 
     #[test]
