@@ -111,6 +111,28 @@ sha256sum -c "$file.sha256" &&
 
 APT manages `/usr/bin/kovan`, `/usr/lib/kovan/tmux` and notices in `/usr/share/doc/kovan`. A previous user install earlier on PATH can take precedence. Check with `command -v kovan`. The package leaves the system tmux command alone.
 
+## Update from an older version
+
+The one command and `Install.command` never replace a program that is there. The one command puts the new version beside it, and the word `kovan` goes on starting the older one. To change over, put the older program aside and the new one in its place. Nothing has to be closed: agents, shells and the tmux server run on, and your records in `~/.local/state/kovan/` stay where they are.
+
+1. Run the [one command](#install-from-source). Its last line names the new folder, `~/.local/kovan-REVISION`. Put it into the first line here. With a wrong name nothing is moved:
+
+   ```sh
+   new="$HOME/.local/kovan-REVISION"
+   old="$HOME/.local/kovan-before"
+   "$new/bin/kovan" --version && mkdir -p "$old/bin" "$old/lib/kovan" &&
+     mv "$HOME/.local/bin/kovan" "$old/bin/kovan" &&
+     mv "$HOME/.local/lib/kovan/tmux" "$old/lib/kovan/tmux" &&
+     cp "$new/bin/kovan" "$HOME/.local/bin/kovan" &&
+     cp "$new/lib/kovan/tmux" "$HOME/.local/lib/kovan/tmux"
+   "$HOME/.local/bin/kovan" --version
+   ```
+
+2. A sidebar or desk that is open is still the older program. Press **q** in it and open it again, for a sidebar with `kovan open`.
+3. To go back, start `~/.local/kovan-before/bin/kovan`, or move its two files back in the same way. When you no longer want the older version, delete `~/.local/kovan-before/`, and `~/.local/kovan-REVISION/` too.
+
+`machine-operator.toml` and `activity.toml` lie in `~/.local/lib/kovan/`. They stay there, and only a program in `~/.local` reads them. With the Ubuntu package, install the newer `.deb` over the older one instead.
+
 ## Remove KOVAN
 
 KOVAN has no background service and does not edit your shell profile. Removing it means closing its sessions and deleting its files.

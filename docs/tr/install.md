@@ -116,6 +116,28 @@ sha256sum -c "$file.sha256" &&
 
 APT `/usr/bin/kovan`, `/usr/lib/kovan/tmux` ve `/usr/share/doc/kovan` altındaki notları yönetir. PATH'te daha önce gelen bir kullanıcı kurulumu öne geçebilir; `command -v kovan` ile bakın. Paket sistemin `tmux` komutuna dokunmaz.
 
+## Eski bir sürümden güncelleyin
+
+Tek komut ve `Install.command`, duran bir programın yerine geçmez. Tek komut yeni sürümü eskisinin yanına kurar ve `kovan` sözü eskisini başlatmayı sürdürür. Yenisine geçmek için eski programı kenara, yenisini onun yerine koyun. Hiçbir şeyi kapatmanız gerekmez: ajanlar, kabuklar ve tmux sunucusu çalışmaya devam eder, `~/.local/state/kovan/` içindeki kayıtlarınız yerinde kalır.
+
+1. [Tek komutu](#tek-komutla-kurun) çalıştırın. Son satırı yeni klasörü yazar: `~/.local/kovan-REVISION`. Onu buradaki ilk satıra yazın. Ad yanlışsa hiçbir şey taşınmaz:
+
+   ```sh
+   new="$HOME/.local/kovan-REVISION"
+   old="$HOME/.local/kovan-before"
+   "$new/bin/kovan" --version && mkdir -p "$old/bin" "$old/lib/kovan" &&
+     mv "$HOME/.local/bin/kovan" "$old/bin/kovan" &&
+     mv "$HOME/.local/lib/kovan/tmux" "$old/lib/kovan/tmux" &&
+     cp "$new/bin/kovan" "$HOME/.local/bin/kovan" &&
+     cp "$new/lib/kovan/tmux" "$HOME/.local/lib/kovan/tmux"
+   "$HOME/.local/bin/kovan" --version
+   ```
+
+2. Açık duran bir kenar çubuğu ya da masa hâlâ eski programdır. Orada **q** tuşuna basıp yeniden açın; kenar çubuğu için `kovan open`.
+3. Geri dönmek için `~/.local/kovan-before/bin/kovan` programını başlatın ya da iki dosyasını aynı yolla geri taşıyın. Eski sürümü artık istemiyorsanız `~/.local/kovan-before/` ve `~/.local/kovan-REVISION/` klasörlerini silin.
+
+`machine-operator.toml` ve `activity.toml` dosyaları `~/.local/lib/kovan/` içindedir. Yerlerinde kalırlar ve onları yalnız `~/.local` içindeki program okur. Ubuntu paketi kullanıyorsanız bunun yerine yeni `.deb` dosyasını eskisinin üstüne kurun.
+
 ## KOVAN'ı kaldırın
 
 KOVAN'ın arka planda çalışan bir servisi yoktur ve kabuk ayarlarınıza dokunmaz. Kaldırmak, oturumlarını kapatıp dosyalarını silmek demektir.

@@ -82,4 +82,15 @@ fi
 tmux -L "$name" select-pane -t "$pane" -T 'ambiguous'
 wait_for_text "$side" UNKNOWN
 [[ $(contents "$pane") == original-pane ]] || fail
+# NO_COLOR of whoever opens the sidebar counts, also on a server that began without it. The words and marks stay.
+coloured() { tmux -L "$name" capture-pane -e -p -t "$side" | grep -E $'\x1b\\[([0-9]+;)*(3[0-8]|4[0-8]|9[0-7])[;m]' >/dev/null; }
+coloured || fail "the sidebar has no colour to lose"
+tmux -L "$name" send-keys -t "$side" q
+for ((attempt = 0; attempt < 100; attempt++)); do [[ -z $(sidebar_id) ]] && break; sleep 0.05; done
+NO_COLOR=1 "$bin" -L "$name" open
+side=$(sidebar_id)
+wait_for_text "$side" 'Test agent'
+wait_for_text "$side" UNKNOWN
+if coloured; then fail "NO_COLOR did not reach the sidebar"; fi
+echo 'PASS  NO_COLOR reaches a sidebar on a running server'
 echo 'PASS  classification, isolated tmux, sidebar transitions, idempotence, focus and original pane'
