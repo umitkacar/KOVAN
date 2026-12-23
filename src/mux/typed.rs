@@ -344,13 +344,15 @@ impl Typed {
             }
             let now = Instant::now();
             let holds = !self.held.is_empty();
-            if holds && now >= self.held_until {
-                let bytes = std::mem::take(&mut self.held);
-                self.give(&bytes);
-                continue;
-            }
             let until = if holds { end.min(self.held_until) } else { end };
             let read = match self.from.try_recv() {
+                // Only when nothing lies here. A computer under load comes back late, and the rest of the key has come
+                // long ago: an arrow would become Escape, which stops an agent, and two letters.
+                Err(_) if holds && now >= self.held_until => {
+                    let bytes = std::mem::take(&mut self.held);
+                    self.give(&bytes);
+                    continue;
+                }
                 Err(TryRecvError::Empty) => {
                     let read = self.from.recv_timeout(until.saturating_duration_since(now));
                     self.silent += now.elapsed();
@@ -362,6 +364,12 @@ impl Typed {
             match read {
                 Ok(bytes) if bytes.is_empty() => return Ok(self.event(Kind::Woken)),
                 Ok(bytes) => {
+                    // Behind an Escape that has waited long enough a letter is a key of its own.
+                    let late = now >= self.held_until && self.held == b"\x1b";
+                    if late && !matches!(bytes[0], b'[' | b'O') {
+                        self.held.clear();
+                        self.give(b"\x1b");
+                    }
                     self.at_once = std::mem::take(&mut self.silent) < QUIET;
                     self.held.extend(bytes);
                     self.sort();
@@ -1035,6 +1043,39 @@ mod tests {
         typed.again(rest);
         for (bytes, kind) in [(&b"\r"[..], Keys), (b"cd", Keys), (b"e", Keys)] {
             assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
+        }
+    }
+
+    #[test]
+    fn a_rest_that_lies_here_already_is_never_too_late() {
+        for (key, first) in [
+            (&b"\x1b[A"[..], 1),
+            (b"\x1bOB", 1),
+            (b"\x1b[200~p\r1\x1b[201~", 1),
+            (b"\x1b[1;2A", 4),
+            ("\u{11f}".as_bytes(), 1),
+        ] {
+            let (terminal, mut typed) = Terminal::open();
+            // The computer did something else for longer than half a key waits.
+            typed.held.extend(&key[..first]);
+            typed.held_until = Instant::now();
+            terminal.sends(&key[first..]);
+            assert_eq!(got(&mut typed).0, key);
+            rest(&mut typed);
+        }
+        // Escape is a key, however late we look, and a letter that was typed behind it is another one.
+        for lies_here in [false, true] {
+            let (terminal, mut typed) = Terminal::open();
+            typed.held.extend(b"\x1b");
+            typed.held_until = Instant::now();
+            if lies_here {
+                terminal.sends(b"y");
+            }
+            assert_eq!(got(&mut typed), (b"\x1b".to_vec(), Keys));
+            if !lies_here {
+                terminal.sends(b"y");
+            }
+            assert_eq!(got(&mut typed), (b"y".to_vec(), Keys));
         }
     }
 
