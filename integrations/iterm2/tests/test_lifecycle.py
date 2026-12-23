@@ -2,7 +2,7 @@
 
 211: after a server restart the same pane ids come back for other panes; the front end tells lifetimes apart by
 (server PID, start time), KOVAN's Pin identity, marks every tab of the old lifetime stale and never maps the new %N
-onto an old tab. 209 detach/reattach is evidenced live against the HPZ endpoint (reports/E2E-hpz-machines-...)."""
+onto an old tab. 209 detach/reattach was seen live against a second computer."""
 import subprocess
 import unittest
 

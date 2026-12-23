@@ -364,7 +364,7 @@ class NativeKeys(unittest.TestCase):
         self.assertNotIn("<script", body)
 
     def test_review_heading_escapes_the_path(self):
-        # kadi #226 LATER: a file name can hold markup; the heading and the file list show it as text.
+        # A file name can hold markup; the heading and the file list show it as text.
         from kovan_iterm2 import views
         document = fixture("review")
         document["files"][0]["path"] = "<b>x</b>&y.md"
@@ -400,7 +400,7 @@ class NativeKeys(unittest.TestCase):
         self.skipTest("Demo lifecycle and focus belong to the native terminal, outside script-free views.")
 
     # Managed-session prefix chords: under tmux -CC they reach the program, so `kovan-iterm2 keys` sends them through
-    # this client's iTerm2 gateway (ManagedSessionKeys below; live evidence in reports/SPIKE-keys-tonyukuk-20261220).
+    # this client's iTerm2 gateway (ManagedSessionKeys below; seen live on 2026-12-20).
     def test_managed_session_ctrl_b_d_l171(self):
         from kovan_iterm2 import tmux_keys
         self.assertEqual(tmux_keys.command("detach"), "detach-client")
@@ -416,8 +416,8 @@ class NativeKeys(unittest.TestCase):
 
 class ManagedSessionKeys(unittest.TestCase):
     """PARITY rows 148-150: under tmux -CC Ctrl-b reaches the program, so `kovan-iterm2 keys` sends the fixed tmux
-    command through this client's own iTerm2 gateway. Live evidence (private server, real iTerm2): reports/
-    SPIKE-keys-tonyukuk-20261220 (new-window -> native tab; resize-pane -Z toggles window_zoomed_flag; detach-client ->
+    command through this client's own iTerm2 gateway. Seen live on 2026-12-20 with a private server
+    and the real iTerm2 (new-window -> native tab; resize-pane -Z toggles window_zoomed_flag; detach-client ->
     0 clients, panes and pids unchanged). Here: the fixed command set, the refusals, and that nothing else is sendable."""
 
     def test_the_three_prefix_keys_map_to_fixed_tmux_commands(self):

@@ -2148,7 +2148,7 @@ mod tests {
             ),
             ("1 background agent (22m)", "working"),
             ("12 background agents", "working"),
-            // Footers captured from live HPZ Claude Code panes (2026-12-18).
+            // Footers captured from live Claude Code panes on Linux (2026-12-18).
             (
                 "⏵⏵ bypass permissions on · 2 background tasks · ← 5 agents · ↓ to manage",
                 "working",

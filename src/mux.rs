@@ -1648,8 +1648,8 @@ mod tests {
             format!("kovan 0.9.0 ({rev}, build ci-42)")
         );
         assert_eq!(
-            version_line("0.9.0", None, Some("2026.12.19+hpz")),
-            "kovan 0.9.0 (build 2026.12.19+hpz)"
+            version_line("0.9.0", None, Some("2026.12.19+local")),
+            "kovan 0.9.0 (build 2026.12.19+local)"
         );
     }
     #[test]
@@ -1764,7 +1764,7 @@ mod tests {
     }
     #[test]
     fn a_target_name_resolves_to_exactly_one_session_id() {
-        let listing = "$0 hpz\n$4 studio room\n$5 $1\n$6 =x\n$7 a b\n$8 a b\n$9 %9\nbad line\n";
+        let listing = "$0 work\n$4 studio room\n$5 $1\n$6 =x\n$7 a b\n$8 a b\n$9 %9\nbad line\n";
         assert_eq!(resolve_sid(listing, "studio room").unwrap(), "$4");
         // A name that looks like an id or a target prefix is still matched as a name.
         assert_eq!(resolve_sid(listing, "$1").unwrap(), "$5");

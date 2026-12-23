@@ -155,7 +155,7 @@ the **same machine and server** in priority order:
 ```toml
 [[machine]]
 name = "Mac"
-ssh = ["Mac-dl380", "Mac-wifi", "Mac-ts"]
+ssh = ["Mac-ethernet", "Mac-wifi", "Mac-ts"]
 ```
 
 KOVAN follows the order you supply. Empty lists, blank aliases and duplicate
