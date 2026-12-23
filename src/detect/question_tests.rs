@@ -424,6 +424,13 @@ fn rows_of_the_agent_make_no_other_question() {
     // A mark there: two marked ones are no list, and still a question.
     let q = with(choice, "One file, no server", "❯ One file");
     assert_eq!(q, unknown());
+    // A description like the line above the command: nobody can tell where the command begins.
+    let q = with(
+        "claude-command",
+        " Remove the build output",
+        &format!("  {}", "╌".repeat(20)),
+    );
+    assert_eq!(q, unknown());
     // A row that looks like a turn hides nothing.
     let q = with(choice, "One file, no server", "* One file…");
     assert_eq!(q.kind, Kind::Choice);
