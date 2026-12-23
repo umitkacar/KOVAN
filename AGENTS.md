@@ -1,6 +1,6 @@
 # KOVAN repository responsibilities
 
-On 2026-12-16, the owner of [umitkacar/KOVAN](https://github.com/umitkacar/KOVAN)
+On 2026-12-16, the owner of [umitkacar/kovan-z](https://github.com/umitkacar/kovan-z)
 designated **kovan-master** as the sole maintainer responsible for KOVAN.
 This covers both the local repository and its GitHub remote. The maintainer
 owns triage, implementation, review, tests, documentation, commits, branch

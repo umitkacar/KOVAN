@@ -14,7 +14,7 @@ VERSION = re.search(r'^version = "([0-9][a-zA-Z0-9.+-]*)"$',
                     (ROOT / "Cargo.toml").read_text(), re.M)[1]
 # One line as `ssh-keygen -Y verify` reads it. Only the public half of the key.
 SIGNER = re.compile(r'kovan-release namespaces="kovan-release" ssh-ed25519 [A-Za-z0-9+/]+=*\n')
-BASE = f"https://github.com/umitkacar/KOVAN/releases/download/v{VERSION}"
+BASE = f"https://github.com/umitkacar/kovan-z/releases/download/v{VERSION}"
 
 
 def checksum(data):
@@ -68,7 +68,7 @@ def npm(targets, dest):
         "description": "One tmux workspace for your coding agents",
         "license": "Apache-2.0", "engines": {"node": ">=18"},
         "os": ["linux", "darwin"], "cpu": ["x64", "arm64"],
-        "repository": {"type": "git", "url": "git+https://github.com/umitkacar/KOVAN.git"},
+        "repository": {"type": "git", "url": "git+https://github.com/umitkacar/kovan-z.git"},
         "bin": {"kovan": "kovan.cjs"},
     }
     content = {"package.json": (json.dumps(package, indent=2) + "\n").encode(),
@@ -91,7 +91,7 @@ def npm(targets, dest):
 def formula(digests):
     return f'''class Kovan < Formula
   desc "Local tmux workspace for coding agents"
-  homepage "https://github.com/umitkacar/KOVAN"
+  homepage "https://github.com/umitkacar/kovan-z"
   version "{VERSION}"
   license "Apache-2.0"
 

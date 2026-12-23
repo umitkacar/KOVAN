@@ -11,16 +11,16 @@ Use a regular terminal outside tmux. You can try the demo without a model accoun
 | A matching native archive | Extract it and run `bash Install.command` | Runtime libraries for the build host |
 | A local Ubuntu package | Install the `.deb` with APT | Administrator access on the target machine |
 
-The source installer is available in this repository. The package targets below build local artifacts. Check [GitHub Releases](https://github.com/umitkacar/KOVAN/releases) for published files before relying on a downloadable binary.
+The source installer is available in this repository. The package targets below build local artifacts. Check [GitHub Releases](https://github.com/umitkacar/kovan-z/releases) for published files before relying on a downloadable binary.
 
 [Native package availability](distribution.md) · [Run a check-up](cli.md#doctor-and-check-up)
 
 ## Install from source
 
-After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.5 at 92dc6096](https://github.com/umitkacar/KOVAN/commit/92dc609616e687a998999e6f64656521a0976774), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.5 at 92dc6096](https://github.com/umitkacar/kovan-z/commit/92dc609616e687a998999e6f64656521a0976774), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 ```
 
 The command checks the toolchain before downloading, then runs `doctor --smoke`
@@ -49,8 +49,8 @@ brew install rust pkgconf bison libevent
 If the shell cannot find Cargo or rustc, the installer checks `$CARGO_HOME/bin` (by default `~/.cargo/bin`). This adjustment lasts only for the installer. On macOS the source build uses the static libevent archive supplied by Homebrew. The packaged core uses system libraries at runtime.
 
 ```sh
-git clone --depth 1 https://github.com/umitkacar/KOVAN.git
-cd KOVAN
+git clone --depth 1 https://github.com/umitkacar/kovan-z.git
+cd kovan-z
 bash Install.command
 "$HOME/.local/bin/kovan" demo
 ```

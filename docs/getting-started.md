@@ -37,8 +37,8 @@ KOVAN ships two executables that must stay together: the Rust client `kovan` and
 Run these in a regular terminal outside tmux:
 
 ```sh
-git clone https://github.com/umitkacar/KOVAN.git
-cd KOVAN
+git clone https://github.com/umitkacar/kovan-z.git
+cd kovan-z
 cargo fetch --locked      # the only step that uses the network
 make                      # builds target/core/tmux, then target/release/kovan
 export PATH="$PWD/target/release:$PATH"
@@ -138,7 +138,7 @@ After acceptance, go to the destination pane and give the agent its instructions
 ## 5. Keep everything in one rail
 
 > [!IMPORTANT]
-> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/kovan-z/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
 
 When you have several sessions, the desk keeps one navigation rail on the left and a live view of the selected pane on the right. Run it from a regular terminal outside tmux, at least 60 columns wide:
 

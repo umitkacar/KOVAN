@@ -7,7 +7,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-PUBLIC = "https://github.com/umitkacar/KOVAN/blob/main/"
+PUBLIC = "https://github.com/umitkacar/kovan-z/blob/main/"
 
 
 def guide_links(page):

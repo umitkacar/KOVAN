@@ -34,7 +34,7 @@ install_immutable_source() (
             printf 'Missing %s. This preview builds from source.\n' "$tool" >&2
             echo 'Ubuntu: install build-essential pkg-config bison libevent-dev libncurses-dev curl and Rust 1.89+ with Cargo.' >&2
             echo 'macOS: install Xcode Command Line Tools, then brew install rust pkgconf bison libevent.' >&2
-            echo 'https://github.com/umitkacar/KOVAN/blob/main/docs/install.md#install-from-source' >&2
+            echo 'https://github.com/umitkacar/kovan-z/blob/main/docs/install.md#install-from-source' >&2
             exit 1
         fi
     done
@@ -46,7 +46,7 @@ install_immutable_source() (
     cd "$work"
     printf 'Building the KOVAN source preview in %s\n' "$work"
     curl --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 180 -fsSL \
-        "https://codeload.github.com/umitkacar/KOVAN/tar.gz/$revision" -o source.tar.gz
+        "https://codeload.github.com/umitkacar/kovan-z/tar.gz/$revision" -o source.tar.gz
     gzip -dc source.tar.gz > source.tar
     if command -v sha256sum >/dev/null; then
         digest=$(sha256sum < source.tar)

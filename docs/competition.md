@@ -8,7 +8,7 @@ The [14 December record](comparison-archive.md#evidence-matrix) preserves the or
 
 ## Evidence matrix
 
-**Documented coverage across configurations.** An isolated macOS run of [the 0.9 candidate](https://github.com/umitkacar/KOVAN/tree/5cf7c125e002608619a4f145366d13fe70061804) reproduced 15 of the 19 KOVAN checks. The four remaining checks depend on the platform, a configured GitHub client or access to an SSH lab.
+**Documented coverage across configurations.** An isolated macOS run of [the 0.9 candidate](https://github.com/umitkacar/kovan-z/tree/5cf7c125e002608619a4f145366d13fe70061804) reproduced 15 of the 19 KOVAN checks. The four remaining checks depend on the platform, a configured GitHub client or access to an SSH lab.
 
 **A** and **B** refer to the two [checks in each category](comparison.md#method). A dash means the selected sources did not establish the feature. The last row before the total has a single possible point.
 
@@ -42,7 +42,7 @@ The [14 December record](comparison-archive.md#evidence-matrix) preserves the or
 
 | Product | Documented launch path | What the operator needs |
 | --- | --- | --- |
-| [KOVAN 0.9](https://github.com/umitkacar/KOVAN/blob/5cf7c125e002608619a4f145366d13fe70061804/src/mux.rs#L514) | Separate steps | `kovan start` opens a workspace. Choose a folder, then start the agent and supply the task yourself. |
+| [KOVAN 0.9](https://github.com/umitkacar/kovan-z/blob/5cf7c125e002608619a4f145366d13fe70061804/src/mux.rs#L514) | Separate steps | `kovan start` opens a workspace. Choose a folder, then start the agent and supply the task yourself. |
 | [tmux](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/tmux.1#L3770-L3780) | Generic process launch | `new-window -c` takes a working directory, executable and arguments. The installed agent CLI must accept an initial prompt. |
 | [Herdr](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/cli-reference.mdx#L350-L359) | Existing shell pane | Prepare a pane in the folder first. `agent start` launches the provider with its arguments there. |
 | [Orca](https://github.com/stablyai/orca/blob/65664f0d64343b62d5a10459852587c4e475f772/docs/site/content/docs/cli/orchestration.mdx#L45-L58) | Task-based worker launch | `worker-start` uses an existing task and a selected worktree. Depending on settings, the worker can open in chat or a terminal. |
@@ -74,7 +74,7 @@ In the [manual application outage procedure](network-test.md#manual-application-
 
 | Tool | Finding and scoring decision |
 | --- | --- |
-| [KOVAN 0.9](../README.md) | The [0.8 baseline](https://github.com/umitkacar/KOVAN/tree/13ff7e960c490bd4c95ef710434a93660b3b3aa5) covered [local servers](../tests/machines.sh), duplicate proposals and stale targets. The [two-computer trial](#two-computer-trial) adds the live management point for Remote B. |
+| [KOVAN 0.9](../README.md) | The [0.8 baseline](https://github.com/umitkacar/kovan-z/tree/13ff7e960c490bd4c95ef710434a93660b3b3aa5) covered [local servers](../tests/machines.sh), duplicate proposals and stale targets. The [two-computer trial](#two-computer-trial) adds the live management point for Remote B. |
 | [tmux](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/tmux.1#L6295-L6300) | A bell highlights a window. [Alert navigation](https://github.com/tmux/tmux/blob/037105eafd2b63b05a108277d377048188c710aa/tmux.1#L3954-L3962) can jump to it. Both qualify for Attention under the original wording. Neither identifies an agent's work state. This upstream manual can differ from the bundled core. |
 | [Herdr](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/README.md) | [Agent prompts and waits](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/cli-reference.mdx#L345-L363) support dispatch with bounded state observation. [Restore behavior](https://github.com/herdrdev/herdr/blob/fc0f99a5c54e40e60270c4f91c20ebaef03bb924/docs/next/website/src/content/docs/session-state.mdx) distinguishes preserved screens from resumed conversations. Our sources did not establish a first-party desktop browser or either code review check. |
 | [Orca](https://github.com/stablyai/orca/blob/65664f0d64343b62d5a10459852587c4e475f772/README.md) | [Runs, tasks and dispatches](https://github.com/stablyai/orca/blob/65664f0d64343b62d5a10459852587c4e475f772/docs/site/content/docs/cli/orchestration.mdx) support scoped completion, decisions and waits. [Session restore](https://github.com/stablyai/orca/blob/65664f0d64343b62d5a10459852587c4e475f772/docs/site/content/docs/model/session-restore.mdx) provides retained context. A full score says nothing about whether a specific interrupted process survives. |

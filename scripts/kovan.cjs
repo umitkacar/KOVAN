@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 const { join } = require('node:path');
 const target = { 'linux:x64': 'Linux-x86_64', 'darwin:arm64': 'Darwin-arm64' }[process.platform + ':' + process.arch];
 if (!target || (process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime)) {
-  console.error('KOVAN requires Linux x64 with glibc or macOS arm64. See https://github.com/umitkacar/KOVAN/blob/main/docs/install.md');
+  console.error('KOVAN requires Linux x64 with glibc or macOS arm64. See https://github.com/umitkacar/kovan-z/blob/main/docs/install.md');
   process.exit(1);
 }
 const program = join(__dirname, 'native', target, 'release', 'kovan');

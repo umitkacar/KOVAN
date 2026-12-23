@@ -105,7 +105,7 @@ Architecture: {arch}
 Section: utils
 Priority: optional
 Maintainer: KOVAN Maintainers <28272120+umitkacar@users.noreply.github.com>
-Homepage: https://github.com/umitkacar/KOVAN
+Homepage: https://github.com/umitkacar/kovan-z
 Depends: {deps.split('=', 1)[1]}
 Description: Local terminal workspace for coding agents
  Monitor tasks and run interactive sessions with a private tmux core.

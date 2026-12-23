@@ -31,7 +31,7 @@ kovan_install() (
             cat "$KOVAN_ARCHIVE_DIR/$file" > "$file"
         else
             curl --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 180 -fsSL \
-                "https://github.com/umitkacar/KOVAN/releases/download/v$version/$file" -o "$file"
+                "https://github.com/umitkacar/kovan-z/releases/download/v$version/$file" -o "$file"
         fi || { echo "Cannot get $file. Nothing was installed." >&2; exit 1; }
     done
     if [ -n "$signer" ]; then

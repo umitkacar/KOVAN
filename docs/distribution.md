@@ -16,7 +16,7 @@ A release contains the KOVAN client and its own tmux core. The native builds sup
 | Homebrew | `brew install umitkacar/tap/kovan` | Planned. Requires the published tap and both hosted archives |
 | Shell | Release-specific `install.sh` served over HTTPS | Requires the generated installer and both hosted archives |
 
-Use the [release list](https://github.com/umitkacar/KOVAN/releases) to check what is actually published. An unpublished package name can be claimed by someone else. Do not run an unverified npm package, tap or domain. Until publication use the [source instructions](install.md#install-from-source).
+Use the [release list](https://github.com/umitkacar/kovan-z/releases) to check what is actually published. An unpublished package name can be claimed by someone else. Do not run an unverified npm package, tap or domain. Until publication use the [source instructions](install.md#install-from-source).
 
 ## Check an installation
 

@@ -1,4 +1,13 @@
 <p align="center">
+  <img src="docs/media/logo.png" width="120" alt="The logo: a golden honeycomb cell with the letter K, and a worker bee">
+</p>
+<h1 align="center">Kovan-Z</h1>
+<p align="center">
+  <strong>English</strong> · <a href="README.tr.md">Türkçe</a> · <a href="https://github.com/umitkacar/kovan-z-app">iPhone app</a><br>
+  <sub>The program and its command are called <code>kovan</code>.</sub>
+</p>
+
+<p align="center">
   <img src="docs/kovan.svg" width="100%" alt="KOVAN — one terminal for your coding agents. Design needs a decision, tests are running, release notes are done.">
 </p>
 
@@ -22,6 +31,15 @@
   <a href="#documentation">Docs</a>
 </p>
 
+<p align="center">
+  <img src="docs/media/mac-workspace-en.png" width="100%" alt="KOVAN in a Terminal window on macOS. The sidebar lists six agents: one waits for approval, two work, one is unread. Beside it Claude Code asks whether it may commit its change.">
+</p>
+<p align="center"><sub>A real window on macOS: Claude Code in a sample project, with sample answers.</sub></p>
+
+<p align="center">
+  <img src="docs/media/mac-board-en.png" width="100%" alt="The task board with six tasks in four lanes: to do, doing, review and done">
+</p>
+
 [![Offline terminal demo. The design agent pauses for a decision. Search for api, switch to the tests and inspect the board.](docs/media/sidebar.gif)](docs/media/kovan-tour.mp4)
 
 <p align="center">
@@ -42,7 +60,7 @@ On macOS, see the [optional native iTerm2 preview](docs/iterm2.md#install-with-o
 Install the [build tools](docs/install.md#install-from-source) once, including Rust 1.89+ and Cargo. Run this in a regular terminal outside tmux.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
@@ -54,8 +72,8 @@ existing command stays unchanged.
 To build the current checkout instead, use a separate installation directory.
 
 ```sh
-git clone --depth 1 https://github.com/umitkacar/KOVAN.git
-cd KOVAN
+git clone --depth 1 https://github.com/umitkacar/kovan-z.git
+cd kovan-z
 prefix="$HOME/.local/kovan-alpha5"
 bash Install.command "$prefix"
 export PATH="$prefix/bin:$PATH"
@@ -90,7 +108,7 @@ kovan demo
 
 The checkout installer builds the Rust client and its matching tmux 3.8a core together. It leaves shell profiles unchanged. Choose a fresh prefix for each version. See [retry behavior](docs/install.md#install-from-source) if a copy was interrupted.
 
-[Archive and Ubuntu package instructions](docs/install.md) · [Check published releases](https://github.com/umitkacar/KOVAN/releases) · [Build instructions](docs/terminal-guide.md#build-both-components)
+[Archive and Ubuntu package instructions](docs/install.md) · [Check published releases](https://github.com/umitkacar/kovan-z/releases) · [Build instructions](docs/terminal-guide.md#build-both-components)
 
 Open `docs/index.html` from the checkout for the offline presentation, or [export a single HTML file](docs/examples.md#take-the-tour-offline).
 
@@ -282,6 +300,6 @@ See [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock) for the direct and tra
 
 ## Contributing
 
-[Open an issue](https://github.com/umitkacar/KOVAN/issues) with the KOVAN version, tmux version, operating system, terminal dimensions and a minimal reproduction. Remove credentials, private paths and conversation content from screenshots. For a change, include a focused test or describe the interactive check you performed.
+[Open an issue](https://github.com/umitkacar/kovan-z/issues) with the KOVAN version, tmux version, operating system, terminal dimensions and a minimal reproduction. Remove credentials, private paths and conversation content from screenshots. For a change, include a focused test or describe the interactive check you performed.
 
 KOVAN’s original code is distributed under [Apache 2.0](LICENSE). Upstream notices continue to apply to included code. The project is independent of the upstream maintainers.

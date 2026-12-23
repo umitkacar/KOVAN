@@ -26,7 +26,7 @@ After the initial dependency fetch the Make targets use local inputs. An existin
 | `make check` | Check formatting and Clippy, then run check-core |
 | `python3 scripts/check-docs.py` | Check local guide links, coverage totals and the offline comparison data |
 
-Build the core first if invoking Cargo tests directly. If your branch includes the [source replay change](https://github.com/umitkacar/KOVAN/pull/1), run `TMUX_ARCHIVE=/path/to/tmux-3.8a.tar.gz make check` to test against that exact release tarball. A green documentation check alone does not verify a live installation.
+Build the core first if invoking Cargo tests directly. If your branch includes the [source replay change](https://github.com/umitkacar/kovan-z/pull/1), run `TMUX_ARCHIVE=/path/to/tmux-3.8a.tar.gz make check` to test against that exact release tarball. A green documentation check alone does not verify a live installation.
 
 ## Computer Use walkthrough
 

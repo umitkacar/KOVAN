@@ -3,7 +3,7 @@
 # The desk
 
 > [!IMPORTANT]
-> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/kovan-z/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
 
 `kovan desk` lists agent states across a tmux server. Search with **/**, navigate with the arrow keys and press **q** to exit. The monitor never attaches a client, changes focus or forwards input.
 

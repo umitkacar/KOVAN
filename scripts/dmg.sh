@@ -14,7 +14,7 @@ printf '%s\n' "KOVAN $version" "" "Open Install.command to install for your acco
     "No administrator access is required." \
     "Then run ~/.local/bin/kovan doctor in Terminal." \
     "If macOS blocks this build, use the source installation instead." \
-    "https://github.com/umitkacar/KOVAN/blob/main/docs/install.md" > "$root/Read me.txt"
+    "https://github.com/umitkacar/kovan-z/blob/main/docs/install.md" > "$root/Read me.txt"
 [[ ! -e $out/dist/$name.dmg && ! -L $out/dist/$name.dmg ]] || {
     echo "Choose a fresh output directory for a new DMG." >&2
     exit 1

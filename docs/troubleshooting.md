@@ -228,4 +228,4 @@ Configuration and recovery for machines are covered in [Machine desk](machines.m
 | `invalid inbox snapshot` · `duplicate host label` | Not an inbox JSON file, or a label used twice | Re-export with `kovan inbox --all --json`. Use distinct labels |
 | `one or more snapshots were incomplete` | A source inbox was exported with errors | Re-export that host and check its exit status |
 
-[Report a reproducible issue](https://github.com/umitkacar/KOVAN/issues) with a disposable example, or follow the [private reporting instructions](../SECURITY.md).
+[Report a reproducible issue](https://github.com/umitkacar/kovan-z/issues) with a disposable example, or follow the [private reporting instructions](../SECURITY.md).

@@ -41,7 +41,7 @@ The examples use their own `kovan-demo` socket and `demo` session. Reserve that 
 ### One window, two surfaces
 
 > [!IMPORTANT]
-> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/KOVAN/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
+> **Shared tmux server?** Use `kovan desk` to monitor without attaching a client. Older builds affected by [#17](https://github.com/umitkacar/kovan-z/issues/17) need `kovan -S /absolute/socket desk --groups teams.toml --monitor` with your own paths.
 
 Run `kovan desk` to check who needs you without changing focus or window size. On your own server, `kovan desk --interactive` keeps the team list on the left and a live terminal on the right. Each `[[machine]]` entry defaults to monitoring. Set `input = true` only for a personal endpoint where you intend to type. Managed endpoints always refuse interactive joins.
 
@@ -178,8 +178,8 @@ The text and self-contained HTML views show age at export. They never initiate a
 ```sh
 kovan review
 kovan review --staged
-kovan review --prs --repo umitkacar/KOVAN
-kovan review --pr 1 --repo umitkacar/KOVAN
+kovan review --prs --repo umitkacar/kovan-z
+kovan review --pr 1 --repo umitkacar/kovan-z
 ```
 
 Use **n / p** to jump between files, **j / k** to scroll, **h / l** to pan and **?** for help. Piping the output gives plain text. Local review uses Git. The optional GitHub views use your configured [GitHub CLI](https://github.com/cli/cli) and are read-only. The PR list shows up to 50 open requests. Metadata and patches come from separate requests and can change while loading.

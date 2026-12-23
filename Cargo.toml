@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.89"
 description = "A local tmux workspace for agent attention, task boards and code review"
 license = "Apache-2.0"
-repository = "https://github.com/umitkacar/KOVAN"
+repository = "https://github.com/umitkacar/kovan-z"
 publish = false
 
 [dependencies]

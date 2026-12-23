@@ -18,7 +18,7 @@ Home ekranı ile `inbox` ve `wait` metin çıktılarında `blocked` için **SİZ
 ## Kurulum (Ubuntu ve macOS)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umitkacar/KOVAN/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 kovan doctor
 kovan demo
 ```

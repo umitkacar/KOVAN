@@ -23,8 +23,8 @@ Gerekenler (Ubuntu): Rust 1.89+ ve Cargo, `build-essential`, `pkg-config`, `biso
 tmux dışındaki normal bir terminalde:
 
 ```sh
-git clone https://github.com/umitkacar/KOVAN.git
-cd KOVAN
+git clone https://github.com/umitkacar/kovan-z.git
+cd kovan-z
 cargo fetch --locked      # ağı kullanan tek adım
 make                      # önce target/core/tmux, sonra target/release/kovan
 export PATH="$PWD/target/release:$PATH"
