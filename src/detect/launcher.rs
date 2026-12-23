@@ -47,7 +47,7 @@ fn executable(_: u32) -> Option<std::path::PathBuf> {
 
 pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
     let name = command.rsplit('/').next()?;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if pane_pid != 0 && (jobs::supported(name) || jobs::shell_executable(pane_pid)) {
         return jobs::lookup(pane_pid);
     }
@@ -363,7 +363,7 @@ mod jobs {
         launcher(chain.first().unwrap_or(pane), leader).then_some(chain)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn lookup(pid: u32) -> Option<&'static str> {
         find(pid).map(|(kind, _)| kind)
     }
