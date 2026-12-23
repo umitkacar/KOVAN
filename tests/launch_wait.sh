@@ -20,7 +20,7 @@ export PATH="$root/bin:$PATH"
 
 # A stand-in named claude that runs the given lines, then reads: whatever is typed into her lands in the file "typed".
 agent() {
-    printf '#!/bin/sh\nstate() { "%s" report claude "$1"; }\n%s\nexec cat >>"%s/typed"\n' "$bin" "$1" "$root" >"$root/bin/claude"
+    printf '#!/bin/sh\nstate() { "%s" report claude "$1"; }\n%s\ncat >>"%s/typed"\n' "$bin" "$1" "$root" >"$root/bin/claude"
     chmod 700 "$root/bin/claude"
 }
 # launch CODE [flags]: runs without a terminal and wants this exit code; the object is in $out.
@@ -72,10 +72,13 @@ grep -qF "$taken" "$root/err" || fail "the other agent is not named: $(cat "$roo
 [[ $(sessions) == $((before + 1)) ]] || fail "a start that was stopped has started something"
 "$bin" launch claude "$dir" 'Check the draft' --yes --shared --wait --json </dev/null >/dev/null 2>&1 || fail "--shared"
 
+# She can end before, between and after the marks that KOVAN gives a new pane.
 before=$(sessions)
-agent 'echo "not signed in"; exit 1'
-launch 1
-is '.outcome=="ended" and .last_line=="not signed in"'
+for pause in '' '' '' '' '' '' 'sleep .01;' 'sleep .02;' 'sleep .05;' 'sleep .1;' 'sleep .3;'; do
+    agent "$pause echo 'not signed in'; exit 1"
+    launch 1
+    is '.outcome=="ended" and .last_line=="not signed in"'
+done
 [[ $(sessions) == "$before" ]] || fail "an ended program leaves its session"
 
 agent ':'
