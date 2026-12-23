@@ -7,6 +7,7 @@ out=${1:?build directory}
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
 name="kovan-$version-$(uname -s)-$(uname -m)"
 testroot=$(mktemp -d "${TMPDIR:-/tmp}/kv-pkg.XXXXXX")
+builder=$HOME
 export HOME="$testroot" XDG_STATE_HOME="$testroot/state" SHELL=/bin/sh
 socket="$testroot/t"
 core="$out/core/tmux"
@@ -43,6 +44,15 @@ if "$bundle/Install.command" "$testroot/wrong" > "$testroot/log" 2>&1; then exit
 grep -q 'unsupported-architecture' "$testroot/log"
 [[ ! -e $testroot/wrong ]] || fail
 echo 'PASS archive, notices, installed client, repeat installation and corrupt payload refusal'
+# Whoever builds the same commit again gets the same file, also a second later and in another folder.
+twice="$testroot/twice"
+mkdir -p "$twice/release" "$twice/core"
+cp "$out/release/kovan" "$twice/release/"
+cp "$core" "$out/core/libevent-COPYING" "$twice/core/"
+sleep 1.1
+again() { HOME=$builder python3 -IB scripts/package.py "$twice" "$1" >"$testroot/log" 2>&1 && cmp "$out/dist/$2" "$twice/dist/$2"; }
+(umask 077; again package "$name.tar.gz") || fail 'a second archive differs'
+echo 'PASS a second archive is the same file'
 if [[ ${2:-} == deb ]]; then
     file="kovan_${version}-1_$(dpkg --print-architecture).deb"
     (cd "$out/dist" && verify "$file.sha256")
@@ -53,4 +63,6 @@ if [[ ${2:-} == deb ]]; then
     grep -q '=== crossterm ' "$testroot/deb/usr/share/doc/kovan/copyright"
     [[ -z $(find "$testroot/deb" -perm -0022 -print -quit) ]] || fail
     echo 'PASS deb metadata, extracted executable pair and directory permissions'
+    (umask 077; again deb "$file") || fail 'a second Debian package differs'
+    echo 'PASS a second Debian package is the same file'
 fi
