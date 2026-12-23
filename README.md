@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/kovan.svg" width="100%" alt="KOVAN — one terminal for your coding agents. Design needs a decision, tests are running, release notes are done.">
+  <img src="docs/media/hive-en.gif" width="100%" alt="Kovan-Z: one terminal for your coding agents. A hive with its queen; four worker bees fly between the comb and the flowers, and one of them dances.">
 </p>
 
 <p align="center">

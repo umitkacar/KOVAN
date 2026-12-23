@@ -8,6 +8,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/media/hive-tr.gif" width="100%" alt="Kovan-Z: kod yazan ajanlarınız için tek terminal. Kraliçesiyle bir kovan; dört işçi arı petekle çiçekler arasında uçuyor, biri dans ediyor.">
+</p>
+
+<p align="center">
   <strong>Claude Code, Codex ve kabuklarınız tek bir tmux çalışma alanında.</strong><br>
   Sizi bekleyen paneli bulun, yanıtlayın, görevi incelemeye kadar izleyin.
 </p>
