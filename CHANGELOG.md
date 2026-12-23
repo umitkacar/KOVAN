@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The same package twice.** A package holds the time of its commit and not that of the build. Whoever builds the same commit with the same tools can compare one number with that of the published file.
 - **What does this agent ask?** `kovan question PIN` prints the question on the screen of Claude Code or Codex: its heading, the command, the choices. It reads only, every row is as it stands there, and it says when something is missing. [Fields](docs/json-api.md#question)
 - **A question is not hidden by its own words.** A row inside a dialog of Claude Code that looks like a running turn made KOVAN say WORKING while the dialog waited. It reads NEEDS YOU now.
 - **Three questions of Claude Code are no longer overlooked.** A question where several answers can be taken, a new MCP server at the start, and a choice in a pane of 40 columns read NEEDS YOU. Before, KOVAN showed them as unknown or as standby.

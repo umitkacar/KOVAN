@@ -1,5 +1,6 @@
 """Build native KOVAN archives and Debian packages without root or network access."""
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -27,6 +28,16 @@ def regular(path):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def moment():
+    """The time inside the packages: that of the commit and not of the build, so that a second build gives the same files."""
+    value = os.environ.get("SOURCE_DATE_EPOCH", "")
+    if not value and (ROOT / ".git").exists():
+        value = output("git", "log", "-1", "--format=%ct")
+    if not re.fullmatch("[0-9]{0,12}", value):
+        raise ValueError("SOURCE_DATE_EPOCH is a number of seconds")
+    return value or "0"
 
 
 def notices():
@@ -64,7 +75,8 @@ def archive(out, work, version, machine, credits):
     data["SHA256SUMS"] = "".join(f"{digest(blob)}  {key}\n"
                                  for key, blob in data.items()).encode()
     result = work / f"{name}.tar.gz"
-    with tarfile.open(result, "w:gz") as package:
+    with result.open("wb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=0) as packed, \
+            tarfile.open(fileobj=packed, mode="w") as package:
         for key, blob in data.items():
             entry = tarfile.TarInfo(f"{name}/{key}")
             entry.mode = 0o755 if key in {"Install.command", "release/kovan", "core/tmux"} else 0o644
@@ -112,7 +124,7 @@ Description: Local terminal workspace for coding agents
 """)
     result = work / f"kovan_{version}-1_{arch}.deb"  # no "~": GitHub release assets rewrite it to "."
     subprocess.run(["dpkg-deb", "--root-owner-group", "--build", "debian/kovan", "kovan.deb"],
-                   cwd=work, check=True)
+                   cwd=work, check=True, env={**os.environ, "SOURCE_DATE_EPOCH": moment()})
     (work / "kovan.deb").rename(result)
     return result
 

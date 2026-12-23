@@ -158,6 +158,6 @@ make check-package    # build and test the native archive
 make check-deb        # Ubuntu only, also build and test the Debian package
 ```
 
-Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
+Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The packages hold the time of the commit and not that of the build, so a second package from the same executables is the same file, byte for byte (set `SOURCE_DATE_EPOCH` for another time). The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
 
 Ubuntu 24.04 x86-64 and macOS 26.6.2 arm64 were used for native package tests. The Mac test included a read-only DMG installation. A separate Mac without developer tools, Intel Mac, Developer ID signing and notarization remain unverified. See [distribution and health checks](distribution.md).

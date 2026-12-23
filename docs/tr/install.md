@@ -163,6 +163,6 @@ make check-package    # hazır arşivi derler ve dener
 make check-deb        # yalnız Ubuntu; Debian paketini de derler ve dener
 ```
 
-Yalnız paketlemek için `make package` ya da `make deb` kullanın. `target/dist/` içindeki her çıktının ayrı bir SHA-256 dosyası vardır. [Paket oluşturucu](../../scripts/package.py) Rust programını, tmux çekirdeğini, notları ve bağımlılık lisanslarını içerir. [Paket testleri](../../tests/package.sh) atılabilir bir tmux sunucusu kullanır ve geçici bir ev klasörüne kurar. Debian doğrulaması dosyaları açar, sistemin paket veritabanına dokunmaz.
+Yalnız paketlemek için `make package` ya da `make deb` kullanın. `target/dist/` içindeki her çıktının ayrı bir SHA-256 dosyası vardır. Paketlere derlemenin değil commit'in zamanı yazılır; bu yüzden aynı programlardan yapılan ikinci paket bayt bayt aynı dosyadır (başka bir zaman için `SOURCE_DATE_EPOCH` verin). [Paket oluşturucu](../../scripts/package.py) Rust programını, tmux çekirdeğini, notları ve bağımlılık lisanslarını içerir. [Paket testleri](../../tests/package.sh) atılabilir bir tmux sunucusu kullanır ve geçici bir ev klasörüne kurar. Debian doğrulaması dosyaları açar, sistemin paket veritabanına dokunmaz.
 
 Hazır paket testleri Ubuntu 24.04 x86-64 ve macOS 26.6.2 arm64 üzerinde yapıldı. Mac testi salt okunur bir DMG kurulumunu da içeriyordu. Geliştirici araçları olmayan ayrı bir Mac, Intel Mac, Developer ID imzası ve noterlik henüz doğrulanmadı. Bkz. [dağıtım ve sağlık denetimleri](../distribution.md).
