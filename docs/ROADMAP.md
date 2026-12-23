@@ -14,6 +14,8 @@ The release sequence follows acceptance evidence. An implementation in a review 
 | 0.9 · personal desktop | [Flow](flow.md), interactive threads, explicit start, alerts, review and bounded inventory | [Duplicate-delivery check](competition.md#local-contention-trial), private tmux scenarios, [network trial](competition.md#two-computer-trial) |
 | Separate app · phone | [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app), an iPhone app with a small server on your own computer | Pairing, reading, typing and allowing one request were used on a physical iPhone. Refusing, stopping an agent and typing over a mobile network still need a recorded check there. |
 
+**Transport boundary** · KOVAN chooses among SSH aliases that you name. It does not discover machines, open tunnels or prove that two aliases are one computer. The roster is shown and is never an address. [Name the routes of one computer](machines.md#prefer-ethernet-then-wi-fi-then-tailscale)
+
 ## Coordination milestones
 
 | Increment | Owner of the decision | Exit check |

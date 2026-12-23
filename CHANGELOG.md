@@ -11,6 +11,7 @@
 - **Three questions of Claude Code are no longer overlooked.** A question where several answers can be taken, a new MCP server at the start, and a choice in a pane of 40 columns read NEEDS YOU. Before, KOVAN showed them as unknown or as standby.
 - **An agent behind a shell is seen on macOS, too.** A window opened with `sh -c 'claude; …'` was a plain terminal there. The rules are those of Linux: one agent, in the same foreground job.
 - **One agent in one terminal, on macOS, too.** `machine-join PIN --interactive --own-window` opens there with every flag and ends when its agent ends. `kovan snapshot` names the agent process on macOS, and `snapshot --views` lists the open views. `kovan timeline` still needs Linux and says so.
+- **Several routes to one computer.** The machine guide shows one line of SSH configuration with which SSH refuses an alias that leads to another computer. [Routes](docs/machines.md#prefer-ethernet-then-wi-fi-then-tailscale)
 
 - **How to update.** After the one command, `kovan` still starts the version that was there before. [The page](docs/install.md#update-from-an-older-version) says how to change over with your sessions open, how to go back, and what to do when the Ubuntu package is there as well.
 - **Without colours, and without a mouse.** `NO_COLOR=1 kovan open` reaches a sidebar on a server that is already running. [The keys](docs/keyboard.md#without-a-mouse) now include the way into the sidebar.
