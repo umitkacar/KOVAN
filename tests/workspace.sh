@@ -38,3 +38,23 @@ record "$new" review > "$root/restored"
 diff -u "$root/original" "$root/restored"
 "$bin" -S "$new" -t review list |jq -e 'length==3 and any(.[]; .task=="Review two panels" and .lane=="review")' >/dev/null
 echo 'PASS  server loss, layout, index gap, sidebar, selection, folders, task labels and no overwrite'
+
+# One folder that was removed, and names that nobody expects, stop neither the save nor the recovery of all the others.
+mkdir -p "$root/work/clone/deep" "$root/work/later"
+tmux -S "$new" new-window -d -t review:7 -n 'odd\;' -c "$root/work/clone/deep"
+tmux -S "$new" set-option -pt '=review:7' @kovan-lane 'mine'
+tmux -S "$new" set-option -pt '=review:7' @kovan-task 'Look again\;'
+tmux -S "$new" new-window -d -t review:8 -n later -c "$root/work/later"
+rmdir "$root/work/clone/deep" "$root/work/clone"
+"$bin" -S "$new" -t review save-workspace odd
+rmdir "$root/work/later"
+"$bin" -S "$new" recover-workspace odd third > "$root/said"
+trap 'if [[ -S $new ]]; then for s in review third; do tmux -S "$new" kill-session -t "=$s" || true; done; fi' EXIT
+tmux -S "$new" list-panes -t '=third:7' -F '#{window_name}|#{pane_current_path}|#{@kovan-task}|#{@kovan-lane}' > "$root/seven"
+[[ $(<"$root/seven") == "odd|$root/work|Look again|" ]] || fail "$(<"$root/seven")"
+[[ $(tmux -S "$new" display-message -p -t '=third:8' '#{pane_current_path}') == "$root/work" ]] || fail
+grep -qF "7:odd  $root/work/clone/deep -> $root/work" "$root/said" || fail "$(<"$root/said")"
+grep -qF "8:later  $root/work/later -> $root/work" "$root/said" || fail "$(<"$root/said")"
+[[ $(grep -c -- ' -> ' "$root/said") == 2 && -e $XDG_STATE_HOME/kovan/workspace-v1-odd.json ]] || fail "$(<"$root/said")"
+diff -u "$root/original" <(record "$new" third | grep -vE '^[78] ')
+echo 'PASS  a removed folder and odd names: the rest is saved and comes back, and each stand-in is named'
