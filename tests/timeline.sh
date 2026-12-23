@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # kovan timeline: the changes of state of one agent, told by its own hooks. A stand-in agent on a private server.
 set -euo pipefail
+source "$(dirname "$0")/stand-in.sh"
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-time.XXXXXX")
@@ -24,7 +25,7 @@ while [ ! -e "$in/stop" ]; do
     read -r -t 0.02 -u 9 _
 done
 EOF
-cp /bin/bash "$dir/bin/claude"
+stand_in "$dir/bin/claude"
 # A shell with job control stays in the pane when the agent ends.
 tmux -S "$socket" -f /dev/null new-session -d -s work -x 100 -y 30 /bin/bash --norc --noprofile -i
 start_agent() {

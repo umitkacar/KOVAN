@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # kovan hook on a private server: a stand-in agent calls it the way Claude Code and Codex do.
 set -euo pipefail
+source "$(dirname "$0")/stand-in.sh"
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-hook.XXXXXX")
 bin=$(realpath "${KOVAN_BIN:-"$PWD/target/debug/kovan"}")
+"$bin" --version > /dev/null   # macOS looks at a program that it has never run for a second, and a hook has less
 export HOME="$dir" SHELL=/bin/sh
 socket="$dir/s"
 trap 'if [[ -S $socket ]]; then tmux -S "$socket" kill-session -t "=hook" 2>/dev/null || true; fi' EXIT
 
 # The agent is a bash under the name "claude". It runs each file that appears in its folder as one hook.
 mkdir -p "$dir/bin" "$dir/in"
-cp /bin/bash "$dir/bin/claude"
+stand_in "$dir/bin/claude"
 cat > "$dir/agent.sh" <<'EOF'
 kovan=$1 in=$2 n=0
 echo READY
@@ -86,7 +88,7 @@ do_in_agent "set -o pipefail; cat $dir/doc | \"\$kovan\" hook claude; echo \$? >
 [[ $(cat "$dir/rc") == 0 ]] || fail "the writer of a large document met a closed pipe"
 
 # An input that never ends: the agent waits for a moment, not for ever.
-do_in_agent "mkfifo $dir/never; exec 9<>$dir/never; s=\$(date +%s%3N); \"\$kovan\" hook claude <&9; echo \$? > $dir/rc; echo \$((\$(date +%s%3N) - s)) > $dir/ms"
+do_in_agent "mkfifo $dir/never; exec 9<>$dir/never; s=\$($now_ms); \"\$kovan\" hook claude <&9; echo \$? > $dir/rc; echo \$((\$($now_ms) - s)) > $dir/ms"
 [[ $(cat "$dir/rc") == 0 && $(cat "$dir/ms") -lt 1500 ]] || fail "rc $(cat "$dir/rc") after $(cat "$dir/ms") ms"
 
 # Many hooks at once: each tool that ended is closed, whatever the order.
@@ -104,7 +106,7 @@ TMUX="$socket,1,0" TMUX_PANE=%0 "$bin" hook claude < "$dir/doc" || fail "exit co
 [[ $(record) == "$before" ]] || fail "a stranger wrote the record: $(record)"
 
 # An agent that this agent runs as a tool speaks for itself, with a terminal or without one.
-cp /bin/bash "$dir/bin/codex"
+stand_in "$dir/bin/codex"
 send claude '{"hook_event_name":"PreToolUse","tool_use_id":"outer"}'
 send claude '{"hook_event_name":"PermissionRequest"}'
 before=$(record)
@@ -112,12 +114,12 @@ for inner in claude codex; do
     for event in Stop SessionEnd UserPromptSubmit; do
         echo "{\"hook_event_name\":\"$event\"}" > "$dir/doc"
         printf '%s\n' "\"$bin\" hook $inner < $dir/doc" 'exit 0' > "$dir/inner.sh"
-        do_in_agent "$dir/bin/$inner $dir/inner.sh; setsid -w $dir/bin/$inner $dir/inner.sh < /dev/null"
+        do_in_agent "$dir/bin/$inner $dir/inner.sh; $apart $dir/bin/$inner $dir/inner.sh"
         [[ $(record) == "$before" ]] || fail "an inner $inner wrote $event: $(record)"
     done
 done
 # The times count from the start of the computer, so setting the clock changes nothing.
-up=$(cut -d. -f1 /proc/uptime)
+up=$(up_s)
 [[ $(($(field 2) / 1000)) -le $((up + 1)) && $(($(field 2) / 1000)) -ge $((up - 60)) ]] || fail "time $(field 2) at $up s"
 
 # Text of somebody else in the option is replaced, not run.
