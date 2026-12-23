@@ -352,17 +352,20 @@ pub(super) fn launch(
         &source,
         file,
         ";",
+        // By side, as in the machine desk: -L and -R wrap around at the edge, and a second F9 led to the agent.
         "bind-key",
         "-n",
         "F9",
         "select-pane",
-        "-L",
+        "-t",
+        ":.{left}",
         ";",
         "bind-key",
         "-n",
         "F10",
         "select-pane",
-        "-R",
+        "-t",
+        ":.{right}",
     ]);
     if mode == Mode::Operator {
         // Never put initial keystrokes into another person's existing draft.

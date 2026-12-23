@@ -108,6 +108,20 @@ done
 for item in studio:first studio:third other:second; do
     [[ $(tmux -S "$source_socket" capture-pane -p -t "$item") == "typed-${item#*:}" ]] || fail
 done
+# F9 and F10 name a side. Pressed again they stay there, so no key for the rail reaches an agent.
+input F10
+input F10
+sleep .15
+input -l " twice"
+wait_text "typed-third twice"
+input F9
+input F9
+sleep .15
+input / first
+wait_text "/ first"
+[[ $(tmux -S "$source_socket" capture-pane -p -t studio:third) == "typed-third twice" ]] || fail "a key for the rail reached the terminal"
+input F10
+sleep .15
 input C-b d
 for try in {1..100}; do
     [[ -z $(tmux -S "$source_socket" list-clients -F '#{client_pid}') ]] && break
