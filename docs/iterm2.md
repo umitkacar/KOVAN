@@ -104,8 +104,8 @@ The Toolbelt views are pages without any script, and the only thing they may ask
 | In the terminal | In iTerm2 |
 | --- | --- |
 | **Esc** clears a search or a filter, or closes a thread | The links **Clear** and **Back** on the page |
-| **r**, and the refresh every two or three seconds | The refresh link. A page that reloads by itself would throw away a half typed search |
-| **?** closes with any key | The help opens and closes by itself on the page |
+| The refresh by itself, every two or three seconds | The link **Refresh**, or its access key **r**. A page that reloads by itself would throw away a half typed search |
+| **?** closes with any key | The help opens and closes in its place, by a click or its access key |
 | **w**, **d** and **s** on Home: shell, demo, SSH | `kovan-iterm2 start`, `kovan-iterm2 demo`, `kovan-iterm2 remote HOST` |
 | **+**, **-** and **=** | Cmd +, Cmd - and Cmd 0, or `kovan-iterm2 zoom` |
 | **1** to **4** and **0** on the task board | `kovan lane` in a terminal. The board shows the new lane after a refresh |

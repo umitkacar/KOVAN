@@ -224,7 +224,7 @@ KOVAN treats window names, pane titles, commands, labels, task titles, notes, sc
 | Journal save fails after the pane changed | Error `history save failed (...); inspect task before retrying`. Inspect the pane and `history` first. |
 | Destination changed, pane closed, task present or another open handoff | `accept`, `restore` and `transfer` are refused. The record is unchanged. |
 | Lost transfer receipt | Repeat with the same `--id`. Identical content returns the stored receipt. |
-| Lost `flow --via` reply | `delivery unconfirmed`. `show ID` on the same coordinator, then replay the identical command. Submissions and results are idempotent. |
+| Lost `flow --via` reply | `delivery unconfirmed`. `show ID` on the same coordinator, then replay the identical command, also when it shows nothing: a request can still arrive after the look. Submissions and results are idempotent; a second `started` is refused, then look again. |
 | Worker goes silent | After 300 s without a heartbeat, the next `tick` (or action) moves the job to `uncertain`, posts one `stalled` event to the origin and keeps the slot. There is no automatic retry. |
 | Endpoint unavailable | `machines` prints `online: false`, exits 1. The machine desk shows "Connecting…" until the first probe returns, then "No connection" if it failed, and keeps polling. It never routes a selection to another host. |
 | Desk layout altered | The rail stops with `Unexpected desk layout` or `view changed` instead of switching the wrong client. |
