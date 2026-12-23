@@ -733,6 +733,56 @@ mod tests {
     }
 
     #[test]
+    fn questions_without_the_usual_last_row_wait_for_somebody() {
+        // Claude Code 2.1.354: several answers at once, a new server of the project, a pane of 40 columns.
+        let rule = "─".repeat(40);
+        let boxes = "  Ask · Checks\n\n  Which checks should run?\n  ❯ 1. [ ] Format\n           Fast\n    2. [✔] Tests\n       Submit\n";
+        let server = "  New MCP server found in this project: lab\n\n    Use this MCP server\n  ❯ Continue without using this MCP server\n";
+        let one = "  Ask · Store\n\n  Which store?\n  ❯ 1. SQLite\n    2. Redis\n";
+        for (asks, footer, detail) in [
+            (
+                boxes,
+                "↑/↓ to navigate · space to toggle · esc to cancel",
+                "live_question_with_boxes",
+            ),
+            (
+                boxes,
+                "↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel",
+                "live_question_with_boxes",
+            ),
+            (
+                boxes,
+                "space to toggle · esc to cancel",
+                "live_question_with_boxes",
+            ),
+            (
+                server,
+                "enter to confirm · esc to reject",
+                "live_question_to_decline",
+            ),
+            (one, "enter to select · esc to cancel", "live_blocked_form"),
+        ] {
+            for title in ["", "✳ Claude Code", "⠂ Tidy the parser"] {
+                assert_eq!(
+                    classify("claude", &format!("{rule}\n{asks}\n  {footer}\n"), title),
+                    ("blocked".into(), detail.into()),
+                    "{footer} {title}"
+                );
+            }
+            // In an answer above the field, and as a part of a sentence.
+            for quiet in [
+                format!("⏺ It said:\n{asks}\n  {footer}\n{rule}\n❯ \n{rule}\n  ? for shortcuts"),
+                format!("{rule}\n{asks}\n  Press {footer} it."),
+            ] {
+                assert_ne!(classify("claude", &quiet, "").0, "blocked", "{quiet}");
+            }
+        }
+        // The words of the last row without a list of boxes.
+        let list = format!("{rule}\n  Plugins\n  ❯ garden\n\n  space to toggle · esc to cancel\n");
+        assert_ne!(classify("claude", &list, "").0, "blocked");
+    }
+
+    #[test]
     fn screen_dialogs_and_transcripts_override_busy_titles() {
         for (agent, screen, title, rule) in [
             (

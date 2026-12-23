@@ -100,7 +100,19 @@ any = [
     { contains = ["↑/↓ to navigate"] },
     { contains = ["↑↓ to navigate"] },
   ] },
+  # A narrow pane has no room for the arrows.
+  { line_regex = ['(?i)^\s*enter to select · esc to cancel\s*$'] },
 ]
+
+[[rules]]
+id = "live_question_with_boxes"
+state = "blocked"
+priority = 980
+region = "after_last_horizontal_rule"
+visible_blocker = true
+# A question where several answers can be taken: Enter is not in its footer.
+line_regex = ['(?i)^\s*(?:↑/↓ to navigate · )?(?:←/→ to switch · )?space to toggle · esc to cancel\s*$']
+all = [{ line_regex = ['^\s*(?:❯\s+)?\d+\. \[.\] \S'] }]
 
 [[rules]]
 id = "live_blocked_form_named_session"
@@ -121,8 +133,9 @@ priority = 980
 region = "after_last_horizontal_rule"
 visible_blocker = true
 # Claude Code can ask at its start, for example whether auto mode becomes the
-# default. Enter takes the marked answer, and Esc declines instead of cancelling.
-line_regex = ['(?i)^\s*enter to confirm · esc to decline\s*$']
+# default, or whether a server of the project may run. Enter takes the marked
+# answer, and Esc declines or rejects instead of cancelling.
+line_regex = ['(?i)^\s*enter to confirm · esc to (?:decline|reject)\s*$']
 all = [{ line_regex = ['^\s*❯\s+\S'] }]
 
 [[rules]]
