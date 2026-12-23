@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "attempt": 1,
+      "event": {
+        "actor": "system",
+        "at_ms": 1797971889686,
+        "body": "Offer to editor was still unaccepted after 310 seconds at the last check.",
+        "kind": "unopened",
+        "seq": 3,
+        "to": "author"
+      },
+      "id": "offer",
+      "state": "recorded",
+      "title": "Read the offer"
+    }
+  ],
+  "quiet": false,
+  "quiet_window": null,
+  "unread": 1
+}

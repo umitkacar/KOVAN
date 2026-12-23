@@ -1,0 +1,94 @@
+{
+  "attempt": 1,
+  "events": [
+    {
+      "actor": "author",
+      "at_ms": 1797971536009,
+      "body": "",
+      "kind": "submitted",
+      "seq": 1,
+      "to": ""
+    },
+    {
+      "actor": "system",
+      "at_ms": 1797971536036,
+      "body": "Check the guide",
+      "kind": "recorded",
+      "seq": 2,
+      "to": "editor"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797971536248,
+      "body": "",
+      "kind": "seen",
+      "seq": 3,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797971536373,
+      "body": "",
+      "kind": "accepted",
+      "seq": 4,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797971536489,
+      "body": "",
+      "kind": "started",
+      "seq": 5,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797971536535,
+      "body": "Section two fixed",
+      "kind": "result",
+      "seq": 6,
+      "to": "author"
+    },
+    {
+      "actor": "editor",
+      "at_ms": 1797971536535,
+      "body": "v1.2",
+      "kind": "subject",
+      "seq": 7,
+      "to": ""
+    },
+    {
+      "actor": "reviewer",
+      "at_ms": 1797971536598,
+      "body": "v1.2",
+      "kind": "verified",
+      "seq": 8,
+      "to": "author"
+    }
+  ],
+  "evidence": "commit abc123",
+  "heartbeat_ms": 1797971536489,
+  "id": "guide",
+  "origin": "author",
+  "outcome": "ok",
+  "pin": {
+    "pane": 0,
+    "pid": 75540,
+    "server": 75480,
+    "session": 0,
+    "started": 1797971534,
+    "window": 0
+  },
+  "previous": null,
+  "project": "site",
+  "read": {
+    "editor": 2
+  },
+  "review": "subject",
+  "skill": "docs",
+  "state": "verified",
+  "subject": "v1.2",
+  "summary": "Section two fixed",
+  "title": "Check the guide",
+  "worker": "editor"
+}
