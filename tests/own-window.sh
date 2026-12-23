@@ -729,7 +729,7 @@ if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --follow-pane 2>"
     fail "accepted --follow-pane without a view of its own"
 fi
 grep -F 'need --own-window' "$root/error"
-"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--fit", "--sight", "--last"]' >/dev/null || fail "the flags for a view are not named"
+"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--fit", "--sight", "--present", "--last"]' >/dev/null || fail "the flags for a view are not named"
 word=0123456789abcdef0123456789abcdef
 tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
     "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --own-window --follow-pane --view "$word"
@@ -890,6 +890,7 @@ tty=$(tmux -S "$s" display-message -p -t "$dark" '#{pane_tty}')
 tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
     "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --last
 seen one ASK
+tmux -S "$v" pipe-pane -t '=one:' "cat > '$socket_dir/quiet'"
 says() { tmux -S "$v" send-keys -t '=one:' -H 1b 5b "$1" 74; }
 shows() { tmux -S "$v" capture-pane -p -t '=one:' | grep -F "$1" >/dev/null; }
 says 32
@@ -935,3 +936,45 @@ done
 if kill -s 0 "$view" 2>/dev/null; then fail "a view that nobody sees goes on after TERM"; fi
 gone one
 echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'
+# With --present it says when the picture of now is there: once for each word, also when nothing has changed, and behind the
+# picture. Without the flag it says nothing.
+answers() { LC_ALL=C grep -a -o ']5682;present' "$socket_dir/$1" | wc -l; }
+[[ $(answers quiet) == 0 ]] || fail "a view that nobody asked says when it shows the present"
+tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --present --last
+seen one MENU
+tmux -S "$v" pipe-pane -t '=one:' "cat > '$socket_dir/raw'"
+answered() {
+    for _ in {1..30}; do
+        if [[ $(answers raw) == "$1" ]]; then return 0; fi
+        sleep .05
+    done
+    fail "$(answers raw) answers and not $1"
+}
+for n in 1 2; do
+    says 32
+    sleep .1
+    says 31
+    answered "$n"
+done
+last() { LC_ALL=C grep -a -b -o "$1" "$socket_dir/raw" | tail -n 1 | cut -d: -f1; }
+for n in 3 4; do
+    says 32
+    sleep .3
+    printf 'NEWS%s' "$n" > "$tty"
+    # Another size draws the old picture anew. That is no answer.
+    if [[ $n == 4 ]]; then tmux -S "$v" resize-window -t '=one:' -x 60 -y 18; fi
+    says 31
+    answered "$n"
+    (( $(last "NEWS$n") < $(last ']5682;present') )) || fail "the answer came before the picture"
+done
+# Two words in one write are two answers, and there are no others.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 31 74 1b 5b 31 74
+answered 6
+sleep .3
+answered 6
+if "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --present 2>"$socket_dir/needs"; then fail "--present alone"; fi
+[[ $(cat "$socket_dir/needs") == 'kovan: --present needs --sight' ]] || fail "$(cat "$socket_dir/needs")"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  27 a view says when the picture of now is there'

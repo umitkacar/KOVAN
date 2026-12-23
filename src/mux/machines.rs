@@ -10,7 +10,7 @@ use super::{
     parse_rows,
     past::Past,
     session_name,
-    typed::{Kind, Typed, FIRST, PASTE_END},
+    typed::{Kind, Typed, FIRST, PASTE_END, PRESENT},
     Mux,
 };
 use serde::{Deserialize, Serialize};
@@ -930,6 +930,7 @@ pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
         "--follow-pane",
         "--fit",
         "--sight",
+        "--present",
         "--last",
     ]
 } else {
@@ -943,8 +944,9 @@ struct OwnWindow<'a> {
     subject: Option<(u32, u64)>,
     /// Whether the pane gets the size of our terminal while nobody else looks at it.
     fit: bool,
-    /// Whether our terminal says who sees it.
+    /// Whether our terminal says who sees it, and whether it wants to know when the picture of now is there.
     sight: bool,
+    present: bool,
     /// Who started this view says that nothing reads the terminal after it.
     last: bool,
     stopping: Arc<AtomicBool>,
@@ -1332,6 +1334,7 @@ impl OwnWindow<'_> {
         let mut past = Past::default();
         let mut typing = false;
         let mut unseen = false;
+        let mut answer = false;
         let mut fit = self.fit.then(|| Fit::new(Instant::now()));
         let lang = crate::i18n::Lang::from_env();
         loop {
@@ -1361,6 +1364,10 @@ impl OwnWindow<'_> {
             if let Some(marks) = marks {
                 typed.asked(marks);
             }
+            if std::mem::take(&mut answer) {
+                write!(out, "{PRESENT}")?;
+                out.flush()?;
+            }
             match typed.next(wait) {
                 Ok(batch) if batch.kind == Kind::Unseen => {
                     unseen = true;
@@ -1373,7 +1380,10 @@ impl OwnWindow<'_> {
                     wait = wait.min(FLOWING.saturating_sub(looked.elapsed()).max(SOON));
                     continue;
                 }
-                Ok(batch) if batch.kind == Kind::Seen => unseen = false,
+                Ok(batch) if batch.kind == Kind::Seen => {
+                    unseen = false;
+                    answer = self.present;
+                }
                 Ok(mut batch) => {
                     hands = Instant::now();
                     self.check_subject()?;
@@ -1511,8 +1521,8 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (mut own, mut follow, mut fit, mut sight, mut last) =
-                (false, false, false, false, false);
+            let (mut own, mut follow, mut fit, mut sight, mut present, mut last) =
+                (false, false, false, false, false, false);
             let mut view = None;
             let mut rest = extra;
             while !rest.is_empty() {
@@ -1533,6 +1543,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                         sight = true;
                         rest
                     }
+                    ["--present", rest @ ..] if !present => {
+                        present = true;
+                        rest
+                    }
                     ["--last", rest @ ..] if !last => {
                         last = true;
                         rest
@@ -1548,6 +1562,9 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                 return Err(io::Error::other(
                     "--follow-pane, --fit, --sight and --last need --own-window",
                 ));
+            }
+            if present && !sight {
+                return Err(io::Error::other("--present needs --sight"));
             }
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
@@ -1587,6 +1604,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     subject: subject.filter(|_| !follow),
                     fit,
                     sight,
+                    present,
                     last,
                     socket: &socket,
                     operator_session,
