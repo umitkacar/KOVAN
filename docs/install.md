@@ -115,13 +115,13 @@ APT manages `/usr/bin/kovan`, `/usr/lib/kovan/tmux` and notices in `/usr/share/d
 
 The one command and `Install.command` never replace a program that is there. The one command puts the new version beside it, and the word `kovan` goes on starting the older one. To change over, put the older program aside and the new one in its place. Nothing has to be closed: agents, shells and the tmux server run on, and your records in `~/.local/state/kovan/` stay where they are.
 
-1. Run the [one command](#install-from-source). Its last line names the new folder, `~/.local/kovan-REVISION`. Put it into the first line here. Both files are copied before anything is moved, so a wrong name or a full disk leaves the older version as it is:
+1. Run the [one command](#install-from-source). Its last line names the new folder, `~/.local/kovan-REVISION`. Put it into the first line here. Both files are copied before anything is moved, so a wrong name or a full disk leaves the older version as it is, and a second run changes nothing:
 
    ```sh
    new="$HOME/.local/kovan-REVISION"
    old="$HOME/.local/kovan-before"
    bin="$HOME/.local/bin" lib="$HOME/.local/lib/kovan"
-   "$new/bin/kovan" --version && mkdir -p "$old/bin" "$old/lib/kovan" &&
+   "$new/bin/kovan" --version && ! cmp -s "$new/bin/kovan" "$bin/kovan" && mkdir -p "$old/bin" "$old/lib/kovan" &&
      cp "$new/bin/kovan" "$bin/kovan.new" && cp "$new/lib/kovan/tmux" "$lib/tmux.new" &&
      mv "$lib/tmux" "$old/lib/kovan/tmux" && mv "$lib/tmux.new" "$lib/tmux" &&
      mv "$bin/kovan" "$old/bin/kovan" && mv "$bin/kovan.new" "$bin/kovan"
@@ -129,7 +129,7 @@ The one command and `Install.command` never replace a program that is there. The
    ```
 
 2. A sidebar or desk that is open is still the older program. Press **q** in it and open it again, for a sidebar with `kovan open`.
-3. To go back, start `~/.local/kovan-before/bin/kovan`, or move its two files back in the same way. When you no longer want the older version, delete `~/.local/kovan-before/`, and `~/.local/kovan-REVISION/` too.
+3. To go back, start `~/.local/kovan-before/bin/kovan`, or move its two files back in the same way. That folder holds one version, the last one that you put aside. When you no longer want it, delete `~/.local/kovan-before/`, and `~/.local/kovan-REVISION/` too.
 
 `machine-operator.toml` and `activity.toml` lie in `~/.local/lib/kovan/`. They stay there, and only a program in `~/.local` reads them. With the Ubuntu package, install the newer `.deb` over the older one instead.
 

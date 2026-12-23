@@ -85,12 +85,19 @@ wait_for_text "$side" UNKNOWN
 # NO_COLOR of whoever opens the sidebar counts, also on a server that began without it. The words and marks stay.
 coloured() { tmux -L "$name" capture-pane -e -p -t "$side" | grep -E $'\x1b\\[([0-9]+;)*(3[0-8]|4[0-8]|9[0-7])[;m]' >/dev/null; }
 coloured || fail "the sidebar has no colour to lose"
-tmux -L "$name" send-keys -t "$side" q
-for ((attempt = 0; attempt < 100; attempt++)); do [[ -z $(sidebar_id) ]] && break; sleep 0.05; done
-NO_COLOR=1 "$bin" -L "$name" open
-side=$(sidebar_id)
-wait_for_text "$side" 'Test agent'
-wait_for_text "$side" UNKNOWN
+reopen() {
+    tmux -L "$name" send-keys -t "$side" q
+    for ((attempt = 0; attempt < 100; attempt++)); do [[ -z $(sidebar_id) ]] && break; sleep 0.05; done
+    NO_COLOR=$1 "$bin" -L "$name" open
+    side=$(sidebar_id)
+    wait_for_text "$side" 'Test agent'
+    wait_for_text "$side" UNKNOWN
+}
+reopen 1
 if coloured; then fail "NO_COLOR did not reach the sidebar"; fi
-echo 'PASS  NO_COLOR reaches a sidebar on a running server'
+# And the other way: a server that has NO_COLOR, opened by somebody who wants colours.
+tmux -L "$name" set-environment -g NO_COLOR 1
+reopen ''
+coloured || fail "the colours did not come back"
+echo 'PASS  whoever opens a sidebar decides about its colours'
 echo 'PASS  classification, isolated tmux, sidebar transitions, idempotence, focus and original pane'

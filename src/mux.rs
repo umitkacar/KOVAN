@@ -555,11 +555,12 @@ impl Mux {
         // An existing server may have inherited a different environment.
         let checkpoints = if workspace::disabled() { "off" } else { "on" };
         let language = crate::i18n::Lang::from_env().code();
-        // https://no-color.org: any value but an empty one. The sidebar runs in the server, which may not have it.
+        // https://no-color.org: any value but an empty one. The sidebar runs in the server, which may have begun with
+        // another setting, so the word always goes along; empty stands for colours.
         let colour = if env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
             " -e NO_COLOR=1"
         } else {
-            ""
+            " -e NO_COLOR="
         };
         let split = format!(
             "split-window -bfhdP -e KOVAN_CHECKPOINTS={checkpoints} -e KOVAN_LANGUAGE={language}{colour} -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",

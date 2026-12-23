@@ -120,13 +120,13 @@ APT `/usr/bin/kovan`, `/usr/lib/kovan/tmux` ve `/usr/share/doc/kovan` altındaki
 
 Tek komut ve `Install.command`, duran bir programın yerine geçmez. Tek komut yeni sürümü eskisinin yanına kurar ve `kovan` sözü eskisini başlatmayı sürdürür. Yenisine geçmek için eski programı kenara, yenisini onun yerine koyun. Hiçbir şeyi kapatmanız gerekmez: ajanlar, kabuklar ve tmux sunucusu çalışmaya devam eder, `~/.local/state/kovan/` içindeki kayıtlarınız yerinde kalır.
 
-1. [Tek komutu](#tek-komutla-kurun) çalıştırın. Son satırı yeni klasörü yazar: `~/.local/kovan-REVISION`. Onu buradaki ilk satıra yazın. Hiçbir şey taşınmadan önce iki dosya da kopyalanır; ad yanlışsa ya da disk doluysa eski sürüm olduğu gibi kalır:
+1. [Tek komutu](#tek-komutla-kurun) çalıştırın. Son satırı yeni klasörü yazar: `~/.local/kovan-REVISION`. Onu buradaki ilk satıra yazın. Hiçbir şey taşınmadan önce iki dosya da kopyalanır; ad yanlışsa ya da disk doluysa eski sürüm olduğu gibi kalır; ikinci kez çalıştırmak bir şey değiştirmez:
 
    ```sh
    new="$HOME/.local/kovan-REVISION"
    old="$HOME/.local/kovan-before"
    bin="$HOME/.local/bin" lib="$HOME/.local/lib/kovan"
-   "$new/bin/kovan" --version && mkdir -p "$old/bin" "$old/lib/kovan" &&
+   "$new/bin/kovan" --version && ! cmp -s "$new/bin/kovan" "$bin/kovan" && mkdir -p "$old/bin" "$old/lib/kovan" &&
      cp "$new/bin/kovan" "$bin/kovan.new" && cp "$new/lib/kovan/tmux" "$lib/tmux.new" &&
      mv "$lib/tmux" "$old/lib/kovan/tmux" && mv "$lib/tmux.new" "$lib/tmux" &&
      mv "$bin/kovan" "$old/bin/kovan" && mv "$bin/kovan.new" "$bin/kovan"
@@ -134,7 +134,7 @@ Tek komut ve `Install.command`, duran bir programın yerine geçmez. Tek komut y
    ```
 
 2. Açık duran bir kenar çubuğu ya da masa hâlâ eski programdır. Orada **q** tuşuna basıp yeniden açın; kenar çubuğu için `kovan open`.
-3. Geri dönmek için `~/.local/kovan-before/bin/kovan` programını başlatın ya da iki dosyasını aynı yolla geri taşıyın. Eski sürümü artık istemiyorsanız `~/.local/kovan-before/` ve `~/.local/kovan-REVISION/` klasörlerini silin.
+3. Geri dönmek için `~/.local/kovan-before/bin/kovan` programını başlatın ya da iki dosyasını aynı yolla geri taşıyın. Bu klasörde tek sürüm durur: en son kenara koyduğunuz. Onu artık istemiyorsanız `~/.local/kovan-before/` ve `~/.local/kovan-REVISION/` klasörlerini silin.
 
 `machine-operator.toml` ve `activity.toml` dosyaları `~/.local/lib/kovan/` içindedir. Yerlerinde kalırlar ve onları yalnız `~/.local` içindeki program okur. Ubuntu paketi kullanıyorsanız bunun yerine yeni `.deb` dosyasını eskisinin üstüne kurun.
 
