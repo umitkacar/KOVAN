@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Requires bash, tmux, jq and a built Kovan binary. Run from the project root.
+# `kovan launch --wait` says whether a new agent has begun, needs a person, has ended or is not known in time. The agents are
+# stand-ins that publish their own state; nothing is ever typed into them.
+set -euo pipefail
+unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
+bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+base=${TMPDIR:-/tmp}
+if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
+root=$(mktemp -d "$base/kv-wait.XXXXXX")
+export HOME="$root" SHELL=/bin/sh TERM=xterm-256color TMUX_TMPDIR="$root" XDG_STATE_HOME="$root/state"
+mkdir -p "$root/work" "$root/bin"
+fail() {
+    printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2
+    exit 1
+}
+cleanup() { tmux -L kovan kill-server 2>/dev/null || true; }
+trap cleanup EXIT
+export PATH="$root/bin:$PATH"
+
+# A stand-in named claude that runs the given lines, then reads: whatever is typed into her lands in the file "typed".
+agent() {
+    printf '#!/bin/sh\nstate() { "%s" report claude "$1"; }\n%s\nexec cat >>"%s/typed"\n' "$bin" "$1" "$root" >"$root/bin/claude"
+    chmod 700 "$root/bin/claude"
+}
+# launch CODE [flags]: runs without a terminal and wants this exit code; the object is in $out.
+launch() {
+    local want=$1 code=0
+    shift
+    # A folder of her own each time, else the agents before her stop the start.
+    dir=$(mktemp -d "$root/work/XXXXXX")
+    out=$("$bin" launch claude "$dir" 'Check the draft' --yes --wait --json "$@" 2>"$root/err" </dev/null) || code=$?
+    [[ $code == "$want" ]] || fail "exit $code, not $want: $out $(cat "$root/err")"
+}
+is() { jq -e "$1" <<<"$out" >/dev/null || fail "$1 in $out"; }
+sessions() { tmux -N -L kovan list-sessions -F '#{session_name}' 2>/dev/null | wc -l | tr -d ' '; }
+
+agent 'sleep .4; state working'
+launch 0
+is '.outcome=="begun" and .state=="working" and .agent=="claude" and .task=="Check the draft" and .last_line==""'
+session=$(jq -r .session <<<"$out")
+pane=$(jq -r .id <<<"$out")
+"$bin" -L kovan -t "$session" list | jq -e --arg id "$pane" \
+    'length==1 and .[0].id==$id and .[0].task=="Check the draft" and .[0].agent=="claude"' >/dev/null || fail "not in the list"
+[[ $(tmux -L kovan show-options -pqv -t "$pane" remain-on-exit) == "" ]] || fail "the pane keeps an option of ours"
+
+# At her start she rests before she has read the task: that alone is no beginning.
+agent 'state idle; sleep .8; state working'
+launch 0
+is '.outcome=="begun" and .state=="working"'
+agent 'state idle'
+launch 124 --timeout-ms 2500
+is '.outcome=="not_known" and .state=="idle" and .elapsed_ms>=2400'
+# Her own hook says that she took it, although she rests again when we look.
+agent 'state idle; tmux -L kovan set-option -p -t "$TMUX_PANE" @kovan-hook 2/5/claude/done/0/0/0/6.7/1/1/0/-/-'
+launch 0 --timeout-ms 8000
+is '.outcome=="begun" and .state=="idle"'
+
+agent 'sleep .3; state blocked'
+launch 3
+is '.outcome=="needs_you" and .state=="blocked" and has("question")'
+
+# Nobody reads the preview with --yes, so another agent in the folder stops the start and is named.
+before=$(sessions)
+agent 'state working'
+launch 0
+taken=$(jq -r .id <<<"$out")
+code=0
+"$bin" launch claude "$dir" 'Check the draft' --yes --wait --json </dev/null >"$root/out" 2>"$root/err" || code=$?
+[[ $code == 4 && ! -s $root/out ]] || fail "exit $code in a folder that is taken"
+grep -qF "$taken" "$root/err" || fail "the other agent is not named: $(cat "$root/err")"
+[[ $(sessions) == $((before + 1)) ]] || fail "a start that was stopped has started something"
+"$bin" launch claude "$dir" 'Check the draft' --yes --shared --wait --json </dev/null >/dev/null 2>&1 || fail "--shared"
+
+before=$(sessions)
+agent 'echo "not signed in"; exit 1'
+launch 1
+is '.outcome=="ended" and .last_line=="not signed in"'
+[[ $(sessions) == "$before" ]] || fail "an ended program leaves its session"
+
+agent ':'
+launch 124 --timeout-ms 700
+is '.outcome=="not_known" and .elapsed_ms<5000'
+[[ $(sessions) == $((before + 1)) ]] || fail "she has to go on running"
+
+out=$("$bin" launch shell "$root/work" 'Look around' --yes --wait --json </dev/null 2>/dev/null) || fail "shell"
+is '.outcome=="begun" and .agent=="shell"'
+text=$("$bin" launch shell "$root/work" 'Look around' --yes --wait </dev/null 2>/dev/null)
+[[ $text == *'the shell is there. Open: kovan start task-'* ]] || fail "$text"
+
+# A person who says no at the preview: nothing starts, and it is not the code of a beginning.
+before=$(sessions)
+printf '#!/bin/sh\n"%s" launch shell "%s/work" "Look around" --wait\necho $? >"%s/code"\n' "$bin" "$root" "$root" >"$root/person"
+tmux -S "$root/view" -f /dev/null new-session -d -s view -x 135 -y 30 /usr/bin/env -u TMUX -u TMUX_PANE sh "$root/person"
+for _ in {1..100}; do
+    if [[ $(tmux -S "$root/view" capture-pane -p -t '=view:') == *'Press Enter to launch'* ]]; then break; fi
+    sleep .04
+done
+tmux -S "$root/view" send-keys -t '=view:' q Enter
+for _ in {1..100}; do
+    if [[ -s $root/code ]]; then break; fi
+    sleep .04
+done
+[[ $(cat "$root/code") == 4 && $(sessions) == "$before" ]] || fail "a no at the preview"
+
+[[ ! -s $root/typed ]] || fail "something was typed into an agent"
+before=$(sessions)
+for wrong in '--json' '--shared --shared' '--timeout-ms 5' '--wait --timeout-ms x' '--wait --wait' '--wait --timeout-ms 99999999' '--soon'; do
+    # shellcheck disable=SC2086
+    if "$bin" launch claude "$root/work" 'Check' --yes $wrong </dev/null >/dev/null 2>&1; then fail "$wrong is taken"; fi
+done
+for alone in '--wait' '--yes' ''; do
+    # shellcheck disable=SC2086
+    if "$bin" launch claude "$root/work" 'Check' $alone </dev/null >/dev/null 2>&1; then fail "without a person: $alone"; fi
+done
+[[ $(sessions) == "$before" ]] || fail "a refused launch has started something"
+echo 'PASS  begun, taken by her own record, needs a person, folder taken, ended with its last line, not known in time, a shell; nothing typed, nothing left'
