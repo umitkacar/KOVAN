@@ -97,6 +97,23 @@ Under `tmux -CC` the tmux prefix key is not active: `Ctrl-b` reaches the program
 
 After a KOVAN server restart the same pane IDs come back for other panes. The front end tells server lifetimes apart by the server's PID and start time (the identity KOVAN's pins use): every tab badged in the old lifetime is marked **Stale: server restarted** and is never used for a pane of the new server. Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`.
 
+## Keys that work differently here
+
+The Toolbelt views are pages without any script, and the only thing they may ask for is to focus a pane. That is on purpose: a page that shows the names and tasks of your agents can start nothing and change nothing. So some keys of the terminal screens have another way here:
+
+| In the terminal | In iTerm2 |
+| --- | --- |
+| **Esc** clears a search or a filter, or closes a thread | The links **Clear** and **Back** on the page |
+| **r**, and the refresh every two or three seconds | The refresh link. A page that reloads by itself would throw away a half typed search |
+| **?** closes with any key | The help opens and closes by itself on the page |
+| **w**, **d** and **s** on Home: shell, demo, SSH | `kovan-iterm2 start`, `kovan-iterm2 demo`, `kovan-iterm2 remote HOST` |
+| **+**, **-** and **=** | Cmd +, Cmd - and Cmd 0, or `kovan-iterm2 zoom` |
+| **1** to **4** and **0** on the task board | `kovan lane` in a terminal. The board shows the new lane after a refresh |
+| **Enter** on a card focuses its pane and closes the board | It focuses the pane; the board stays open beside it |
+| **h** and **l** in the review pan the lines | Scroll sideways |
+| **Enter** and **q** in the demo | They work in the demo's own terminal, not in a view |
+| `kovan flow PROJECT desk`, `jump` and `watch` | The Flow view shows workers, tasks and one thread. `jump` and `watch` stay in a terminal: `kovan-iterm2 flow PROJECT ...` |
+
 ## Open questions in the preview
 
 These depend on iTerm2 capabilities that are still being checked; the rows above that rely on them may change:
