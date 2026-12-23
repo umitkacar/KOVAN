@@ -141,7 +141,7 @@ def load(path: str | Path, kovan: Path | str) -> list[Machine]:
         said = done.stderr.decode("utf-8", "replace").strip().removeprefix("kovan: ")
         if "--help" in said:        # a kovan without --config answers with its usage line
             raise LinkError(f"{kovan} is too old for this front end: it has no `machines FILE --config --json`")
-        raise LinkError(said or f"kovan machines exited {done.returncode}")
+        raise LinkError(f"{path}: {said or f'kovan machines exited {done.returncode}'}")
     return parse_config(done.stdout)
 
 

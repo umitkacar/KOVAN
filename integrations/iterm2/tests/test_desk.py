@@ -179,6 +179,27 @@ class DeskFile(unittest.TestCase):
         self.assertEqual(toolbelt.desk_config(cl.Target(), KOVAN, self.core, str(file))["inputs"], {"mine": False},
                          "an activity feed makes the socket monitor only, so the rail shows RO and %")
 
+    def test_one_server_is_judged_by_its_own_route_and_without_the_configuration_document(self):
+        """The kovan here is a script that knows no `--config`, as 0.9.0-alpha.2: the file is the front end's own."""
+        old = self.dir / "inst/bin/kovan"
+        feed = self.dir / "inst/lib/kovan/activity.toml"
+        for path, text in ((old, "#!/bin/sh\necho 'kovan: see kovan --help for machine commands' >&2\nexit 1\n"),
+                           (feed, "")):
+            path.parent.mkdir(parents=True)
+            path.write_text(text)
+        old.chmod(0o755)
+        lab, own = cl.Target(server="lab"), cl.Target(socket=str(self.dir / "own.sock"))
+        for server in ("lab", cl.DEFAULT_SERVER):       # a server that does not answer counts as managed
+            tmux = [str(self.core), "-f", "/dev/null", "-L", server]
+            self.addCleanup(subprocess.run, [*tmux, "kill-server"], env=self.env, capture_output=True)
+            subprocess.run([*tmux, "new-session", "-d", "-s", "studio"], env=self.env, check=True, timeout=30)
+        for managed in (lab, own):
+            feed.write_text(f'socket = "{cl.socket_path(self.core, managed)}"\nfile = "/x/activity.json"\n')
+            for target in (lab, own, cl.Target()):
+                with self.subTest(managed=managed, target=target):
+                    inputs = toolbelt.desk_config(target, old, self.core, None)["inputs"]
+                    self.assertEqual(list(inputs.values()), [target != managed], "only the managed server is read only")
+
     def test_one_file_per_route_and_the_socket_path_escaped(self):
         odd = self.dir / 'with "quote" and \\ back'
         odd.mkdir(mode=0o700)
