@@ -13,8 +13,8 @@ for name in release other; do ssh-keygen -q -t ed25519 -N '' -C "made up" -f "$r
 
 # A small source tree with the real scripts, and two archives whose installer only leaves a mark.
 repo="$root/repo"
-mkdir -p "$repo/scripts" "$repo/docs"
-for file in Cargo.toml Cargo.lock LICENSE NOTICE README.md docs/install.md scripts/bootstrap.sh scripts/distribute.py \
+mkdir -p "$repo/scripts" "$repo/docs/tr"
+for file in Cargo.toml Cargo.lock LICENSE NOTICE README.md README.tr.md docs/install.md docs/tr/install.md scripts/bootstrap.sh scripts/distribute.py \
             scripts/kovan.cjs scripts/install.sh scripts/release-key.py scripts/sign-release.sh; do
     cat "$source/$file" > "$repo/$file"
 done
@@ -185,8 +185,12 @@ echo 'PASS  signed with a passphrase from the terminal'
 
 # The assembler and the guides.
 if python3 -IB "$repo/scripts/release-key.py" set "$key" > "$root/key.log" 2>&1; then fail "took a private key"; fi
-if grep -q 'PRIVATE' "$root/key.log" "$repo/release-signers" "$repo/README.md" "$repo/docs/install.md"; then fail "a key was printed"; fi
+if grep -q 'PRIVATE' "$root/key.log" "$repo/release-signers" "$repo/README.md" "$repo/README.tr.md" "$repo/docs/install.md" "$repo/docs/tr/install.md"; then fail "a key was printed"; fi
 python3 -IB "$repo/scripts/release-key.py" check >/dev/null
+cat "$repo/README.tr.md" > "$root/README.tr.kept"
+sed 's/`SHA256:./`SHA256:?/' "$root/README.tr.kept" > "$repo/README.tr.md"
+if python3 -IB "$repo/scripts/release-key.py" check >/dev/null 2>&1; then fail "a wrong fingerprint in the Turkish README"; fi
+cat "$root/README.tr.kept" > "$repo/README.tr.md"
 sed 's/`SHA256:./`SHA256:?/' "$repo/README.md" > "$root/README.changed"
 cat "$root/README.changed" > "$repo/README.md"
 if python3 -IB "$repo/scripts/release-key.py" check >/dev/null 2>&1; then fail "a wrong fingerprint in the README"; fi

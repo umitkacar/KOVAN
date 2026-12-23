@@ -31,7 +31,7 @@ kovan demo
 
 Satır satır anlatım: [Sıfırdan kurulum](from-zero.md).
 
-Türkçe sayfalar: [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md). Kurulum ayrıntıları İngilizce: [install](../install.md).
+Türkçe sayfalar: [kurulum](install.md), [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md), [sorun giderme](troubleshooting.md).
 
 ## Panel önizlemesi
 

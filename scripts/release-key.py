@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SIGNERS = ROOT / "release-signers"
 START, END = "<!-- release-key -->\n", "<!-- /release-key -->"
 NONE = "Releases are not signed yet. Until then a checksum shows a damaged download, not who made it.\n"
+NONE_TR = "Sürümler henüz imzalı değil. O zamana dek sağlama değeri bozuk bir indirmeyi gösterir, onu kimin yaptığını değil.\n"
 
 
 def signer_line(public):
@@ -35,7 +36,7 @@ def fingerprint(line):
 
 def blocks(line):
     if line is None:
-        return {"README.md": NONE, "docs/install.md": NONE}
+        return {"README.md": NONE, "docs/install.md": NONE, "README.tr.md": NONE_TR, "docs/tr/install.md": NONE_TR}
     return {
         "README.md": f"**Release key** · `{fingerprint(line)}` · [Check a download](docs/install.md#check-the-signature)\n",
         "docs/install.md": f"""The key has the fingerprint `{fingerprint(line)}`. In the folder with the downloaded files:
@@ -47,6 +48,17 @@ ssh-keygen -Y verify -f kovan-signers -I kovan-release -n kovan-release -s SHA25
 ```
 
 Expected: `Good "kovan-release" signature`, and `OK` behind each file that you downloaded. Anything else: do not install. A file without a line of its own is not part of the release. Look at the version in the file names, too: an older release has a good signature as well.
+""",
+        "README.tr.md": f"**Sürüm anahtarı** · `{fingerprint(line)}` · [İndirilen dosyayı denetleme](docs/tr/install.md#i̇mzayı-denetleyin)\n",
+        "docs/tr/install.md": f"""Anahtarın parmak izi `{fingerprint(line)}`. İndirdiğiniz dosyaların bulunduğu klasörde:
+
+```sh
+printf '%s\\n' '{line}' > kovan-signers
+ssh-keygen -Y verify -f kovan-signers -I kovan-release -n kovan-release -s SHA256SUMS.sig < SHA256SUMS &&
+  shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+Beklenen: `Good "kovan-release" signature` ve indirdiğiniz her dosyanın arkasında `OK`. Başka bir şey görürseniz kurmayın. Listede kendi satırı olmayan dosya sürümün parçası değildir. Dosya adlarındaki sürüme de bakın: eski bir sürümün imzası da geçerlidir.
 """,
     }
 

@@ -1,4 +1,6 @@
-[KOVAN](../README.md) / [Getting started](getting-started.md)
+[KOVAN](../README.md) / [Getting started](getting-started.md) · [Türkçe](tr/install.md)
+
+Installing for the first time? [From zero](from-zero.md) takes you there line by line. This page has every way and every detail.
 
 # Install KOVAN
 
@@ -32,17 +34,22 @@ shell profile stay unchanged. To choose a specific location, set
 `KOVAN_PREFIX` for `sh` on the right side of the pipe. The installer stops on
 a checksum mismatch or conflicting files in an explicit prefix.
 
-**Ubuntu 24.04.** Install Git, Rust 1.89+ with Cargo, and the build dependencies. The [Rust installer](https://rustup.rs/) is one way to get a recent toolchain.
+**Ubuntu 24.04.** Install Git, Rust 1.89+ with Cargo, and the build dependencies. The Rust of Ubuntu 24.04 is older than 1.89; the [Rust installer](https://rustup.rs/) gives a current one.
 
 ```sh
-sudo apt install git build-essential pkg-config bison libevent-dev libncurses-dev
+sudo apt update && sudo apt install git curl build-essential pkg-config bison libevent-dev libncurses-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # press Enter when it asks
+. "$HOME/.cargo/env"
 ```
 
-**macOS.** Use Xcode Command Line Tools and a native toolchain. With Homebrew, install the dependencies below. Skip `rust` if a compatible toolchain is already installed.
+**macOS.** Use Xcode Command Line Tools and a native toolchain. If `brew` is missing, install [Homebrew](https://brew.sh) first. Skip `rust` if a compatible toolchain is already installed.
 
 ```sh
+xcode-select --install
 brew install rust pkgconf bison libevent
 ```
+
+On a Mac that has these packages already, `brew install` also upgrades them and everything that depends on them. If you would rather not, skip the second line: the installer names any tool that is missing, and you add only that one.
 
 **Both platforms.** From a clean directory, run the following commands. For an existing checkout, start with the installer.
 

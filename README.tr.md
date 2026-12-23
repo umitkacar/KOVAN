@@ -4,7 +4,7 @@
 <h1 align="center">Kovan-Z</h1>
 <p align="center">
   <a href="README.md">English</a> · <strong>Türkçe</strong> · <a href="https://github.com/umitkacar/kovan-z-app/blob/main/README.tr.md">iPhone uygulaması</a><br>
-  <sub>Programın ve komutunun adı <code>kovan</code>.</sub>
+  <sub>Kovan-Z projenin adı. Program KOVAN, komutu <code>kovan</code>.</sub>
 </p>
 
 <p align="center">
@@ -82,6 +82,8 @@ kovan demo                   # hesap istemeyen bir örnek
 cd ~/projem && kovan start   # kendi projeniz: içinde claude ya da codex yazın
 ```
 
+**Bir şey mi takıldı?** [Derleme ve kurulum sorunları](docs/tr/troubleshooting.md#derleme-ve-kurulum-sorunları) · Sizin için kuran bir ajan adımlarını [AGENTS.md](AGENTS.md#install-kovan) içinde bulur.
+
 Elinizdeki kaynağı derlemek için ayrı bir kurulum klasörü kullanın:
 
 ```sh
@@ -104,7 +106,7 @@ kovan demo
 - **Kenar çubuğu ekleyin:** bulunduğunuz tmux penceresinde `kovan open`. Aynı oturumu paylaşan öteki istemciler, pencere seçimindeki değişiklikleri görebilir.
 - **Kendi sunucunuzda yazın:** `kovan desk --interactive`. Liste için <kbd>F9</kbd>, terminal için <kbd>F10</kbd>. Yönetilen soketler etkileşimli erişimi geri çevirir.
 
-[Masa](docs/tr/desk.md) · [Klavye](docs/tr/keyboard.md) · [Sorun giderme (İngilizce)](docs/troubleshooting.md)
+[Masa](docs/tr/desk.md) · [Klavye](docs/tr/keyboard.md) · [Sorun giderme](docs/tr/troubleshooting.md)
 
 </details>
 
@@ -113,13 +115,15 @@ kovan demo
 
 **Platformlar** · Ubuntu 24.04 x86-64 ve Apple Silicon kurulum denetimlerinden geçti. Mac'te kaynaktan derleme Homebrew kullanır; hazır imaj çalışırken macOS'un kendi kitaplıklarını kullanır. Tarayıcı penceresi Linux ve WebKitGTK gerektirir. Windows için hazır bir paket yoktur.
 
-**Sürüm anahtarı** · Parmak izi [İngilizce sayfadadır](README.md#quick-start). · [İndirilen dosyayı denetleme](docs/install.md#check-the-signature)
+<!-- release-key -->
+**Sürüm anahtarı** · `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o` · [İndirilen dosyayı denetleme](docs/tr/install.md#i̇mzayı-denetleyin)
+<!-- /release-key -->
 
 **Sağlık denetimi** · `kovan check-up --smoke`, oturumlarınıza dokunmadan özel bir terminali dener. `kovan doctor --json`, yerel yolları içermeyen, paylaşabileceğiniz bir rapor verir. [Paket kanalları](docs/distribution.md)
 
 Kurulum, Rust istemcisini ve ona uyan tmux 3.8a çekirdeğini birlikte derler; kabuk ayarlarınızı değiştirmez. Her sürüm için yeni bir klasör seçin. Kopyalama yarıda kalırsa [yeniden deneme](docs/install.md#install-from-source) bölümüne bakın.
 
-[Arşiv ve Ubuntu paketi](docs/install.md) · [Yayımlanan sürümler](https://github.com/umitkacar/kovan-z/releases) · [Derleme](docs/terminal-guide.md#build-both-components)
+[Arşiv ve Ubuntu paketi](docs/tr/install.md) · [Yayımlanan sürümler](https://github.com/umitkacar/kovan-z/releases) · [Derleme](docs/terminal-guide.md#build-both-components)
 
 Çevrimdışı tanıtım için indirdiğiniz klasördeki `docs/index.html` dosyasını açın ya da [tek bir HTML dosyası olarak dışa aktarın](docs/examples.md#take-the-tour-offline).
 
@@ -219,11 +223,16 @@ Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları 
 | Herdr | 16 / 19 | Kayıtlı makinelerdeki kalıcı terminalleri yönetin. |
 | tmux | 9 / 19 | Terminalleri bölün, etkinliği izleyin, yeniden bağlanın. |
 
+[Güncel kanıtlar ve ölçümler](docs/competition.md) · [Tam karşılaştırma](docs/comparison.md) · [Kendi ölçütlerinizi seçin](docs/compare.html) · [14 Aralık arşivi](docs/comparison-archive.md) · [Ağ denemesi](docs/network-test.md) (İngilizce)
+
+<details>
+<summary>Mobil ve iki bilgisayarlı deneme</summary>
+
 **Mobil de sayıldığında KOVAN ve Ruflo 19/20 alır.** KOVAN birden çok makinedeki terminal oturumlarını tek listede yönetir. Ruflo'nun eşleştirilen bir telefon istemcisi vardır. Ruflo'nun federasyon denetimlerini doğrulayabildik; birden çok makineyi tek yerde toplayan bir terminal yöneticisini doğrulayamadık. [20 ölçüt](docs/comparison.md#ruflo--19)
 
 Masaüstü görünümü hiçbir proje için mobil kullanımı saymaz; tam karşılaştırma mobil desteği yirminci ölçüt olarak ekler. İki bilgisayarla yapılan bir Linux denemesinde, aynı numarayı taşıyan üç panelde **5 deneme işaretinin 5'i** de yalnız hedeflenen panele ulaştı.
 
-[Güncel kanıtlar ve ölçümler](docs/competition.md) · [Tam karşılaştırma](docs/comparison.md) · [Kendi ölçütlerinizi seçin](docs/compare.html) · [14 Aralık arşivi](docs/comparison-archive.md) · [Ağ denemesi](docs/network-test.md) (İngilizce)
+</details>
 
 ## Dil
 
@@ -233,7 +242,7 @@ KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LA
 
 | Türkçe | İngilizce |
 | --- | --- |
-| [Hızlı başlangıç](docs/tr/README.md) · [İlk oturum](docs/tr/getting-started.md) | [Kurulum](docs/install.md) · [Örnekler](docs/examples.md) · [Sorun giderme](docs/troubleshooting.md) |
+| [Hızlı başlangıç](docs/tr/README.md) · [İlk oturum](docs/tr/getting-started.md) | [Kurulum](docs/tr/install.md) · [Örnekler](docs/examples.md) · [Sorun giderme](docs/tr/troubleshooting.md) |
 | [Klavye](docs/tr/keyboard.md) · [Masa](docs/tr/desk.md) | [Terminal rehberi](docs/terminal-guide.md) · [Flow](docs/flow.md) · [İş akışları](docs/workflows.md) |
 | [Makineler](docs/tr/machines.md) | [CLI](docs/cli.md) · [JSON](docs/json-api.md) · [Mimari](docs/architecture.md) · [Verilerin kullanımı](SECURITY.md) |
 

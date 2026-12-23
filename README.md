@@ -4,7 +4,7 @@
 <h1 align="center">Kovan-Z</h1>
 <p align="center">
   <strong>English</strong> · <a href="README.tr.md">Türkçe</a> · <a href="https://github.com/umitkacar/kovan-z-app">iPhone app</a><br>
-  <sub>The program and its command are called <code>kovan</code>.</sub>
+  <sub>Kovan-Z is the project. The program is KOVAN, and its command is <code>kovan</code>.</sub>
 </p>
 
 <p align="center">
@@ -86,6 +86,8 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
 kovan demo                     # a sample, without an account
 cd ~/my-project && kovan start # your own: type claude or codex in it
 ```
+
+**Something in the way?** [Build and install problems](docs/troubleshooting.md#build-and-install-problems) · An agent that installs KOVAN for you finds its steps in [AGENTS.md](AGENTS.md#install-kovan).
 
 To build the current checkout instead, use a separate installation directory.
 
@@ -233,16 +235,16 @@ The **17 December 2026** snapshot covers 19 desktop capabilities. It counts docu
 | Herdr | 16 / 19 | Manage persistent terminals across saved hosts. |
 | tmux | 9 / 19 | Split terminals, monitor activity and reconnect. |
 
-**KOVAN and Ruflo both score 19/20 with mobile included.** KOVAN manages terminal sessions across multiple machines in one list. Ruflo offers a paired phone client. We could verify Ruflo’s federation peer controls, but could not confirm a combined multi-host terminal manager. [See the 20 checks](docs/comparison.md#ruflo--19).
-
 [Current evidence and measurements](docs/competition.md) · [Choose your own checks](docs/compare.html) · [Network test](docs/network-test.md)
+
+<details>
+<summary>Mobile, the two-computer trial, the illustrated comparison and the full scorecard</summary>
+
+**KOVAN and Ruflo both score 19/20 with mobile included.** KOVAN manages terminal sessions across multiple machines in one list. Ruflo offers a paired phone client. We could verify Ruflo’s federation peer controls, but could not confirm a combined multi-host terminal manager. [See the 20 checks](docs/comparison.md#ruflo--19).
 
 The desktop view excludes mobile interaction for every project. The full comparison adds mobile support as a twentieth check. The historical snapshot remains separate. In a Linux trial on two computers with three identically numbered panes, **5 of 5** test markers reached only the intended pane. A remote application endpoint was temporarily unavailable while SSH stayed connected.
 
 The browser requires Linux and WebKitGTK. Pull request inspection requires an authenticated GitHub CLI. [First-run and launch evidence](docs/competition.md) is listed separately.
-
-<details>
-<summary>Open the illustrated comparison and the full scorecard</summary>
 
 ![Desktop comparison showing the seven workspaces and interactive check filters](docs/desktop-comparison.png)
 

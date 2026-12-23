@@ -52,6 +52,8 @@ KOVAN sizin bilgisayarınızda derlenir. Bunun için birkaç araç gerekir.
 brew install rust pkgconf bison libevent
 ```
 
+Homebrew bir süredir mi kurulu? O zaman `brew install` bu dördünden sizde olanları ve onlara bağlı her şeyi de günceller; bu uzun sürebilir ve başka programları değiştirebilir. Bunu istemiyorsanız yalnız `brew list --versions rust pkgconf bison libevent` çıktısında görünmeyenleri yazın.
+
 **Ubuntu 24.04.** İlk satır parolanızı ister. İkincisi `Do you want to continue? [Y/n]` diye sorarsa <kbd>Enter</kbd>'a basın. Üçüncüsü [Rust kurulumudur](https://rustup.rs): sorduğunda yine <kbd>Enter</kbd>'a basın. Ubuntu'nun kendi Rust'ı bu iş için eskidir.
 
 ```sh

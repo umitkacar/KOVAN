@@ -51,6 +51,8 @@ KOVAN is built on your computer. That takes a few tools.
 brew install rust pkgconf bison libevent
 ```
 
+Had Homebrew been there for a while? Then `brew install` also upgrades those of the four that you have, and everything that depends on them; that can take long and change other programs. To avoid it, name only the ones that `brew list --versions rust pkgconf bison libevent` does not show.
+
 **Ubuntu 24.04.** The first line asks for your password. When the second asks `Do you want to continue? [Y/n]`, press <kbd>Enter</kbd>. The third is the [Rust installer](https://rustup.rs): press <kbd>Enter</kbd> when it asks. The Rust of Ubuntu itself is too old.
 
 ```sh
