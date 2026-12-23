@@ -1,0 +1,27 @@
+{
+ "hash": "3083a62d820792b6993fdb268e22a184d7487193192b2c6649fb62605e617ae4",
+ "kind": "permission",
+ "title": "Edit file",
+ "detail": "a.rs\n1  fn main() {\n2 -    let n = 1;\n2 +    let n = 2;\n3 +    let m = n + 1;\n4      println!(\"{n}\");\n5  }\nDo you want to make this edit to a.rs?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this\nsession (shift+tab)",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

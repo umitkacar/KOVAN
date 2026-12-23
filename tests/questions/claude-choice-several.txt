@@ -1,0 +1,20 @@
+ ▝▝   ▝▝   /…/2026/garden/w
+
+
+❯ Please do this: CASE=many
+
+────────────────────────────────────────
+  Ask · Checks
+
+  │ Which checks should run before a
+  │ merge?
+  ❯ 1. [ ] Format
+           Fast
+    2. [ ] Tests
+           Slow
+    3. [ ] Links
+           Needs the network
+    4. [ ] Type something else
+       Submit
+
+  space to toggle · esc to cancel

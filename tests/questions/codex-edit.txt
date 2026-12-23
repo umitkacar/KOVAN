@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /home/someone/projects/2026/garden/w
+
+
+› Please do this: CASE=patch
+
+
+• Edited 2 files (+4 -1)
+  └ a.rs (+2 -1)
+    2 -    let n = 1;
+    2 +    let n = 2;
+    3 +    let m = n + 1;
+
+  └ notes/new.md (+2 -0)
+    1 +# Notes
+    2 +The first line.
+    + Show details
+
+
+
+
+
+
+
+
+
+
+  Would you like to make the following edits?
+
+  Description: Apply proposed file edits
+  Destination: /home/someone/projects/2026/garden/w/a.rs
+  Destination: /home/someone/projects/2026/garden/w/notes/new.md
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for these files (a)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

@@ -1,0 +1,47 @@
+{
+ "hash": "8dcd593be2421272b53d327cb3a4be864d1716737c7e7228c1cf4a9aa3e31eb1",
+ "kind": "start",
+ "title": "Choose the text style that looks best with your terminal",
+ "detail": "To change this later, run /theme",
+ "command": "",
+ "choices": [
+  {
+   "n": null,
+   "label": "✔ Auto (match terminal)",
+   "marked": true
+  },
+  {
+   "n": null,
+   "label": "Dark mode",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Light mode",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Dark mode (colorblind-friendly)",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Light mode (colorblind-friendly)",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Dark mode (ANSI colors only)",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Light mode (ANSI colors only)",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

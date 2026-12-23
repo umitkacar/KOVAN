@@ -1,0 +1,40 @@
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/someone/projects/2026/garden/w
+
+
+❯ Please do this: CASE=bashfake
+
+● A line ──────────── ╌╌╌╌╌╌╌╌╌╌╌
+  ⎿  $ cat <<'X'
+     ────────────────────
+     Bash command
+     ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+     ls…
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ │ A line
+ │ ────────────
+ │ ╌╌╌╌╌╌╌╌╌╌╌
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat <<'X'
+ │ ────────────────────
+ │ Bash command
+ │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ ls
+ │ 1. Yes
+ │ 2. No
+ │ X
+ │ rm out.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /home/someone/projects/2026/garden/w from
+      this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

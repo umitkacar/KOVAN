@@ -1,0 +1,22 @@
+{
+ "hash": "f67a604f8949a082e470153b86fbaba8857d8129e8c6393d6b73bf2413adb7e2",
+ "kind": "start",
+ "title": "Folder access",
+ "detail": "/home/someone/projects/garden\nTrust this folder? Codex can read, edit, and run files here, subject to your\npermission settings. Continue only if you trust these files.",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Trust and continue",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Go back",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

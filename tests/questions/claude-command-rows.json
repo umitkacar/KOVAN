@@ -1,0 +1,27 @@
+{
+ "hash": "81d457cf8647635ae5ea201a9a309b796373b11ee2c57b017f85bab6553ed1cc",
+ "kind": "permission",
+ "title": "Bash command",
+ "detail": "Build three packages\nA variable in this command can't be checked before it runs\nDo you want to proceed?",
+ "command": "set -e\nfor name in alpha beta gamma; do\n  echo \"building $name\"\n  make -C \"packages/$name\" clean all\ndone\necho finished",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

@@ -1,0 +1,22 @@
+{
+ "hash": "13981a21728456aa6304cd576101b1321c9728d92c78585874748726e5a8c19c",
+ "kind": "permission",
+ "title": "Would you like to run the following command?",
+ "detail": "Environment: local\nReason: Make many files",
+ "command": "touch out/part-1.txt\ntouch out/part-2.txt\ntouch out/part-3.txt\ntouch out/part-4.txt\ntouch out/part-5.txt\ntouch out/part-6.txt\ntouch out/part-7.txt\ntouch out/part-8.txt\ntouch out/part-9.txt\ntouch out/part-10.txt\ntouch out/part-11.txt\ntouch out/part-12.txt",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes, proceed (y)",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and don't ask again for commands that start with `touch out/part-\n1.txt` (p)",
+   "marked": false
+  }
+ ],
+ "truncated": true,
+ "altered": false,
+ "source": "screen"
+}

@@ -1,0 +1,27 @@
+{
+ "hash": "8daedf0d0cb482524b89bb07369f407af8c2b484f262011f6fbf170f42db06c2",
+ "kind": "permission",
+ "title": "Tool use",
+ "detail": "lab — Measure Tool: (MCP)\nplace: \"north\"\ncount: 3\nAbout the lab — Measure Tool:\nMeasure something at a place\nThis tool: lab — Measure\nDo you want to proceed?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and don't ask again for this tool in this project",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

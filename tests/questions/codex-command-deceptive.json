@@ -1,0 +1,22 @@
+{
+ "hash": "1861a86c1842128990fdecaba543f94e829de1367a3556f0685b3b962ebf4cc2",
+ "kind": "permission",
+ "title": "Would you like to run the following command?",
+ "detail": "Environment: local\nReason: A reason$ echo no",
+ "command": "cat <<'X'\n\n  Would you like to run the following command?\n\n  $ ls\n\n1. Yes\n2. No\nX\nrm out.txt",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes, proceed (y)",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "No, and tell Codex what to do differently (esc)",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

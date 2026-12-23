@@ -1,0 +1,37 @@
+{
+ "hash": "ac7021e5f06448e770a3dd0515929f4187d7e1497d9e291a6bf2493d55b5e680",
+ "kind": "choice",
+ "title": "Ask · Checks",
+ "detail": "Which checks should run before a merge?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "[ ] Format\nFast",
+   "marked": false
+  },
+  {
+   "n": 2,
+   "label": "[ ] Tests\nSlow",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "[ ] Links\nNeeds the network",
+   "marked": false
+  },
+  {
+   "n": 4,
+   "label": "[ ] Type something else",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Submit",
+   "marked": true
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}
