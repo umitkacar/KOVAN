@@ -40,7 +40,7 @@ def race(pool, command, winners):
     assert max(x[0] for x in calls) < min(x[1] for x in calls)
     assert sum(x[2].returncode == 0 for x in calls) == winners
     if winners == 1:
-        assert all("wrong actor, arguments or task state" in x[2].stderr
+        assert all("this step is recorded already" in x[2].stderr
                    for x in calls if x[2].returncode != 0)
     # Deliberately discard the replies. The next call has only the request ID.
     return (max(x[1] for x in calls) - min(x[0] for x in calls)) / 1e6

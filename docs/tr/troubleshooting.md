@@ -183,6 +183,7 @@ Bütün [Flow](../flow.md) komutları başarıda JSON yazar. En sık göreceğin
 | `no such notification` | `read`, o ada gönderilmemiş bir sıra numarasıyla | `mail AD` çıktısındaki bir `seq` kullanın |
 | `expected private state directory` · `expected private ledger` | Durum klasörü ya da `flow-v1.json` başkalarınca okunabiliyor | 0700 / 0600 izinlerini geri verin |
 | `delivery unconfirmed; inspect the same task ID before retrying` | Bir `--via` isteği uyan bir yanıt almadı | Yeniden denemeden önce aynı eşgüdümcü üzerinden `show ID` çalıştırın |
+| `this step is recorded already; look with show` · `coordinator refused request: repeated` | Bu adımı daha önce göndermişsiniz, yanıtı yolda kaybolmuş. Adım bir kez sayılır | `show ID` ile okuyun ve gösterdiği durumdan devam edin |
 | `coordinator refused request` · `unknown coordinator` | Uzaktaki eşgüdümcü eylemi reddetti ya da ad makineler dosyasında yok | Hatayı görmek için aynı eylemi eşgüdümcünün kendisinde çalıştırın. Makine adını denetleyin |
 | `focus is local only` | `--via` üzerinden `jump` | `jump`'ı eşgüdümcünün kendisinde çalıştırın |
 

@@ -593,7 +593,7 @@ No agents are started and no prompt is typed. See docs/flow.md.
 
 The job state machine and who may perform each action are listed in [architecture.md](architecture.md#flow-ledger).
 
-`--via FILE HOST` sends the action to machine `HOST` of a machines file over the same channel as `machines`, as a JSON array on stdin. The reply must echo the request and, for job actions, the same project and job ID. Otherwise the command fails with `delivery unconfirmed; inspect the same task ID before retrying`. A refusal by the remote coordinator gives `coordinator refused request`. `watch`, `serve` and `jump` are refused remotely. <!-- src/mux/machines/flow.rs:772-858 -->
+`--via FILE HOST` sends the action to machine `HOST` of a machines file over the same channel as `machines`, as a JSON array on stdin. The reply must echo the request and, for job actions, the same project and job ID. Otherwise the command fails with `delivery unconfirmed; inspect the same task ID before retrying`. A refusal by the remote coordinator gives `coordinator refused request`, with `conflict`, `busy`, `unavailable` or `repeated` behind it where the coordinator names the reason. An older one names fewer. `watch`, `serve` and `jump` are refused remotely. <!-- src/mux/machines/flow.rs:772-858 -->
 
 Example: `kovan -L kovan flow studio submit docs1 author review "Check the install guide"`
 

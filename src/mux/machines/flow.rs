@@ -114,6 +114,16 @@ struct Job {
 const SUBJECT: &str = "subject";
 /// A review that nobody can tie to a version. Not the same as a checked version.
 const NO_VERSION: &str = "no version given";
+/// The steps that happen once in an attempt, and the event that each one leaves. After a lost reply the
+/// same words come again; `submit` and `result` then give the same answer, and these are refused.
+const ONCE: &[(&str, &str)] = &[
+    ("seen", "seen"),
+    ("accept", "accepted"),
+    ("decline", "decline"),
+    ("started", "started"),
+    ("cancel", "cancel"),
+    ("stopped", "stopped"),
+];
 impl Job {
     fn new(project: &str, id: &str, origin: &str, skill: &str, title: &str, at: u64) -> Self {
         let mut j = Self {
@@ -146,6 +156,22 @@ impl Job {
             to: to.into(),
             body: body.into(),
         });
+    }
+    /// Whether this very actor has taken this step in this attempt already. For a worker the caller has to
+    /// find it still enrolled on the pane of the task. Nobody else hears more than a plain refusal.
+    fn repeats(&self, op: &str, actor: &str, attempt: &str, enrolled: bool) -> bool {
+        let Some((_, kind)) = ONCE.iter().find(|(step, _)| *step == op) else {
+            return false;
+        };
+        let may = match op {
+            "cancel" => actor == self.origin,
+            _ => enrolled && actor == self.worker,
+        };
+        may && self.attempt.to_string() == attempt
+            && self
+                .events
+                .iter()
+                .any(|e| e.kind == *kind && e.actor == actor)
     }
     fn holds_slot(&self) -> bool {
         matches!(
@@ -866,16 +892,16 @@ fn evaluate(mux: &Mux, project: &str, args: &[&str], db: &mut Store) -> io::Resu
                     *last = (*last).max(n);
                 }
                 (_, [actor, attempt, params @ ..]) => {
+                    let w = db.workers.iter().find(|w| {
+                        w.project == project && w.name == *actor && Some(&w.pin) == j.pin.as_ref()
+                    });
+                    // Before the look at the pane: who has started is busy, and would read that it is not idle.
+                    if params.is_empty() && j.repeats(op, actor, attempt, w.is_some()) {
+                        let e = io::Error::other("this step is recorded already; look with show");
+                        return Err(super::refuse("repeated", e));
+                    }
                     if matches!(*op, "started" | "accept") {
-                        let w = db
-                            .workers
-                            .iter()
-                            .find(|w| {
-                                w.project == project
-                                    && w.name == *actor
-                                    && Some(&w.pin) == j.pin.as_ref()
-                            })
-                            .ok_or_else(|| io::Error::other("worker changed"))?;
+                        let w = w.ok_or_else(|| io::Error::other("worker changed"))?;
                         check(w.confirm(mux), "worker no longer idle or permitted")?;
                     }
                     if *op == "verify" {
@@ -1085,13 +1111,16 @@ fn refusal_code(e: &io::Error) -> String {
         None => e.kind().to_string(),
     }
 }
-/// What the caller is told. Only the three known codes say more; any other value, including
+/// What the caller is told. Only the four known codes say more; any other value, including
 /// an older coordinator's, keeps the unspecific text.
 fn refusal_text(code: Option<&str>) -> &'static str {
     match code {
         Some("conflict") => "coordinator refused request: conflict; do not retry it unchanged",
         Some("busy") => "coordinator refused request: busy; retry the same command",
         Some("unavailable") => "coordinator refused request: unavailable; check the pane first",
+        Some("repeated") => {
+            "coordinator refused request: repeated; this step is recorded already, look with show"
+        }
         _ => "coordinator refused request",
     }
 }
@@ -1257,7 +1286,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.to_string(), "conflicting result");
         assert_eq!(refusal_code(&error), "conflict");
-        for code in ["conflict", "busy", "unavailable"] {
+        for code in ["conflict", "busy", "unavailable", "repeated"] {
             let tagged = super::super::refuse(code, io::Error::other("x"));
             assert_eq!(refusal_code(&tagged), code);
             assert_ne!(refusal_text(Some(code)), refusal_text(None));
@@ -1271,6 +1300,86 @@ mod tests {
             "coordinator refused request"
         );
         assert_eq!(refusal_text(None), "coordinator refused request");
+    }
+    #[test]
+    fn a_step_that_is_recorded_already_says_so_to_its_own_actor_alone() {
+        // No server answers here, so each look at a pane fails: the word has to come before it.
+        let mux = Mux {
+            socket: vec!["-S".into(), "/dev/null/flow-repeat-test".into()],
+            anchor: None,
+        };
+        fn code(mux: &Mux, db: &mut Store, words: &[&str]) -> String {
+            refusal_code(&evaluate(mux, "studio", words, db).unwrap_err())
+        }
+        let plain = io::Error::other("").kind().to_string();
+        let mut worker = reader();
+        worker.pin = Pin::parse("1.2.3.4.5.6").unwrap();
+        let mut db = Store::default();
+        db.workers.push(worker);
+        db.workers.push(Worker {
+            name: "stranger".into(),
+            ..reader()
+        });
+        // The heartbeat of this job is of 1970, so nothing but the word can be the reason of an answer.
+        db.jobs.push(accepted());
+        for step in ["seen", "accept"] {
+            assert_eq!(
+                code(&mux, &mut db, &[step, "docs", "reader", "1"]),
+                "repeated"
+            );
+            // Another name, also an enrolled one, the origin, another attempt, one word more, another task.
+            for words in [
+                vec![step, "docs", "stranger", "1"],
+                vec![step, "docs", "nobody", "1"],
+                vec![step, "docs", "author", "1"],
+                vec![step, "docs", "reader", "2"],
+                vec![step, "docs", "reader", "1", "more"],
+                vec![step, "other", "reader", "1"],
+            ] {
+                assert_eq!(code(&mux, &mut db, &words), plain, "{words:?}");
+            }
+        }
+        // Not taken yet: whatever refuses it, it is not this word.
+        for step in ["started", "decline", "stopped"] {
+            assert_ne!(
+                code(&mux, &mut db, &[step, "docs", "reader", "1"]),
+                "repeated"
+            );
+        }
+        // The last answers have marked the old job as stalled, now. It goes on from there.
+        let at = now();
+        db.jobs[0]
+            .advance("started", "reader", "1", &[], at)
+            .unwrap();
+        let events = db.jobs[0].events.len();
+        assert_eq!(
+            code(&mux, &mut db, &["started", "docs", "reader", "1"]),
+            "repeated"
+        );
+        // A repeated result is no error, and it still is the same answer.
+        db.jobs[0]
+            .advance("result", "reader", "1", &["ok", "Done", "ref"], at)
+            .unwrap();
+        let again = ["result", "docs", "reader", "1", "ok", "Done", "ref"];
+        assert!(evaluate(&mux, "studio", &again, &mut db).is_ok());
+        assert_eq!(db.jobs[0].events.len(), events + 1);
+        // The worker is enrolled on another pane now: it is not the one that has done it.
+        db.workers[0].pin = Pin::parse("1.2.3.4.9.6").unwrap();
+        for step in ["seen", "accept", "started"] {
+            assert_eq!(code(&mux, &mut db, &[step, "docs", "reader", "1"]), plain);
+        }
+        // The origin's own step, and nobody else's.
+        db.jobs
+            .push(Job::new("studio", "notes", "author", "review", "Notes", 1));
+        assert!(evaluate(&mux, "studio", &["cancel", "notes", "author", "1"], &mut db).is_ok());
+        assert_eq!(
+            code(&mux, &mut db, &["cancel", "notes", "author", "1"]),
+            "repeated"
+        );
+        assert_eq!(
+            code(&mux, &mut db, &["cancel", "notes", "reader", "1"]),
+            plain
+        );
     }
     #[test]
     fn the_status_says_who_waits_for_whom_oldest_first() {

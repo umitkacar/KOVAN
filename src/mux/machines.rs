@@ -1839,7 +1839,7 @@ pub(super) struct Receipt {
     pub to: String,
     pub state: String,
 }
-/// A refusal with a stable reason code (#59): "conflict", "busy" or "unavailable". The code
+/// A refusal with a stable reason code (#59): "conflict", "busy", "unavailable" or, for a flow, "repeated". The code
 /// lives in the error itself, so an operating system error is never mistaken for one.
 #[derive(Debug)]
 struct Refusal(&'static str, String);
