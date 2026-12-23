@@ -1356,7 +1356,9 @@ impl OwnWindow<'_> {
                         // them fails. Otherwise the program changed that mode since our last look, as a prompt
                         // does at each line. Keys mean the same under both, so they go out again.
                         frame = self.look(None)?;
-                        if batch.kind != Kind::Keys {
+                        // Text without marks is what it was, where the program has just left them. The program may have the
+                        // first part of a paste with marks already.
+                        if batch.kind == Kind::Marked || batch.outdated(frame.bracketed()) {
                             return Err(Self::too_late(batch.kind));
                         }
                         tries += 1;

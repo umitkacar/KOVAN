@@ -411,6 +411,22 @@ done
 [[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
+# `vi` changes the mode at each colon. The last letters and Enter come in one read, or even two lines. They arrive.
+for typed in '71 0d' '61 0d 62'; do
+    changes_mode late-typed
+    # shellcheck disable=SC2086
+    tmux -S "$v" send-keys -t '=one:' -H $typed
+    kill -CONT "$reader"
+    stopped=
+    for _ in {1..100}; do
+        if [[ $(od -An -tx1 "$socket_dir/late-typed") == " $typed" ]]; then break; fi
+        sleep .05
+    done
+    [[ $(od -An -tx1 "$socket_dir/late-typed") == " $typed" ]] || fail "typed under another paste mode, and lost: $typed"
+    tmux -S "$v" send-keys -t '=one:' C-]
+    if [[ $typed == *62 ]]; then code one; fi
+    gone one
+done
 # Where the program wants marks, a paste whose mark is cut in two arrives whole. Escape and an arrow arrive once each.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > cut-good'
 seen shared ASK
@@ -431,7 +447,7 @@ done
 cmp "$socket_dir/expected" "$socket_dir/cut-good" || fail "a paste in two parts, Escape or an arrow"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
-echo 'PASS  16 a waiting paste is refused under another paste mode, a key is not'
+echo 'PASS  16 a waiting paste is refused under another paste mode, what was typed is not'
 
 # Over a slow line our terminal hears of a new mode later than the view. What it sent until its answer was made under
 # the old one. A program that begins to want marks must not get lines without them, and a program that leaves them must
@@ -454,6 +470,8 @@ if command -v python3 >/dev/null; then
     slow begins lines-after 'one\rtwo\r'
     for cut in 1 2 3 4 5; do slow leaves "cut-$cut" ''; done
     slow leaves escape '\033'
+    slow begins hand 'q\r'
+    slow leaves hand 'q\r'
     echo 'PASS  17 the answer of a slow terminal says under which paste mode its input was made'
 
     # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
