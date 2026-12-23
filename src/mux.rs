@@ -86,6 +86,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan restore ID %TO                 Copy recorded task into an empty pane
   kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
   kovan checkpoints [--clean [--apply]]   Inspect automatic saves, preview cleanup or apply it
+  kovan -L SERVER checkpoints             Which sessions are saved, and why one is not
   kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
   kovan doctor [--json] [--smoke]       Check the install. Alias: check-up
   kovan --version
@@ -143,6 +144,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan restore ID %TO                 Kayıtlı görevi boş bir panele kopyala
   kovan -L SERVER -t SESSION save-workspace NAME   Özel bir düzen noktası kaydet
   kovan checkpoints [--clean [--apply]]   Otomatik kayıtları incele, temizliği göster veya uygula
+  kovan -L SERVER checkpoints             Hangi oturumlar kaydediliyor, kaydedilmeyen neden kaydedilmiyor
   kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
   kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
   kovan --version
@@ -1369,6 +1371,7 @@ pub fn run() -> io::Result<()> {
             launch::run(agent, dir, task)?
         }
         ["checkpoints", flags @ ..] if mux.socket.is_empty() => workspace::checkpoints(flags)?,
+        ["checkpoints"] => workspace::saved(&mux)?,
         ["save-workspace", name] => workspace::save(&mux, name)?,
         ["recover-workspace", name, session] => workspace::recover(&mux, name, session)?,
         ["desk", "--machines", file] if mux.socket.is_empty() && mux.anchor.is_none() => {
@@ -1503,12 +1506,13 @@ pub fn run() -> io::Result<()> {
             let mut saver = (!workspace::disabled())
                 .then(|| workspace::Instance::of(&mux, sid))
                 .flatten()
-                .map(|instance| workspace::AutoCheckpoint::new(instance, wid));
+                .map(|instance| workspace::AutoCheckpoint::new(instance, wid, id));
             let exit = sidebar::run(
                 move || {
-                    // #12: keep a private layout checkpoint; a failure never stops the sidebar.
+                    // #12: keep a private layout checkpoint; a failure never stops the sidebar, which says it.
                     if let Some(saver) = saver.as_mut() {
-                        let _ = saver.tick();
+                        let unsaved = saver.unsaved();
+                        sidebar::UNSAVED.store(unsaved, std::sync::atomic::Ordering::Relaxed);
                     }
                     Ok(reader
                         .list()?

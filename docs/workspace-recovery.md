@@ -45,7 +45,7 @@ even if that server started with the switch off. Manual `save-workspace` and
 recovery still work. The switch controls saving only. It does not change
 retention for the current socket.
 
-While a session has a sidebar, its first sidebar (the one in the lowest-numbered window that has one) keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A folder that was removed is saved with its path, a window name or task that recovery could not take is shortened, and a lane that KOVAN does not know is left out; none of them stops the save of the others. A checkpoint that cannot be taken at all (for example a full disk) is skipped silently and tried again 30 seconds later; the last good one stays. A renamed session moves to a file under its new name; the file under the old name is removed unless another session of the server has taken that name. A checkpoint file that disappears while its session lives is written again at the next check.
+While a session has a sidebar, its first sidebar (the one in the lowest-numbered window that has one) keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A folder that was removed is saved with its path, a window name or task that recovery could not take is shortened, and a lane that KOVAN does not know is left out; none of them stops the save of the others. A checkpoint that cannot be taken at all (for example a full disk, or more than 64 windows) is tried again 30 seconds later; the last good one stays. The last row of every sidebar of the session then reads **Not saved**: at once while there is no checkpoint yet, otherwise after the second failure in a row. A renamed session moves to a file under its new name; the file under the old name is removed unless another session of the server has taken that name. A checkpoint file that disappears while its session lives is written again at the next check.
 
 Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what an earlier one saved. When `kovan start` creates the first session of a new server on a socket whose earlier servers left checkpoints, it prints the command for each, with its age, once on standard error: at once with `--detach`, otherwise when the attached client returns, because the attached screen would cover it:
 
@@ -56,6 +56,20 @@ kovan -S SOCKET recover-workspace auto-1a2b3c4d-1766000000-4242-main recovered
 A successful recovery retires the automatic checkpoint it used, unless a folder was missing. The same first start of a new server keeps the checkpoints of the three most recent earlier servers per socket and any checkpoint younger than a week; older ones, and partial files older than an hour, are removed. A later `kovan start` on that server removes nothing. Names starting with `auto-` are reserved: `save-workspace` refuses them.
 
 The same limits as a manual checkpoint apply.
+
+To see it for a whole server, with the reason:
+
+```sh
+kovan -L kovan checkpoints
+```
+
+```text
+studio: saved, last change written 12 min ago
+review: NOT SAVED: more than 64 windows, last change written 3 h ago
+notes: NOT SAVED: no sidebar is open in it
+```
+
+An age of hours is no fault: the file is only written when something changed. A sidebar of an older KOVAN gives no reason; close it and open it again after an update. A sidebar with `KOVAN_CHECKPOINTS=off` reads **no save yet** here, or shows the age of the last file.
 
 ## Inspect and clean automatic checkpoints
 
@@ -99,7 +113,7 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. Recovery creates fresh interactive shells. Reopen agents yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
+Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. Reopen agents yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
 
 The checkpoint format targets the bundled tmux 3.8a layout. Use at most 64 windows and 32 work panes per window with one optional leftmost sidebar. The file limit is 4 MiB. The current tests cover tiled panes. Floating panes and linked windows have no fidelity guarantee.
 

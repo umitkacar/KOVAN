@@ -162,6 +162,7 @@ catalog! {
     SidebarFind => " Enter focus   Esc clear", " Enter aç   Esc temizle";
     SidebarKeys => " / Find   ? Keys", " / Ara   ? Tuşlar";
     SidebarFull => " ⬢ KOVAN   / Find  ? Keys", " ⬢ KOVAN  / Ara  ? Tuşlar";
+    SidebarUnsaved => " Not saved   ? Keys", " Kaydedilmiyor  ? Tuşlar";
     SidebarZoom => " Zoom Ctrl+ Ctrl- Ctrl+0", " Boyut Ctrl+ Ctrl- Ctrl+0";
     KeysTitle => "KEYS   ? close", "TUŞLAR  ? kapat";
     SelectPane => "Select pane", "Panel seç";
