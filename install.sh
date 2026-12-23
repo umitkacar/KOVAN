@@ -4,7 +4,10 @@ install_immutable_source() (
     set -eu
     umask 077
     revision=92dc609616e687a998999e6f64656521a0976774
-    digest=a27d3f02a1aa042822f0a26cbc510988b0747b80d10224301aeba329df2eab18
+    # GitHub puts the source into a folder named after the repository, so a new name of the repository is another
+    # archive of the same files. The digests are of the unpacked tar: as KOVAN, and as kovan-z.
+    digest_kovan=74d129e67fa24be6c0e14ccc23e8dd4908ca5f74dfac4b2336c7010ddef8e489
+    digest_kovan_z=420d507794fedbddb8731740c3947020ee633c778f74d67eada0224db9aeba24
     case "$(uname -s)" in Linux|Darwin) ;; *) echo "Use Ubuntu or macOS" >&2; exit 2 ;; esac
     prefix=${KOVAN_PREFIX:-"$HOME/.local"}
     case "$prefix" in /|'') echo 'Choose a non-root install prefix' >&2; exit 2 ;; /*) ;; *) echo 'KOVAN_PREFIX must be absolute' >&2; exit 2 ;; esac
@@ -44,14 +47,21 @@ install_immutable_source() (
     printf 'Building the KOVAN source preview in %s\n' "$work"
     curl --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 180 -fsSL \
         "https://codeload.github.com/umitkacar/KOVAN/tar.gz/$revision" -o source.tar.gz
+    gzip -dc source.tar.gz > source.tar
     if command -v sha256sum >/dev/null; then
-        printf '%s  source.tar.gz\n' "$digest" | sha256sum -c -
+        digest=$(sha256sum < source.tar)
     else
-        printf '%s  source.tar.gz\n' "$digest" | shasum -a 256 -c -
+        digest=$(shasum -a 256 < source.tar)
     fi
-    tar -xzf source.tar.gz
+    case "${digest%% *}" in
+        "$digest_kovan") folder=KOVAN-$revision ;;
+        "$digest_kovan_z") folder=kovan-z-$revision ;;
+        *) echo 'The downloaded source is not the pinned one. Nothing was installed.' >&2; exit 1 ;;
+    esac
+    echo 'source.tar: OK'
+    tar -xf source.tar
     export KOVAN_BUILD_REVISION="$revision"
-    bash "KOVAN-$revision/Install.command" "$prefix" </dev/null
+    bash "$folder/Install.command" "$prefix" </dev/null
     "$prefix/bin/kovan" doctor --smoke </dev/null
     printf 'Verified installation: %s/bin/kovan\n' "$prefix"
 )
