@@ -350,15 +350,16 @@ pub fn classify_with_progress(
             osc_progress: progress,
         },
     );
-    // The agent writes a part of its dialog, and a row of that can look like a turn that runs.
-    if id == "claude" && state != "blocked" && question::claude_waits(screen) {
-        return ("blocked".into(), "known_dialog".into());
-    }
     // A live turn, approval or transcript still wins over the retry hint.
     if rule == "live_prompt_box" && capture.as_ref().is_some_and(|c| c.retry) {
         return ("unknown".into(), "last_turn_failed".into());
     }
-    refine(id, screen, title, progress, state, rule)
+    let read = refine(id, screen, title, progress, state, rule);
+    // The agent writes a part of its dialog, and a row of that can look like a turn that runs.
+    if id == "claude" && read.0 != "blocked" && question::claude_waits(screen) {
+        return ("blocked".into(), "known_dialog".into());
+    }
+    read
 }
 
 // Everything `classify` decides after the bundled rules have read the screen.
@@ -739,6 +740,14 @@ mod tests {
 
     #[test]
     fn a_row_like_a_turn_inside_a_dialog_hides_no_question() {
+        // A dialog that is known already keeps its name, also below a busy title.
+        let known = format!("{0}\n Bash command\n Install\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel", "─".repeat(80));
+        for title in ["", "⠂ Tidy the parser"] {
+            assert_eq!(
+                classify("claude", &known, title).1,
+                "bash_permission_prompt"
+            );
+        }
         let (line, cut) = ("─".repeat(80), "╌".repeat(80));
         let turn = "* Searching the tree…";
         let command = format!(" Bash command\n {turn}\n{cut}\n make install\n{cut}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel");
