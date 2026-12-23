@@ -344,6 +344,25 @@ fn fit(text: &str, mut width: usize) -> String {
     result.push_str(&" ".repeat(width));
     result
 }
+fn cells(text: &str) -> usize {
+    text.chars().filter_map(|c| c.width()).sum()
+}
+
+/// One row of a list without a workspace column. The name of the pane tells the rows apart,
+/// so a long workspace is cut first; its number stays, because the keys 0–9 filter by it.
+fn row_name(id: &str, number: usize, workspace: &str, name: &str, room: usize) -> String {
+    let short = format!("{id} {number} / {name}");
+    let left = room.saturating_sub(cells(&short) + 1);
+    if cells(workspace) <= left {
+        format!("{id} {number} {workspace} / {name}")
+    } else if left > 1 {
+        let part = fit(workspace, left - 1);
+        format!("{id} {number} {}… / {name}", part.trim_end())
+    } else {
+        short
+    }
+}
+
 struct Canvas {
     bytes: Vec<u8>,
     width: usize,
@@ -743,8 +762,10 @@ impl Home {
             let off = if wide { 18 } else { 0 };
             // Keep the bullet and the longest word for an open question inside the state column.
             let state_width = 13.max(Msg::Blocked.text(lang).chars().count() + 2);
-            let process_x = w - state_width - 11;
-            let label = width - off - 13 - state_width;
+            // A narrow list has no room for the program beside the name of the pane.
+            let process_width = if width >= 56 { 11 } else { 0 };
+            let process_x = w - state_width - process_width;
+            let label = width - off - 2 - process_width - state_width;
             let heading = if wide {
                 Msg::HomePane
             } else {
@@ -756,7 +777,7 @@ impl Home {
                 c.put((x + 2 + label, 2), off, workspace, DIM, NIGHT, false)?;
             }
             let process = Msg::HomeProcess.text(lang);
-            c.put((process_x, 2), 11, process, DIM, NIGHT, false)?;
+            c.put((process_x, 2), process_width, process, DIM, NIGHT, false)?;
             c.put(
                 (w - state_width, 2),
                 state_width,
@@ -779,7 +800,11 @@ impl Home {
                 let name = if wide {
                     format!("{} {}", p.id, pretty(p))
                 } else {
-                    format!("{} {} / {}", p.id, workspace, pretty(p))
+                    // One cell stays free before the next column.
+                    fit(
+                        &row_name(&p.id, i + 1, &s.name, &pretty(p), label - 1),
+                        label - 1,
+                    )
                 };
                 c.put(
                     (x + 2, y),
@@ -794,7 +819,7 @@ impl Home {
                 }
                 c.put(
                     (process_x, y),
-                    11,
+                    process_width,
                     p.agent
                         .as_deref()
                         .unwrap_or_else(|| p.name.split_whitespace().next().unwrap_or("shell")),
@@ -1629,6 +1654,50 @@ mod tests {
                 let screen = String::from_utf8(view.draw_size(width, 24).unwrap()).unwrap();
                 assert!(screen.contains(&format!("● {label}")));
             }
+        }
+    }
+
+    #[test]
+    fn a_narrow_home_shows_the_name_of_each_pane() {
+        for lang in [Lang::En, Lang::Tr] {
+            let mut view = Home {
+                lang,
+                ..Home::default()
+            };
+            let mut long = space("default", "$2", "customer-website-2026");
+            long.panes[0].window = "3 çarşı".into();
+            long.panes[0].agent = None;
+            long.panes[0].state = "blocked".into();
+            view.replace(vec![space("default", "$1", "studio"), long]);
+            for w in [40, 48, 55, 56, 67, 68, 74, 75, 80] {
+                let screen = String::from_utf8(view.draw_size(w, 24).unwrap()).unwrap();
+                assert!(screen.contains(" / project "), "{lang:?} {w}");
+                assert!(screen.contains(" / çarşı "), "{lang:?} {w}");
+                // 68 columns and more have the list of workspaces at the left.
+                let list = w - Home::rail(w);
+                let heading = Msg::HomeProcess.text(lang);
+                assert_eq!(screen.contains(heading), list >= 56, "{lang:?} {w}");
+                let word = Msg::Blocked.text(lang);
+                assert!(screen.contains(&format!("● {word}")), "{lang:?} {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_workspace_is_cut_before_the_name_of_the_pane() {
+        let row = |room| row_name("%12", 3, "website", "deploy", room);
+        assert_eq!(row(24), "%12 3 website / deploy");
+        assert_eq!(row(22), "%12 3 website / deploy");
+        assert_eq!(row(21), "%12 3 websi… / deploy");
+        assert_eq!(row(17), "%12 3 w… / deploy");
+        assert_eq!(row(16), "%12 3 / deploy");
+        assert_eq!(row(5), "%12 3 / deploy");
+        // Two cells for one character: never more than the room.
+        for room in 14..30 {
+            assert!(
+                cells(&row_name("%1", 1, "東京東京東京", "ışık", room)) <= room,
+                "{room}"
+            );
         }
     }
 
