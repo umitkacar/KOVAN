@@ -203,7 +203,7 @@ catalog! {
     FocusError => "Focus", "Odak";
     MoveError => "Move", "Taşıma";
     // Home, the first screen. The lists of lines are split where they are drawn.
-    HomeSmall => " KOVAN · enlarge window or q", " KOVAN · pencereyi büyütün ya da q";
+    HomeSmall => " KOVAN · enlarge window or q", " KOVAN · büyütün ya da q";
     HomePreview => "Preview   /   read only", "Önizleme   /   salt okunur";
     HomeReadOnly => " Read only", " Salt okunur";
     HomeTerminals => "Terminals", "Terminaller";
@@ -270,7 +270,7 @@ catalog! {
         "Uyarı: Bu klasörde açık bir ajan var: {}.\nAynı klasördeki iki ajan birbirinin dosyalarının üzerine yazabilir.\n\n";
     LaunchUnchecked => "Could not check this folder for other agents: {}\n\n", "Bu klasörde başka ajan var mı, bakılamadı: {}\n\n";
     LaunchUnread => "Could not read {} pane(s) while checking for other agents.\n\n", "Başka ajanlara bakılırken {} panel okunamadı.\n\n";
-    LaunchWhere => "{} in {} {}{}", "{}, {} {}{}";
+    LaunchWhere => "{} in {} {}{}", "{}: {} {}{}";
     LaunchBelow => " (in a subfolder)", " (alt klasörde)";
     LaunchAbove => " (in a parent folder)", " (üst klasörde)";
     // The view of a Flow project. Commands and the kinds of its events are the words that a person types.

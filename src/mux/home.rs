@@ -1717,8 +1717,13 @@ mod tests {
         view.query = "zzz".into();
         assert!(view.filtered().is_empty());
         let mut english = full(Lang::En);
-        english.query = "çalışıyor".into();
-        assert!(english.filtered().is_empty());
+        for (query, found) in [("çalışıyor", 0), ("stand", 1), ("needs you", 1)] {
+            english.query = query.into();
+            assert_eq!(english.filtered().len(), found, "{query}");
+        }
+        // The line of a window that is too small holds the way out: no longer than in English.
+        let cells = |lang| Msg::HomeSmall.text(lang).chars().count();
+        assert!(cells(Lang::Tr) <= cells(Lang::En));
     }
 
     #[test]
