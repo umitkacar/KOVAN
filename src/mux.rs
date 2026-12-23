@@ -10,6 +10,7 @@ mod launch;
 mod lifecycle;
 mod machines;
 mod paint;
+mod past;
 mod preview;
 mod screens;
 mod snapshot;

@@ -212,6 +212,9 @@ struct Snapshot {
     clients: Option<Vec<Client>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     views: Option<Vec<views::View>>,
+    /// The flags of `machine-join` for an own view here. Only with `--views`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own_view: Option<&'static [&'static str]>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -378,6 +381,7 @@ fn read(
 ) -> io::Result<Snapshot> {
     let host = host_id();
     let captured_ms = lifecycle::now();
+    let own_view = views.then_some(super::machines::OWN_VIEW);
     // The first and the last look are for the grant alone. What was not granted at one of them is in no
     // member, whatever name the session had in between.
     let first = grant.map(|g| sessions(mux, g)).transpose()?;
@@ -529,6 +533,7 @@ fn read(
         panes,
         clients: stable.filter(|_| clients),
         views,
+        own_view,
     })
 }
 
@@ -815,6 +820,7 @@ mod tests {
             clients: None,
             limited: false,
             views: None,
+            own_view: None,
             panes: vec![row("10 1700000000 $0 @0 %0 500")],
         })
         .unwrap();

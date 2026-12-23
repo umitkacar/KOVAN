@@ -83,6 +83,8 @@ catalog! {
     // On the way out of an own view, while a long paste is still coming in.
     PasteMayCome => "Type {} to leave: a paste may still be on its way.", "Çıkmak için {} yazın: bir yapıştırma hâlâ yolda olabilir.";
     StillSending => "Your terminal is still sending. KOVAN throws it away and ends when it is over.", "Terminaliniz hâlâ gönderiyor. KOVAN gelenleri atıyor ve bitince kapanacak.";
+    // The last row of an own view that looks back. The number of lines goes in place of the braces.
+    LookingBack => "{} lines back · Shift+Page Down: forward · any key: now", "{} satır geride · Shift+Page Down: ileri · başka bir tuş: şimdi";
     Shell => "SHELL", "TERM";
     Following => "FOLLOWING", "İZLİYOR";
     Partial => "PARTIAL", "KISMİ";

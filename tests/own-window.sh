@@ -2,6 +2,8 @@
 # Exercise the opt-in pinned terminal with real clients and independent receipts.
 set -euo pipefail
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
+# A view that a program opened leaves at once only where nothing says that its keys come from another terminal.
+unset SSH_CONNECTION SSH_TTY STY ZELLIJ
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 fail() { echo "own-window: $*" >&2; exit 1; }
 source "$(dirname "$0")/test-root.sh"
@@ -14,16 +16,21 @@ cleanup() {
     if [[ -n ${stopped:-} ]] && [[ $(ps -o ppid= -p "$stopped" | tr -d ' ') == "$parent" ]]; then
         kill -CONT "$stopped" 2>/dev/null || true
     fi
-    for name in one two three shared operator replaced; do
+    for name in one two three four shared operator replaced client; do
         tmux -S "$v" kill-session -t "=$name" 2>/dev/null || true
     done
     tmux -S "$s" kill-session -t '=beside' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=prompt' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=wide' 2>/dev/null || true
     for name in "${ways[@]:-}"; do
         tmux -S "$s" kill-session -t "=way-$name" 2>/dev/null || true
     done
     for name in m1 m2 m3; do
         tmux -S "$socket_dir/$name" kill-session -t '=middle' 2>/dev/null || true
     done
+    tmux -S "$s" kill-session -t '=short' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=alone' 2>/dev/null || true
+    tmux -S "$s" kill-session -t '=unseen' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
 }
@@ -34,6 +41,7 @@ seen() {
         if tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | grep -F "$2" >/dev/null; then return 0; fi
         sleep .05
     done
+    tmux -S "$v" capture-pane -p -t "=$1:" >&2 || true
     fail "view $1 did not show $2"
 }
 # The terminal echoes input before cat necessarily reads the line. Wait
@@ -404,6 +412,22 @@ done
 [[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
+# `vi` changes the mode at each colon. The last letters and Enter come in one read, or even two lines. They arrive.
+for typed in '71 0d' '61 0d 62'; do
+    changes_mode late-typed
+    # shellcheck disable=SC2086
+    tmux -S "$v" send-keys -t '=one:' -H $typed
+    kill -CONT "$reader"
+    stopped=
+    for _ in {1..100}; do
+        if [[ $(od -An -tx1 "$socket_dir/late-typed") == " $typed" ]]; then break; fi
+        sleep .05
+    done
+    [[ $(od -An -tx1 "$socket_dir/late-typed") == " $typed" ]] || fail "typed under another paste mode, and lost: $typed"
+    tmux -S "$v" send-keys -t '=one:' C-]
+    if [[ $typed == *62 ]]; then code one; fi
+    gone one
+done
 # Where the program wants marks, a paste whose mark is cut in two arrives whole. Escape and an arrow arrive once each.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" 'stty raw -echo; printf "\033[?2004hASK"; exec cat > cut-good'
 seen shared ASK
@@ -424,7 +448,7 @@ done
 cmp "$socket_dir/expected" "$socket_dir/cut-good" || fail "a paste in two parts, Escape or an arrow"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
-echo 'PASS  16 a waiting paste is refused under another paste mode, a key is not'
+echo 'PASS  16 a waiting paste is refused under another paste mode, what was typed is not'
 
 # Over a slow line our terminal hears of a new mode later than the view. What it sent until its answer was made under
 # the old one. A program that begins to want marks must not get lines without them, and a program that leaves them must
@@ -447,13 +471,15 @@ if command -v python3 >/dev/null; then
     slow begins lines-after 'one\rtwo\r'
     for cut in 1 2 3 4 5; do slow leaves "cut-$cut" ''; done
     slow leaves escape '\033'
+    slow begins hand 'q\r'
+    slow leaves hand 'q\r'
     echo 'PASS  17 the answer of a slow terminal says under which paste mode its input was made'
 
     # The view ends in the middle of a large paste. A shell behind it would run the rest, line by line. Neither the next
     # program of the terminal nor a program that took the place in the pane may get a byte. Each way has its own session.
     here=$(cd "$(dirname "$0")" && pwd)
     ways=(key still lines signal gone mode display deaf between between-lines every slow-lines between-first-lines
-        no-marks no-word first-lines opened-lines passed-lines)
+        no-marks no-word first-lines opened-lines passed-lines last-lines)
     way() {
         local pane
         : > "$socket_dir/way-$1"
@@ -521,6 +547,129 @@ leaves h at-once
 leaves l asks
 echo 'PASS  23 typing by hand leaves at once where a paste would have marks, and asks where it would not'
 
+# Shift and Page Up look back, for this view alone. The lines stand still while the pane writes on. Every other key only
+# comes back to the present: it could answer something that is not on the screen. A paste comes back and is sent whole.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; for n in $(seq 1 300); do printf "\033[32mline-%03d\033[0m\r\n" "$n"; done; printf ASK; : > seen-back; while c=$(head -c 1); do printf "%s" "$c" >> seen-back; if [ "$c" = w ]; then for n in $(seq 301 340); do printf "line-%03d\r\n" "$n"; done; fi; done'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+top() { tmux -S "$v" capture-pane -p -t '=one:' | head -n 1; }
+present=$(top)
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e 1b 5b 35 3b 32 7e
+seen one 'lines back'
+past=$(top)
+[[ $past == line-* && $present == line-* && $((10#${past#line-})) -lt $((10#${present#line-} - 20)) ]] || fail "looking back: $present, then $past"
+[[ $(tmux -S "$v" capture-pane -e -p -t '=one:' | head -n 1) == *$'\033[32m'* ]] || fail "the past has no colours"
+[[ $(tmux -S "$s" display-message -pt %0 '#{pane_in_mode}') == 0 ]] || fail "looking back moved the pane of everybody"
+tmux -S "$s" send-keys -t %0 w
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t %0 | grep -q line-340; then break; fi
+    sleep .05
+done
+sleep .6
+[[ $(top) == "$past" ]] || fail "the past moved while the pane wrote on: $past, then $(top)"
+tmux -S "$v" send-keys -t '=one:' -H 1b
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' k
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' k
+# The wheel comes as reports that no key can make, three lines each. Down at the present it does nothing.
+for up in 6 9; do
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d
+    if [[ $up == 6 ]]; then tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d; fi
+    seen one "$up lines back"
+done
+for _ in 1 2 3 4 5; do tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 35 3b 35 3b 35 4d; done
+seen one line-340
+for key in Enter Space Right y 1; do
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+    seen one 'lines back'
+    tmux -S "$v" send-keys -t '=one:' "$key"
+    seen one line-340
+done
+# Three arrows of a hand that a slow line delivers in one piece, and Enter behind: a menu has to see each of them. The
+# wheel down in the same read is not typed. The same out of the past, with the key that comes back in the same read. Then a paste
+# without marks out of the past, in one read with more than a hand types.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 3c 36 35 3b 35 3b 35 4d 1b 5b 42 1b 5b 42
+tmux -S "$v" send-keys -t '=one:' -H 0d
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/seen-back") == *$'\r' ]]; then break; fi
+    sleep .05
+done
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 36 3b 32 7e 1b 5b 42 1b 5b 42
+tmux -S "$v" send-keys -t '=one:' Enter
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' -l "do not begin in the middle of this line"
+got=$'wk\033[B\033[B\033[B\r\033[B\033[B\rdo not begin in the middle of this line'
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/seen-back") == "$got" ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/seen-back") == "$got" ]] || fail "what the program got: $(od -c "$socket_dir/seen-back" | head -n 3)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+
+# The program clears its history while somebody looks back, as Claude Code does, or takes the other screen, and shows a menu.
+# Enter was meant for the text that was there. It only comes back, and the second one answers.
+for how in '\033[2J\033[3J\033[H' '\033[?1049h\033[2J\033[H'; do
+    tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+        "stty raw -echo; for n in \$(seq 1 120); do printf 'line-%03d\r\n' \$n; done; printf ASK; head -c 1 > away; printf '${how}MENU'; exec cat > away"
+    seen shared ASK
+    first=$(pin %0)
+    start_one ASK
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+    seen one 'lines back'
+    tmux -S "$s" send-keys -t %0 w
+    seen one MENU
+    seen one 'lines back'
+    tmux -S "$v" send-keys -t '=one:' Enter
+    for _ in {1..100}; do
+        if ! tmux -S "$v" capture-pane -p -t '=one:' | grep -F 'lines back' >/dev/null; then break; fi
+        sleep .05
+    done
+    [[ ! -s $socket_dir/away ]] || fail "a key for the past answered: $(od -c "$socket_dir/away" | head -n 1)"
+    tmux -S "$v" send-keys -t '=one:' Enter
+    for _ in {1..100}; do
+        if [[ -s $socket_dir/away ]]; then break; fi
+        sleep .05
+    done
+    [[ $(od -An -c "$socket_dir/away" | tr -d ' \n') == '\r' ]] || fail "the second Enter did not arrive"
+    tmux -S "$v" send-keys -t '=one:' C-]
+    gone one
+done
+
+# At its limit tmux drops a tenth of the history at once. The lines that somebody looks at stay where they are.
+tmux -S "$s" set-option -g history-limit 100
+short=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s short -x 72 -y 20 -c "$socket_dir" \
+    'stty raw -echo; for n in $(seq 1 125); do printf "line-%03d\r\n" "$n"; done; printf ASK; head -c 1; for n in $(seq 126 160); do printf "line-%03d\r\n" "$n"; done; printf DONE; exec cat')
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t "$short" | grep -q ASK; then break; fi
+    sleep .05
+done
+first=$(pin "$short")
+start_one ASK
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e 1b 5b 35 3b 32 7e
+seen one 'lines back'
+past=$(top)
+tmux -S "$s" send-keys -t "$short" w
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t "$short" | grep -q DONE; then break; fi
+    sleep .05
+done
+sleep .6
+[[ $past == line-* && $(top) == "$past" ]] || fail "the past moved at the limit of the history: $past, then $(top)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+tmux -S "$s" kill-session -t '=short'
+echo 'PASS  20 looking back moves this view alone, and a key goes back to the present'
+
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \
@@ -570,3 +719,219 @@ done
 tmux -S "$s" split-window -h -d -t "$home" 'exec cat'
 gone three
 echo 'PASS  21 a view goes on beside the own sidebar of KOVAN, and ends with a real neighbour'
+
+# A view for a shell stays with its pane while programs come and go there. One on the other screen gets the arrow keys that a
+# terminal makes of the wheel, and its cursor keeps its shape. The view ends with the shell. An agent has no such view: what is typed for it would reach the
+# shell behind it. This shell knows three words and gives each program a job of its own, as an interactive one does.
+shell=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s prompt -x 72 -y 20 -c "$socket_dir" /bin/bash -m -c \
+    'while printf "READY "; IFS= read -r line; do case $line in program) cat > inner ;; screen) (stty raw -echo; printf "\033[?1049h\033[2J\033[6 qOTHER"; head -c 12 > wheel; printf "\033[0 q\033[?1049l"; stty sane) ;; leave) exit ;; *) echo "GOT $line" ;; esac; done')
+if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --follow-pane 2>"$root/error"; then
+    fail "accepted --follow-pane without a view of its own"
+fi
+grep -F 'need --own-window' "$root/error"
+"$bin" -S "$s" snapshot --views | jq -e '.own_view == ["--own-window", "--follow-pane", "--fit", "--sight", "--last"]' >/dev/null || fail "the flags for a view are not named"
+word=0123456789abcdef0123456789abcdef
+tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --own-window --follow-pane --view "$word"
+tmux -S "$v" set-option -w -t '=four:' remain-on-exit on
+seen four READY
+named() { "$bin" -S "$s" snapshot --views | jq -e --argjson pane "${shell#%}" '[.views[] | select(.pin.pane == $pane)] | length == 1' >/dev/null; }
+runs() { "$bin" -S "$s" snapshot | jq -r --argjson pane "${shell#%}" '.panes[] | select(.pin.pane == $pane) | .process.pid'; }
+types() { tmux -S "$v" send-keys -t '=four:' "$@"; }
+named || fail "the view of the shell is not listed"
+before=$(runs)
+types program Enter
+for _ in {1..100}; do
+    if [[ $(tmux -S "$s" display-message -p -t "$shell" '#{pane_current_command}') == cat ]]; then break; fi
+    sleep .05
+done
+types 'for the program' Enter
+[[ $(runs) != "$before" ]] || fail "the program in the shell has no job of its own"
+named || fail "the view is not listed while a program runs in the shell"
+types C-d
+types back Enter
+seen four 'GOT back'
+[[ $(cat "$socket_dir/inner") == 'for the program' ]] || fail "the program in the shell got: $(cat "$socket_dir/inner")"
+types screen Enter
+seen four OTHER
+for _ in {1..100}; do
+    if [[ $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_shape}') == bar ]]; then break; fi
+    sleep .05
+done
+[[ $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_shape}') == bar ]] || fail "the cursor has lost its shape"
+types -H 1b 5b 42 1b 5b 42 1b 5b 42 1b 5b 42
+# Until the shell reads again its terminal is raw, and an Enter that comes now ends no line.
+for _ in {1..100}; do
+    if [[ $(tmux -S "$v" capture-pane -p -t '=four:' | grep -v '^ *$' | tail -n 1) == READY ]]; then break; fi
+    sleep .05
+done
+types again Enter
+seen four 'GOT again'
+[[ $(od -An -c "$socket_dir/wheel" | tr -d ' \n') == '033[B033[B033[B033[B' ]] || fail "the wheel on the other screen: $(od -c "$socket_dir/wheel")"
+# With this option tmux moves a client to another session when its own ends, and a shared one is refused. The next key
+# is there before the view can know that the shell has ended.
+tmux -S "$s" set-option -t '=prompt:' detach-on-destroy off
+if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive 2>"$root/error"; then fail "joined a session that would let go of the terminal"; fi
+grep -F 'detach-on-destroy off' "$root/error"
+[[ $(tmux -S "$s" show-options -v -t '=prompt:' detach-on-destroy) == off ]] || fail "the user's option was changed"
+types leave Enter s t r a y Enter
+# tmux adds a row about the dead pane and pushes the sentence up into the history.
+said() { tmux -S "$v" capture-pane -p -S - -t '=four:' | grep -cF 'kovan: the program in this pane has ended' || true; }
+for _ in {1..100}; do
+    if [[ $(said) == 1 ]]; then break; fi
+    sleep .05
+done
+[[ $(said) == 1 ]] || fail "the end of the shell was told as: $(tmux -S "$v" capture-pane -p -S - -t '=four:' | grep -F kovan:)"
+tmux -S "$v" kill-session -t '=four'
+while read -r pane; do
+    if tmux -S "$s" capture-pane -p -t "$pane" | grep -q stray; then fail "a key went to another session"; fi
+done < <(tmux -S "$s" list-panes -a -F '#{pane_id}')
+echo 'PASS  24 a view for a shell stays with its pane and ends with the shell'
+# A view that is narrower than the pane moves to the side with the cursor, and back.
+wide=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s wide -x 140 -y 24 -c "$socket_dir" 'printf WIDE; exec cat > wide')
+tmux -S "$v" new-session -d -s four -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$wide")" --interactive --own-window
+seen four WIDE
+tmux -S "$v" send-keys -t '=four:' -l "$(printf 'n%03d' {1..30})"
+seen four n030
+if tmux -S "$v" capture-pane -p -t '=four:' | grep -q WIDE; then fail "the view did not move to the side"; fi
+[[ $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_x}') == $((124 - 68)) ]] ||
+    fail "the cursor stands in column $(tmux -S "$v" display-message -p -t '=four:' '#{cursor_x}')"
+tmux -S "$v" send-keys -t '=four:' C-u
+seen four WIDE
+tmux -S "$v" send-keys -t '=four:' C-]
+gone four
+echo 'PASS  22 a narrow view follows the cursor to the side'
+# With --fit the pane has the size of the view that is used, while no client of tmux looks at it. Nothing is left behind.
+alone=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s alone -x 80 -y 24 -c "$socket_dir" 'printf ALONE; exec cat > alone')
+fits() { tmux -S "$s" display-message -p -t "$alone" '#{pane_width}x#{pane_height}'; }
+becomes() {
+    for _ in {1..60}; do
+        if [[ $(fits) == "$1" ]]; then return 0; fi
+        sleep .05
+    done
+    fail "$2: the pane has $(fits) and not $1"
+}
+stays() {
+    sleep 1.5
+    [[ $(fits) == "$1" ]] || fail "$2: the pane has $(fits) and not $1"
+}
+fitted() {
+    tmux -S "$v" new-session -d -s "$1" -x "$2" -y "$3" /usr/bin/env -u TMUX -u TMUX_PANE \
+        "$bin" -S "$s" machine-join "$(pin "$alone")" --interactive --own-window "${@:4}"
+    tmux -S "$v" set-option -t "=$1:" status off
+    seen "$1" ALONE
+}
+fitted one 72 20
+stays 80x24 'without --fit'
+tmux -S "$v" kill-session -t '=one'
+fitted one 72 20 --fit
+becomes 72x20 'a view'
+fitted two 96 28 --fit
+becomes 96x28 'a second view'
+stays 96x28 'two views'
+tmux -S "$v" send-keys -t '=one:' a
+becomes 72x20 'somebody types in the first view'
+tmux -S "$v" resize-window -t '=one:' -x 66 -y 18
+becomes 66x18 'the first view gets another size'
+[[ -z $(tmux -S "$s" show-options -w -t "$alone") ]] || fail "an option is left: $(tmux -S "$s" show-options -w -t "$alone")"
+# A client of tmux looks at it. Its size counts, and nobody else's.
+tmux -S "$v" new-session -d -s client -x 100 -y 31 /usr/bin/env -u TMUX -u TMUX_PANE tmux -S "$s" attach-session -t '=alone'
+becomes 100x30 'a client'
+tmux -S "$v" send-keys -t '=one:' b
+stays 100x30 'somebody types while a client looks'
+tmux -S "$s" detach-client -s '=alone'
+gone client
+stays 100x30 'the client has gone'
+tmux -S "$v" send-keys -t '=one:' c
+becomes 66x18 'somebody types when the client has gone'
+[[ $(tmux -S "$v" display-message -p -t '=one:' '#{pane_dead}') == 0 ]] || fail "the view has ended"
+# Somebody gives the window a size while the view is there. It stays, and so does their option.
+tmux -S "$s" resize-window -t "$alone" -x 100 -y 26
+tmux -S "$v" send-keys -t '=one:' d
+stays 100x26 'a size that somebody gives later'
+[[ $(tmux -S "$s" show-options -wv -t "$alone" window-size) == manual ]] || fail "the size that somebody gave later was let go"
+tmux -S "$s" set-option -wu -t "$alone" window-size
+# A hook of the user that fails does not end the view.
+tmux -S "$s" set-hook -g after-resize-window 'select-window -t nobody:9'
+tmux -S "$v" send-keys -t '=one:' e
+becomes 66x18 'with a hook that fails'
+tmux -S "$v" send-keys -t '=one:' f
+seen one ALONEabcdef
+tmux -S "$s" set-hook -gu after-resize-window
+for name in one two; do
+    tmux -S "$v" send-keys -t "=$name:" C-]
+    gone "$name"
+done
+# The sidebar of KOVAN stands beside it, as after `kovan start`. It keeps its width.
+side=$(tmux -S "$s" split-window -bfhdP -l 26 -t "$alone" -F '#{pane_id}' 'exec cat')
+tmux -S "$s" set-option -p -t "$side" @kovan-sidebar 1
+fitted one 90 25 --fit
+becomes 90x25 'a view beside the sidebar'
+tmux -S "$v" resize-window -t '=one:' -x 50 -y 18
+becomes 50x18 'a smaller view beside the sidebar'
+[[ $(tmux -S "$s" display-message -p -t "$side" '#{pane_width}') == 26 ]] || fail "the sidebar has $(tmux -S "$s" display-message -p -t "$side" '#{pane_width}') columns"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+tmux -S "$s" kill-pane -t "$side"
+# Somebody has given the window a size of its own.
+tmux -S "$s" resize-window -t "$alone" -x 60 -y 15
+fitted one 72 20 --fit
+tmux -S "$v" send-keys -t '=one:' d
+stays 60x15 'a size that somebody has chosen'
+[[ $(tmux -S "$s" show-options -wv -t "$alone" window-size) == manual ]] || fail "the user's size was let go"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+echo 'PASS  25 a pane gets the size of the view that is used, while nobody else looks at it'
+# With --sight the terminal around the view says whether somebody sees it. Nobody: one look in five seconds, and nothing of
+# the words reaches the pane. Somebody again: at once.
+dark=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s unseen -x 72 -y 20 -c "$socket_dir" 'stty raw -echo; printf ASK; exec cat > unseen')
+tty=$(tmux -S "$s" display-message -p -t "$dark" '#{pane_tty}')
+tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --last
+seen one ASK
+says() { tmux -S "$v" send-keys -t '=one:' -H 1b 5b "$1" 74; }
+shows() { tmux -S "$v" capture-pane -p -t '=one:' | grep -F "$1" >/dev/null; }
+says 32
+sleep .3
+printf 'DARK' > "$tty"
+sleep 1.2
+if shows DARK; then fail "a view that nobody sees looked at the pane"; fi
+says 31
+for _ in {1..20}; do
+    if shows DARK; then break; fi
+    sleep .05
+done
+shows DARK || fail "a view that is seen again shows the old picture"
+# A window may forget the word. Who types is there: when something has changed meanwhile the first key shows it and does
+# nothing else, because it could answer what was not on the screen. Otherwise it is for the program, as always.
+says 32
+sleep .3
+printf 'MENU' > "$tty"
+tmux -S "$v" send-keys -t '=one:' k
+for _ in {1..20}; do
+    if shows MENU; then break; fi
+    sleep .05
+done
+shows MENU || fail "a key did not wake a view that nobody sees"
+tmux -S "$v" send-keys -t '=one:' a
+says 32
+sleep .3
+tmux -S "$v" send-keys -t '=one:' b
+for _ in {1..20}; do
+    if [[ $(cat "$socket_dir/unseen") == ab ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/unseen") == ab ]] || fail "the pane got $(od -c "$socket_dir/unseen" | head -n 2)"
+# The wish to stop does not wait for the next look.
+says 32
+sleep .3
+view=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
+kill -s TERM "$view"
+for _ in {1..20}; do
+    if ! kill -s 0 "$view" 2>/dev/null; then break; fi
+    sleep .05
+done
+if kill -s 0 "$view" 2>/dev/null; then fail "a view that nobody sees goes on after TERM"; fi
+gone one
+echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'

@@ -6,7 +6,7 @@ use std::{
     collections::{hash_map::RandomState, VecDeque},
     hash::BuildHasher,
     io::Write,
-    sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -21,14 +21,15 @@ const ANSWER: &[u8] = b"\x1b[0n";
 /// passes over a mode that it does not know, and answers the question all the same. Some show a letter of what they do not
 /// know, and the first picture clears it.
 pub(super) const FIRST: &str = "\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[5n";
-/// Its word on that: not known, on, off, always on, always off.
-const WORDS: [&[u8]; 5] = [
-    b"\x1b[?2004;0$y",
-    b"\x1b[?2004;1$y",
-    b"\x1b[?2004;2$y",
-    b"\x1b[?2004;3$y",
-    b"\x1b[?2004;4$y",
-];
+/// The length of its word on a mode, and the numbers of the two that it is asked about: the marks, and whether it makes
+/// arrow keys of the wheel.
+const WORD: usize = 11;
+const MARKS: &[u8] = b"2004";
+const ARROWS: &[u8] = b"1007";
+/// What a terminal says of its window: it is open, or closed to an icon. With `--sight` the one around us says these words
+/// by itself, whenever somebody begins to see it or nobody does any more. No key sends them.
+const SEEN: &[u8] = b"\x1b[1t";
+const UNSEEN: &[u8] = b"\x1b[2t";
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
 /// On the way out: the moment without a byte that ends it, the first pause before we ask again, and how long a
@@ -36,8 +37,10 @@ const SILENT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(100);
 const STILL: Duration = Duration::from_millis(500);
 const GONE: Duration = Duration::from_secs(30);
-/// Two bytes or more of a mark are no key, so they may wait for the rest at any time.
+/// Half a key is no key, so it may wait for its rest at any time. What a line has cut comes at once behind it.
 const CUT: Duration = Duration::from_secs(1);
+/// Escape alone is a key, too. It waits only as long as nobody notices.
+const ESCAPE: Duration = Duration::from_millis(25);
 /// More letters than a hand types between two reads. A long paste comes in parts, and the first part may hold
 /// no line end.
 const HAND: usize = 32;
@@ -47,8 +50,13 @@ pub(super) enum Kind {
     Keys,
     /// A part of a paste between its marks.
     Marked,
-    /// A line end between other bytes, or many letters: a paste without marks, or many keys at once.
+    /// Text behind a line end, or many letters: a paste without marks, or many keys at once.
     Lines,
+    /// No bytes. Our terminal says that nobody sees it any more, or that somebody does again.
+    Unseen,
+    Seen,
+    /// No bytes. Our terminal has another size, or the view shall end.
+    Woken,
 }
 
 #[derive(Debug, PartialEq)]
@@ -65,7 +73,7 @@ impl Batch {
     /// Whether this was made under another paste mode than the one of the pane now.
     pub(super) fn outdated(&self, marks_wanted: bool) -> bool {
         match self.kind {
-            Kind::Keys => false,
+            Kind::Keys | Kind::Unseen | Kind::Seen | Kind::Woken => false,
             // Marks that nobody wants any more would arrive as text.
             Kind::Marked => !marks_wanted,
             // Each line end would act as Enter in a program that wants marks to prevent just that.
@@ -93,11 +101,20 @@ pub(super) struct Typed {
     answers: bool,
     /// Whether it has said that it makes marks when it is asked to.
     obeys: bool,
+    /// Whether it has said that it made arrow keys of the wheel before we asked it not to.
+    arrows: bool,
     /// Whether it makes marks now, by its own word. Text without them is typed by hand then.
     proven: bool,
     /// Text came without marks and without that word. It can be a part of a paste, and nobody sees where such a paste
     /// ends, also when our terminal makes marks for the next one.
     loose: bool,
+    /// Whether the last text was a part of a paste without marks, and whether what is read now has come at once behind it.
+    paste: bool,
+    at_once: bool,
+    /// How long we have waited since something came. The time in which we did something else is no silence.
+    silent: Duration,
+    /// Whether our terminal says who sees it.
+    sight: bool,
 }
 
 fn chance() -> u64 {
@@ -148,20 +165,65 @@ fn tell(out: &mut impl Write, text: &str) {
     let _ = write!(out, "\x1b[999;1H\x1b[2K\x1b[0;7m {text} \x1b[0m").and_then(|()| out.flush());
 }
 
-/// The length of the first part of a mark or an answer at the end of these bytes.
+/// How many bytes at the end of these are the beginning of something that has not come whole yet: a key with a name, a mark,
+/// an answer, a report of the mouse, or a letter of more than one byte. Escape alone is the beginning of one, or a key.
 fn cut(bytes: &[u8]) -> usize {
-    let begins = |n: &usize| {
-        [PASTE_START, PASTE_END, ANSWER]
-            .iter()
-            .chain(&WORDS)
-            .any(|mark| *n < mark.len() && bytes.ends_with(&mark[..*n]))
+    // The old report of the mouse has three bytes behind it. In a large terminal they look like parts of letters.
+    if let Some(at) = bytes.windows(3).rposition(|part| part == b"\x1b[M") {
+        match bytes.len() - at {
+            3..=5 => return bytes.len() - at,
+            6 => return 0,
+            _ => (),
+        }
+    }
+    let rest = |b: &u8| matches!(b, 0x80..=0xbf);
+    let known = bytes.iter().rev().take_while(|b| rest(b)).count();
+    let (before, last) = bytes.split_at(bytes.len() - known);
+    let letter = match before.last() {
+        Some(0xc0..=0xdf) => 1,
+        Some(0xe0..=0xef) => 2,
+        Some(0xf0..=0xf7) => 3,
+        _ => 0,
     };
-    (1..WORDS[0].len()).rev().find(begins).unwrap_or(0)
+    if last.len() < letter {
+        // With Alt when Escape stands before it.
+        let alt = before[..before.len() - 1].ends_with(b"\x1b");
+        return 1 + known + usize::from(alt);
+    }
+    let Some(at) = bytes.iter().rposition(|b| *b == 0x1b) else {
+        return 0;
+    };
+    let whole = match &bytes[at + 1..] {
+        [] | [b'O'] => false,
+        // Numbers and signs, and then the letter or `~` that ends it.
+        [b'[', rest @ ..] => rest.len() > 30 || rest.iter().any(|b| !matches!(b, b' '..=b'?')),
+        _ => true,
+    };
+    if whole {
+        0
+    } else {
+        bytes.len() - at
+    }
+}
+
+/// Whether these bytes begin with its word on a mode: `ESC [ ? mode ; state $ y`. Whether it is the one for the arrows, and
+/// whether the mode is on. The states are: 0 not known, 1 on, 2 off, 3 always on, 4 always off.
+fn word(bytes: &[u8]) -> Option<(bool, bool)> {
+    let word = bytes.get(..WORD)?.strip_prefix(b"\x1b[?")?;
+    let (mode, state) = word.split_at(4);
+    let [b';', state @ b'0'..=b'4', b'$', b'y'] = state else {
+        return None;
+    };
+    (mode == MARKS || mode == ARROWS).then_some((mode == ARROWS, matches!(state, b'1' | b'3')))
 }
 
 /// How many letters are in these bytes, spaces and line ends among them. Keys with a name, control keys and reports of the
 /// mouse are no letters.
 fn letters(bytes: &[u8]) -> usize {
+    count(bytes, |_| true)
+}
+
+fn count(bytes: &[u8], wanted: fn(&u8) -> bool) -> usize {
     let mut count = 0;
     let mut at = 0;
     while at < bytes.len() {
@@ -178,25 +240,47 @@ fn letters(bytes: &[u8]) -> usize {
             [0x1b, ..] => 2,
             // Control keys, and the rest of a letter that takes more than one byte.
             [0..=8 | 11 | 12 | 14..=31 | 0x7f..=0xbf, ..] => 1,
-            _ => {
-                count += 1;
+            [byte, ..] => {
+                count += usize::from(wanted(byte));
                 1
             }
+            [] => 1,
         };
     }
     count
 }
 
-fn kind(bytes: &[u8], marked: bool) -> Kind {
-    let line_end = bytes.iter().any(|b| matches!(b, b'\r' | b'\n'));
-    // Alt and Enter are two bytes and one key.
-    let one_key = bytes.len() == 1 || matches!(bytes, [0x1b, _]);
-    if marked {
-        Kind::Marked
-    } else if (line_end && !one_key) || letters(bytes) > HAND {
+fn line_end(byte: &u8) -> bool {
+    matches!(byte, b'\r' | b'\n')
+}
+
+/// More than a hand types: a paste, or the first part of one, also when nobody has marked it.
+pub(super) fn pasted(bytes: &[u8]) -> bool {
+    letters(bytes) > HAND
+}
+
+/// Whether text goes on behind a line end. A few letters and Enter are no paste: a hand that types quickly, or a line that
+/// stands still for a moment, gives them in one read, and they mean the same as one by one.
+fn goes_on(bytes: &[u8]) -> bool {
+    let first = bytes.iter().position(line_end);
+    first.is_some_and(|at| count(&bytes[at + 1..], |byte| !line_end(byte)) > 0)
+}
+
+fn kind(bytes: &[u8]) -> Kind {
+    if goes_on(bytes) || pasted(bytes) {
         Kind::Lines
     } else {
         Kind::Keys
+    }
+}
+
+/// The last part of a paste can be as short as something typed, and its Enter would run it. `follows`: these bytes came at
+/// once behind another part of a paste without marks.
+fn kind_behind(bytes: &[u8], follows: bool) -> Kind {
+    if follows && bytes.iter().any(line_end) {
+        Kind::Lines
+    } else {
+        kind(bytes)
     }
 }
 
@@ -216,9 +300,24 @@ impl Typed {
             asked: now,
             answers: false,
             obeys: false,
+            arrows: false,
             proven: false,
             loose: false,
+            paste: false,
+            at_once: false,
+            silent: Duration::ZERO,
+            sight: false,
         }
+    }
+
+    /// Our terminal says whether somebody sees it. Until its first word somebody does.
+    pub(super) fn sight(&mut self) {
+        self.sight = true;
+    }
+
+    /// Whether the wheel made arrow keys on the other screen before we came.
+    pub(super) fn arrows(&self) -> bool {
+        self.arrows
     }
 
     /// Our terminal was asked to make paste marks, or to leave them, just now, with the question behind it.
@@ -247,8 +346,19 @@ impl Typed {
                 continue;
             }
             let until = if holds { end.min(self.held_until) } else { end };
-            match self.from.recv_timeout(until.saturating_duration_since(now)) {
+            let read = match self.from.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    let read = self.from.recv_timeout(until.saturating_duration_since(now));
+                    self.silent += now.elapsed();
+                    read
+                }
+                Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+                Ok(bytes) => Ok(bytes),
+            };
+            match read {
+                Ok(bytes) if bytes.is_empty() => return Ok(self.event(Kind::Woken)),
                 Ok(bytes) => {
+                    self.at_once = std::mem::take(&mut self.silent) < QUIET;
                     self.held.extend(bytes);
                     self.sort();
                 }
@@ -278,9 +388,11 @@ impl Typed {
         let (mut code, mut said, mut rested) = (None::<String>, Vec::new(), false);
         let mut seen = std::mem::take(&mut self.tail);
         let mut bytes = std::mem::take(&mut self.held);
+        // The beginning of an answer or a key that the line has cut. Its rest comes with the next read.
+        let mut half = Vec::new();
         loop {
             // What came outside of a paste, and whether a part of one came too.
-            let (mut keys, mut paste) = (Vec::new(), self.open);
+            let (mut keys, mut paste) = (std::mem::take(&mut half), self.open);
             for &byte in &bytes {
                 if answered {
                     // Somebody between us has answered, or a hand types on.
@@ -301,6 +413,9 @@ impl Typed {
                 if seen.len() > 128 {
                     seen.drain(..64);
                 }
+            }
+            if !bytes.is_empty() {
+                half = keys.split_off(keys.len() - cut(&keys));
             }
             // Our terminal makes no marks from here on.
             doubt |= letters(&keys) > 0;
@@ -337,6 +452,7 @@ impl Typed {
             };
             let left = GONE.saturating_sub(last.elapsed());
             bytes = match self.from.recv_timeout(wait.min(left)) {
+                Ok(bytes) if bytes.is_empty() => bytes,
                 Ok(bytes) => {
                     rested = last.elapsed() >= STILL;
                     last = Instant::now();
@@ -382,26 +498,67 @@ impl Typed {
         }
     }
 
+    /// Keeps the first bytes of a batch without marks. The others come next, as if they had been read later.
+    pub(super) fn split(&mut self, batch: &mut Batch, first: usize) {
+        if first < batch.bytes.len() {
+            // It was no paste by itself, but by what came before it. That holds for each part.
+            let follows = batch.kind == Kind::Lines && kind(&batch.bytes) == Kind::Keys;
+            let bytes = batch.bytes.split_off(first);
+            batch.kind = kind_behind(&batch.bytes, follows);
+            self.ready.push_front(Batch {
+                kind: kind_behind(&bytes, follows),
+                bytes,
+                ..*batch
+            });
+        }
+    }
+
+    /// Not a key, but it has its place among them.
+    fn event(&self, kind: Kind) -> Batch {
+        Batch {
+            bytes: Vec::new(),
+            kind,
+            open: self.open,
+            marks: self.marks,
+        }
+    }
+
     /// Gives out what is read, as far as it can be judged.
     fn sort(&mut self) {
         let mut bytes = std::mem::take(&mut self.held);
         // The same bytes are text when no answer is due, or in the middle of a paste.
-        while self.given_up + self.wishes.len() > 0 {
-            // Its word comes before its first answer, and not again.
-            let words = if self.answers { &[][..] } else { &WORDS[..] };
+        loop {
+            let due = self.given_up + self.wishes.len() > 0;
+            // Its words come before its first answer, and not again.
             let found = (0..bytes.len()).find_map(|at| {
-                let mut due = words.iter().chain([&ANSWER]);
-                due.find(|one| bytes[at..].starts_with(one))
-                    .map(|one| (at, *one))
+                let rest = &bytes[at..];
+                if self.sight && (rest.starts_with(SEEN) || rest.starts_with(UNSEEN)) {
+                    return Some((at, None, SEEN.len()));
+                }
+                let word = word(rest).filter(|_| due && !self.answers);
+                let answer = (due && rest.starts_with(ANSWER)).then_some(ANSWER.len());
+                Some((at, word, word.map(|_| WORD).or(answer)?))
             });
-            let Some((at, found)) = found else {
+            let Some((at, word, length)) = found else {
                 break;
             };
             self.give(&bytes[..at]);
+            let found = &bytes[at..at + length];
             if self.open {
                 self.give(found);
-            } else if found != ANSWER {
-                self.obeys = found == WORDS[1] || found == WORDS[3];
+            } else if found == SEEN || found == UNSEEN {
+                let kind = if found == SEEN {
+                    Kind::Seen
+                } else {
+                    Kind::Unseen
+                };
+                self.ready.push_back(self.event(kind));
+            } else if let Some((arrows, on)) = word {
+                if arrows {
+                    self.arrows = on;
+                } else {
+                    self.obeys = on;
+                }
             } else {
                 self.answers = true;
                 if self.given_up > 0 {
@@ -411,14 +568,15 @@ impl Typed {
                     self.proven = self.obeys && marks && self.wishes.is_empty();
                 }
             }
-            bytes.drain(..at + found.len());
+            bytes.drain(..at + length);
         }
         let cut = cut(&bytes);
-        let waits = !self.wishes.is_empty();
-        if cut > 1 || (cut == 1 && waits) {
+        if cut > 0 {
             self.held = bytes.split_off(bytes.len() - cut);
-            self.held_until = if waits {
+            self.held_until = if !self.wishes.is_empty() {
                 self.asked + SILENT
+            } else if self.held == b"\x1b" {
+                Instant::now() + ESCAPE
             } else {
                 Instant::now() + CUT
             };
@@ -426,10 +584,28 @@ impl Typed {
         self.give(&bytes);
     }
 
-    fn give(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
+    /// A paste with marks is a batch of its own. What stands before and behind it in the same read are keys.
+    fn give(&mut self, mut bytes: &[u8]) {
+        let find =
+            |bytes: &[u8], mark: &[u8]| bytes.windows(mark.len()).position(|part| part == mark);
+        while !bytes.is_empty() {
+            let keys = if self.open {
+                0
+            } else {
+                find(bytes, PASTE_START).unwrap_or(bytes.len())
+            };
+            let length = if keys > 0 {
+                keys
+            } else {
+                find(bytes, PASTE_END).map_or(bytes.len(), |end| end + PASTE_END.len())
+            };
+            let (first, rest) = bytes.split_at(length);
+            self.batch(first);
+            bytes = rest;
         }
+    }
+
+    fn batch(&mut self, bytes: &[u8]) {
         let mut marked = self.open;
         let known = self.tail.len();
         self.tail.extend(bytes);
@@ -452,9 +628,18 @@ impl Typed {
         }
         self.tail
             .drain(..self.tail.len().saturating_sub(PASTE_START.len() - 1));
+        let follows = self.paste && self.at_once;
+        let kind = if marked {
+            Kind::Marked
+        } else {
+            kind_behind(bytes, follows)
+        };
+        self.paste = kind == Kind::Lines || (follows && kind == Kind::Keys);
+        // What else is in the same read has come with this.
+        self.at_once = true;
         self.ready.push_back(Batch {
             bytes: bytes.to_vec(),
-            kind: kind(bytes, marked),
+            kind,
             open: self.open,
             marks: self.marks,
         });
@@ -465,10 +650,19 @@ impl Typed {
 mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Sender};
-    use Kind::{Keys, Lines, Marked};
+    use Kind::{Keys, Lines, Marked, Seen, Unseen, Woken};
 
     const WAIT: Duration = Duration::from_secs(5);
     const SHORT: Duration = Duration::from_millis(60);
+
+    /// Not known, on, off, always on, always off.
+    const WORDS: [&[u8]; 5] = [
+        b"\x1b[?2004;0$y",
+        b"\x1b[?2004;1$y",
+        b"\x1b[?2004;2$y",
+        b"\x1b[?2004;3$y",
+        b"\x1b[?2004;4$y",
+    ];
 
     struct Terminal(Sender<Vec<u8>>);
 
@@ -488,6 +682,11 @@ mod tests {
         (batch.bytes, batch.kind)
     }
 
+    /// Nothing comes for a moment, and the view waits all the time.
+    fn rest(typed: &mut Typed) {
+        assert_eq!(typed.next(QUIET), Err(RecvTimeoutError::Timeout));
+    }
+
     #[test]
     fn a_batch_is_keys_a_marked_paste_or_lines() {
         let (terminal, mut typed) = Terminal::open();
@@ -499,7 +698,14 @@ mod tests {
             ("\u{11f}".as_bytes(), Keys),
             (b"\x1b[<0;3;4M", Keys),
             (b"a\rb", Lines),
-            (b"ls\n", Lines),
+            (b"ls\rcd\r", Lines),
+            (b"\ra", Lines),
+            // Typed by hand, and the line has put it into one read.
+            (b"ls\n", Keys),
+            (b"q\r", Keys),
+            (b"\x1b[A\r", Keys),
+            (b"\r\r", Keys),
+            (b"\r\x1b[B\r", Keys),
             (b"\x1b[200~one\n", Marked),
             (b"\r", Marked),
             (b"two\x1b[201~", Marked),
@@ -507,21 +713,81 @@ mod tests {
         ] {
             terminal.sends(bytes);
             assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
+            if kind == Lines {
+                rest(&mut typed);
+            }
         }
+    }
+
+    #[test]
+    fn the_last_part_of_a_paste_is_no_typing() {
+        let long = [b'a'; 256];
+        for (parts, kinds) in [
+            (vec![&b"reboot\r"[..]], vec![Lines]),
+            (vec![b"reb", b"oot\r"], vec![Keys, Lines]),
+            (vec![b"\r"], vec![Lines]),
+            // Somebody has pressed an arrow at the same moment. It is a key, and what comes behind it is still the paste.
+            (vec![b"\x1b[A", b"x\r"], vec![Keys, Lines]),
+        ] {
+            let (terminal, mut typed) = Terminal::open();
+            terminal.sends(&long);
+            for part in &parts {
+                terminal.sends(part);
+            }
+            assert_eq!(got(&mut typed).1, Lines);
+            // It waits for us while we do something else, for longer than a hand rests.
+            std::thread::sleep(QUIET + SHORT);
+            for (part, kind) in parts.iter().zip(kinds) {
+                assert_eq!(got(&mut typed), (part.to_vec(), kind));
+            }
+            // After a rest it is somebody who types.
+            rest(&mut typed);
+            terminal.sends(b"ls\r");
+            assert_eq!(got(&mut typed), (b"ls\r".to_vec(), Keys));
+            terminal.sends(b"cd\r");
+            assert_eq!(got(&mut typed), (b"cd\r".to_vec(), Keys));
+        }
+        // It comes while we do something else, and we had waited for it in vain for a moment.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(&long);
+        assert_eq!(got(&mut typed).1, Lines);
+        assert_eq!(typed.next(QUIET / 10), Err(RecvTimeoutError::Timeout));
+        std::thread::sleep(QUIET + SHORT);
+        terminal.sends(b"reboot\r");
+        std::thread::sleep(QUIET / 10);
+        assert_eq!(got(&mut typed), (b"reboot\r".to_vec(), Lines));
+        // The view takes something out of the middle of it. Each part is judged as before.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(&long);
+        terminal.sends(b"reb\x1b[<64;1;1Moot\r");
+        assert_eq!(got(&mut typed).1, Lines);
+        let mut batch = typed.next(WAIT).unwrap();
+        typed.split(&mut batch, 3);
+        assert_eq!((&batch.bytes[..], batch.kind), (&b"reb"[..], Keys));
+        let mut batch = typed.next(WAIT).unwrap();
+        typed.split(&mut batch, 10);
+        assert_eq!(got(&mut typed), (b"oot\r".to_vec(), Lines));
+        // Behind a paste with marks somebody types again at once.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\x1b[200~one\rtwo\r\x1b[201~q\r");
+        assert_eq!(got(&mut typed).1, Marked);
+        assert_eq!(got(&mut typed), (b"q\r".to_vec(), Keys));
     }
 
     #[test]
     fn a_long_paste_is_known_by_its_first_part() {
         // The reader gives out 256 bytes at most, so the line end can be in the next part, or alone.
-        assert_eq!(kind(&[b'a'; 256], false), Lines);
-        assert_eq!(kind(&[b'a'; HAND], false), Keys);
+        assert_eq!(kind(&[b'a'; 256]), Lines);
+        assert_eq!(kind(&[b'a'; HAND]), Keys);
         // Many reports of the mouse in one read, new and old, and a row of arrows are keys.
-        assert_eq!(kind(&b"\x1b[<35;120;40M".repeat(19), false), Keys);
-        assert_eq!(kind(&b"\x1b[M #!".repeat(42), false), Keys);
-        assert_eq!(kind(&b"\x1b[A\x1bOB".repeat(40), false), Keys);
+        assert_eq!(kind(&b"\x1b[<35;120;40M".repeat(19)), Keys);
+        assert_eq!(kind(&b"\x1b[M #!".repeat(42)), Keys);
+        assert_eq!(kind(&b"\x1b[A\x1bOB".repeat(40)), Keys);
         // Alt and Enter are one key, also while an answer is on its way.
-        assert_eq!(kind(b"\x1b\r", false), Keys);
-        assert_eq!(kind(b"\x1b\rx", false), Lines);
+        assert_eq!(kind(b"\x1b\r"), Keys);
+        assert_eq!(kind(b"\x1b\rx"), Lines);
+        assert_eq!(kind(b"one\r\x1b\ra\r"), Lines);
+        assert_eq!(kind(b"one\r\x1b\r\r"), Keys);
     }
 
     #[test]
@@ -538,6 +804,7 @@ mod tests {
         // Our terminal was told, and has not answered yet. A key is never outdated.
         typed.asked(true);
         assert!(next(b"one\rtwo\r", &mut typed).outdated(true));
+        rest(&mut typed);
         assert!(!next(b"\r", &mut typed).outdated(true));
         // The answer goes to nobody. What came before it is old, what comes behind it is new.
         let old = next(b"one\rtwo\r\x1b[0na\rb", &mut typed);
@@ -661,6 +928,176 @@ mod tests {
     }
 
     #[test]
+    fn it_says_whether_the_wheel_made_arrow_keys() {
+        for (state, on) in [(0, false), (1, true), (2, false), (3, true), (4, false)] {
+            let (terminal, mut typed) = Terminal::open();
+            typed.asked(false);
+            let word = format!("\x1b[?1007;{state}$y");
+            // Both words and the answer in one read, and then in two.
+            let (first, rest) = word.as_bytes().split_at(5);
+            terminal.sends(first);
+            terminal.sends(&[rest, WORDS[1], ANSWER, b"k"].concat());
+            assert_eq!(got(&mut typed), (b"k".to_vec(), Keys), "{state}");
+            assert!(typed.arrows() == on && typed.obeys, "{state}");
+            // Afterwards it is text.
+            typed.asked(true);
+            terminal.sends(b"\x1b[?1007;1$y");
+            assert_eq!(got(&mut typed).0, b"\x1b[?1007;1$y");
+            assert_eq!(typed.arrows(), on);
+        }
+        // Another mode, or something else: nobody has asked for it.
+        for other in [
+            &b"\x1b[?1006;1$y"[..],
+            b"\x1b[?1007;5$y",
+            b"\x1b[?1007;1$z",
+            b"\x1b[?1007;1",
+        ] {
+            assert_eq!(word(other), None);
+        }
+    }
+
+    #[test]
+    fn our_terminal_says_whether_somebody_sees_it() {
+        // Nobody has said that it does: a program in a terminal like that may want these bytes.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(UNSEEN);
+        assert_eq!(got(&mut typed), (UNSEEN.to_vec(), Keys));
+        let (terminal, mut typed) = Terminal::open();
+        typed.sight();
+        for (word, kind) in [(UNSEEN, Unseen), (SEEN, Seen), (UNSEEN, Unseen)] {
+            terminal.sends(word);
+            assert_eq!(got(&mut typed), (Vec::new(), kind));
+        }
+        // Between keys, cut anywhere, and with the answer to a question: each at its place, and the keys arrive as they are.
+        for at in 1..SEEN.len() {
+            typed.asked(true);
+            terminal.sends(&[b"a\x1b", &SEEN[..at]].concat());
+            terminal.sends(&[&SEEN[at..], b"b", ANSWER, UNSEEN, b"c"].concat());
+            let (mut keys, mut row) = (Vec::new(), Vec::new());
+            while !keys.ends_with(b"c") {
+                let batch = typed.next(WAIT).unwrap();
+                keys.extend(batch.bytes);
+                if batch.kind != Keys {
+                    row.push((batch.kind, keys.clone()));
+                }
+            }
+            assert_eq!(keys, b"a\x1bbc", "{at}");
+            assert_eq!(
+                row,
+                [(Seen, b"a\x1b".to_vec()), (Unseen, b"a\x1bb".to_vec())]
+            );
+            assert!(typed.marks);
+        }
+        // In the middle of a paste it is text.
+        terminal.sends(b"\x1b[200~one\x1b[1ttwo\x1b[201~");
+        let mut all = Vec::new();
+        while !all.ends_with(PASTE_END) {
+            all.extend(typed.next(WAIT).unwrap().bytes);
+        }
+        assert_eq!(all, b"\x1b[200~one\x1b[1ttwo\x1b[201~");
+    }
+
+    #[test]
+    fn an_empty_read_ends_the_wait_and_changes_nothing() {
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\x1b[<64;1");
+        terminal.sends(b"");
+        assert_eq!(got(&mut typed), (Vec::new(), Woken));
+        // Half a key goes on waiting for its rest.
+        terminal.sends(b";1M");
+        assert_eq!(got(&mut typed), (b"\x1b[<64;1;1M".to_vec(), Keys));
+        // On the way out it is no byte that somebody sent.
+        terminal.sends(b"");
+        let (time, asked) = drained(typed, &terminal, true);
+        assert!(time < STILL && !asked, "{time:?} {asked}");
+    }
+
+    #[test]
+    fn a_batch_in_two_parts_is_judged_as_if_it_had_come_in_two_reads() {
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"ab\rcd");
+        terminal.sends(b"e");
+        let mut batch = typed.next(WAIT).unwrap();
+        assert_eq!(batch.kind, Lines);
+        typed.split(&mut batch, 5);
+        assert_eq!((&batch.bytes[..], batch.kind), (&b"ab\rcd"[..], Lines));
+        typed.split(&mut batch, 2);
+        assert_eq!((&batch.bytes[..], batch.kind), (&b"ab"[..], Keys));
+        let mut rest = typed.next(WAIT).unwrap();
+        assert_eq!((&rest.bytes[..], rest.kind), (&b"\rcd"[..], Lines));
+        typed.split(&mut rest, 1);
+        assert_eq!((&rest.bytes[..], rest.kind), (&b"\r"[..], Keys));
+        // tmux has refused it: it comes first again.
+        typed.again(rest);
+        for (bytes, kind) in [(&b"\r"[..], Keys), (b"cd", Keys), (b"e", Keys)] {
+            assert_eq!(got(&mut typed), (bytes.to_vec(), kind));
+        }
+    }
+
+    #[test]
+    fn half_a_key_waits_for_its_rest() {
+        for key in [
+            &b"\x1b[<64;120;40M"[..],
+            b"\x1b[MCy1",
+            b"\x1b[M \xc5\xc5",
+            b"\x1b[M \xe4\x1b",
+            b"\x1b[6;2~",
+            b"\x1b[A",
+            b"\x1bOA",
+            "ü".as_bytes(),
+            "中".as_bytes(),
+            "\x1b😀".as_bytes(),
+        ] {
+            for at in 1..key.len() {
+                let (terminal, mut typed) = Terminal::open();
+                terminal.sends(&[b"a", &key[..at]].concat());
+                assert_eq!(got(&mut typed), (b"a".to_vec(), Keys), "{key:?} {at}");
+                terminal.sends(&key[at..]);
+                assert_eq!(got(&mut typed), (key.to_vec(), Keys), "{key:?} {at}");
+            }
+        }
+        // Something that never ends does not wait for ever, and what is whole does not wait.
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\x1b[<12");
+        assert_eq!(typed.next(SHORT), Err(RecvTimeoutError::Timeout));
+        assert_eq!(got(&mut typed), (b"\x1b[<12".to_vec(), Keys));
+        for whole in [
+            &b"\x1b[A"[..],
+            b"\x1bk",
+            b"ab",
+            "aü".as_bytes(),
+            b"\xbf",
+            b"\xe4bc",
+            b"\x1b[M \xc5\xc5",
+            b"\x1b[M \xc5\xc5a",
+        ] {
+            assert_eq!(cut(whole), 0, "{whole:?}");
+        }
+    }
+
+    #[test]
+    fn a_paste_is_a_batch_of_its_own() {
+        let (terminal, mut typed) = Terminal::open();
+        terminal.sends(b"\r\x1b[200~one\r\x1b[201~k\x1b[200~two\x1b[201~\x1b[200~three");
+        terminal.sends(b"\r\x1b[201~\x1b[B");
+        for (bytes, kind, open) in [
+            (&b"\r"[..], Keys, false),
+            (b"\x1b[200~one\r\x1b[201~", Marked, false),
+            (b"k", Keys, false),
+            (b"\x1b[200~two\x1b[201~", Marked, false),
+            (b"\x1b[200~three", Marked, true),
+            (b"\r\x1b[201~", Marked, false),
+            (b"\x1b[B", Keys, false),
+        ] {
+            let batch = typed.next(WAIT).unwrap();
+            assert_eq!(
+                (&batch.bytes[..], batch.kind, batch.open),
+                (bytes, kind, open)
+            );
+        }
+    }
+
+    #[test]
     fn a_batch_knows_whether_its_paste_goes_on() {
         let (terminal, mut typed) = Terminal::open();
         for (bytes, open) in [
@@ -679,6 +1116,8 @@ mod tests {
     struct Asked {
         to: Sender<Vec<u8>>,
         answers: bool,
+        /// How many bytes of an answer come in one read.
+        piece: usize,
         written: Vec<u8>,
         code: bool,
         /// What the person does when the code is asked for: each thing after its own rest.
@@ -704,7 +1143,9 @@ mod tests {
             let text = String::from_utf8(std::mem::take(&mut self.written)).unwrap();
             if self.answers && text.ends_with("\x1b[6n") {
                 let places = text.replace("H\x1b[6n", "R");
-                self.to.send(places.into_bytes()).unwrap();
+                for piece in places.as_bytes().chunks(self.piece) {
+                    self.to.send(piece.to_vec()).unwrap();
+                }
             }
             if let Some((_, code)) = text.split_once("Type ") {
                 self.code = true;
@@ -735,6 +1176,7 @@ mod tests {
         let mut out = Asked {
             to: terminal.0.clone(),
             answers,
+            piece: usize::MAX,
             written: Vec::new(),
             code: false,
             types,
@@ -761,6 +1203,25 @@ mod tests {
                 "{time:?} {asked}"
             );
             assert!(terminal.0.send(Vec::new()).is_err());
+        }
+    }
+
+    #[test]
+    fn an_answer_that_the_line_cuts_is_no_text() {
+        for piece in 1..12 {
+            let (terminal, typed) = Terminal::open();
+            terminal.sends(b"\x1b[A");
+            let begun = Instant::now();
+            let mut out = Asked {
+                to: terminal.0.clone(),
+                answers: true,
+                piece,
+                written: Vec::new(),
+                code: false,
+                types: a_slip,
+            };
+            assert!(typed.drain(&mut out, Lang::En));
+            assert!(!out.code && begun.elapsed() < SILENT, "{piece}");
         }
     }
 
@@ -816,7 +1277,9 @@ mod tests {
             let (terminal, mut typed) = Terminal::open();
             typed.asked(false);
             typed.asked(true);
-            terminal.sends(word);
+            if !word.is_empty() {
+                terminal.sends(word);
+            }
             terminal.sends(ANSWER);
             terminal.sends(ANSWER);
             terminal.sends(b"by hand");

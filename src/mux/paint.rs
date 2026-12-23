@@ -1,8 +1,11 @@
 //! The picture of a pane, painted on our own terminal.
 //! Nothing that tmux captured goes out as it came in: colours and attributes are read as numbers
 //! and written anew, and every other control sequence is dropped.
-use super::{inbox::clean_char, typed::QUESTION};
-use std::io::{self, Write};
+use super::{inbox::clean_char, past::Lengths, typed::QUESTION};
+use std::{
+    io::{self, Write},
+    sync::atomic::{AtomicBool, Ordering},
+};
 use unicode_width::UnicodeWidthChar;
 
 /// What the program in the pane asked of its terminal, and the private mode that asks the same of ours.
@@ -17,12 +20,33 @@ const MODES: [(&str, u16); 7] = [
     ("mouse_sgr_flag", 1006),
 ];
 const FIRST_MOUSE: usize = 2;
+/// Whether our terminal was asked for a cursor of another shape.
+static SHAPED: AtomicBool = AtomicBool::new(false);
+
+/// The number in `ESC [ n SP q`. 0 is the cursor that a person has chosen for the terminal. An older tmux says no name.
+fn shape(name: &str, blinks: &str) -> u8 {
+    let steady = match name {
+        "block" => 2,
+        "underline" => 4,
+        "bar" => 6,
+        _ => return 0,
+    };
+    steady - u8::from(blinks == "1")
+}
 
 /// One look at a pane.
 #[derive(PartialEq)]
 pub(super) struct Frame {
     cursor: (usize, usize),
     visible: bool,
+    shape: u8,
+    /// How many lines the pane holds, and whether a program has the other screen, which keeps none.
+    pub lengths: Lengths,
+    pub other_screen: bool,
+    /// How many columns the pane has, the size of its window, and how many panes are in that.
+    wide: usize,
+    window: (usize, usize),
+    pub panes: usize,
     modes: [bool; MODES.len()],
     text: String,
 }
@@ -35,7 +59,10 @@ impl Frame {
             .map(|(name, _)| format!("#{{?{name},1,0}}"))
             .collect();
         format!(
-            "#{{cursor_x}} #{{cursor_y}} #{{?cursor_flag,1,0}} #{{{}}} {}",
+            "#{{cursor_x}} #{{cursor_y}} #{{?cursor_flag,1,0}} #{{cursor_shape}} #{{cursor_blinking}} \
+             #{{history_size}} #{{pane_height}} \
+             #{{history_added}} #{{?alternate_on,1,0}} \
+             #{{pane_width}} #{{window_width}} #{{window_height}} #{{window_panes}} #{{{}}} {}",
             MODES[0].0,
             modes.join(" ")
         )
@@ -46,9 +73,13 @@ impl Frame {
         let bad = || io::Error::other("unexpected answer about the pane");
         let (line, text) = reply.split_once('\n').ok_or_else(bad)?;
         let words: Vec<_> = line.split(' ').collect();
-        let [x, y, visible, flags @ ..] = words.as_slice() else {
+        let (words, flags) = words.split_at_checked(13).ok_or_else(bad)?;
+        let [x, y, visible, name, blinks, above, screen, added, other, wide, columns, rows, panes] =
+            words
+        else {
             return Err(bad());
         };
+        let number = |word: &str| word.parse().map_err(|_| bad());
         let flag = |word: &str| match word {
             "1" => Ok(true),
             "0" => Ok(false),
@@ -56,11 +87,34 @@ impl Frame {
         };
         let modes: Vec<_> = flags.iter().map(|w| flag(w)).collect::<Result<_, _>>()?;
         Ok(Self {
-            cursor: (x.parse().map_err(|_| bad())?, y.parse().map_err(|_| bad())?),
+            cursor: (number(x)?, number(y)?),
             visible: flag(visible)?,
+            shape: shape(name, blinks),
+            lengths: Lengths {
+                above: number(above)?,
+                screen: number(screen)?,
+                added: added.parse().ok(),
+            },
+            other_screen: flag(other)?,
+            wide: number(wide)?,
+            window: (number(columns)?, number(rows)?),
+            panes: number(panes)?,
             modes: modes.try_into().map_err(|_| bad())?,
             text: text.to_owned(),
         })
+    }
+
+    /// Columns and rows of the pane.
+    pub(super) fn size(&self) -> (usize, usize) {
+        (self.wide, self.lengths.screen)
+    }
+
+    /// The size that the window needs for a pane of this size. What stands beside the pane now keeps its columns: a sidebar
+    /// and the line between them. Above or below it stands a title at most.
+    pub(super) fn window_for(&self, (columns, rows): (u16, u16)) -> Option<(usize, usize)> {
+        let beside = self.window.0.checked_sub(self.wide)?;
+        let above = self.window.1.checked_sub(self.lengths.screen)?;
+        (above <= 1).then_some((beside + usize::from(columns), above + usize::from(rows)))
     }
 
     pub(super) fn bracketed(&self) -> bool {
@@ -80,6 +134,19 @@ impl Frame {
             .saturating_sub(height)
             .min(self.cursor.1)
     }
+
+    /// The first column to show when the pane is wider than our terminal: a cursor that can be seen stays in sight. It
+    /// moves by a third of the width, not with each letter.
+    fn left(&self, width: usize) -> usize {
+        if !self.visible {
+            return 0;
+        }
+        let step = (width / 3).max(1);
+        let beyond = (self.cursor.0 + 1).saturating_sub(width);
+        (beyond.div_ceil(step) * step)
+            .min(self.wide.saturating_sub(width))
+            .min(self.cursor.0)
+    }
 }
 
 /// What stands on our terminal now. Only rows that changed are written again.
@@ -90,16 +157,44 @@ pub(super) struct Screen {
     modes: [bool; MODES.len()],
     /// Row and column, counted from one. None: hidden.
     cursor: Option<(usize, usize)>,
+    shape: u8,
+    /// Whether our terminal may make arrow keys of the wheel.
+    arrows: bool,
 }
 
 impl Screen {
-    /// Leaves the terminal as a shell expects it.
-    pub(super) fn reset(out: &mut impl Write) -> io::Result<()> {
+    /// On the other screen, which this view uses, many terminals make arrow keys of the wheel. The program in the pane
+    /// would take them for a choice of the person. So: keep the value, say what it is, and leave it. `reset` gives the old
+    /// one back, also where a terminal can say it and not keep it.
+    pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007$p\x1b[?1007l";
+
+    /// A pager or an editor in a shell scrolls by the arrow keys that a terminal makes of the wheel on the other screen. An
+    /// agent has menus there, and they would move what is marked.
+    pub(super) fn arrows(&mut self, out: &mut impl Write, allowed: bool) -> io::Result<()> {
+        if self.arrows != allowed {
+            self.arrows = allowed;
+            write!(out, "\x1b[?1007{}", if allowed { 'h' } else { 'l' })?;
+            out.flush()?;
+        }
+        Ok(())
+    }
+
+    /// Whether our terminal was asked to send what the mouse does. Then it is for the program.
+    pub(super) fn mouse(&self) -> bool {
+        self.modes[FIRST_MOUSE..].contains(&true)
+    }
+
+    /// Leaves the terminal as a shell expects it. `arrows`: it has said that it made arrow keys of the wheel before.
+    pub(super) fn reset(out: &mut impl Write, arrows: bool) -> io::Result<()> {
         for (_, mode) in MODES {
             write!(out, "\x1b[?{mode}l")?;
         }
+        if SHAPED.load(Ordering::Relaxed) {
+            write!(out, "\x1b[0 q")?;
+        }
+        let arrows = if arrows { "\x1b[?1007h" } else { "" };
         // Rows of the view do not wrap, a shell's rows do.
-        write!(out, "\x1b[?7h\x1b[0m")
+        write!(out, "\x1b[?1007l\x1b[?1007r{arrows}\x1b[?7h\x1b[0m")
     }
 
     /// Some: our terminal was asked for paste marks, or to leave them, and has a question to answer when it obeys.
@@ -110,12 +205,69 @@ impl Screen {
         size: (u16, u16),
     ) -> io::Result<Option<bool>> {
         let (width, height) = (usize::from(size.0), usize::from(size.1));
-        let top = frame.top(height);
-        // A click names a row of our terminal. With rows cut off above, it would name another one of the pane.
+        let (top, left) = (frame.top(height), frame.left(width));
+        // A click names a cell of our terminal. With rows or columns cut off before it, that is another one of the pane.
         let mut modes = frame.modes;
-        if top > 0 {
+        if top > 0 || left > 0 {
             modes[FIRST_MOUSE..].fill(false);
         }
+        let (x, y) = (frame.cursor.0 - left, frame.cursor.1);
+        // After the last column tmux counts one further, and our terminal waits on the last one.
+        let x = if x == width { x.saturating_sub(1) } else { x };
+        let cursor =
+            (frame.visible && x < width && y - top < height).then_some((y - top + 1, x + 1));
+        self.shape(out, frame.shape)?;
+        self.put(
+            out,
+            modes,
+            rows(&frame.text, (top, left), height, width),
+            cursor,
+            size,
+        )
+    }
+
+    /// Lines from the past of the pane, and a last row that says so. The mouse is free, to mark and copy text.
+    /// `below`: how many lines are below these. 0: the frame is the present, because nothing is left of the past.
+    pub(super) fn show_past(
+        &mut self,
+        out: &mut impl Write,
+        frame: &Frame,
+        (below, note): (usize, &str),
+        size: (u16, u16),
+    ) -> io::Result<Option<bool>> {
+        let (width, height) = (usize::from(size.0), usize::from(size.1).saturating_sub(1));
+        let mut modes = frame.modes;
+        modes[FIRST_MOUSE..].fill(false);
+        let (top, left) = if below == 0 {
+            (frame.top(height), frame.left(width))
+        } else {
+            (0, 0)
+        };
+        let mut rows = rows(&frame.text, (top, left), height, width);
+        rows.resize(height, String::new());
+        let note = note.replace("{}", &below.to_string());
+        rows.push(Pen::default().row(&format!("\x1b[7m {note} \x1b[0m"), 0, width));
+        self.put(out, modes, rows, None, size)
+    }
+
+    fn shape(&mut self, out: &mut impl Write, shape: u8) -> io::Result<()> {
+        if self.shape != shape {
+            self.shape = shape;
+            SHAPED.store(true, Ordering::Relaxed);
+            write!(out, "\x1b[{shape} q")?;
+            out.flush()?;
+        }
+        Ok(())
+    }
+
+    fn put(
+        &mut self,
+        out: &mut impl Write,
+        modes: [bool; MODES.len()],
+        mut rows: Vec<String>,
+        cursor: Option<(usize, usize)>,
+        size: (u16, u16),
+    ) -> io::Result<Option<bool>> {
         let mut new = Vec::new();
         for ((_, mode), (old, now)) in MODES.iter().zip(self.modes.iter().zip(modes)).rev() {
             if *old != now {
@@ -132,19 +284,13 @@ impl Screen {
             self.rows.clear();
             self.size = size;
         }
-        let mut rows = rows(&frame.text, top, height, width);
-        rows.resize(height, String::new());
+        rows.resize(size.1.into(), String::new());
         for (at, row) in rows.iter().enumerate() {
             if self.rows.get(at) != Some(row) {
                 write!(new, "\x1b[{};1H\x1b[0m\x1b[2K{row}", at + 1)?;
             }
         }
         self.rows = rows;
-        let (x, y) = frame.cursor;
-        // After the last column tmux counts one further, and our terminal waits on the last one.
-        let x = if x == width { x.saturating_sub(1) } else { x };
-        let cursor =
-            (frame.visible && x < width && y - top < height).then_some((y - top + 1, x + 1));
         if new.is_empty() && cursor == self.cursor {
             return Ok(None);
         }
@@ -215,19 +361,19 @@ struct Pen {
     drawing: bool,
 }
 
-/// The rows `top..top + height`, each one complete in itself and at most `width` cells wide.
-fn rows(text: &str, top: usize, height: usize, width: usize) -> Vec<String> {
+/// The rows `top..top + height`, each one complete in itself, and of each the cells `left..left + width`.
+fn rows(text: &str, (top, left): (usize, usize), height: usize, width: usize) -> Vec<String> {
     let mut pen = Pen::default();
     let all: Vec<_> = text
         .lines()
         .take(top + height)
-        .map(|line| pen.row(line, width))
+        .map(|line| pen.row(line, left, width))
         .collect();
     all.into_iter().skip(top).collect()
 }
 
 impl Pen {
-    fn row(&mut self, line: &str, width: usize) -> String {
+    fn row(&mut self, line: &str, left: usize, width: usize) -> String {
         let mut out = String::new();
         let mut written = None;
         let mut column = 0;
@@ -242,21 +388,28 @@ impl Pen {
                 _ if full => (),
                 _ => {
                     let (ch, times, cells) = if ch == '\t' {
-                        (' ', (8 - column % 8).min(width - column), 1)
+                        (' ', 8 - column % 8, 1)
                     } else {
                         let ch = clean_char(if self.drawing { line_drawing(ch) } else { ch });
                         (ch, 1, ch.width().unwrap_or(0))
                     };
-                    if column + times * cells > width {
-                        full = true;
-                        continue;
+                    for _ in 0..times {
+                        let end = column + cells;
+                        full = end > left + width;
+                        if full {
+                            break;
+                        }
+                        // An accent has no cell of its own and goes with the letter before it.
+                        if end > left || left == 0 {
+                            if written.as_ref() != Some(&self.style) {
+                                self.style.write(&mut out);
+                                written = Some(self.style.clone());
+                            }
+                            // Of a wide letter that begins outside only a blank is left.
+                            out.push(if column < left { ' ' } else { ch });
+                        }
+                        column = end;
                     }
-                    if written.as_ref() != Some(&self.style) {
-                        self.style.write(&mut out);
-                        written = Some(self.style.clone());
-                    }
-                    out.extend(std::iter::repeat_n(ch, times));
-                    column += times * cells;
                 }
             }
         }
@@ -339,11 +492,20 @@ mod tests {
     use super::*;
 
     fn one(line: &str, width: usize) -> String {
-        rows(line, 0, 1, width).remove(0)
+        rows(line, (0, 0), 1, width).remove(0)
     }
 
+    /// `meta`: the cursor, whether it is seen, and the modes. The lengths of the pane do not matter here.
     fn frame(meta: &str, text: &str) -> Frame {
-        Frame::parse(&format!("{meta}\n{text}")).unwrap()
+        let words: Vec<_> = meta.split(' ').collect();
+        let line = [
+            &words[..3],
+            &["default", "0", "0", "40", "7", "0", "1", "28", "41", "2"],
+            &words[3..],
+        ]
+        .concat()
+        .join(" ");
+        Frame::parse(&format!("{line}\n{text}")).unwrap()
     }
 
     #[test]
@@ -365,7 +527,10 @@ mod tests {
     #[test]
     fn a_colour_goes_on_in_the_next_row_also_from_rows_that_are_not_shown() {
         let text = "\x1b[41mabove, and a tail that is cut\x1b[1m\nred\n\x1b[0mplain";
-        assert_eq!(rows(text, 1, 5, 10), ["\x1b[0;1;41mred", "\x1b[0mplain"]);
+        assert_eq!(
+            rows(text, (1, 0), 5, 10),
+            ["\x1b[0;1;41mred", "\x1b[0mplain"]
+        );
     }
 
     #[test]
@@ -436,7 +601,7 @@ mod tests {
         for _ in 0..20_000 {
             let text: String = (0..next(24)).map(|_| PARTS[next(PARTS.len())]).collect();
             let width = next(12);
-            for row in rows(&text, next(3), 4, width) {
+            for row in rows(&text, (next(3), next(9)), 4, width) {
                 let mut cells = 0;
                 let mut chars = row.chars();
                 while let Some(ch) = chars.next() {
@@ -482,19 +647,149 @@ mod tests {
 
     #[test]
     fn an_answer_is_read_or_refused() {
-        assert_eq!(Frame::format().split(' ').count(), 3 + MODES.len());
+        assert_eq!(Frame::format().split(' ').count(), 13 + MODES.len());
         let good = frame("3 1 1 1 0 0 0 0 0 0", "a\nb");
         assert!(good.bracketed() && good.visible && good.cursor == (3, 1));
+        assert_eq!(good.lengths.added, Some(7));
+        // An older tmux does not know the counter and the shape of the cursor, and leaves their places empty.
+        let older = Frame::parse("3 1 1   5 40  0 80 107 41 2 1 0 0 0 0 0 0\na").unwrap();
+        assert!(older.lengths.added.is_none() && older.lengths.above == 5 && older.shape == 0);
         for bad in [
             "",
             "ok",
-            "3 1 1 1 0 0 0 0 0\n",
-            "3 1 1  0 0 0 0 0 0\n",
-            "3 1 1 2 0 0 0 0 0 0\n",
-            "x 1 1 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 2 1 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 2  0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 2 2 0 0 0 0 0 0\n",
+            "x 1 1 bar 0 0 40 7 0 80 107 41 2 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0  40 7 0 80 107 41 2 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 - 80 107 41 2 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 80 107 41 1 0 0 0 0 0 0\n",
         ] {
             assert!(Frame::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// A terminal has no size before somebody gives it one.
+    #[test]
+    fn a_terminal_of_any_size_can_show_a_pane() {
+        for (x, width, height) in
+            (0..12).flat_map(|x| (0..8).flat_map(move |w| (0..4).map(move |h| (x, w, h))))
+        {
+            let line = format!("{x} 1 1 bar 0 0 3 7 0 11 11 3 1 0 0 0 0 0 0 0");
+            let frame = Frame::parse(&format!("{line}\none\n0123456789a\nthree\n")).unwrap();
+            assert!(frame.left(width) <= x, "{x} in {width}");
+            let size = (width as u16, height as u16);
+            let mut screen = Screen::default();
+            screen.show(&mut Vec::new(), &frame, size).unwrap();
+            // The cursor is in sight. After the last column it waits on the last one.
+            let shown = frame.visible && width > 0 && height > 0;
+            assert_eq!(screen.cursor.is_some(), shown, "{x} in {width} x {height}");
+            for below in [0, 3] {
+                let note = (below, "{} lines back");
+                screen
+                    .show_past(&mut Vec::new(), &frame, note, size)
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_grows_by_what_the_pane_needs_and_no_more() {
+        let pane = |window: &str| {
+            let line = format!("0 0 1 bar 0 0 40 7 0 80 {window} 0 0 0 0 0 0 0\na");
+            Frame::parse(&line).unwrap()
+        };
+        for (window, wanted) in [
+            // Alone, under a title, beside a sidebar of 26 columns.
+            ("80 40 1", Some((120, 50))),
+            ("80 41 1", Some((120, 51))),
+            ("107 40 2", Some((147, 50))),
+            // Above or below something else, and an answer that cannot be.
+            ("80 60 2", None),
+            ("70 40 1", None),
+            ("80 39 1", None),
+        ] {
+            assert_eq!(pane(window).window_for((120, 50)), wanted, "{window}");
+        }
+    }
+
+    #[test]
+    fn the_wheel_makes_arrow_keys_only_where_it_was_allowed() {
+        let mut screen = Screen::default();
+        let mut out = Vec::new();
+        for allowed in [false, true, true, false, false] {
+            screen.arrows(&mut out, allowed).unwrap();
+        }
+        assert_eq!(out, b"\x1b[?1007h\x1b[?1007l");
+        assert!(Screen::NO_ARROWS.ends_with("\x1b[?1007l"));
+    }
+
+    #[test]
+    fn the_cursor_has_the_shape_that_the_program_gave_it() {
+        let mut screen = Screen::default();
+        let mut show = |name: &str| {
+            let mut out = Vec::new();
+            let frame =
+                Frame::parse(&format!("0 0 1 {name} 0 40 7 0 1 1 40 1 0 0 0 0 0 0 0\na")).unwrap();
+            screen.show(&mut out, &frame, (4, 1)).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        // Nobody asked for one: the person's own cursor stays as it is.
+        assert!(!show("default 1").contains(" q"));
+        assert_eq!(show("bar 0"), "\x1b[6 q");
+        assert_eq!(show("bar 0"), "");
+        assert_eq!(show("block 1"), "\x1b[1 q");
+        assert_eq!(show("underline 0"), "\x1b[4 q");
+        assert_eq!(show("default 0"), "\x1b[0 q");
+        let mut out = Vec::new();
+        Screen::reset(&mut out, false).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("\x1b[0 q"));
+    }
+
+    #[test]
+    fn a_narrow_terminal_follows_the_cursor_to_the_side() {
+        // Thirty columns of a pane with fifty. The view moves by ten, and not beyond the last column.
+        let left = |x: usize, wide, seen: bool| {
+            Frame {
+                wide,
+                visible: seen,
+                ..frame(&format!("{x} 0 1 0 0 0 0 0 0 0"), "")
+            }
+            .left(30)
+        };
+        for (x, first) in [
+            (0, 0),
+            (29, 0),
+            (30, 10),
+            (39, 10),
+            (40, 20),
+            (49, 20),
+            (50, 20),
+        ] {
+            assert_eq!(left(x, 50, true), first, "{x}");
+        }
+        assert_eq!((left(30, 30, true), left(45, 50, false)), (0, 0));
+        // A row that is cut before and behind. The first half of a wide letter, a tab, an accent at the edge.
+        let cut = |line: &str, left| Pen::default().row(line, left, 4);
+        assert_eq!(cut("abcdefgh", 2), "\x1b[0mcdef");
+        assert_eq!(cut("a\u{4e2d}bcdef", 2), "\x1b[0m bcd");
+        assert_eq!(cut("a\tbcd", 6), "\x1b[0m  bc");
+        assert_eq!(cut("abe\u{301}cd", 3), "\x1b[0mcd");
+        assert_eq!(cut("\x1b[31mabcdefgh", 6), "\x1b[0;31mgh");
+        // The cursor stands where its letter is, and the mouse is off.
+        let mut screen = Screen::default();
+        let mut out = Vec::new();
+        let seen = Frame {
+            wide: 50,
+            ..frame("44 0 1 0 0 1 0 0 0 1", &"0123456789".repeat(5))
+        };
+        screen.show(&mut out, &seen, (30, 2)).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("\x1b[1;1H\x1b[0m\x1b[2K\x1b[0m012345678901234567890123456789"));
+        assert!(
+            out.ends_with("\x1b[1;25H\x1b[?25h") && !out.contains("\x1b[?1000h"),
+            "{out:?}"
+        );
     }
 
     #[test]
@@ -537,6 +832,33 @@ mod tests {
             "\x1b[?25l\x1b[?2004l\x1b[5n"
         );
         assert!(show("2 1 0 0 1 0 0 0 0 0", "a\nbc\n", (5, 2)).contains("\x1b[2J"));
+    }
+
+    #[test]
+    fn the_past_has_a_last_row_that_says_so() {
+        let mut screen = Screen::default();
+        let mut out = Vec::new();
+        let seen = frame("1 0 1 1 0 1 0 0 0 1", "\x1b[31mold\nolder\n");
+        screen
+            .show_past(&mut out, &seen, (2, "{} back"), (12, 4))
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("\x1b[1;1H\x1b[0m\x1b[2K\x1b[0;31mold"));
+        assert!(out.contains("\x1b[4;1H\x1b[0m\x1b[2K\x1b[0;7m 2 back "));
+        // No cursor, and the mouse is not asked for: it marks text here.
+        assert!(!out.contains("\x1b[?25h") && !out.contains("\x1b[?1000h"));
+        // Nothing is left of the past: the rows with the cursor, as the present shows them.
+        let mut out = Vec::new();
+        let seen = frame("1 4 1 1 0 1 0 0 0 1", "one\ntwo\nthree\nfour\nfive\n");
+        Screen::default()
+            .show_past(&mut out, &seen, (0, "{} back"), (12, 4))
+            .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(
+            out.contains("\x1b[1;1H\x1b[0m\x1b[2K\x1b[0mthree"),
+            "{out:?}"
+        );
+        assert!(out.contains("\x1b[4;1H\x1b[0m\x1b[2K\x1b[0;7m 0 back "));
     }
 
     #[test]

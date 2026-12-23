@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A terminal that is slow to obey, for own-window.sh. It runs the own view in a PTY of its own.
 
-usage: slow_terminal.py KOVAN SOCKET PIN begins|leaves lines-before|line-N|lines-after|cut-N|escape
+usage: slow_terminal.py KOVAN SOCKET PIN begins|leaves lines-before|line-N|lines-after|cut-N|escape|hand
 
 The program in the pane shows ASK and changes its paste mode at the next key: it begins to want paste marks, or it leaves
 them. The view tells this terminal and puts a question behind it. Before or after its answer the terminal sends:
@@ -10,6 +10,7 @@ them. The view tells this terminal and puts a question behind it. Before or afte
   lines-after   the same behind its answer: they are new and arrive
   cut-N         a paste whose first mark is cut after N bytes, made before it knew: the view has to end
   escape        the Escape key, and then its answer: the key arrives
+  hand          a letter and Enter in one read, and then its answer: both arrive
 At the start the view asks whether this terminal makes marks at all, and it says yes. On the way out the view asks where the
 cursor is, and this terminal says so at once. After a paste without marks the view asks for a code, and a person types it.
 """
@@ -87,8 +88,8 @@ elif what == "lines-after":
     os.write(fd, ANSWER)
     time.sleep(0.1)
     os.write(fd, b"one\rtwo\r")
-elif what == "escape":
-    os.write(fd, b"\x1b")
+elif what in ("escape", "hand"):
+    os.write(fd, b"\x1b" if what == "escape" else b"q\r")
     time.sleep(0.2)
     os.write(fd, ANSWER)
 else:
@@ -97,7 +98,7 @@ else:
     time.sleep(0.2)
     os.write(fd, PASTE[cut:])
     ends(b"paste it again")
-if what in ("lines-after", "escape"):
+if what in ("lines-after", "escape", "hand"):
     time.sleep(0.5)
     os.write(fd, b"\x1d")
     ends()

@@ -7,12 +7,15 @@ use super::{
     inbox::clean,
     journal, lifecycle,
     paint::{Frame, Screen},
-    parse_rows, session_name,
+    parse_rows,
+    past::Past,
+    session_name,
     typed::{Kind, Typed, FIRST, PASTE_END},
     Mux,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::Cell,
     collections::HashSet,
     env, fs,
     io::{self, Read, Write},
@@ -845,26 +848,119 @@ fn list(file: &str, json: bool) -> io::Result<()> {
 const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
+/// While only the program writes, twelve pictures in a second are enough for text. Behind a key it is FLOWING.
+const HANDS: Duration = Duration::from_secs(1);
+const WRITING: Duration = Duration::from_millis(80);
+/// Nobody sees our terminal. Each look starts a program, and many views stay open for hours behind the one in front. The
+/// first look when somebody sees it again comes at once.
+const UNSEEN: Duration = Duration::from_secs(5);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
 
+/// A size of our terminal counts when it has stood still this long. A window that opens or is pulled has many, and the
+/// program in the pane draws itself anew for each.
+const SETTLED: Duration = Duration::from_millis(120);
+/// While the size of the pane is somebody else's, we ask for ours at most this often.
+const THEIRS: Duration = Duration::from_secs(1);
+
+/// When a pane gets the size of our terminal: once for each size that our terminal has, and again when somebody types here
+/// and another view has changed it since. So the size follows the hands, as tmux does it with its clients.
+struct Fit {
+    size: (u16, u16),
+    since: Instant,
+    asked: Option<Instant>,
+}
+
+impl Fit {
+    fn new(now: Instant) -> Self {
+        Self {
+            size: (0, 0),
+            since: now,
+            asked: None,
+        }
+    }
+
+    /// `typed`: keys have just gone to the program.
+    fn due(&mut self, size: (u16, u16), pane: (usize, usize), typed: bool, now: Instant) -> bool {
+        if self.size != size {
+            *self = Self {
+                size,
+                ..Self::new(now)
+            };
+        }
+        // Nobody works in a terminal like that. It is one that has not got its size yet, or a corner of a window, and the pane
+        // would keep the size when it is closed.
+        let small = size.0 < 40 || size.1 < 10;
+        if small || pane == (size.0.into(), size.1.into()) {
+            return false;
+        }
+        let due = match self.asked {
+            None => now.duration_since(self.since) >= SETTLED,
+            Some(asked) => typed && now.duration_since(asked) >= THEIRS,
+        };
+        if due {
+            self.asked = Some(now);
+        }
+        due
+    }
+
+    /// Whether our terminal has a size that nobody has asked for yet.
+    fn waits(&self) -> bool {
+        self.asked.is_none()
+    }
+}
+
+/// What one request asks of tmux.
+#[derive(Clone, Copy)]
+enum Ask<'a> {
+    /// The screen, or these lines of the pane.
+    Picture(Option<(isize, isize)>),
+    /// Keys, and whether the program has to want paste marks for them.
+    Keys(&'a [u8], bool),
+    /// Columns for the pane, the size that its window needs for that, and how many panes are in it.
+    Fit(u16, (usize, usize), usize),
+}
+
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
+/// What `machine-join` takes for an own view on this system, for a program that opens one. It is named by `snapshot --views`.
+pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
+    &[
+        "--own-window",
+        "--follow-pane",
+        "--fit",
+        "--sight",
+        "--last",
+    ]
+} else {
+    &[]
+};
+
 struct OwnWindow<'a> {
     mux: &'a Mux,
     pin: &'a Pin,
-    subject: (u32, u64),
+    /// The program that gets the keys. None: whatever runs in the pane, as in a terminal.
+    subject: Option<(u32, u64)>,
+    /// Whether the pane gets the size of our terminal while nobody else looks at it.
+    fit: bool,
+    /// Whether our terminal says who sees it.
+    sight: bool,
+    /// Who started this view says that nothing reads the terminal after it.
+    last: bool,
     stopping: Arc<AtomicBool>,
+    /// The end mark of a paste is on its way. No wish to stop comes before it, however often it is said.
+    closing: Cell<bool>,
     socket: &'a str,
     operator_session: Option<String>,
 }
 
 impl OwnWindow<'_> {
     fn check_subject(&self) -> io::Result<()> {
-        if self.stopping.load(Ordering::Relaxed) {
+        if self.stopping.load(Ordering::Relaxed) && !self.closing.get() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        if crate::detect::launcher::subject(self.pin.pid) != Some(self.subject) {
+        if self.subject.is_some() && crate::detect::launcher::subject(self.pin.pid) != self.subject
+        {
             return Err(io::Error::other(
                 "own-window foreground process changed or unavailable",
             ));
@@ -939,8 +1035,25 @@ impl OwnWindow<'_> {
         io::Error::other("--own-window requires synchronize-panes off on both window and pane")
     }
 
-    fn refused() -> io::Error {
-        io::Error::other("--own-window needs the original live, single-pane, unsynchronized target")
+    /// Why tmux refused. The picture and the keys share one condition, so its parts are asked for one by one.
+    fn refused(&self) -> io::Error {
+        self.check().err().unwrap_or_else(|| {
+            io::Error::other(
+                "--own-window needs the original live, single-pane, unsynchronized target",
+            )
+        })
+    }
+
+    /// The end of the program in the pane says more than the condition that failed by it.
+    fn ended(&self, why: io::Error) -> io::Error {
+        use rustix::process::{test_kill_process, Pid};
+        let pid = i32::try_from(self.pin.pid).ok().and_then(Pid::from_raw);
+        let gone = pid.is_none_or(|pid| test_kill_process(pid) == Err(rustix::io::Errno::SRCH));
+        if gone && why.kind() != io::ErrorKind::Interrupted {
+            io::Error::other("the program in this pane has ended")
+        } else {
+            why
+        }
     }
 
     fn too_late(kind: Kind) -> io::Error {
@@ -954,7 +1067,7 @@ impl OwnWindow<'_> {
     // Only numeric pin fields, a validated operator session name and hex
     // bytes enter the command. No key material goes in the process arguments.
     // None: tmux refused, and nothing was sent.
-    fn guarded(&self, input: Option<(&[u8], bool)>) -> io::Result<Option<String>> {
+    fn guarded(&self, ask: Ask) -> io::Result<Option<String>> {
         let p = self.pin;
         let dest = p.dest();
         let mut fields = concat!(
@@ -973,24 +1086,45 @@ impl OwnWindow<'_> {
             expected.push('.');
             expected.push_str(name);
         }
-        let action = if let Some((bytes, bracketed)) = input {
-            // Never forward an input batch under a different paste mode
-            // from the one advertised to the local terminal.
-            fields.push_str(".#{bracket_paste_flag}");
-            expected.push_str(if bracketed { ".1" } else { ".0" });
-            use std::fmt::Write;
-            let mut keys = format!("send-keys -t '{dest}' -H");
-            for byte in bytes {
-                write!(keys, " {byte:02x}").unwrap();
+        let action = match ask {
+            Ask::Keys(bytes, bracketed) => {
+                // Never forward an input batch under a different paste mode
+                // from the one advertised to the local terminal.
+                fields.push_str(".#{bracket_paste_flag}");
+                expected.push_str(if bracketed { ".1" } else { ".0" });
+                use std::fmt::Write;
+                let mut keys = format!("send-keys -t '{dest}' -H");
+                for byte in bytes {
+                    write!(keys, " {byte:02x}").unwrap();
+                }
+                format!("{keys} ; display-message -p ok")
             }
-            format!("{keys} ; display-message -p ok")
-        } else {
+            // Only while no client of tmux has this window, in its session, one of the same group or another one: it would
+            // draw what they see anew. The option goes back at once, so that the next client decides on the size, as always.
+            Ask::Fit(columns, (width, height), panes) => {
+                fields.push_str(".#{window_panes}.#{window_zoomed_flag}.#{window_linked_sessions}.#{session_attached}.#{?session_group_attached,1,0}.#{==:#{window-size},manual}");
+                expected.push_str(&format!(".{panes}.0.1.0.0.0"));
+                // Beside the own sidebar of KOVAN tmux shares the new columns out between the two. They are all for the pane.
+                let all = if panes > 1 {
+                    format!(" ; resize-pane -t '{dest}' -x {columns}")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "resize-window -t '{dest}' -x {width} -y {height}{all} ; set-option -wu -t '{dest}' window-size ; display-message -p ok"
+                )
+            }
             // The window's own value of synchronize-panes is no part of the
             // condition above, so it is the first line of the answer.
-            format!(
-                "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}' ; capture-pane -e -N -p -t '{dest}'",
-                Frame::format()
-            )
+            Ask::Picture(lines) => {
+                let lines = lines
+                    .map(|(first, last)| format!(" -S {first} -E {last}"))
+                    .unwrap_or_default();
+                format!(
+                    "show-options -Awv -t '{dest}' synchronize-panes ; display-message -p -t '{dest}' '{}' ; capture-pane -e -N -p -t '{dest}'{lines}",
+                    Frame::format()
+                )
+            }
         };
         let request = format!("if-shell -F -t '{dest}' '#{{==:{fields},{expected}}}' {{ {action} }} {{ display-message -p refused }}\n");
         self.check_subject()?;
@@ -1001,17 +1135,20 @@ impl OwnWindow<'_> {
         )?;
         match String::from_utf8_lossy(&reply) {
             reply if reply == "refused\n" => Ok(None),
-            reply if input.is_none() || reply == "ok\n" => Ok(Some(reply.into_owned())),
+            reply if matches!(ask, Ask::Picture(_)) || reply == "ok\n" => {
+                Ok(Some(reply.into_owned()))
+            }
             _ => Err(io::Error::other("unexpected answer from tmux")),
         }
     }
 
-    fn look(&self) -> io::Result<Frame> {
-        let reply = match self.guarded(None)? {
+    fn look(&self, lines: Option<(isize, isize)>) -> io::Result<Frame> {
+        let picture = Ask::Picture(lines);
+        let reply = match self.guarded(picture)? {
             Some(reply) => reply,
             None => {
                 thread::sleep(MARKED);
-                self.guarded(None)?.ok_or_else(Self::refused)?
+                self.guarded(picture)?.ok_or_else(|| self.refused())?
             }
         };
         self.check_subject()?;
@@ -1029,16 +1166,27 @@ impl OwnWindow<'_> {
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(io::Error::other("--own-window requires a terminal"));
         }
+        // Before the first byte: a window that opened this view asks for its name as soon as something comes. When it is not
+        // there yet, the window waits for its next reading, and takes no key until then.
+        let frame = self.look(None)?;
+        if let Some(word) = view {
+            let job = self.subject.unwrap_or(super::snapshot::views::ANY);
+            self.pin.reserve_view(word, Some(job))?;
+        }
         use rustix::termios::{self, OptionalActions};
-        struct Reset(termios::Termios);
+        struct Reset {
+            saved: termios::Termios,
+            /// Whether our terminal made arrow keys of the wheel before.
+            arrows: bool,
+        }
         impl Drop for Reset {
             fn drop(&mut self) {
-                let _ = Screen::reset(&mut io::stdout());
+                let _ = Screen::reset(&mut io::stdout(), self.arrows);
                 let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
                 // Restore and discard unread input in the same tty operation.
-                if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.0).is_err() {
+                if termios::tcsetattr(io::stdin(), OptionalActions::Flush, &self.saved).is_err() {
                     let _ = termios::tcflush(io::stdin(), termios::QueueSelector::IFlush);
-                    let _ = termios::tcsetattr(io::stdin(), OptionalActions::Now, &self.0);
+                    let _ = termios::tcsetattr(io::stdin(), OptionalActions::Now, &self.saved);
                 }
             }
         }
@@ -1051,12 +1199,33 @@ impl OwnWindow<'_> {
         let saved = termios::tcgetattr(io::stdin())?;
         let mut raw = saved.clone();
         raw.make_raw();
-        let reset = Reset(saved);
+        let mut reset = Reset {
+            saved,
+            arrows: false,
+        };
         termios::tcsetattr(io::stdin(), OptionalActions::Now, &raw)?;
         // Read ahead while tmux checks a batch. SIGKILL discards bytes
         // already in this process, but cannot flush the tty for the caller.
         const CHUNK: usize = 256;
         let (tx, rx) = sync_channel(16 * 1024 / CHUNK);
+        // Another size of our terminal is an empty read, and so is the wish to stop: the view may rest for seconds. When the
+        // terminal is gone both threads end, and the channel with them.
+        let wakes = [
+            signal_hook::consts::SIGWINCH,
+            SIGTERM,
+            SIGHUP,
+            SIGINT,
+            SIGQUIT,
+        ];
+        let mut signals = signal_hook::iterator::Signals::new(wakes)?;
+        let (gone, woken) = (signals.handle(), tx.clone());
+        thread::spawn(move || {
+            for _ in signals.forever() {
+                if woken.send(Vec::new()).is_err() {
+                    break;
+                }
+            }
+        });
         thread::spawn(move || {
             let mut buf = [0; CHUNK];
             let mut stdin = io::stdin().lock();
@@ -1065,31 +1234,38 @@ impl OwnWindow<'_> {
                     break;
                 }
             }
+            gone.close();
         });
         let mut typed = Typed::new(rx);
+        if self.sight {
+            typed.sight();
+        }
         let mut out = io::stdout();
         let mut pasting = false;
-        let ended = self.watch(view, &mut out, &mut typed, &mut pasting);
+        let ended = self
+            .watch(frame, &mut out, &mut typed, &mut pasting)
+            .map_err(|why| self.ended(why));
         if pasting {
             // The program waits for the end mark, and would take the next keys of somebody else as text. The same
             // conditions hold as for a key, but for the wish to stop.
-            self.stopping.store(false, Ordering::Relaxed);
+            self.closing.set(true);
             if self.check().is_ok() {
-                let _ = self.guarded(Some((PASTE_END, true)));
+                let _ = self.guarded(Ask::Keys(PASTE_END, true));
             }
         }
         // Our terminal may be in the middle of a paste too. What it still sends belongs to nobody, and must not
         // reach the shell behind us, also when our display is gone.
-        let _ = Screen::reset(&mut out);
+        reset.arrows = typed.arrows();
+        let _ = Screen::reset(&mut out, reset.arrows);
         let lang = crate::i18n::Lang::from_env();
-        // Nobody is behind us when a program has opened this view for itself and the terminal ends with it: the view is the
+        // Nobody is behind us when whoever started this view says so, or when a program has opened it for itself: the view is the
         // first in it, and nothing passes the keys of another terminal on, where a shell may wait or a pane beside this one.
         let passed_on = ["SSH_CONNECTION", "SSH_TTY", "TMUX", "STY", "ZELLIJ"]
             .iter()
             .any(|name| std::env::var_os(name).is_some());
-        let alone = view.is_some()
-            && !passed_on
-            && rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
+        let first =
+            || rustix::process::getsid(None).is_ok_and(|first| first == rustix::process::getpid());
+        let alone = self.last || (view.is_some() && !passed_on && first());
         let sure = alone || typed.drain(&mut out, lang);
         drop(reset);
         if !sure {
@@ -1102,10 +1278,36 @@ impl OwnWindow<'_> {
         ended
     }
 
+    /// The present, or the lines of the past that somebody looks at. The pane may write on meanwhile, and the same
+    /// lines have other numbers then.
+    fn look_at(&self, past: &mut Past, rows: usize) -> io::Result<Frame> {
+        for _ in 0..3 {
+            let Some(lines) = past.lines(rows) else { break };
+            let frame = self.look(Some(lines))?;
+            if frame.other_screen {
+                past.gone();
+                break;
+            }
+            if !past.moved(frame.lengths, rows) {
+                return Ok(frame);
+            }
+        }
+        // It writes more quickly than anybody reads: one more try would not be better than the last one.
+        self.look(past.lines(rows))
+    }
+
+    /// Whether somebody has decided on the size of this window, by a value of its own for `window-size`. Then it is not
+    /// ours to change, and the value is not ours to take away. Asked each time, because they can do it at any time.
+    fn fixed(&self) -> bool {
+        let dest = self.pin.dest();
+        let own = ["-N", "show-options", "-wqv", "-t", &dest, "window-size"];
+        self.mux.query(&own).map_or(true, |value| !value.is_empty())
+    }
+
     /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
     fn watch(
         &self,
-        view: Option<&str>,
+        mut frame: Frame,
         out: &mut io::Stdout,
         typed: &mut Typed,
         pasting: &mut bool,
@@ -1118,45 +1320,109 @@ impl OwnWindow<'_> {
             terminal::DisableLineWrap,
             cursor::Hide
         )?;
-        write!(out, "{FIRST}")?;
+        write!(out, "{}{FIRST}", Screen::NO_ARROWS)?;
         out.flush()?;
         typed.asked(false);
-        self.check()?;
-        let mut frame = self.look()?;
-        if let Some(word) = view {
-            self.pin.reserve_view(word, Some(self.subject))?;
-        }
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
+        // When somebody typed last.
+        let mut hands = looked;
         let mut tries = 0;
+        let mut past = Past::default();
+        let mut typing = false;
+        let mut unseen = false;
+        let mut fit = self.fit.then(|| Fit::new(Instant::now()));
+        let lang = crate::i18n::Lang::from_env();
         loop {
-            if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
+            let size = terminal::size()?;
+            let typed_now = std::mem::take(&mut typing);
+            if let Some(fit) = fit.as_mut().filter(|_| past.below().is_none()) {
+                if fit.due(size, frame.size(), typed_now, Instant::now()) {
+                    // Refused: somebody looks at it. It may also fail, for example by a hook of the user. The view is good
+                    // without it, and the next look says what is really wrong.
+                    if let Some(window) = frame.window_for(size).filter(|_| !self.fixed()) {
+                        let _ = self.guarded(Ask::Fit(size.0, window, frame.panes));
+                    }
+                    wait = FLOWING;
+                } else if fit.waits() {
+                    wait = wait.min(FLOWING);
+                }
+            }
+            // The last row says that this is the past.
+            let rows = usize::from(size.1).saturating_sub(1);
+            screen.arrows(out, self.subject.is_none() && frame.other_screen)?;
+            let marks = if let Some(below) = past.below() {
+                let note = crate::i18n::Msg::LookingBack.text(lang);
+                screen.show_past(out, &frame, (below, note), size)?
+            } else {
+                screen.show(out, &frame, size)?
+            };
+            if let Some(marks) = marks {
                 typed.asked(marks);
             }
             match typed.next(wait) {
-                Ok(batch) => {
+                Ok(batch) if batch.kind == Kind::Unseen => {
+                    unseen = true;
+                    wait = UNSEEN;
+                    continue;
+                }
+                // Somebody who pulls at the edge of a window makes many sizes in a moment.
+                Ok(batch) if batch.kind == Kind::Woken => {
+                    self.check_subject()?;
+                    wait = wait.min(FLOWING.saturating_sub(looked.elapsed()).max(SOON));
+                    continue;
+                }
+                Ok(batch) if batch.kind == Kind::Seen => unseen = false,
+                Ok(mut batch) => {
+                    hands = Instant::now();
                     self.check_subject()?;
                     if batch.bytes.contains(&0x1d) {
                         return Ok(());
+                    }
+                    // Who types is there, also when our terminal forgets to say so. What came meanwhile is not on the screen.
+                    let old = std::mem::take(&mut unseen) && {
+                        let next = self.look_at(&mut past, rows)?;
+                        looked = Instant::now();
+                        std::mem::replace(&mut frame, next) != frame
+                    };
+                    let pane = (!frame.other_screen).then_some(frame.lengths);
+                    let looking = past.below().is_some();
+                    if batch.kind == Kind::Marked {
+                        past.leave();
+                    } else {
+                        let (first, view) =
+                            past.takes(&batch.bytes, pane, rows, screen.mouse(), old);
+                        typed.split(&mut batch, first);
+                        if view {
+                            // For the view alone. The picture of it is the next one.
+                            frame = self.look_at(&mut past, rows)?;
+                            looked = Instant::now();
+                            wait = FLOWING;
+                            continue;
+                        }
                     }
                     self.check()?;
                     if batch.outdated(frame.bracketed()) {
                         return Err(Self::too_late(batch.kind));
                     }
-                    let input = Some((&batch.bytes[..], frame.bracketed()));
                     wait = SOON;
-                    if self.guarded(input)?.is_none() {
+                    if self
+                        .guarded(Ask::Keys(&batch.bytes, frame.bracketed()))?
+                        .is_none()
+                    {
                         // The look has every condition but the paste mode, so it ends the view when one of
                         // them fails. Otherwise the program changed that mode since our last look, as a prompt
                         // does at each line. Keys mean the same under both, so they go out again.
-                        frame = self.look()?;
-                        if batch.kind != Kind::Keys {
+                        frame = self.look(None)?;
+                        // Text without marks is what it was, where the program has just left them. The program may have the
+                        // first part of a paste with marks already.
+                        if batch.kind == Kind::Marked || batch.outdated(frame.bracketed()) {
                             return Err(Self::too_late(batch.kind));
                         }
                         tries += 1;
                         if tries > 5 {
-                            return Err(Self::refused());
+                            return Err(self.refused());
                         }
                         if let Some(marks) = screen.show(out, &frame, terminal::size()?)? {
                             typed.asked(marks);
@@ -1165,20 +1431,28 @@ impl OwnWindow<'_> {
                         continue;
                     }
                     tries = 0;
+                    typing = true;
                     *pasting = batch.open;
-                    if looked.elapsed() < LONGEST {
+                    // The last picture of somebody who has just come back is one of the past.
+                    if looked.elapsed() < LONGEST && !looking {
                         continue;
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => (),
             }
-            let next = self.look()?;
+            let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
-            wait = if next == frame {
-                LONGEST.min(wait * 2)
+            wait = if unseen {
+                UNSEEN
+            } else if next != frame {
+                if hands.elapsed() < HANDS {
+                    FLOWING
+                } else {
+                    WRITING
+                }
             } else {
-                FLOWING
+                LONGEST.min(wait * 2)
             };
             frame = next;
         }
@@ -1237,15 +1511,44 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (own, view) = match extra {
-                [] => (false, None),
-                ["--own-window"] => (true, None),
-                ["--view", word] => (false, Some(*word)),
-                ["--own-window", "--view", word] | ["--view", word, "--own-window"] => {
-                    (true, Some(*word))
-                }
-                _ => return Err(io::Error::other("invalid machine-join flags")),
-            };
+            let (mut own, mut follow, mut fit, mut sight, mut last) =
+                (false, false, false, false, false);
+            let mut view = None;
+            let mut rest = extra;
+            while !rest.is_empty() {
+                rest = match rest {
+                    ["--own-window", rest @ ..] if !own => {
+                        own = true;
+                        rest
+                    }
+                    ["--follow-pane", rest @ ..] if !follow => {
+                        follow = true;
+                        rest
+                    }
+                    ["--fit", rest @ ..] if !fit => {
+                        fit = true;
+                        rest
+                    }
+                    ["--sight", rest @ ..] if !sight => {
+                        sight = true;
+                        rest
+                    }
+                    ["--last", rest @ ..] if !last => {
+                        last = true;
+                        rest
+                    }
+                    ["--view", word, rest @ ..] if view.is_none() => {
+                        view = Some(*word);
+                        rest
+                    }
+                    _ => return Err(io::Error::other("invalid machine-join flags")),
+                };
+            }
+            if (follow || fit || sight || last) && !own {
+                return Err(io::Error::other(
+                    "--follow-pane, --fit, --sight and --last need --own-window",
+                ));
+            }
             let p = Pin::parse(encoded)?;
             check_target(mux, &p)?;
             let mut operator_session = None;
@@ -1270,13 +1573,21 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                 return Err(io::Error::other("managed machine is monitor only"));
             }
             if own {
+                let subject = crate::detect::launcher::subject(p.pid);
+                if subject.is_none() && !follow {
+                    return Err(io::Error::other(
+                        "own-window foreground identity unavailable",
+                    ));
+                }
                 return OwnWindow {
                     mux,
                     pin: &p,
                     stopping: Arc::new(AtomicBool::new(false)),
-                    subject: crate::detect::launcher::subject(p.pid).ok_or_else(|| {
-                        io::Error::other("own-window foreground identity unavailable")
-                    })?,
+                    closing: Cell::new(false),
+                    subject: subject.filter(|_| !follow),
+                    fit,
+                    sight,
+                    last,
                     socket: &socket,
                     operator_session,
                 }
@@ -1286,6 +1597,23 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
             let version = mux.query(&["-N", "display-message", "-p", "#{version}"])?;
             if before_3_6(&version) {
                 return Err(too_old(&version, "3.6"));
+            }
+            // The word on this is the user's and holds for the whole session. tmux has none for one client.
+            let dest = p.dest();
+            let word = [
+                "-N",
+                "show-options",
+                "-Av",
+                "-t",
+                &dest,
+                "detach-on-destroy",
+            ];
+            let word = mux.query(&word)?;
+            if word != "on" {
+                return Err(io::Error::other(format!(
+                    "when this session ends tmux would move the terminal to another one, and the keys with it \
+                     (detach-on-destroy {word}); use --own-window, for a shell with --follow-pane"
+                )));
             }
             if let Some(word) = view {
                 p.reserve_view(word, None)?;
@@ -1722,6 +2050,33 @@ fn exchange_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_is_asked_to_fit_once_for_a_size_and_again_for_whoever_types() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let (small, large) = ((80, 24), (200, 50));
+        let pane = (80usize, 24usize);
+        let mut fit = Fit::new(start);
+        // A window that is pulled: only the size at which it stops.
+        for (ms, width) in [(0, 90), (50, 120), (100, 160), (150, 200)] {
+            assert!(!fit.due((width, 50), pane, false, at(ms)) && fit.waits());
+        }
+        assert!(!fit.due(large, pane, false, at(200)) && fit.waits());
+        assert!(fit.due(large, pane, false, at(271)) && !fit.waits());
+        // Somebody else has the pane: once, and then at most once in a second, for keys alone.
+        assert!(!fit.due(large, pane, false, at(5000)));
+        assert!(fit.due(large, pane, true, at(5001)));
+        assert!(!fit.due(large, pane, true, at(5900)));
+        assert!(fit.due(large, pane, true, at(6002)));
+        // It fits, or our terminal is no place to work in.
+        assert!(!fit.due(large, (200, 50), true, at(9000)));
+        for size in [(0, 0), (39, 50), (200, 9)] {
+            assert!(!fit.due(size, pane, true, at(9001)));
+            assert!(!fit.due(size, pane, true, at(19_000)));
+        }
+        assert!(!fit.due(small, pane, true, at(20_000)));
+    }
 
     #[test]
     fn only_a_number_known_to_be_older_is_refused() {

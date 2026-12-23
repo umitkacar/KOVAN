@@ -4,6 +4,10 @@ set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE
 bin=${KOVAN_BIN:-./target/debug/kovan}
+source "$(dirname "$0")/test-root.sh"
+test_root kv-smoke
+# The sidebar saves the layout: into this folder, not into that of the person who runs the test.
+export HOME="$root" XDG_STATE_HOME="$root/state" SHELL=/bin/sh
 name="kovan-smoke-$$-${RANDOM}-${RANDOM}"
 session="smoke-$$"
 trap 'echo "Smoke test failed at line $LINENO" >&2' ERR
