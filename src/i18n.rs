@@ -181,7 +181,7 @@ catalog! {
     PreviousPane => "Previous pane", "Önceki panel";
     ZoomReset => "Zoom / reset", "Boyut / sıfırla";
     QuitSidebar => "Quit sidebar", "Listeyi kapat";
-    SidebarClosed => "Sidebar closed. Run kovan open to bring it back", "Liste kapandı. Geri getirmek için: kovan open";
+    SidebarClosed => "Sidebar closed. Run kovan open to bring it back", "Kenar çubuğu kapandı. Geri getirmek için: kovan open";
     // The board's stored lane names and JSON values stay in English.
     TaskBoard => "TASK BOARD", "GÖREV PANOSU";
     TodoLane => "TODO", "YAPILACAK";
@@ -203,7 +203,7 @@ catalog! {
     FocusError => "Focus", "Odak";
     MoveError => "Move", "Taşıma";
     // Home, the first screen. The lists of lines are split where they are drawn.
-    HomeSmall => " KOVAN · enlarge window or q", " KOVAN · pencereyi büyüt ya da q";
+    HomeSmall => " KOVAN · enlarge window or q", " KOVAN · pencereyi büyütün ya da q";
     HomePreview => "Preview   /   read only", "Önizleme   /   salt okunur";
     HomeReadOnly => " Read only", " Salt okunur";
     HomeTerminals => "Terminals", "Terminaller";
@@ -277,7 +277,7 @@ catalog! {
     FlowWorkers => "WORKERS", "ÇALIŞANLAR";
     FlowTasks => "TASKS", "GÖREVLER";
     FlowMail => "   MAIL · NAME@PID", "   POSTA · AD@PID";
-    FlowUnread => "    {} UNREAD", "    {} OKUNMADI";
+    FlowUnread => "    {} UNREAD", "    {} OKUNMAMIŞ";
     FlowThread => " {}  /  {}    THREAD", " {}  /  {}    GÖREV KAYDI";
     FlowStale => " STALE, retrying (r now): {}   ·{}", " ESKİ, yeniden deneniyor (r hemen): {}   ·{}";
     FlowNobody => "Unassigned", "Atanmamış";
@@ -402,7 +402,7 @@ pub(crate) fn flow_state(code: &str, worker: bool, lang: Lang) -> String {
         "seen" => "GÖRÜLDÜ",
         "accepted" => "ALINDI",
         "running" => "SÜRÜYOR",
-        "needs_input" => "YANIT GEREK",
+        "needs_input" => "SORU VAR",
         "uncertain" => "BELİRSİZ",
         "cancelling" => "İPTALDE",
         "cancelled" => "İPTAL",

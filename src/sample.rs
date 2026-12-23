@@ -96,12 +96,12 @@ const STORIES_TR: [Story; 3] = [
             ),
             (
                 "İlk altı durum geçti.",
-                "12 testin 7. adımı çalışıyor",
+                "12 testin yedincisi çalışıyor",
                 "GET /jobs   ·   429 yanıtı",
             ),
             (
                 "On iki durumun hepsi geçti.",
-                "12 geçti   ·   0 kaldı",
+                "12 geçti   ·   0 başarısız",
                 "Denemeler Retry-After'a uyuyor.",
             ),
             (
