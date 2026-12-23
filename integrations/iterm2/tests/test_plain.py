@@ -40,7 +40,7 @@ class Plain(unittest.TestCase):
         self.assertIsNone(LEFTOVER.search(notify.osc9(title, body)[4:-1].decode("utf-8")))
 
     def test_tag_characters_and_variation_selectors_go_too(self):
-        # kadi #228 r1: the views' set also drops U+180B-F, U+FE00-F, tags U+E0000-7F and U+E0100-1EF.
+        # The views' set also drops U+180B-F, U+FE00-F, tags U+E0000-7F and U+E0100-1EF.
         tags = "".join(chr(0xE0000 + c) for c in (0x01, 0x41, 0x42, 0x43, 0x7F, 0x20))
         hidden = f"ok{tags}\ufe0f\u180e\U000e0100!"
         self.assertEqual(plain.drop(hidden), "ok!")

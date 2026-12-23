@@ -49,7 +49,7 @@ class Memory(unittest.TestCase):
         self.assertNotIn("stale_ms", rows[0])
 
     def test_a_restarted_server_shows_nothing_stale(self):
-        # poseidon ruling 2345: drop the memory when the server lifetime changes (pane ids are reused).
+        # Drop the memory when the server lifetime changes (pane ids are reused).
         self.server._remember_home(copy.deepcopy(self.home))
         self.lifetime = (4243, 1797742000)
         rows = self.server._remember_home([unavailable(self.home[0])])
@@ -58,7 +58,7 @@ class Memory(unittest.TestCase):
         self.assertTrue(self.server._remember_home([unavailable(self.home[0])])[0]["unavailable"])
 
     def test_a_malformed_unavailable_flag_is_not_turned_into_a_stale_read(self):
-        # kadi #253 LATER: only a JSON true marks a session unavailable; "yes" or 1 is left for render_home to refuse.
+        # Only a JSON true marks a session unavailable; "yes" or 1 is left for render_home to refuse.
         self.server._remember_home(copy.deepcopy(self.home))
         for flag in ("yes", 1):
             row = dict(unavailable(self.home[0]), unavailable=flag)

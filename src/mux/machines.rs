@@ -2431,14 +2431,14 @@ mod tests {
         let socket = "/tmp/kovan-desk/default";
         let text = format!(
             "socket = \"{socket}\"\nkeyboard = false\nsessions = [\"kovan\"]\n\
-             [[group]]\nsession = \"kovan\"\nname = \"Deneb\"\n"
+             [[group]]\nsession = \"kovan\"\nname = \"Design\"\n"
         );
         let grant = || toml::from_str::<Operator>(&text).unwrap();
         // `operator-inventory` path.
         let labels = grant().checked(false).unwrap();
         assert!(labels.lists(socket, "kovan"));
         assert!(!labels.lists(socket, "other"));
-        assert_eq!(labels.team("kovan", "any"), Some(clean("Deneb")));
+        assert_eq!(labels.team("kovan", "any"), Some(clean("Design")));
         // `machine-join --operator` path: `load()` then `permits()`.
         assert!(grant().checked(true).is_err());
         assert!(!labels.permits(socket, "kovan"));
@@ -2480,13 +2480,13 @@ mod tests {
     }
     #[test]
     fn operator_rows_follow_the_grant_group_order() {
-        // #145: tmux reports sessions by name; the grant lists hpz before a2cc.
+        // #145: tmux reports sessions by name; the grant lists beta before alpha.
         let grant: Operator = toml::from_str(concat!(
             "socket = \"/tmp/kovan-test.sock\"\n",
             "keyboard = true\n",
-            "sessions = [\"a2cc\", \"hpz\", \"mt\"]\n",
-            "[[group]]\nsession = \"hpz\"\nname = \"Vega\"\n",
-            "[[group]]\nsession = \"a2cc\"\nname = \"A2CC\"\n",
+            "sessions = [\"alpha\", \"beta\", \"gamma\"]\n",
+            "[[group]]\nsession = \"beta\"\nname = \"Beta\"\n",
+            "[[group]]\nsession = \"alpha\"\nname = \"Alpha\"\n",
         ))
         .unwrap();
         let row = |session: &str, pane: u32| Row {
@@ -2514,12 +2514,17 @@ mod tests {
             window: "main".into(),
             viewport: None,
         };
-        let mut rows = vec![row("a2cc", 1), row("hpz", 2), row("hpz", 3), row("mt", 4)];
+        let mut rows = vec![
+            row("alpha", 1),
+            row("beta", 2),
+            row("beta", 3),
+            row("gamma", 4),
+        ];
         grant.arrange(&mut rows);
         let seen: Vec<_> = rows
             .iter()
             .map(|r| (r.session.as_str(), r.pin.pane))
             .collect();
-        assert_eq!(seen, [("hpz", 2), ("hpz", 3), ("a2cc", 1), ("mt", 4)]);
+        assert_eq!(seen, [("beta", 2), ("beta", 3), ("alpha", 1), ("gamma", 4)]);
     }
 }

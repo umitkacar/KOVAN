@@ -67,7 +67,7 @@ ve aynı sunucuya** ulaşan güvenilir SSH yollarını öncelik sırasıyla yaza
 ```toml
 [[machine]]
 name = "Mac"
-ssh = ["Mac-dl380", "Mac-wifi", "Mac-ts"]
+ssh = ["Mac-ethernet", "Mac-wifi", "Mac-ts"]
 ```
 
 KOVAN verdiğiniz sırayı izler. Boş liste, boş takma ad ve yinelenen yol
