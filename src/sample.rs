@@ -11,6 +11,8 @@ use crossterm::{
 };
 use unicode_width::UnicodeWidthChar;
 
+use crate::i18n::Lang;
+
 const NIGHT: u8 = 233;
 const SLATE: u8 = 235;
 const HONEY: u8 = 221;
@@ -27,6 +29,116 @@ struct Story {
     request: &'static str,
     steps: [(&'static str, &'static str, &'static str); 4],
 }
+
+/// The words around the stories.
+struct Frame {
+    title: &'static str,
+    you: &'static str,
+    sections: [&'static str; 4],
+    trail: [&'static str; 4],
+    /// Enter, Tab, Ctrl-b d and q.
+    keys: [&'static str; 4],
+}
+
+const ENGLISH: Frame = Frame {
+    title: "LOCAL DEMO",
+    you: "YOU",
+    sections: ["YOUR DECISION", "IN PROGRESS", "RESULT", "STANDBY"],
+    trail: ["blocked", "working", "done", "idle"],
+    keys: ["Cycle", "Sidebar ↔", "Detach", "Close demo"],
+};
+const TURKISH: Frame = Frame {
+    title: "YEREL DEMO",
+    you: "SİZ",
+    sections: ["SİZİN KARARINIZ", "SÜRÜYOR", "SONUÇ", "BEKLEMEDE"],
+    trail: ["sizde", "aktif", "bitti", "boşta"],
+    keys: ["İlerle", "Kenar çubuğu ↔", "Ayrıl", "Demoyu kapat"],
+};
+
+/// The stories of `STORIES`, in Turkish. Names and agents are the same.
+const STORIES_TR: [Story; 3] = [
+    Story {
+        name: STORIES[0].name,
+        agent: STORIES[0].agent,
+        request: "Kenar çubuğunu kolay okunur yap.",
+        steps: [
+            (
+                "Tam sözler 32 sütuna sığıyor.",
+                "Tam etiketler kalsın mı?",
+                "Durumun tam adını gösterir",
+            ),
+            (
+                "Dar düzeni deniyorum.",
+                "Üç genişliğe bakılıyor",
+                "24 sütun   32 sütun   40 sütun",
+            ),
+            (
+                "Artık her durumun yazılı bir adı var.",
+                "Önizleme hazır",
+                "Etiketler renksiz de okunuyor.",
+            ),
+            (
+                "Etiket önizlemesi kaydedildi.",
+                "Yeni bir istek bekliyor",
+                "Sırada   ·   Odak işaretleri",
+            ),
+        ],
+    },
+    Story {
+        name: STORIES[1].name,
+        agent: STORIES[1].agent,
+        request: "API'nin yeniden deneme kurallarını denetle.",
+        steps: [
+            (
+                "Bir durum için karar gerekiyor.",
+                "Hız sınırında yeniden denensin mi?",
+                "Retry-After kadar beklenir.",
+            ),
+            (
+                "İlk altı durum geçti.",
+                "12 testin 7. adımı çalışıyor",
+                "GET /jobs   ·   429 yanıtı",
+            ),
+            (
+                "On iki durumun hepsi geçti.",
+                "12 geçti   ·   0 kaldı",
+                "Denemeler Retry-After'a uyuyor.",
+            ),
+            (
+                "Test raporu kaydedildi.",
+                "Yeni bir istek bekliyor",
+                "Sırada   ·   Zaman aşımları",
+            ),
+        ],
+    },
+    Story {
+        name: STORIES[2].name,
+        agent: STORIES[2].agent,
+        request: "Kısa bir sürüm özeti hazırla.",
+        steps: [
+            (
+                "Duyurulacak iki madde hazır.",
+                "Canlı arama başa gelsin mi?",
+                "Panel bulmayı öne çıkarır.",
+            ),
+            (
+                "Öne çıkanları yazıyorum.",
+                "3 bölümün ikincisi yazılıyor",
+                "Yeni kısayollar   ·   / ve a",
+            ),
+            (
+                "Sürüm taslağı hazır.",
+                "/ ile her paneli bulun",
+                "Uyarıya gitmek için a tuşuna basın.",
+            ),
+            (
+                "Taslak inceleme için kaydedildi.",
+                "Yeni bir istek bekliyor",
+                "Sırada   ·   Yükseltme ipuçları",
+            ),
+        ],
+    },
+];
 
 const STORIES: [Story; 3] = [
     Story {
@@ -112,11 +224,11 @@ const STORIES: [Story; 3] = [
     },
 ];
 
-const STEPS: [(&str, &str, u8); 4] = [
-    ("blocked", "YOUR DECISION", 215),
-    ("working", "IN PROGRESS", BLUE),
-    ("done", "RESULT", LILAC),
-    ("idle", "STANDBY", MINT),
+const STEPS: [(&str, u8); 4] = [
+    ("blocked", 215),
+    ("working", BLUE),
+    ("done", LILAC),
+    ("idle", MINT),
 ];
 
 // Each line contains runs of the same style. Limit even extreme terminal sizes,
@@ -140,11 +252,14 @@ fn span(line: &mut Line, text: &str, width: usize, fg: u8, bg: u8, bold: bool) {
     line.push((content, fg, bg, bold));
 }
 
-fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
-    let story = &STORIES[index];
-    let (state, section, color) = STEPS[step];
-    let lang = crate::i18n::Lang::from_env();
-    let label = crate::i18n::pane_label(state, lang, usize::MAX)
+fn canvas(index: usize, step: usize, cols: u16, rows: u16, lang: Lang) -> Vec<Line> {
+    let (story, words) = match lang {
+        Lang::En => (&STORIES[index], &ENGLISH),
+        Lang::Tr => (&STORIES_TR[index], &TURKISH),
+    };
+    let (state, color) = STEPS[step];
+    let section = words.sections[step];
+    let label = crate::i18n::panel_label(state, lang, usize::MAX)
         .map(str::to_owned)
         .unwrap_or_else(|| state.to_uppercase());
     let (reply, headline, detail) = story.steps[step];
@@ -157,7 +272,7 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         }
     };
     if w < 38 || h < 18 {
-        let title = format!(" LOCAL DEMO  {}", story.name);
+        let title = format!(" {}  {}", words.title, story.name);
         full(0, &title, HONEY, SLATE, true);
         full(
             1,
@@ -171,10 +286,11 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
             full(3, &format!(" {detail}"), MUTED, SLATE, false);
         }
         if h >= 8 {
-            full(h - 4, " Enter  Cycle", HONEY, NIGHT, false);
-            full(h - 3, " Tab    Sidebar ↔", HONEY, NIGHT, false);
-            full(h - 2, " Ctrl-b d  Detach", MUTED, NIGHT, false);
-            full(h - 1, " q  Close demo", MUTED, NIGHT, false);
+            let [cycle, sidebar, detach, close] = words.keys;
+            full(h - 4, &format!(" Enter  {cycle}"), HONEY, NIGHT, false);
+            full(h - 3, &format!(" Tab    {sidebar}"), HONEY, NIGHT, false);
+            full(h - 2, &format!(" Ctrl-b d  {detach}"), MUTED, NIGHT, false);
+            full(h - 1, &format!(" q  {close}"), MUTED, NIGHT, false);
         } else if h >= 4 {
             full(h - 1, " Enter  Tab  q", HONEY, NIGHT, false);
         }
@@ -184,7 +300,8 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         let left = |line: &mut Line| span(line, "", pad, MUTED, NIGHT, false);
         let right = |line: &mut Line| span(line, "", pad, MUTED, NIGHT, false);
         let title = &mut lines[0];
-        span(title, "  ⬢  LOCAL DEMO", 17, HONEY, SLATE, true);
+        let head = format!("  ⬢  {}", words.title);
+        span(title, &head, 17, HONEY, SLATE, true);
         let counter = if w >= 42 { 8 } else { 0 };
         span(title, story.name, w - 17 - counter, PAPER, SLATE, false);
         if counter > 0 {
@@ -215,7 +332,7 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         let response = request + 2 + usize::from(tall);
         let card = response + 2 + usize::from(tall) + (h.saturating_sub(24) / 5);
         for (y, label, message, tint) in [
-            (request, "YOU", story.request, HONEY),
+            (request, words.you, story.request, HONEY),
             (response, &story.agent.to_uppercase(), reply, BLUE),
         ] {
             for (n, text, fg, bold) in [(y, label, tint, true), (y + 1, message, PAPER, false)] {
@@ -227,7 +344,8 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         }
 
         let heading = format!("╭─ {section} ");
-        let border = format!("{heading}{}╮", "─".repeat(inner - 5 - section.len()));
+        let rest = inner - 5 - section.chars().count();
+        let border = format!("{heading}{}╮", "─".repeat(rest));
         let bottom = format!("╰{}╯", "─".repeat(inner - 2));
         let roomy = h >= 26;
         let gap = usize::from(roomy);
@@ -269,7 +387,7 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
         if h >= 21 {
             let trail = &mut lines[h - 5];
             left(trail);
-            for (i, (name, _, tint)) in STEPS.iter().enumerate() {
+            for (i, (name, (_, tint))) in words.trail.iter().zip(&STEPS).enumerate() {
                 let active = i == step;
                 let label = if inner >= 42 {
                     format!("{} {name}", if active { "●" } else { "○" })
@@ -289,9 +407,10 @@ fn canvas(index: usize, step: usize, cols: u16, rows: u16) -> Vec<Line> {
             right(trail);
         }
 
+        let [cycle, sidebar, detach, close] = words.keys;
         for (i, (key, action, key2, action2)) in [
-            ("Enter", "Cycle", "Tab", "Sidebar ↔"),
-            ("Ctrl-b d", "Detach", "q", "Close demo"),
+            ("Enter", cycle, "Tab", sidebar),
+            ("Ctrl-b d", detach, "q", close),
         ]
         .into_iter()
         .enumerate()
@@ -332,7 +451,8 @@ impl Drop for Screen {
 fn draw(index: usize, step: usize) -> io::Result<()> {
     let (w, h) = terminal::size()?;
     let mut buf = Vec::new();
-    for (y, line) in canvas(index, step, w, h).into_iter().enumerate() {
+    let lines = canvas(index, step, w, h, Lang::from_env());
+    for (y, line) in lines.into_iter().enumerate() {
         queue!(buf, MoveTo(0, y as u16))?;
         for (text, fg, bg, bold) in line {
             let style = text.with(Color::AnsiValue(fg)).on(Color::AnsiValue(bg));
@@ -418,7 +538,7 @@ mod tests {
         .iter()
         .enumerate()
         {
-            let text = plain(canvas(index, index, 49, 23)).join("\n");
+            let text = plain(canvas(index, index, 49, 23, Lang::En)).join("\n");
             for label in [
                 "LOCAL DEMO",
                 STORIES[index].agent,
@@ -431,11 +551,36 @@ mod tests {
             ] {
                 assert!(text.contains(label), "{label} missing in {text}");
             }
-            let question = match crate::i18n::Lang::from_env() {
-                crate::i18n::Lang::En => "NEEDS YOU",
-                crate::i18n::Lang::Tr => "SİZİ BEKLİYOR",
-            };
-            assert!(text.contains([question, "WORKING", "DONE"][index]));
+            assert!(text.contains(["NEEDS YOU", "WORKING", "DONE"][index]));
+            let text = plain(canvas(index, index, 49, 23, Lang::Tr)).join("\n");
+            for label in TURKISH.keys.into_iter().chain([
+                TURKISH.title,
+                STORIES_TR[index].steps[index].1,
+                ["SİZİ BEKLİYOR", "ÇALIŞIYOR", "BİTTİ"][index],
+            ]) {
+                assert!(text.contains(label), "{label} missing in {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_turkish_demo_leaves_no_english_word() {
+        for index in 0..STORIES.len() {
+            for step in 0..STEPS.len() {
+                for (cols, rows) in [(30, 20), (49, 23), (90, 31)] {
+                    let text = |lang| plain(canvas(index, step, cols, rows, lang)).join("\n");
+                    let left = crate::i18n::untranslated(
+                        &text(Lang::En),
+                        &text(Lang::Tr),
+                        &[
+                            "design", "system", "api", "tests", "release", "notes", "Claude",
+                            "CLAUDE", "Codex", "CODEX", "Gemini", "GEMINI", "Ctrl", "GET", "jobs",
+                            "Retry", "After", "API",
+                        ],
+                    );
+                    assert!(left.is_empty(), "{index} {step} {cols}: {left:?}");
+                }
+            }
         }
     }
 
@@ -450,9 +595,12 @@ mod tests {
             (90, 31),
             (104, 47),
         ] {
-            for index in 0..STORIES.len() {
-                for step in 0..STEPS.len() {
-                    let lines = plain(canvas(index, step, cols, rows));
+            for (index, step, lang) in (0..STORIES.len()).flat_map(|index| {
+                (0..STEPS.len())
+                    .flat_map(move |step| [Lang::En, Lang::Tr].map(|lang| (index, step, lang)))
+            }) {
+                {
+                    let lines = plain(canvas(index, step, cols, rows, lang));
                     assert_eq!(lines.len(), usize::from(rows));
                     for line in lines {
                         assert_eq!(line.width(), usize::from(cols), "{line:?}");

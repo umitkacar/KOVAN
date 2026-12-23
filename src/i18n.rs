@@ -181,6 +181,7 @@ catalog! {
     PreviousPane => "Previous pane", "Önceki panel";
     ZoomReset => "Zoom / reset", "Boyut / sıfırla";
     QuitSidebar => "Quit sidebar", "Listeyi kapat";
+    SidebarClosed => "Sidebar closed. Run kovan open to bring it back", "Liste kapandı. Geri getirmek için: kovan open";
     // The board's stored lane names and JSON values stay in English.
     TaskBoard => "TASK BOARD", "GÖREV PANOSU";
     TodoLane => "TODO", "YAPILACAK";
@@ -201,6 +202,100 @@ catalog! {
     BoardShort => " hjkl  1–4 Set  0 Auto  ↵  q", " hjkl  1–4 Taşı  0 Oto  ↵  q";
     FocusError => "Focus", "Odak";
     MoveError => "Move", "Taşıma";
+    // Home, the first screen. The lists of lines are split where they are drawn.
+    HomeSmall => " KOVAN · enlarge window or q", " KOVAN · pencereyi büyüt ya da q";
+    HomePreview => "Preview   /   read only", "Önizleme   /   salt okunur";
+    HomeReadOnly => " Read only", " Salt okunur";
+    HomeTerminals => "Terminals", "Terminaller";
+    HomeWorkspaces => "  Workspaces", "  Çalışma alanları";
+    HomeAll => "All", "Tümü";
+    HomeSsh => "Connect SSH", "SSH ile bağlan";
+    HomeShell => "New shell", "Yeni kabuk";
+    HomeDemo => "Local demo", "Yerel demo";
+    HomeShortcuts => "  ?  Shortcuts", "  ?  Kısayollar";
+    HomeOpenButton => " [ Open ] ", " [  Aç  ] ";
+    HomeKeys => "KEYS\n0–9     Filter by workspace\n↑ ↓     Select a terminal\nEnter   Open workspace\np       Read-only preview\nn       Needs you\n/       Search\ns       Connect via SSH\n+ - =   Text size / reset (GNOME X11)\nw       Start or resume a shell\nd       Local demo\nEsc     Back\nq       Quit",
+        "TUŞLAR\n0–9     Çalışma alanına göre süz\n↑ ↓     Terminal seç\nEnter   Çalışma alanını aç\np       Salt okunur önizleme\nn       Sizi bekleyenler\n/       Ara\ns       SSH ile bağlan\n+ - =   Yazı boyutu / sıfırla (GNOME X11)\nw       Kabuk başlat ya da sürdür\nd       Yerel demo\nEsc     Geri\nq       Çık";
+    HomeFailed => "Could not read sessions.\nCheck the socket and tmux core.\nr   Retry\nq   Quit",
+        "Oturumlar okunamadı.\nSoketi ve tmux çekirdeğini denetleyin.\nr   Yeniden dene\nq   Çık";
+    HomeEmpty => "No local sessions yet.\nw   Open a shell\ns   Connect to an SSH host\nd   Try three offline examples",
+        "Henüz yerel oturum yok.\nw   Kabuk aç\ns   SSH ile bir bilgisayara bağlan\nd   Üç çevrimdışı örneği dene";
+    HomeNoMatch => "No matching panes.\nEsc   Clear filters\n0     All workspaces\nr     Refresh",
+        "Eşleşen panel yok.\nEsc   Filtreleri temizle\n0     Tüm çalışma alanları\nr     Yenile";
+    HomePaneGone => "Pane unavailable", "Panele erişilemiyor";
+    HomePane => "PANE", "PANEL";
+    HomeWorkspacePane => "WORKSPACE / PANE", "ÇALIŞMA ALANI / PANEL";
+    HomeWorkspace => "WORKSPACE", "ÇALIŞMA ALANI";
+    HomeProcess => "PROCESS", "PROGRAM";
+    HomeState => "STATE", "DURUM";
+    HomeOpen => "Open", "Aç";
+    HomeMonitor => "Monitor", "İzle";
+    HomeSshLine => "  SSH  {}▏   Enter connect · Esc cancel", "  SSH  {}▏   Enter bağlan · Esc vazgeç";
+    HomePreviewKeys => " Enter {}   Esc Back", " Enter {}   Esc Geri";
+    HomeEnterApply => "Enter Apply    ", "Enter Uygula    ";
+    HomeEnterOpen => "Enter Open    ", "Enter Aç    ";
+    HomeSearch => "  / {}   {}Esc clear", "  / {}   {}Esc temizle";
+    HomeEmptyKeys => "  r Refresh   ? Keys   q Quit", "  r Yenile   ? Tuşlar   q Çık";
+    HomeShortKeys => " Enter {}  / Find  ? Keys  q Quit", " Enter {}  / Ara  ? Tuşlar  q Çık";
+    HomeFullKeys => " Enter {}  p Preview  / Find  ? Keys  q Quit", " Enter {}  p Önizle  / Ara  ? Tuşlar  q Çık";
+    HomeUnread => "A workspace could not be read. r retries.", "Bir çalışma alanı okunamadı. r yeniden dener.";
+    HomeInsideTmux => "Use a regular terminal to attach. You are already inside tmux.",
+        "Bağlanmak için normal bir terminal açın. Şu an tmux içindesiniz.";
+    HomeMoved => "Pane moved or closed. Select it again.", "Panel taşınmış ya da kapanmış. Yeniden seçin.";
+    HomeExited => "Process exited. Choose a live pane.", "Program kapanmış. Çalışan bir panel seçin.";
+    HomeCopyMode => "Pane in copy mode. Exit copy mode in its terminal first.",
+        "Panel kopyalama kipinde. Önce kendi terminalinde bu kipten çıkın.";
+    HomeAttachFailed => "Could not attach. Check the selected session.", "Bağlanılamadı. Seçili oturumu denetleyin.";
+    // What the desk says when it can not open; Home shows it in its last row.
+    DeskMoved => "Pane moved or closed", "Panel taşınmış ya da kapanmış";
+    DeskExited => "Process exited", "Program kapanmış";
+    DeskCopyMode => "Exit copy mode first", "Önce kopyalama kipinden çıkın";
+    DeskOpen => "A KOVAN desk is already open for this server", "Bu sunucu için bir KOVAN masası zaten açık";
+    DeskNoPane => "No live pane. Start a shell first.", "Çalışan panel yok. Önce bir kabuk başlatın.";
+    DeskNarrow => "Widen terminal to 60 columns for desk", "Masa için terminali 60 sütuna genişletin";
+    DeskClosed => "KOVAN desk closed unexpectedly", "KOVAN masası beklenmedik biçimde kapandı";
+    OurColonies => "OUR COLONIES", "BİZİM KOLONİLER";
+    OutsideColonies => "OUTSIDE COLONIES", "DIŞ KOLONİLER";
+    // The preview before an agent starts.
+    LaunchCard => "\nKOVAN  /  New task\n\n  Program  {}\n  Folder   {}\n  Task     {}\n",
+        "\nKOVAN  /  Yeni görev\n\n  Program  {}\n  Klasör   {}\n  Görev    {}\n";
+    LaunchShell => "The shell opens with a task label only.", "Kabuk yalnız görev etiketiyle açılır.";
+    LaunchAgent => "The task becomes the initial prompt. The provider may charge for this run.",
+        "Görev, ajana ilk ileti olarak gider. Sağlayıcı bu çalışma için ücret alabilir.";
+    LaunchAsk => "Press Enter to launch or type q and Enter to cancel. ",
+        "Başlatmak için Enter'a basın, vazgeçmek için q yazıp Enter'a basın. ";
+    LaunchCancelled => "Cancelled.", "Vazgeçildi.";
+    LaunchCreated => "Created {} {}. Work start is unconfirmed.", "{} {} açıldı. İşe başladığı henüz doğrulanmadı.";
+    LaunchShared => "Warning: an agent is open in this folder: {}.\nTwo agents in one folder can overwrite each other's files.\n\n",
+        "Uyarı: Bu klasörde açık bir ajan var: {}.\nAynı klasördeki iki ajan birbirinin dosyalarının üzerine yazabilir.\n\n";
+    LaunchUnchecked => "Could not check this folder for other agents: {}\n\n", "Bu klasörde başka ajan var mı, bakılamadı: {}\n\n";
+    LaunchUnread => "Could not read {} pane(s) while checking for other agents.\n\n", "Başka ajanlara bakılırken {} panel okunamadı.\n\n";
+    LaunchWhere => "{} in {} {}{}", "{}, {} {}{}";
+    LaunchBelow => " (in a subfolder)", " (alt klasörde)";
+    LaunchAbove => " (in a parent folder)", " (üst klasörde)";
+    // The view of a Flow project. Commands and the kinds of its events are the words that a person types.
+    FlowWorkers => "WORKERS", "ÇALIŞANLAR";
+    FlowTasks => "TASKS", "GÖREVLER";
+    FlowMail => "   MAIL · NAME@PID", "   POSTA · AD@PID";
+    FlowUnread => "    {} UNREAD", "    {} OKUNMADI";
+    FlowThread => " {}  /  {}    THREAD", " {}  /  {}    GÖREV KAYDI";
+    FlowStale => " STALE, retrying (r now): {}   ·{}", " ESKİ, yeniden deneniyor (r hemen): {}   ·{}";
+    FlowNobody => "Unassigned", "Atanmamış";
+    FlowNoVersion => ", NO VERSION GIVEN", ", SÜRÜM BELİRTİLMEDİ";
+    FlowVersion => "Version {}", "Sürüm {}";
+    FlowRoute => "From {}   To {}   Attempt {}", "Kimden {}   Kime {}   Deneme {}";
+    FlowServer => "Assigned tmux server PID {}", "Atanan tmux sunucusunun PID'i {}";
+    FlowSmall => " Enlarge the terminal to list workers and tasks   q Quit", " Çalışan ve görevler için terminali büyütün   q Çık";
+    FlowWorkerKeys => " Tab Tasks   q Quit   ↑↓ Select   + Ready", " Tab Görevler   q Çık   ↑↓ Seç   + Hazır";
+    FlowNoTaskKeys => " Tab Workers   q Quit   r Refresh", " Tab Çalışanlar   q Çık   r Yenile";
+    FlowTaskKeys => " Enter Open  Tab Crew  q Quit   ↑↓ Select", " Enter Aç  Tab Ekip  q Çık   ↑↓ Seç";
+    FlowThreadKeys => " Esc Back   q Quit   ↑↓ Scroll   Home/End", " Esc Geri   q Çık   ↑↓ Kaydır   Home/End";
+    FlowEnroll => "Enroll a worker in a shell", "Kabukta bir çalışan kaydedin";
+    FlowSameServer => "Use the same -L or -S.", "Aynı -L ya da -S ile.";
+    FlowStart => "Start a Flow thread in a shell", "Kabukta bir Flow görevi açın";
+    FlowApart => "Board and handoff records", "Pano ve devir kayıtları";
+    FlowSeparate => "stay separate from Flow.", "Flow'dan ayrı durur.";
+    FlowHandoffs => "See kovan inbox for handoffs.", "Devirler için: kovan inbox";
     // Errors.
     ReadError => "Read", "Okuma";
     OpenError => "Open", "Açma";
@@ -213,7 +308,7 @@ catalog! {
     LastSeen => "last seen", "son görülme";
     NoPanes => "No panes", "Panel yok";
     SshRefused => "ssh refused", "ssh reddetti";
-    ViaRoute => "via", "üzerinden";
+    ViaRoute => "via {}", "{} üzerinden";
     Timeout => "timeout", "zaman aşımı";
     VersionMismatch => "version mismatch", "sürüm uyuşmuyor";
     ProgramMissing => "program missing", "program yok";
@@ -283,6 +378,47 @@ pub(crate) fn state(state: &str, roomy: bool) -> Option<Msg> {
     Some(if roomy { full } else { short })
 }
 
+/// Puts the values into the braces of a catalog text, one after the other. A value is never read as a text with braces.
+pub(crate) fn fill(text: &str, values: &[&str]) -> String {
+    let mut parts = text.split("{}");
+    let mut line = parts.next().unwrap_or_default().to_owned();
+    for (i, part) in parts.enumerate() {
+        line.push_str(values.get(i).copied().unwrap_or("{}"));
+        line.push_str(part);
+    }
+    line
+}
+
+/// The state of a Flow task or worker, in capitals. English is the code itself; the Turkish words fit the same columns
+/// (8 cells for a worker, 11 for a task). A code that is new here is shown as it is.
+pub(crate) fn flow_state(code: &str, worker: bool, lang: Lang) -> String {
+    let word = match code {
+        _ if lang == Lang::En => "",
+        "stale" => "ESKİ",
+        "paused" => "DURDU",
+        "overdue" => "GECİKTİ",
+        "waiting" if !worker => "SIRADA",
+        "recorded" => "KAYITLI",
+        "seen" => "GÖRÜLDÜ",
+        "accepted" => "ALINDI",
+        "running" => "SÜRÜYOR",
+        "needs_input" => "YANIT GEREK",
+        "uncertain" => "BELİRSİZ",
+        "cancelling" => "İPTALDE",
+        "cancelled" => "İPTAL",
+        "declined" => "REDDEDİLDİ",
+        "result" => "SONUÇ VAR",
+        "verified" => "DOĞRULANDI",
+        "reviewed" => "İNCELENDİ",
+        _ => state(code, false).map_or("", |word| word.text(lang)),
+    };
+    if word.is_empty() {
+        code.replace('_', " ").to_uppercase()
+    } else {
+        word.to_owned()
+    }
+}
+
 // Preserve the 16 ASCII cells and the three click targets on all terminals.
 pub(crate) fn zoom_buttons(lang: Lang) -> &'static str {
     match lang {
@@ -307,9 +443,98 @@ pub(crate) fn panel_label(code: &str, lang: Lang, cells: usize) -> Option<&'stat
     })
 }
 
+/// The words that a screen shows in both languages, without the ones that are names or keys: what was left untranslated.
+#[cfg(test)]
+pub(crate) fn untranslated(en: &str, tr: &str, names: &[&str]) -> Vec<String> {
+    let words = |text: &str| -> std::collections::BTreeSet<String> {
+        let plain = regex::Regex::new("\x1b\\[[0-9;?]*[A-Za-z]").unwrap();
+        plain
+            .replace_all(text, " ")
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| word.chars().count() > 2)
+            .map(str::to_owned)
+            .collect()
+    };
+    const KEPT: [&str; 13] = [
+        "KOVAN", "kovan", "SSH", "GNOME", "tmux", "Enter", "Esc", "Tab", "Home", "End", "PID",
+        "demo", "DEMO",
+    ];
+    words(en)
+        .intersection(&words(tr))
+        .filter(|word| !KEPT.contains(&word.as_str()) && !names.contains(&word.as_str()))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_goes_into_its_braces_and_is_no_template_itself() {
+        assert_eq!(fill("{} in {}", &["{}", "b"]), "{} in b");
+        assert_eq!(fill("no braces", &["a"]), "no braces");
+        for &key in Msg::ALL {
+            let braces = |lang| key.text(lang).matches("{}").count();
+            assert_eq!(braces(Lang::En), braces(Lang::Tr), "{key:?}");
+            let rows = |lang| key.text(lang).lines().count();
+            assert_eq!(rows(Lang::En), rows(Lang::Tr), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn flow_states_fit_their_columns_and_a_new_one_is_not_lost() {
+        for code in [
+            "stale",
+            "paused",
+            "overdue",
+            "working",
+            "idle",
+            "blocked",
+            "waiting",
+            "done",
+            "unknown",
+            "background",
+            "down",
+        ] {
+            let word = flow_state(code, true, Lang::Tr);
+            assert!(
+                word.chars().count() <= 8 && word != code.to_uppercase(),
+                "{word}"
+            );
+        }
+        for code in [
+            "waiting",
+            "recorded",
+            "seen",
+            "accepted",
+            "running",
+            "needs_input",
+            "uncertain",
+            "cancelling",
+            "cancelled",
+            "declined",
+            "result",
+            "verified",
+            "reviewed",
+            "stale",
+            "overdue",
+        ] {
+            let word = flow_state(code, false, Lang::Tr);
+            assert!(
+                word.chars().count() <= 11 && word != code.to_uppercase(),
+                "{word}"
+            );
+            assert_eq!(
+                flow_state(code, false, Lang::En),
+                code.replace('_', " ").to_uppercase()
+            );
+        }
+        assert_eq!(
+            flow_state("some_new_state", false, Lang::Tr),
+            "SOME NEW STATE"
+        );
+    }
 
     #[test]
     fn every_catalog_key_has_both_languages() {

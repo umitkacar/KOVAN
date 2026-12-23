@@ -2,6 +2,7 @@
 pub(super) mod activity;
 pub(super) mod desk;
 use super::{valid_id, Mux, Pane};
+use crate::i18n::{Lang, Msg};
 use crate::zoom;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
@@ -385,6 +386,7 @@ struct Home {
     note: String,
     active_only: bool,
     scan_failed: bool,
+    lang: Lang,
 }
 impl Home {
     fn filtered(&self) -> Vec<(usize, usize)> {
@@ -412,6 +414,7 @@ impl Home {
                     ]
                     .iter()
                     .any(|x| crate::i18n::search_text(x).contains(&q))
+                    && !self.says(p, &q)
                 {
                     continue;
                 }
@@ -419,6 +422,12 @@ impl Home {
             }
         }
         rows
+    }
+    /// Whether the state of this pane is shown with these words. Only the words of the screen fold the dotless i.
+    fn says(&self, p: &Pane, query: &str) -> bool {
+        let code = crate::i18n::shown(badge(p).0, crate::i18n::is_permission(&p.state, &p.detail));
+        crate::i18n::panel_label(code, self.lang, usize::MAX)
+            .is_some_and(|word| crate::i18n::search_text(word).contains(&query.replace('ı', "i")))
     }
     fn current(&self) -> Option<(&Space, &Pane)> {
         let (i, j) = *self.filtered().get(self.selected)?;
@@ -547,25 +556,27 @@ impl Home {
             c.put(
                 (0, 0),
                 w,
-                " KOVAN · enlarge window or q",
+                Msg::HomeSmall.text(self.lang),
                 HONEY,
                 NIGHT,
                 true,
             )?;
             return Ok(c.bytes);
         }
+        let lang = self.lang;
         let r = Self::rail(w);
         let x = r;
         let width = w - x;
         let rows = self.filtered();
         let total: usize = self.data.iter().map(|s| s.panes.len()).sum();
         let title = if self.preview {
-            "Preview   /   read only"
+            Msg::HomePreview
         } else if self.active_only {
-            "Needs you"
+            Msg::ShowWaiting
         } else {
-            "Terminals"
-        };
+            Msg::HomeTerminals
+        }
+        .text(lang);
         for y in 0..h {
             c.put((0, y), w, "", TEXT, NIGHT, false)?;
             if r > 0 {
@@ -574,12 +585,12 @@ impl Home {
         }
         if r > 0 {
             c.put((0, 0), r, "  ⬢  KOVAN", HONEY, SIDE, true)?;
-            c.put((0, 2), r, "  Workspaces", DIM, SIDE, true)?;
+            c.put((0, 2), r, Msg::HomeWorkspaces.text(lang), DIM, SIDE, true)?;
             for j in 0..=self.data.len().min(h.saturating_sub(10)) {
                 let (num, label, count, chosen) = if j == 0 {
                     (
                         "0".to_owned(),
-                        "All".to_string(),
+                        Msg::HomeAll.text(lang).to_string(),
                         total,
                         self.group.is_none(),
                     )
@@ -614,20 +625,27 @@ impl Home {
                 )?;
             }
             for (i, (key, label)) in [
-                ("s", "Connect SSH"),
-                ("w", "New shell"),
-                ("d", "Local demo"),
+                ("s", Msg::HomeSsh),
+                ("w", Msg::HomeShell),
+                ("d", Msg::HomeDemo),
             ]
             .iter()
             .enumerate()
             {
                 c.put((0, h - 5 + i), 4, &format!(" {key}"), HONEY, SIDE, true)?;
-                c.put((4, h - 5 + i), r - 4, label, TEXT, SIDE, false)?;
+                c.put((4, h - 5 + i), r - 4, label.text(lang), TEXT, SIDE, false)?;
             }
-            c.put((0, h - 1), r, "  ?  Shortcuts", DIM, SIDE, false)?;
+            c.put(
+                (0, h - 1),
+                r,
+                Msg::HomeShortcuts.text(lang),
+                DIM,
+                SIDE,
+                false,
+            )?;
         }
         let heading = if self.preview && width < 66 {
-            " Read only".to_string()
+            Msg::HomeReadOnly.text(lang).to_string()
         } else if r == 0 {
             format!(" KOVAN  /  {title}")
         } else {
@@ -646,7 +664,7 @@ impl Home {
             c.put(
                 (w - 11 - zoom::WIDTH, 0),
                 zoom::WIDTH,
-                zoom::BUTTONS,
+                crate::i18n::zoom_buttons(lang),
                 HONEY,
                 HOT,
                 true,
@@ -660,31 +678,15 @@ impl Home {
             .max((self.selected + 1).saturating_sub(height))
             .min(rows.len().saturating_sub(height));
         if self.help {
-            for (j, line) in [
-                "KEYS",
-                "0–9     Filter by workspace",
-                "↑ ↓     Select a terminal",
-                "Enter   Open workspace",
-                "p       Read-only preview",
-                "n       Needs you",
-                "/       Search",
-                "s       Connect via SSH",
-                "+ - =   Text size / reset (GNOME X11)",
-                "w       Start or resume a shell",
-                "d       Local demo",
-                "Esc     Back",
-                "q       Quit",
-            ]
-            .iter()
-            .enumerate()
-            {
+            for (j, line) in Msg::HomeKeys.text(lang).lines().enumerate() {
                 if j + 2 < h - 1 {
                     c.put((x + 2, j + 2), width - 3, line, TEXT, NIGHT, false)?;
                 }
             }
         } else if self.preview {
             if let Some((s, p)) = self.current() {
-                c.put((open_start(w), 1), OPEN.len(), OPEN, NIGHT, HONEY, true)?;
+                let open = Msg::HomeOpenButton.text(lang);
+                c.put((open_start(w), 1), OPEN, open, NIGHT, HONEY, true)?;
                 let content = s
                     .mux
                     .session_rows()
@@ -700,10 +702,10 @@ impl Home {
                             &format!("{}:{}.{}", current.session, current.window, current.id),
                         ])
                     })
-                    .unwrap_or_else(|_| "Pane unavailable".into());
+                    .unwrap_or_else(|_| Msg::HomePaneGone.text(lang).into());
                 c.put(
                     (x + 2, 1),
-                    width.saturating_sub(OPEN.len() + 5),
+                    width.saturating_sub(OPEN + 5),
                     &format!("{}  /  {}   {}", s.name, pretty(p), p.id),
                     HONEY,
                     NIGHT,
@@ -716,28 +718,13 @@ impl Home {
             }
         } else if rows.is_empty() {
             let hints = if self.scan_failed {
-                [
-                    "Could not read sessions.",
-                    "Check the socket and tmux core.",
-                    "r   Retry",
-                    "q   Quit",
-                ]
+                Msg::HomeFailed
             } else if self.data.is_empty() {
-                [
-                    "No local sessions yet.",
-                    "w   Open a shell",
-                    "s   Connect to an SSH host",
-                    "d   Try three offline examples",
-                ]
+                Msg::HomeEmpty
             } else {
-                [
-                    "No matching panes.",
-                    "Esc   Clear filters",
-                    "0     All workspaces",
-                    "r     Refresh",
-                ]
+                Msg::HomeNoMatch
             };
-            for (i, line) in hints.iter().enumerate() {
+            for (i, line) in hints.text(lang).lines().enumerate() {
                 c.put(
                     (x + 3, 2 + i),
                     width - 5,
@@ -750,21 +737,26 @@ impl Home {
         } else {
             let wide = width >= 72;
             let off = if wide { 18 } else { 0 };
-            let lang = crate::i18n::Lang::from_env();
             // Keep the bullet and the longest word for an open question inside the state column.
-            let state_width = 13.max(crate::i18n::Msg::Blocked.text(lang).chars().count() + 2);
+            let state_width = 13.max(Msg::Blocked.text(lang).chars().count() + 2);
             let process_x = w - state_width - 11;
             let label = width - off - 13 - state_width;
-            let heading = if wide { "PANE" } else { "WORKSPACE / PANE" };
-            c.put((x + 2, 2), label, heading, DIM, NIGHT, false)?;
+            let heading = if wide {
+                Msg::HomePane
+            } else {
+                Msg::HomeWorkspacePane
+            };
+            c.put((x + 2, 2), label, heading.text(lang), DIM, NIGHT, false)?;
             if wide {
-                c.put((x + 2 + label, 2), off, "WORKSPACE", DIM, NIGHT, false)?;
+                let workspace = Msg::HomeWorkspace.text(lang);
+                c.put((x + 2 + label, 2), off, workspace, DIM, NIGHT, false)?;
             }
-            c.put((process_x, 2), 11, "PROCESS", DIM, NIGHT, false)?;
+            let process = Msg::HomeProcess.text(lang);
+            c.put((process_x, 2), 11, process, DIM, NIGHT, false)?;
             c.put(
                 (w - state_width, 2),
                 state_width,
-                "STATE",
+                Msg::HomeState.text(lang),
                 DIM,
                 NIGHT,
                 false,
@@ -806,9 +798,12 @@ impl Home {
                     bg,
                     false,
                 )?;
-                let shown =
-                    crate::i18n::shown(state, crate::i18n::is_permission(&p.state, &p.detail));
-                let state = crate::i18n::pane_label(shown, lang, state_width - 2).unwrap_or(state);
+                let shown = if s.stale {
+                    "stale"
+                } else {
+                    crate::i18n::shown(state, crate::i18n::is_permission(&p.state, &p.detail))
+                };
+                let state = crate::i18n::panel_label(shown, lang, state_width - 2).unwrap_or(state);
                 c.put(
                     (w - state_width, y),
                     state_width,
@@ -823,33 +818,35 @@ impl Home {
             .get(self.selected)
             .is_some_and(|&(i, _)| matches!(self.data[i].socket.as_str(), "kovan" | "kovan-demo"))
         {
-            "Open"
+            Msg::HomeOpen
         } else {
-            "Monitor"
-        };
+            Msg::HomeMonitor
+        }
+        .text(lang);
+        let fill = |key: Msg, values: &[&str]| crate::i18n::fill(key.text(lang), values);
         let footer = if let Some(host) = &self.ssh {
-            format!("  SSH  {}▏   Enter connect · Esc cancel", host)
+            fill(Msg::HomeSshLine, &[host])
         } else if self.preview && !self.editing {
-            format!(" Enter {open_action}   Esc Back")
+            fill(Msg::HomePreviewKeys, &[open_action])
         } else if self.editing || !self.query.is_empty() {
             // The label says what Enter does now: nothing is promised when
             // no row is selected.
             let enter = if self.editing && !self.search_opens() {
-                "Enter Apply    "
+                Msg::HomeEnterApply.text(lang)
             } else if rows.is_empty() {
                 ""
             } else {
-                "Enter Open    "
+                Msg::HomeEnterOpen.text(lang)
             };
-            format!("  / {}   {enter}Esc clear", self.query)
+            fill(Msg::HomeSearch, &[&self.query, enter])
         } else if !self.note.is_empty() {
             format!("  {}", self.note)
         } else if rows.is_empty() {
-            "  r Refresh   ? Keys   q Quit".into()
+            Msg::HomeEmptyKeys.text(lang).into()
         } else if width < 55 {
-            format!(" Enter {open_action}  / Find  ? Keys  q Quit")
+            fill(Msg::HomeShortKeys, &[open_action])
         } else {
-            format!(" Enter {open_action}  p Preview  / Find  ? Keys  q Quit")
+            fill(Msg::HomeFullKeys, &[open_action])
         };
         c.put((x, h - 1), width, &footer, HONEY, SIDE, false)?;
         Ok(c.bytes)
@@ -931,7 +928,10 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
     let _reset = Reset;
     let mut out = io::stdout();
     execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
-    let mut home = Home::default();
+    let mut home = Home {
+        lang: Lang::from_env(),
+        ..Home::default()
+    };
     let (tx, rx) = mpsc::sync_channel(1);
     let (wake, requests) = mpsc::sync_channel(1);
     std::thread::spawn(move || loop {
@@ -954,7 +954,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                 Ok(snapshot) => {
                     home.scan_failed = false;
                     home.note = if snapshot.iter().any(|s| s.unavailable) {
-                        "A workspace could not be read. r retries.".into()
+                        Msg::HomeUnread.text(home.lang).into()
                     } else {
                         String::new()
                     };
@@ -1041,7 +1041,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             };
             if let Some(change) = action {
                 home.note = if zoom::apply(change).is_err() {
-                    zoom::HINT.into()
+                    Msg::SidebarZoom.text(home.lang).into()
                 } else {
                     String::new()
                 };
@@ -1067,8 +1067,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                     MouseEventKind::Down(MouseButton::Left)
                         if home.preview
                             && y == 1
-                            && (open_start(width as usize)
-                                ..open_start(width as usize) + OPEN.len())
+                            && (open_start(width as usize)..open_start(width as usize) + OPEN)
                                 .contains(&(m.column as usize)) =>
                     {
                         K::Char('o')
@@ -1209,7 +1208,7 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
     loop {
         let selection = picker(mux.socket.clone(), groups.clone(), &failure)?;
         if env::var_os("TMUX").is_some() && !matches!(selection, Open::Quit) {
-            failure = "Use a regular terminal to attach. You are already inside tmux.".into();
+            failure = Msg::HomeInsideTmux.text(Lang::from_env()).into();
             continue;
         }
         let local = Mux {
@@ -1238,20 +1237,19 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
 }
 
 fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
+    let failure = |why: Msg| io::Error::other(why.text(Lang::from_env()));
     // Resolve membership immediately before launch. A single full target
     // prevents another client's intervening focus change redirecting input.
     let raw = target.session_rows()?;
     let pane = super::parse_inventory(&raw)?
         .into_iter()
         .find(|row| row.session == sid && row.id == id)
-        .ok_or_else(|| io::Error::other("Pane moved or closed. Select it again."))?;
+        .ok_or_else(|| failure(Msg::HomeMoved))?;
     if pane.dead {
-        return Err(io::Error::other("Process exited. Choose a live pane."));
+        return Err(failure(Msg::HomeExited));
     }
     if pane.in_mode {
-        return Err(io::Error::other(
-            "Pane in copy mode. Exit copy mode in its terminal first.",
-        ));
+        return Err(failure(Msg::HomeCopyMode));
     }
     let dest = format!("{}:{}.{}", pane.session, pane.window, pane.id);
     let socket = target.query(&["display-message", "-p", "-t", &dest, "#{socket_path}"])?;
@@ -1265,9 +1263,7 @@ fn attach(target: &Mux, sid: &str, id: &str) -> io::Result<()> {
     if result.success() {
         Ok(())
     } else {
-        Err(io::Error::other(
-            "Could not attach. Check the selected session.",
-        ))
+        Err(failure(Msg::HomeAttachFailed))
     }
 }
 
@@ -1624,7 +1620,7 @@ mod tests {
             view.replace(vec![item]);
             view.query = state.into();
             assert_eq!(view.filtered().len(), 1);
-            let label = crate::i18n::pane_label(state, crate::i18n::Lang::from_env(), 13).unwrap();
+            let label = crate::i18n::pane_label(state, Lang::En, 13).unwrap();
             for width in [40, 80, 120] {
                 let screen = String::from_utf8(view.draw_size(width, 24).unwrap()).unwrap();
                 assert!(screen.contains(&format!("● {label}")));
@@ -1640,15 +1636,89 @@ mod tests {
         view.replace(vec![cached]);
         let screen = drawn(&mut view);
         assert!(screen.contains("STALE"));
-        let idle = format!(
-            "● {}",
-            crate::i18n::Msg::Idle.text(crate::i18n::Lang::from_env())
-        );
+        let idle = format!("● {}", Msg::Idle.text(Lang::En));
         assert!(!screen.contains(&idle));
         view.replace(vec![space("default", "$1", "local")]);
         let screen = drawn(&mut view);
         assert!(!screen.contains("STALE"));
         assert!(screen.contains(&idle));
+    }
+
+    #[test]
+    fn turkish_home_leaves_no_english_word_and_finds_the_words_it_shows() {
+        let home = |lang| Home {
+            lang,
+            ..Home::default()
+        };
+        let full = |lang| {
+            let mut view = home(lang);
+            let mut spaces = vec![];
+            for (i, state) in [
+                "working",
+                "blocked",
+                "done",
+                "idle",
+                "waiting",
+                "background",
+                "down",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut item = space("kovan", &format!("${i}"), "studio");
+                item.panes[0].state = state.into();
+                item.panes[0].agent = Some("claude".into());
+                spaces.push(item);
+            }
+            let mut old = space("default", "$9", "studio");
+            old.stale = true;
+            spaces.push(old);
+            view.replace(spaces);
+            view
+        };
+        type Change = fn(&mut Home);
+        let views: [(&str, Change); 9] = [
+            ("list", |_| ()),
+            ("waiting", |v| v.active_only = true),
+            ("help", |v| v.help = true),
+            ("preview", |v| v.preview = true),
+            ("ssh", |v| v.ssh = Some("host-a".into())),
+            ("search", |v| v.editing = true),
+            ("match", |v| v.query = "claude".into()),
+            ("no match", |v| v.query = "zzz".into()),
+            ("failed", |v| {
+                v.replace(vec![]);
+                v.scan_failed = true;
+            }),
+        ];
+        for (name, change) in views {
+            for w in [39, 40, 54, 67, 68, 80, 100, 140] {
+                let drawn = |lang| {
+                    let mut view = full(lang);
+                    change(&mut view);
+                    String::from_utf8(view.draw_size(w, 30).unwrap()).unwrap()
+                };
+                let left = crate::i18n::untranslated(
+                    &drawn(Lang::En),
+                    &drawn(Lang::Tr),
+                    &["studio", "project", "claude", "host", "zzz", "shell"],
+                );
+                assert!(left.is_empty(), "{name}, {w} columns: {left:?}");
+            }
+        }
+        let empty = |lang| String::from_utf8(home(lang).draw_size(100, 30).unwrap()).unwrap();
+        assert!(crate::i18n::untranslated(&empty(Lang::En), &empty(Lang::Tr), &[]).is_empty());
+
+        let mut view = full(Lang::Tr);
+        for query in ["çalışıyor", "ÇALIŞ", "working"] {
+            view.query = query.into();
+            assert_eq!(view.filtered().len(), 1, "{query}");
+        }
+        view.query = "zzz".into();
+        assert!(view.filtered().is_empty());
+        let mut english = full(Lang::En);
+        english.query = "çalışıyor".into();
+        assert!(english.filtered().is_empty());
     }
 
     #[test]
@@ -1846,12 +1916,15 @@ mod tests {
         for w in 40..=200 {
             let width = w - Home::rail(w);
             if let Some(left) = zoom_start(w) {
-                let title = if width < 66 {
-                    " Read only"
-                } else {
-                    "  Preview   /   read only"
-                };
-                assert!(left >= Home::rail(w) + title.len());
+                for lang in [Lang::En, Lang::Tr] {
+                    let title = if width < 66 {
+                        Msg::HomeReadOnly.text(lang).chars().count()
+                    } else {
+                        Msg::HomePreview.text(lang).chars().count() + 2
+                    };
+                    assert!(left >= Home::rail(w) + title);
+                    assert_eq!(Msg::HomeOpenButton.text(lang).chars().count(), OPEN);
+                }
                 assert!(left + zoom::WIDTH <= w - 10);
             }
             assert!(open_start(w) >= Home::rail(w) + 10);
@@ -2076,7 +2149,8 @@ pub(super) fn grouped(mux: Mux, path: &str, json: bool) -> io::Result<()> {
 fn zoom_start(width: usize) -> Option<usize> {
     (width - Home::rail(width) >= 47).then(|| width - 11 - zoom::WIDTH)
 }
-const OPEN: &str = " [ Open ] ";
+/// The cells of the button in the preview, the same in both languages: the mouse counts on them.
+const OPEN: usize = 10;
 fn open_start(cols: usize) -> usize {
-    cols.saturating_sub(OPEN.len() + 1)
+    cols.saturating_sub(OPEN + 1)
 }
