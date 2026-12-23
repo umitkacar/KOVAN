@@ -434,6 +434,11 @@ fn rows_of_the_agent_make_no_other_question() {
     // A row that looks like a turn hides nothing.
     let q = with(choice, "One file, no server", "* One file…");
     assert_eq!(q.kind, Kind::Choice);
+    let name = "claude-command";
+    let q = with(name, " Remove the build output", " * Removing the output…");
+    assert_eq!(q.kind, Kind::Permission);
+    assert_eq!(q.command, "npm run clean -- --all");
+    assert!(q.detail.starts_with("* Removing the output…\n"));
     // A wrapped reason that goes on with `$`.
     let codex = "codex-command-tight";
     let q = with(
