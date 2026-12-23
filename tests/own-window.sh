@@ -109,6 +109,8 @@ start_one() {
 }
 pause_one() {
     parent=$(tmux -S "$v" display-message -p -t '=one:' '#{pane_pid}')
+    # The view can stand on the screen before the shell behind it has written this file.
+    for _ in {1..250}; do [[ -s $socket_dir/reader-$parent ]] && break; sleep 0.02; done
     reader=$(cat "$socket_dir/reader-$parent")
     actual=$(ps -o ppid= -p "$reader" | tr -d ' ')
     [[ $actual == "$parent" ]] || fail "view $reader parent $actual, expected $parent"

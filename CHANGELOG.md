@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The first screen speaks Turkish, too.** With `KOVAN_LANGUAGE=tr` or a Turkish system, Home, the preview before an agent starts, the view of a Flow project and the demo show Turkish words. Home finds a state by the word on the screen in both languages (`çalışıyor`, `needs you`), as the sidebar does, and by its code. English screens are as they were.
 - **F9 and F10 stay on their side.** In `kovan desk --interactive` a second F9 went from the rail to the terminal, and F10 went from the terminal to the rail, so keys meant for the rail could be typed into an agent. In a trial with random presses that was 10 of 40 letters, and 0 now.
 - **One removed folder no longer holds up a workspace.** It stopped the automatic checkpoint of the whole session without a word, and recovery refused everything. Now the others are saved and come back; a pane whose folder is gone opens in the nearest one above, and recovery names it. An odd window name, task or lane set through tmux stops nothing either.
 - **The same package twice.** A package holds the time of its commit and not that of the build. Whoever builds the same commit with the same tools can compare one number with that of the published file.

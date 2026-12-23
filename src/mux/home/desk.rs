@@ -1,6 +1,7 @@
 //! A private tmux layout keeps the rail stationary. The real source client
 //! owns its own PTY. No agent is reparented and no keys are replayed.
 use super::{pretty, read, valid_id, Groups, Mux};
+use crate::i18n::{Lang, Msg};
 use crate::mux::DirLock;
 use crate::rail::{self, Item};
 use std::{
@@ -13,6 +14,11 @@ use std::{
 /// A launcher recognises an open desk by this window-title prefix. Keep it
 /// stable: the pane shown on the right is only ever appended after it.
 const TITLE: &str = "KOVAN • Desk";
+
+/// Why the desk does not open, in the language of the person: Home shows it.
+fn closed(why: Msg) -> io::Error {
+    io::Error::other(why.text(Lang::from_env()))
+}
 const TITLE_PART: usize = 40;
 
 /// A launcher that names its windows differently passes its own stable prefix.
@@ -86,12 +92,12 @@ fn path(mux: &Mux, sid: &str, id: &str) -> io::Result<String> {
     let p = super::super::parse_inventory(&raw)?
         .into_iter()
         .find(|p| p.session == sid && p.id == id)
-        .ok_or_else(|| io::Error::other("Pane moved or closed"))?;
+        .ok_or_else(|| closed(Msg::DeskMoved))?;
     if p.dead {
-        return Err(io::Error::other("Process exited"));
+        return Err(closed(Msg::DeskExited));
     }
     if p.in_mode {
-        return Err(io::Error::other("Exit copy mode first"));
+        return Err(closed(Msg::DeskCopyMode));
     }
     Ok(format!("{}:{}.{}", p.session, p.window, p.id))
 }
@@ -176,8 +182,7 @@ fn lock_desk_dir(root: &std::path::Path, pid: u32) -> io::Result<DirLock> {
         return Err(io::Error::other("Invalid desk directory"));
     }
     let lock = std::fs::File::open(dir)?;
-    lock.try_lock()
-        .map_err(|_| io::Error::other("A KOVAN desk is already open for this server"))?;
+    lock.try_lock().map_err(|_| closed(Msg::DeskOpen))?;
     Ok(DirLock(lock))
 }
 
@@ -201,7 +206,7 @@ pub(in crate::mux) fn open(mux: Mux, groups: Option<&str>, mode: Mode) -> io::Re
         .iter()
         .find(|p| p.active && !p.dead)
         .or_else(|| entries.iter().find(|p| !p.dead))
-        .ok_or_else(|| io::Error::other("No live pane. Start a shell first."))?;
+        .ok_or_else(|| closed(Msg::DeskNoPane))?;
     launch(&target, selected.session, selected.id, groups, mode)
 }
 
@@ -265,7 +270,7 @@ pub(super) fn launch(
     );
     let (w, _) = crossterm::terminal::size()?;
     if w < 60 {
-        return Err(io::Error::other("Widen terminal to 60 columns for desk"));
+        return Err(closed(Msg::DeskNarrow));
     }
     let width = usize::from(w / 3).clamp(21, 38).to_string();
     let prefix = title_prefix();
@@ -383,7 +388,7 @@ pub(super) fn launch(
     restore(b"\x1b[23;2t");
     let result = result?;
     if !result.success() {
-        return Err(io::Error::other("KOVAN desk closed unexpectedly"));
+        return Err(closed(Msg::DeskClosed));
     }
     Ok(())
 }
@@ -498,7 +503,7 @@ pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item>
         if s.unavailable {
             out.push(Item {
                 jobs: None,
-                label: "Unavailable".into(),
+                label: Msg::Unavailable.text(Lang::from_env()).trim_start().into(),
                 active: false,
                 state: "error".into(),
                 permission: false,
@@ -791,10 +796,7 @@ mod tests {
         let _teardown = Root(root.clone());
         let first = lock_desk_dir(&root, 4242).unwrap();
         let err = lock_desk_dir(&root, 4242).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "A KOVAN desk is already open for this server"
-        );
+        assert_eq!(err.to_string(), closed(Msg::DeskOpen).to_string());
         // Another server has its own lock; releasing the first frees it again.
         let _other = lock_desk_dir(&root, 4243).unwrap();
         // A child between fork and exec still has a descriptor for the same open file.
