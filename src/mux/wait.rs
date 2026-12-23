@@ -278,6 +278,26 @@ fn wait_matched(observation: io::Result<()>, end: Instant) -> io::Result<bool> {
     }
 }
 
+/// The last state that was seen, and whether it was one of `states`.
+pub(super) struct Seen {
+    pub state: String,
+    pub matched: bool,
+}
+
+/// The same wait for another command of ours: until one of `states`, `timeout` at most.
+pub(super) fn first(mux: &Mux, id: &str, states: &[&str], timeout: Duration) -> io::Result<Seen> {
+    let end = Instant::now() + timeout;
+    let opts = Options {
+        id,
+        states: states.to_vec(),
+        timeout,
+        json: false,
+    };
+    let (mut state, mut detail) = (String::from("unknown"), String::new());
+    let matched = wait_matched(observe(mux, &opts, end, &mut state, &mut detail), end)?;
+    Ok(Seen { state, matched })
+}
+
 pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<u8> {
     let start = Instant::now();
     let opts = parse(args)?;

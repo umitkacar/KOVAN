@@ -1,14 +1,178 @@
 //! Start one new terminal from an explicit user action. Never type into an existing pane.
-use super::{home, journal, valid_id, Mux};
-use crate::detect;
-use crate::i18n::{fill, Lang, Msg};
+use super::{home, hook, inbox::clean, journal, valid_id, wait, Mux};
+use crate::{
+    detect::{self, question::Question, question::Reading},
+    i18n::{fill, Lang, Msg},
+    observe::hook::Record,
+};
 use std::{
     env,
     io::{self, IsTerminal, Write},
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Command,
+    time::{Duration, Instant},
 };
+
+/// `launch AGENT DIR TASK` and what may stand behind it.
+struct Asked {
+    yes: bool,
+    shared: bool,
+    wait: bool,
+    timeout: Duration,
+    json: bool,
+}
+
+const USAGE: &str = "launch AGENT DIR TASK [--yes [--shared]] [--wait [--timeout-ms N] [--json]]";
+/// Nothing was started: a person said no, or with `--yes`, where nobody reads the preview, what it
+/// warns of.
+const NOTHING: u8 = 4;
+
+fn parse(flags: &[&str]) -> io::Result<Asked> {
+    let wrong = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
+    let mut asked = Asked {
+        yes: false,
+        shared: false,
+        wait: false,
+        timeout: Duration::from_secs(60),
+        json: false,
+    };
+    let (mut rest, mut timed) = (flags, false);
+    while !rest.is_empty() {
+        rest = match rest {
+            ["--yes", more @ ..] if !asked.yes => {
+                asked.yes = true;
+                more
+            }
+            ["--shared", more @ ..] if !asked.shared => {
+                asked.shared = true;
+                more
+            }
+            ["--wait", more @ ..] if !asked.wait => {
+                asked.wait = true;
+                more
+            }
+            ["--json", more @ ..] if !asked.json => {
+                asked.json = true;
+                more
+            }
+            ["--timeout-ms", n, more @ ..]
+                if !timed && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                timed = true;
+                asked.timeout = n
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= 3_600_000)
+                    .map(Duration::from_millis)
+                    .ok_or_else(wrong)?;
+                more
+            }
+            _ => return Err(wrong()),
+        };
+    }
+    if (!asked.wait && (timed || asked.json)) || (asked.shared && !asked.yes) {
+        return Err(wrong());
+    }
+    Ok(asked)
+}
+
+/// How a start came out. Each has its own exit code, so that a script can go on from it.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Outcome {
+    Begun,
+    NeedsYou,
+    Ended,
+    NotKnown,
+}
+
+impl Outcome {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Begun => "begun",
+            Self::NeedsYou => "needs_you",
+            Self::Ended => "ended",
+            Self::NotKnown => "not_known",
+        }
+    }
+    fn code(self) -> u8 {
+        match self {
+            Self::Begun => 0,
+            Self::NeedsYou => 3,
+            Self::Ended => 1,
+            Self::NotKnown => 124,
+        }
+    }
+    fn of(state: &str) -> Self {
+        match state {
+            "blocked" => Self::NeedsYou,
+            "down" => Self::Ended,
+            "working" | "background" | "waiting" | "done" => Self::Begun,
+            _ => Self::NotKnown,
+        }
+    }
+}
+
+/// Whether the agent's own hook says that she took a prompt. The pane is new, so it can only be
+/// ours. Without hooks there is no record, and that says nothing.
+fn taken(record: &str) -> bool {
+    Record::parse(record.trim_end()).is_some_and(|record| {
+        matches!(
+            record.signal,
+            "working" | "executing" | "done" | "interrupted" | "failed"
+        )
+    })
+}
+
+/// Looks at the new pane, as `kovan wait` does, and never types into it. An agent who rests has
+/// begun only when a record says that she took the task: she rests before she reads it, too. A
+/// shell is there as soon as its program runs, since no agent stands in it.
+fn outcome(mux: &Mux, pane: &str, agent: &str, limit: Duration) -> io::Result<(Outcome, String)> {
+    const SIGNS: [&str; 6] = [
+        "working",
+        "background",
+        "waiting",
+        "done",
+        "blocked",
+        "down",
+    ];
+    let end = Instant::now() + limit;
+    let left = || end.saturating_duration_since(Instant::now());
+    if agent == "shell" {
+        let seen = wait::first(mux, pane, &["down"], left().min(Duration::from_millis(300)))?;
+        let how = if seen.matched {
+            Outcome::Ended
+        } else {
+            Outcome::Begun
+        };
+        return Ok((how, seen.state));
+    }
+    let record = format!("#{{{}}}", hook::OPTION);
+    loop {
+        let seen = wait::first(mux, pane, &SIGNS, left().min(Duration::from_secs(2)))?;
+        if seen.matched {
+            return Ok((Outcome::of(&seen.state), seen.state));
+        }
+        if taken(&mux.query(&["-N", "display-message", "-p", "-t", pane, &record])?) {
+            return Ok((Outcome::Begun, seen.state));
+        }
+        if left().is_zero() {
+            return Ok((Outcome::NotKnown, seen.state));
+        }
+    }
+}
+
+/// What she asks, as data: read from her screen and cleaned, never a line to run.
+fn asks(mux: &Mux, pane: &str, agent: &str) -> Option<Box<Question>> {
+    let styled: &[&str] = if agent == "claude" { &["-e"] } else { &[] };
+    let screen = mux
+        .query(&[&["-N", "capture-pane", "-p"], styled, &["-t", pane]].concat())
+        .ok()?;
+    match detect::question::read(agent, &screen, "", "") {
+        Reading::Asked(question) => Some(question),
+        Reading::Hidden | Reading::Nothing => None,
+    }
+}
 
 fn program(agent: &str) -> io::Result<String> {
     if agent == "shell" {
@@ -113,7 +277,8 @@ fn sharing(mux: &Mux, folder: &Path) -> String {
 
 pub(super) const SHARING_QUERY: &[&str] = &["-N", "list-panes", "-a", "-F", SHARING_FORMAT];
 
-pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
+pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Result<u8> {
+    let asked = parse(flags)?;
     let task = title.trim();
     if !journal::printable(task, 120) || task.ends_with(';') || task.starts_with('-') {
         return Err(io::Error::other(
@@ -129,39 +294,67 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
     if !journal::printable(&exe, 4096) {
         return Err(io::Error::other("Expected a printable executable path"));
     }
-    if env::var_os("TMUX").is_some() || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+    // Without a person there is nobody to press Enter and nobody to attach.
+    let alone = asked.yes && asked.wait;
+    if !alone
+        && (env::var_os("TMUX").is_some()
+            || !io::stdin().is_terminal()
+            || !io::stdout().is_terminal())
+    {
         return Err(io::Error::other(
-            "Launch from a regular terminal outside tmux",
+            "Launch from a regular terminal outside tmux, or add --yes --wait",
         ));
     }
     let mut mux = Mux {
         socket: vec!["-L".into(), "kovan".into()],
         anchor: None,
     };
+    // Without a person, or with --json, stdout holds the result alone and a log has the rest.
+    let say = |text: String| {
+        if asked.json || asked.yes {
+            eprint!("{text}");
+        } else {
+            print!("{text}");
+        }
+    };
     let lang = Lang::from_env();
-    println!("{}", fill(Msg::LaunchCard.text(lang), &[&exe, dir, task]));
-    if agent != "shell" {
-        print!("{}", sharing(&mux, &folder));
-    }
+    let line = |text: Msg| say(format!("{}\n", text.text(lang)));
+    say(fill(Msg::LaunchCard.text(lang), &[&exe, dir, task]) + "\n");
     if agent == "shell" {
-        println!("{}", Msg::LaunchShell.text(lang));
+        line(Msg::LaunchShell);
     } else {
-        println!("{}", Msg::LaunchAgent.text(lang));
+        say(sharing(&mux, &folder));
+        line(Msg::LaunchAgent);
     }
-    print!("{}", Msg::LaunchAsk.text(lang));
-    io::stdout().flush()?;
-    let mut line = String::new();
-    io::stdin().read_line(&mut line)?;
-    if !matches!(line.as_str(), "\n" | "\r\n") {
-        println!("{}", Msg::LaunchCancelled.text(lang));
-        return Ok(());
+    if !asked.yes {
+        say(Msg::LaunchAsk.text(lang).into());
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.as_str(), "\n" | "\r\n") {
+            line(Msg::LaunchCancelled);
+            // Whoever waits for a beginning must not take a no for one.
+            return Ok(if asked.wait { NOTHING } else { 0 });
+        }
     }
     let lock = Mux::launch_lock()?;
     check_server(&mux)?;
+    if asked.yes && !asked.shared && agent != "shell" {
+        // Under the lock, so that two scripts cannot both find the folder free.
+        let notice = sharing(&mux, &folder);
+        if !notice.is_empty() {
+            eprintln!(
+                "Nothing was started: {}\nAdd --shared to start all the same.",
+                notice.trim()
+            );
+            return Ok(NOTHING);
+        }
+    }
     if !folder.is_dir() {
         return Err(io::Error::other("Working directory disappeared"));
     }
     let name = format!("task-{}-{}", std::process::id(), super::lifecycle::now());
+    let made = format!("={name}:");
     let cwd = dir.replace('#', "##");
     let mut args = vec![
         "-f",
@@ -185,6 +378,10 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
     } else {
         args.extend(["--", task]);
     }
+    if asked.wait {
+        // In the same breath, so that also a program that ends at once leaves its last line.
+        args.extend([";", "set-option", "-p", "-t", &made, "remain-on-exit", "on"]);
+    }
     let created = mux.query(&args)?;
     let (sid, pane) = created
         .split_once(' ')
@@ -192,7 +389,9 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
         .ok_or_else(|| {
             io::Error::other("Could not identify the new session. Inspect Home before retrying.")
         })?;
-    println!("{}", fill(Msg::LaunchCreated.text(lang), &[&name, pane]));
+    if !asked.wait {
+        println!("{}", fill(Msg::LaunchCreated.text(lang), &[&name, pane]));
+    }
     mux.anchor = Some(format!("{sid}:"));
     mux.task(pane, task)?;
     if agent != "shell" {
@@ -203,6 +402,16 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
     mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
     mux.open_locked()?;
     drop(lock);
+    if asked.wait {
+        let new = New {
+            name: &name,
+            sid,
+            pane,
+            agent,
+            task,
+        };
+        return confirm(&mux, &new, &asked);
+    }
     let status = Command::new(crate::core_path())
         .args(&mux.socket)
         .args(["-N", "attach-session", "-E", "-t", sid])
@@ -212,7 +421,80 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
             "Check session {name} before retrying"
         )));
     }
-    Ok(())
+    Ok(0)
+}
+
+struct New<'a> {
+    name: &'a str,
+    sid: &'a str,
+    pane: &'a str,
+    agent: &'a str,
+    task: &'a str,
+}
+
+/// Says how the start came out. The agent goes on whatever is said; only a program that has
+/// ended already is cleared away, with the session that was made for it.
+fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked) -> io::Result<u8> {
+    let start = Instant::now();
+    let (how, state) = outcome(mux, new.pane, new.agent, asked.timeout)?;
+    let mut last = String::new();
+    let mut question = None;
+    if how == Outcome::Ended {
+        let screen = mux
+            .query(&["-N", "capture-pane", "-p", "-t", new.pane])
+            .unwrap_or_default();
+        last = screen
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty() && !line.starts_with("Pane is dead"))
+            .map(|line| clean(line).chars().take(200).collect())
+            .unwrap_or_default();
+        mux.query(&["-N", "kill-session", "-t", new.sid])?;
+    } else {
+        mux.query(&[
+            "-N",
+            "set-option",
+            "-p",
+            "-u",
+            "-t",
+            new.pane,
+            "remain-on-exit",
+        ])?;
+        if how == Outcome::NeedsYou {
+            question = asks(mux, new.pane, new.agent);
+        }
+    }
+    let New {
+        name,
+        pane,
+        agent,
+        task,
+        ..
+    } = new;
+    if asked.json {
+        println!(
+            "{}",
+            serde_json::json!({"session":name,"id":pane,"agent":agent,"task":task,"state":state,
+            "outcome":how.word(),"question":question,"last_line":last,"elapsed_ms":start.elapsed().as_millis()})
+        );
+        return Ok(how.code());
+    }
+    let open = format!("kovan start {name}");
+    match how {
+        Outcome::Begun if *agent == "shell" => println!("{name} {pane}: the shell is there. Open: {open}"),
+        Outcome::Begun => println!("{name} {pane}: {agent} has begun. Open: {open}"),
+        Outcome::NeedsYou => {
+            println!("{name} {pane}: {agent} asks something first. Answer there: {open}");
+            if let Some(question) = question {
+                println!("  She asks: \"{}\"", clean(&question.title));
+            }
+        }
+        Outcome::Ended => eprintln!("{agent} ended before she began: {last}"),
+        Outcome::NotKnown => eprintln!(
+            "{name} {pane}: not known in time whether {agent} has begun (last seen: {state}). She goes on. Look: {open}"
+        ),
+    }
+    Ok(how.code())
 }
 
 pub(super) fn check_server(mux: &Mux) -> io::Result<()> {
@@ -321,6 +603,30 @@ mod tests {
     fn row(fields: [&str; 8]) -> String {
         fields.join("\t")
     }
+    #[test]
+    fn only_a_record_of_a_prompt_says_that_the_task_was_taken() {
+        let record = |signal: &str| format!("2/5/claude/{signal}/0/0/0/6.7/1/1/0/-/-\n");
+        for signal in ["working", "executing", "done", "interrupted", "failed"] {
+            assert!(taken(&record(signal)), "{signal}");
+        }
+        // At her start her hook says that she rests; that is no prompt yet.
+        for signal in ["idle", "ended", "unknown", "approved"] {
+            assert!(!taken(&record(signal)), "{signal}");
+        }
+        assert!(!taken("") && !taken("\n") && !taken("done"));
+    }
+
+    #[test]
+    fn a_state_that_shows_no_turn_is_no_beginning() {
+        for state in ["idle", "unknown", "paused", ""] {
+            assert_eq!(Outcome::of(state), Outcome::NotKnown, "{state}");
+        }
+        assert_eq!(Outcome::of("blocked").code(), 3);
+        assert_eq!(Outcome::of("down").code(), 1);
+        assert_eq!(Outcome::of("working").code(), 0);
+        assert_eq!(Outcome::NotKnown.code(), 124);
+    }
+
     #[test]
     fn shared_row_keeps_only_live_agent_panes_of_the_folder() {
         let dir = std::env::temp_dir().canonicalize().unwrap();
