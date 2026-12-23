@@ -21,14 +21,11 @@ const ANSWER: &[u8] = b"\x1b[0n";
 /// passes over a mode that it does not know, and answers the question all the same. Some show a letter of what they do not
 /// know, and the first picture clears it.
 pub(super) const FIRST: &str = "\x1b[?2004h\x1b[?2004$p\x1b[?2004l\x1b[5n";
-/// Its word on that: not known, on, off, always on, always off.
-const WORDS: [&[u8]; 5] = [
-    b"\x1b[?2004;0$y",
-    b"\x1b[?2004;1$y",
-    b"\x1b[?2004;2$y",
-    b"\x1b[?2004;3$y",
-    b"\x1b[?2004;4$y",
-];
+/// The length of its word on a mode, and the numbers of the two that it is asked about: the marks, and whether it makes
+/// arrow keys of the wheel.
+const WORD: usize = 11;
+const MARKS: &[u8] = b"2004";
+const ARROWS: &[u8] = b"1007";
 /// A terminal that has not answered by then never does.
 const SILENT: Duration = Duration::from_secs(2);
 /// On the way out: the moment without a byte that ends it, the first pause before we ask again, and how long a
@@ -95,6 +92,8 @@ pub(super) struct Typed {
     answers: bool,
     /// Whether it has said that it makes marks when it is asked to.
     obeys: bool,
+    /// Whether it has said that it made arrow keys of the wheel before we asked it not to.
+    arrows: bool,
     /// Whether it makes marks now, by its own word. Text without them is typed by hand then.
     proven: bool,
     /// Text came without marks and without that word. It can be a part of a paste, and nobody sees where such a paste
@@ -153,6 +152,14 @@ fn tell(out: &mut impl Write, text: &str) {
 /// How many bytes at the end of these are the beginning of something that has not come whole yet: a key with a name, a mark,
 /// an answer, a report of the mouse, or a letter of more than one byte. Escape alone is the beginning of one, or a key.
 fn cut(bytes: &[u8]) -> usize {
+    // The old report of the mouse has three bytes behind it. In a large terminal they look like parts of letters.
+    if let Some(at) = bytes.windows(3).rposition(|part| part == b"\x1b[M") {
+        match bytes.len() - at {
+            3..=5 => return bytes.len() - at,
+            6 => return 0,
+            _ => (),
+        }
+    }
     let rest = |b: &u8| matches!(b, 0x80..=0xbf);
     let known = bytes.iter().rev().take_while(|b| rest(b)).count();
     let (before, last) = bytes.split_at(bytes.len() - known);
@@ -172,8 +179,6 @@ fn cut(bytes: &[u8]) -> usize {
     };
     let whole = match &bytes[at + 1..] {
         [] | [b'O'] => false,
-        // The old report of the mouse has three bytes behind it.
-        [b'[', b'M', rest @ ..] => rest.len() >= 3,
         // Numbers and signs, and then the letter or `~` that ends it.
         [b'[', rest @ ..] => rest.len() > 30 || rest.iter().any(|b| !matches!(b, b' '..=b'?')),
         _ => true,
@@ -183,6 +188,17 @@ fn cut(bytes: &[u8]) -> usize {
     } else {
         bytes.len() - at
     }
+}
+
+/// Whether these bytes begin with its word on a mode: `ESC [ ? mode ; state $ y`. Whether it is the one for the arrows, and
+/// whether the mode is on. The states are: 0 not known, 1 on, 2 off, 3 always on, 4 always off.
+fn word(bytes: &[u8]) -> Option<(bool, bool)> {
+    let word = bytes.get(..WORD)?.strip_prefix(b"\x1b[?")?;
+    let (mode, state) = word.split_at(4);
+    let [b';', state @ b'0'..=b'4', b'$', b'y'] = state else {
+        return None;
+    };
+    (mode == MARKS || mode == ARROWS).then_some((mode == ARROWS, matches!(state, b'1' | b'3')))
 }
 
 /// How many letters are in these bytes, spaces and line ends among them. Keys with a name, control keys and reports of the
@@ -247,9 +263,15 @@ impl Typed {
             asked: now,
             answers: false,
             obeys: false,
+            arrows: false,
             proven: false,
             loose: false,
         }
+    }
+
+    /// Whether the wheel made arrow keys on the other screen before we came.
+    pub(super) fn arrows(&self) -> bool {
+        self.arrows
     }
 
     /// Our terminal was asked to make paste marks, or to leave them, just now, with the question behind it.
@@ -436,21 +458,24 @@ impl Typed {
         let mut bytes = std::mem::take(&mut self.held);
         // The same bytes are text when no answer is due, or in the middle of a paste.
         while self.given_up + self.wishes.len() > 0 {
-            // Its word comes before its first answer, and not again.
-            let words = if self.answers { &[][..] } else { &WORDS[..] };
+            // Its words come before its first answer, and not again.
             let found = (0..bytes.len()).find_map(|at| {
-                let mut due = words.iter().chain([&ANSWER]);
-                due.find(|one| bytes[at..].starts_with(one))
-                    .map(|one| (at, *one))
+                let word = word(&bytes[at..]).filter(|_| !self.answers);
+                let answer = bytes[at..].starts_with(ANSWER).then_some(ANSWER.len());
+                Some((at, word, word.map(|_| WORD).or(answer)?))
             });
-            let Some((at, found)) = found else {
+            let Some((at, word, length)) = found else {
                 break;
             };
             self.give(&bytes[..at]);
             if self.open {
-                self.give(found);
-            } else if found != ANSWER {
-                self.obeys = found == WORDS[1] || found == WORDS[3];
+                self.give(&bytes[at..at + length]);
+            } else if let Some((arrows, on)) = word {
+                if arrows {
+                    self.arrows = on;
+                } else {
+                    self.obeys = on;
+                }
             } else {
                 self.answers = true;
                 if self.given_up > 0 {
@@ -460,7 +485,7 @@ impl Typed {
                     self.proven = self.obeys && marks && self.wishes.is_empty();
                 }
             }
-            bytes.drain(..at + found.len());
+            bytes.drain(..at + length);
         }
         let cut = cut(&bytes);
         if cut > 0 {
@@ -537,6 +562,15 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(5);
     const SHORT: Duration = Duration::from_millis(60);
+
+    /// Not known, on, off, always on, always off.
+    const WORDS: [&[u8]; 5] = [
+        b"\x1b[?2004;0$y",
+        b"\x1b[?2004;1$y",
+        b"\x1b[?2004;2$y",
+        b"\x1b[?2004;3$y",
+        b"\x1b[?2004;4$y",
+    ];
 
     struct Terminal(Sender<Vec<u8>>);
 
@@ -729,6 +763,35 @@ mod tests {
     }
 
     #[test]
+    fn it_says_whether_the_wheel_made_arrow_keys() {
+        for (state, on) in [(0, false), (1, true), (2, false), (3, true), (4, false)] {
+            let (terminal, mut typed) = Terminal::open();
+            typed.asked(false);
+            let word = format!("\x1b[?1007;{state}$y");
+            // Both words and the answer in one read, and then in two.
+            let (first, rest) = word.as_bytes().split_at(5);
+            terminal.sends(first);
+            terminal.sends(&[rest, WORDS[1], ANSWER, b"k"].concat());
+            assert_eq!(got(&mut typed), (b"k".to_vec(), Keys), "{state}");
+            assert!(typed.arrows() == on && typed.obeys, "{state}");
+            // Afterwards it is text.
+            typed.asked(true);
+            terminal.sends(b"\x1b[?1007;1$y");
+            assert_eq!(got(&mut typed).0, b"\x1b[?1007;1$y");
+            assert_eq!(typed.arrows(), on);
+        }
+        // Another mode, or something else: nobody has asked for it.
+        for other in [
+            &b"\x1b[?1006;1$y"[..],
+            b"\x1b[?1007;5$y",
+            b"\x1b[?1007;1$z",
+            b"\x1b[?1007;1",
+        ] {
+            assert_eq!(word(other), None);
+        }
+    }
+
+    #[test]
     fn a_batch_in_two_parts_is_judged_as_if_it_had_come_in_two_reads() {
         let (terminal, mut typed) = Terminal::open();
         terminal.sends(b"ab\rcd");
@@ -755,6 +818,8 @@ mod tests {
         for key in [
             &b"\x1b[<64;120;40M"[..],
             b"\x1b[MCy1",
+            b"\x1b[M \xc5\xc5",
+            b"\x1b[M \xe4\x1b",
             b"\x1b[6;2~",
             b"\x1b[A",
             b"\x1bOA",
@@ -782,6 +847,8 @@ mod tests {
             "aü".as_bytes(),
             b"\xbf",
             b"\xe4bc",
+            b"\x1b[M \xc5\xc5",
+            b"\x1b[M \xc5\xc5a",
         ] {
             assert_eq!(cut(whole), 0, "{whole:?}");
         }

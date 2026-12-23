@@ -2,7 +2,10 @@
 //! Nothing that tmux captured goes out as it came in: colours and attributes are read as numbers
 //! and written anew, and every other control sequence is dropped.
 use super::{inbox::clean_char, past::Lengths, typed::QUESTION};
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    sync::atomic::{AtomicBool, Ordering},
+};
 use unicode_width::UnicodeWidthChar;
 
 /// What the program in the pane asked of its terminal, and the private mode that asks the same of ours.
@@ -17,12 +20,26 @@ const MODES: [(&str, u16); 7] = [
     ("mouse_sgr_flag", 1006),
 ];
 const FIRST_MOUSE: usize = 2;
+/// Whether our terminal was asked for a cursor of another shape.
+static SHAPED: AtomicBool = AtomicBool::new(false);
+
+/// The number in `ESC [ n SP q`. 0 is the cursor that a person has chosen for the terminal. An older tmux says no name.
+fn shape(name: &str, blinks: &str) -> u8 {
+    let steady = match name {
+        "block" => 2,
+        "underline" => 4,
+        "bar" => 6,
+        _ => return 0,
+    };
+    steady - u8::from(blinks == "1")
+}
 
 /// One look at a pane.
 #[derive(PartialEq)]
 pub(super) struct Frame {
     cursor: (usize, usize),
     visible: bool,
+    shape: u8,
     /// How many lines the pane holds, and whether a program has the other screen, which keeps none.
     pub lengths: Lengths,
     pub other_screen: bool,
@@ -38,7 +55,8 @@ impl Frame {
             .map(|(name, _)| format!("#{{?{name},1,0}}"))
             .collect();
         format!(
-            "#{{cursor_x}} #{{cursor_y}} #{{?cursor_flag,1,0}} #{{history_size}} #{{pane_height}} \
+            "#{{cursor_x}} #{{cursor_y}} #{{?cursor_flag,1,0}} #{{cursor_shape}} #{{cursor_blinking}} \
+             #{{history_size}} #{{pane_height}} \
              #{{history_added}} #{{?alternate_on,1,0}} #{{{}}} {}",
             MODES[0].0,
             modes.join(" ")
@@ -50,7 +68,9 @@ impl Frame {
         let bad = || io::Error::other("unexpected answer about the pane");
         let (line, text) = reply.split_once('\n').ok_or_else(bad)?;
         let words: Vec<_> = line.split(' ').collect();
-        let [x, y, visible, above, screen, added, other, flags @ ..] = words.as_slice() else {
+        let [x, y, visible, name, blinks, above, screen, added, other, flags @ ..] =
+            words.as_slice()
+        else {
             return Err(bad());
         };
         let number = |word: &str| word.parse().map_err(|_| bad());
@@ -63,6 +83,7 @@ impl Frame {
         Ok(Self {
             cursor: (number(x)?, number(y)?),
             visible: flag(visible)?,
+            shape: shape(name, blinks),
             lengths: Lengths {
                 above: number(above)?,
                 screen: number(screen)?,
@@ -101,25 +122,44 @@ pub(super) struct Screen {
     modes: [bool; MODES.len()],
     /// Row and column, counted from one. None: hidden.
     cursor: Option<(usize, usize)>,
+    shape: u8,
+    /// Whether our terminal may make arrow keys of the wheel.
+    arrows: bool,
 }
 
 impl Screen {
     /// On the other screen, which this view uses, many terminals make arrow keys of the wheel. The program in the pane
-    /// would take them for a choice of the person. `reset` gives the old value back.
-    pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007l";
+    /// would take them for a choice of the person. So: keep the value, say what it is, and leave it. `reset` gives the old
+    /// one back, also where a terminal can say it and not keep it.
+    pub(super) const NO_ARROWS: &str = "\x1b[?1007s\x1b[?1007$p\x1b[?1007l";
+
+    /// A pager or an editor in a shell scrolls by the arrow keys that a terminal makes of the wheel on the other screen. An
+    /// agent has menus there, and they would move what is marked.
+    pub(super) fn arrows(&mut self, out: &mut impl Write, allowed: bool) -> io::Result<()> {
+        if self.arrows != allowed {
+            self.arrows = allowed;
+            write!(out, "\x1b[?1007{}", if allowed { 'h' } else { 'l' })?;
+            out.flush()?;
+        }
+        Ok(())
+    }
 
     /// Whether our terminal was asked to send what the mouse does. Then it is for the program.
     pub(super) fn mouse(&self) -> bool {
         self.modes[FIRST_MOUSE..].contains(&true)
     }
 
-    /// Leaves the terminal as a shell expects it.
-    pub(super) fn reset(out: &mut impl Write) -> io::Result<()> {
+    /// Leaves the terminal as a shell expects it. `arrows`: it has said that it made arrow keys of the wheel before.
+    pub(super) fn reset(out: &mut impl Write, arrows: bool) -> io::Result<()> {
         for (_, mode) in MODES {
             write!(out, "\x1b[?{mode}l")?;
         }
+        if SHAPED.load(Ordering::Relaxed) {
+            write!(out, "\x1b[0 q")?;
+        }
+        let arrows = if arrows { "\x1b[?1007h" } else { "" };
         // Rows of the view do not wrap, a shell's rows do.
-        write!(out, "\x1b[?1007r\x1b[?7h\x1b[0m")
+        write!(out, "\x1b[?1007l\x1b[?1007r{arrows}\x1b[?7h\x1b[0m")
     }
 
     /// Some: our terminal was asked for paste marks, or to leave them, and has a question to answer when it obeys.
@@ -141,6 +181,7 @@ impl Screen {
         let x = if x == width { x.saturating_sub(1) } else { x };
         let cursor =
             (frame.visible && x < width && y - top < height).then_some((y - top + 1, x + 1));
+        self.shape(out, frame.shape)?;
         self.put(
             out,
             modes,
@@ -168,6 +209,16 @@ impl Screen {
         let note = note.replace("{}", &below.to_string());
         rows.push(Pen::default().row(&format!("\x1b[7m {note} \x1b[0m"), width));
         self.put(out, modes, rows, None, size)
+    }
+
+    fn shape(&mut self, out: &mut impl Write, shape: u8) -> io::Result<()> {
+        if self.shape != shape {
+            self.shape = shape;
+            SHAPED.store(true, Ordering::Relaxed);
+            write!(out, "\x1b[{shape} q")?;
+            out.flush()?;
+        }
+        Ok(())
     }
 
     fn put(
@@ -401,9 +452,13 @@ mod tests {
     /// `meta`: the cursor, whether it is seen, and the modes. The lengths of the pane do not matter here.
     fn frame(meta: &str, text: &str) -> Frame {
         let words: Vec<_> = meta.split(' ').collect();
-        let line = [&words[..3], &["0", "40", "7", "0"], &words[3..]]
-            .concat()
-            .join(" ");
+        let line = [
+            &words[..3],
+            &["default", "0", "0", "40", "7", "0"],
+            &words[3..],
+        ]
+        .concat()
+        .join(" ");
         Frame::parse(&format!("{line}\n{text}")).unwrap()
     }
 
@@ -543,25 +598,57 @@ mod tests {
 
     #[test]
     fn an_answer_is_read_or_refused() {
-        assert_eq!(Frame::format().split(' ').count(), 7 + MODES.len());
+        assert_eq!(Frame::format().split(' ').count(), 9 + MODES.len());
         let good = frame("3 1 1 1 0 0 0 0 0 0", "a\nb");
         assert!(good.bracketed() && good.visible && good.cursor == (3, 1));
         assert_eq!(good.lengths.added, Some(7));
-        // An older tmux does not know the counter and leaves its place empty.
-        let older = Frame::parse("3 1 1 5 40  0 1 0 0 0 0 0 0\na").unwrap();
-        assert!(older.lengths.added.is_none() && older.lengths.above == 5);
+        // An older tmux does not know the counter and the shape of the cursor, and leaves their places empty.
+        let older = Frame::parse("3 1 1   5 40  0 1 0 0 0 0 0 0\na").unwrap();
+        assert!(older.lengths.added.is_none() && older.lengths.above == 5 && older.shape == 0);
         for bad in [
             "",
             "ok",
-            "3 1 1 0 40 7 0 1 0 0 0 0 0\n",
-            "3 1 1 0 40 7 0  0 0 0 0 0 0\n",
-            "3 1 1 0 40 7 0 2 0 0 0 0 0 0\n",
-            "x 1 1 0 40 7 0 1 0 0 0 0 0 0\n",
-            "3 1 1  40 7 0 1 0 0 0 0 0 0\n",
-            "3 1 1 0 40 7 - 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 1 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0  0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 0 2 0 0 0 0 0 0\n",
+            "x 1 1 bar 0 0 40 7 0 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0  40 7 0 1 0 0 0 0 0 0\n",
+            "3 1 1 bar 0 0 40 7 - 1 0 0 0 0 0 0\n",
         ] {
             assert!(Frame::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_wheel_makes_arrow_keys_only_where_it_was_allowed() {
+        let mut screen = Screen::default();
+        let mut out = Vec::new();
+        for allowed in [false, true, true, false, false] {
+            screen.arrows(&mut out, allowed).unwrap();
+        }
+        assert_eq!(out, b"\x1b[?1007h\x1b[?1007l");
+        assert!(Screen::NO_ARROWS.ends_with("\x1b[?1007l"));
+    }
+
+    #[test]
+    fn the_cursor_has_the_shape_that_the_program_gave_it() {
+        let mut screen = Screen::default();
+        let mut show = |name: &str| {
+            let mut out = Vec::new();
+            let frame = Frame::parse(&format!("0 0 1 {name} 0 40 7 0 0 0 0 0 0 0 0\na")).unwrap();
+            screen.show(&mut out, &frame, (4, 1)).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        // Nobody asked for one: the person's own cursor stays as it is.
+        assert!(!show("default 1").contains(" q"));
+        assert_eq!(show("bar 0"), "\x1b[6 q");
+        assert_eq!(show("bar 0"), "");
+        assert_eq!(show("block 1"), "\x1b[1 q");
+        assert_eq!(show("underline 0"), "\x1b[4 q");
+        assert_eq!(show("default 0"), "\x1b[0 q");
+        let mut out = Vec::new();
+        Screen::reset(&mut out, false).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("\x1b[0 q"));
     }
 
     #[test]
