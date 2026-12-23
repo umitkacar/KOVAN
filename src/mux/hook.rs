@@ -6,7 +6,7 @@ use super::Mux;
 use crate::{
     detect::launcher,
     observe::{
-        history::Log,
+        history::{Life, Log},
         hook::{apply, event, provider, Process, Record},
     },
 };
@@ -54,26 +54,73 @@ const CODEX: [&str; 11] = [
     "SessionEnd",
 ];
 
+// One clock that goes on while the computer sleeps, and one that rests. Both of macOS are the raw ones: CLOCK_MONOTONIC
+// follows the calendar there, 10 s in six days on one Mac, and between it and the other one that would look like sleep.
+#[cfg(target_os = "linux")]
+const WITH_SLEEP: rustix::time::ClockId = rustix::time::ClockId::Boottime;
+#[cfg(not(target_os = "macos"))]
+const AWAKE: rustix::time::ClockId = rustix::time::ClockId::Monotonic;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const WITH_SLEEP: rustix::time::ClockId = AWAKE;
+#[cfg(target_os = "macos")]
+const WITH_SLEEP: libc::clockid_t = libc::CLOCK_MONOTONIC_RAW;
+#[cfg(target_os = "macos")]
+const AWAKE: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
+
+#[cfg(not(target_os = "macos"))]
+fn read(clock: rustix::time::ClockId) -> u64 {
+    let at = rustix::time::clock_gettime(clock);
+    at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000
+}
+#[cfg(target_os = "macos")]
+fn read(clock: libc::clockid_t) -> u64 {
+    let mut at = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: the time is writable for the call. Both clocks are there since macOS 10.12, so it does not fail.
+    unsafe { libc::clock_gettime(clock, &raw mut at) };
+    at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000
+}
+
 /// Milliseconds since the computer was started, sleep included. No change of the wall clock moves
 /// it, so a clock that was set back cannot make every later event look old.
 pub(super) fn since_boot() -> u64 {
-    #[cfg(target_os = "linux")]
-    let id = rustix::time::ClockId::Boottime;
-    #[cfg(not(target_os = "linux"))]
-    let id = rustix::time::ClockId::Monotonic;
-    let at = rustix::time::clock_gettime(id);
-    at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000
+    read(WITH_SLEEP)
 }
 
 /// How long the computer has slept since it was started, in milliseconds.
 pub(super) fn slept() -> u64 {
-    #[cfg(target_os = "linux")]
-    {
-        let at = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-        since_boot().saturating_sub(at.tv_sec as u64 * 1000 + at.tv_nsec as u64 / 1_000_000)
+    let awake = read(AWAKE);
+    since_boot().saturating_sub(awake)
+}
+
+/// The start of a process, on the clock of the events.
+/// Linux gives it on that very clock, in hundredths of a second on each machine KOVAN runs on.
+#[cfg(target_os = "linux")]
+fn began(started: u64) -> u64 {
+    started.saturating_mul(10)
+}
+/// macOS gives it by the calendar, in microseconds, and has corrected the calendar since then. So it is near and not exact.
+#[cfg(not(target_os = "linux"))]
+fn began(started: u64) -> u64 {
+    let ago = super::lifecycle::now().saturating_sub(started / 1000);
+    since_boot().saturating_sub(ago)
+}
+
+pub(super) fn life(process: Process) -> Life {
+    let began_ms = began(process.1);
+    // A calendar goes wrong with the time: 20 parts in a million were measured, and it is put right in steps, too.
+    let late_ms = if cfg!(target_os = "linux") {
+        0
+    } else {
+        5_000 + since_boot().saturating_sub(began_ms) / 100
+    };
+    Life {
+        process,
+        began_ms,
+        late_ms,
     }
-    #[cfg(not(target_os = "linux"))]
-    0
 }
 
 pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
@@ -139,12 +186,13 @@ fn record(mux: &Mux, kind: &'static str, at_ms: u64) -> Option<()> {
     let (log, stored) = both.split_once(' ')?;
     let (mut log, mut stored) = (log.to_owned(), stored.to_owned());
     let slept_ms = slept();
+    let life = life(process);
     // Each round that fails is one in which another hook got its own event in. TIME ends the rest.
     loop {
         // Somebody else wrote a time that still lies ahead. Next to it each real event would look old.
         let now_ms = since_boot();
         let mut old = Record::parse(&stored).filter(|old| old.newest() <= now_ms);
-        let old_log = Log::parse(&log).filter(|log| log.is_of(process, now_ms, slept_ms));
+        let old_log = Log::parse(&log).filter(|log| log.is_of(life, now_ms, slept_ms));
         // Codex reports no end of a command that it left running, so its process is looked for once
         // in a turn.
         if let Some(old) = old
@@ -269,10 +317,9 @@ pub(super) fn children(pid: u32) -> Option<Vec<Child>> {
                 };
                 let fields: Vec<&str> = fields.split_ascii_whitespace().collect();
                 let number = |n: usize| fields.get(n).and_then(|f| f.parse::<u64>().ok());
-                // Linux gives times in hundredths of a second on each machine KOVAN runs on.
                 if let Some(ticks) = number(19).filter(|_| fields[0] != "Z") {
                     found.push(Child {
-                        started: ticks * 10,
+                        started: began(ticks),
                         cpu_ms: (11..15).filter_map(number).sum::<u64>() * 10,
                     });
                     next.push(child);
@@ -282,14 +329,38 @@ pub(super) fn children(pid: u32) -> Option<Vec<Child>> {
     }
     Some(found)
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub(super) fn children(pid: u32) -> Option<Vec<Child>> {
+    const LIMIT: usize = 512;
+    let mut found = Vec::new();
+    let mut next = vec![pid];
+    while let Some(pid) = next.pop() {
+        for child in launcher::started_by::<{ LIMIT + 1 }>(pid)? {
+            // One that has ended gives nothing, also while its parent has not asked for its end yet.
+            let Some((_, started)) = launcher::lifetime(child) else {
+                continue;
+            };
+            if found.len() == LIMIT {
+                return None;
+            }
+            found.push(Child {
+                started: began(started),
+                // Nothing for a process of somebody else, such as one behind sudo.
+                cpu_ms: launcher::cpu_ms(child).unwrap_or(0),
+            });
+            next.push(child);
+        }
+    }
+    Some(found)
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) fn children(_: u32) -> Option<Vec<Child>> {
     None
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use launcher::is_agent;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn is_agent(_: u32) -> bool {
     true
 }
@@ -314,7 +385,9 @@ fn stat(pid: u32, field: usize) -> Option<u64> {
         .ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+use launcher::parent;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn parent(_: u32) -> Option<u32> {
     None
 }

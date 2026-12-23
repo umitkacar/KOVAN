@@ -79,12 +79,60 @@ pub fn lifetime(pid: u32) -> Option<(u32, u64)> {
 
 /// Whether this process is an agent itself, by its name. Unlike the reading of a pane it needs no
 /// terminal: an agent starts the programs of its tools without one.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn is_agent(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| {
-        let name = name.trim_end_matches('\n');
-        jobs::agent(name).is_some() || native_claude(pid, name).is_some()
-    })
+    #[cfg(target_os = "linux")]
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .ok()
+        .map(|name| name.trim_end_matches('\n').to_owned());
+    #[cfg(target_os = "macos")]
+    let name = jobs::record(pid).map(|info| jobs::name(&info));
+    name.is_some_and(|name| jobs::agent(&name).is_some() || native_claude(pid, &name).is_some())
+}
+
+/// The parent of any process of macOS, with a terminal or without.
+#[cfg(target_os = "macos")]
+pub fn parent(pid: u32) -> Option<u32> {
+    Some(jobs::record(pid)?.pbi_ppid)
+}
+
+/// The processes that this one has started and that still live. None when there are more than `N - 1`.
+#[cfg(target_os = "macos")]
+pub fn started_by<const N: usize>(pid: u32) -> Option<Vec<u32>> {
+    jobs::listed::<N>(pid)
+}
+
+/// The processor time of a process of macOS and of its children that have ended, in milliseconds.
+#[cfg(target_os = "macos")]
+pub fn cpu_ms(pid: u32) -> Option<u64> {
+    // SAFETY: the record holds only integers; all zeros is a value of it.
+    let mut used: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    // SAFETY: the record is writable for the call and is of the version that is asked for.
+    let failed = unsafe {
+        libc::proc_pid_rusage(
+            pid.try_into().ok()?,
+            libc::RUSAGE_INFO_V2,
+            (&raw mut used).cast(),
+        )
+    };
+    let ticks = [
+        used.ri_user_time,
+        used.ri_system_time,
+        used.ri_child_user_time,
+        used.ri_child_system_time,
+    ];
+    (failed == 0).then(|| nanoseconds(ticks.iter().sum()) / 1_000_000)
+}
+
+/// The kernel of macOS counts in ticks of its own: 125/3 of a nanosecond on Apple Silicon, one on Intel.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // libc points to another crate for this one call
+fn nanoseconds(ticks: u64) -> u64 {
+    let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+    // SAFETY: the pair of numbers is writable for the call.
+    unsafe { libc::mach_timebase_info(&raw mut base) };
+    let ns = u128::from(ticks) * u128::from(base.numer) / u128::from(base.denom.max(1));
+    u64::try_from(ns).unwrap_or(u64::MAX)
 }
 
 /// Which process of a terminal is the agent. The rules are the same on both systems; only `process`
@@ -214,6 +262,21 @@ mod jobs {
     }
 
     #[cfg(target_os = "macos")]
+    pub(super) fn name(info: &libc::proc_bsdinfo) -> String {
+        let text = |field: &[libc::c_char]| {
+            let end = field.iter().position(|c| *c == 0).unwrap_or(field.len());
+            let bytes: Vec<u8> = field[..end].iter().map(|c| *c as u8).collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        // The long name can be empty; the short one is cut to 15 bytes.
+        let name = text(&info.pbi_name);
+        if name.is_empty() {
+            return text(&info.pbi_comm);
+        }
+        name
+    }
+
+    #[cfg(target_os = "macos")]
     fn process(pid: u32) -> Option<Process> {
         let info = record(pid)?;
         // SAFETY: no memory is passed. A process that has ended gives -1.
@@ -226,19 +289,9 @@ mod jobs {
         // Of sys/proc.h. As on Linux, a stopped process and a zombie are no answer.
         const SRUN: u32 = 2;
         const SSLEEP: u32 = 3;
-        let text = |field: &[libc::c_char]| {
-            let end = field.iter().position(|c| *c == 0).unwrap_or(field.len());
-            let bytes: Vec<u8> = field[..end].iter().map(|c| *c as u8).collect();
-            String::from_utf8_lossy(&bytes).into_owned()
-        };
-        // The long name can be empty; the short one is cut to 15 bytes.
-        let mut name = text(&info.pbi_name);
-        if name.is_empty() {
-            name = text(&info.pbi_comm);
-        }
         let p = Process {
             pid: info.pbi_pid,
-            name,
+            name: name(info),
             parent: info.pbi_ppid,
             group: info.pbi_pgid,
             session: session.try_into().ok()?,
@@ -267,17 +320,22 @@ mod jobs {
             && wrapper(leader)
     }
 
-    // One place more than is allowed: a list that fills it may have been cut.
     #[cfg(target_os = "macos")]
     fn children(pid: u32) -> Option<Vec<u32>> {
+        listed::<{ MAX_CHILDREN + 1 }>(pid)
+    }
+
+    // One place more than is allowed: a list that fills it may have been cut.
+    #[cfg(target_os = "macos")]
+    pub(super) fn listed<const N: usize>(pid: u32) -> Option<Vec<u32>> {
         const PROC_PPID_ONLY: u32 = 6; // sys/proc_info.h
-        let mut ids = [0i32; MAX_CHILDREN + 1];
+        let mut ids = [0i32; N];
         let size = i32::try_from(std::mem::size_of_val(&ids)).ok()?;
         // SAFETY: the array is writable for the call, and its size in bytes is passed exactly.
         let filled =
             unsafe { libc::proc_listpids(PROC_PPID_ONLY, pid, ids.as_mut_ptr().cast(), size) };
         let count = usize::try_from(filled).ok()? / std::mem::size_of::<i32>();
-        if count > MAX_CHILDREN {
+        if count >= N {
             return None;
         }
         ids[..count]
