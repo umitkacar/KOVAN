@@ -100,5 +100,5 @@ Who can end it follows from the first one: a tool its process, a question the pe
 - If a request names no tool, or a hook of somebody else changes the input of the tool between the request and its end, the question stays open until the turn or the sub-agent ends. A question that is shown for too long costs a look; one that is lost costs an hour. Two calls with the same name and input at the same time are one question.
 - Hooks can overtake each other. Each part of the record has its own time: an event of an earlier turn opens no question and no tool, and the end of an earlier call does not answer a later question.
 - Do not add `"async": true` to the hook. Both programs wait for a hook before they go on, and that keeps the start of a tool before its end.
-- Linux only: on macOS KOVAN does not name the agent process yet, so nothing is recorded.
+- Linux only: on macOS the hook does not look for its agent yet, so nothing is recorded.
 - Not tested: an API error, a tool that runs for minutes, sub-agents in Codex, automatic compaction.

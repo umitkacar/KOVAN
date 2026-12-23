@@ -128,7 +128,7 @@ impl Pin {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 struct Process {
     pid: u32,
-    /// Clock ticks since boot. Only for comparison.
+    /// A number of the system: clock ticks since boot, or microseconds on macOS. Only for comparison.
     started: u64,
 }
 

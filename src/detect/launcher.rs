@@ -48,20 +48,21 @@ fn executable(_: u32) -> Option<std::path::PathBuf> {
 pub fn identify(pane_pid: u32, command: &str) -> Option<&'static str> {
     let name = command.rsplit('/').next()?;
     #[cfg(target_os = "linux")]
-    if pane_pid != 0 && (linux::supported(name) || linux::shell_executable(pane_pid)) {
-        return linux::lookup(pane_pid);
+    if pane_pid != 0 && (jobs::supported(name) || jobs::shell_executable(pane_pid)) {
+        return jobs::lookup(pane_pid);
     }
     native_claude(pane_pid, name)
 }
 
-/// The process a reading of this pane is about: its number and its start in clock ticks since boot.
+/// The process a reading of this pane is about: its number and its start, in clock ticks since boot
+/// on Linux and in microseconds of the calendar on macOS. The start is for comparing only.
 /// A shell outlives the agents started from it, so the pane process alone cannot tell two agents
 /// apart. This is the agent when it is found, otherwise the leader of the foreground job.
-/// None where the system does not say (macOS for now) or the answer is not certain.
+/// None when the answer is not certain.
 pub fn subject(pane_pid: u32) -> Option<(u32, u64)> {
-    #[cfg(target_os = "linux")]
-    return linux::subject(pane_pid);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    return jobs::subject(pane_pid);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = pane_pid;
         None
@@ -74,16 +75,21 @@ pub fn subject(pane_pid: u32) -> Option<(u32, u64)> {
 pub fn is_agent(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| {
         let name = name.trim_end_matches('\n');
-        linux::agent(name).is_some() || native_claude(pid, name).is_some()
+        jobs::agent(name).is_some() || native_claude(pid, name).is_some()
     })
 }
 
-#[cfg(target_os = "linux")]
-mod linux {
+/// Which process of a terminal is the agent. The rules are the same on both systems; only `process`
+/// and `children` ask the kernel in its own way.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod jobs {
+    #[cfg(target_os = "linux")]
     use std::{fs, io::Read};
 
+    #[cfg(target_os = "linux")]
     const MAX_TASKS: usize = 32;
     const MAX_CHILDREN: usize = 32;
+    #[cfg(target_os = "linux")]
     const MAX_BYTES: usize = 4096;
     const MAX_HOPS: usize = 4;
     // Login shells can precede the launcher in separate jobs or in one
@@ -117,10 +123,11 @@ mod linux {
     }
 
     pub(super) fn agent(name: &str) -> Option<&'static str> {
-        // The kernel truncates comm to 15 bytes. Match only exact known
-        // names, never a broad prefix such as codex-* or claude-*.
+        // Linux truncates the name to 15 bytes, macOS to 31. Match only exact
+        // known names, never a broad prefix such as codex-* or claude-*.
         match name {
             "codex-x86_64-un" | "codex-aarch64-u" => Some("codex"),
+            "codex-x86_64-apple-darwin" | "codex-aarch64-apple-darwin" => Some("codex"),
             "codex" | "codex-cli" | "claude" | "claude-code" => super::super::canonical_agent(name),
             _ => None,
         }
@@ -138,6 +145,7 @@ mod linux {
         started: u64,
     }
 
+    #[cfg(target_os = "linux")]
     fn read(path: String, budget: usize) -> Option<String> {
         let mut data = String::new();
         fs::File::open(path)
@@ -148,10 +156,12 @@ mod linux {
         (data.len() <= budget).then_some(data)
     }
 
+    #[cfg(target_os = "linux")]
     fn process(pid: u32) -> Option<Process> {
         parse(pid, &read(format!("/proc/{pid}/stat"), MAX_BYTES)?)
     }
 
+    #[cfg(any(target_os = "linux", test))]
     fn parse(pid: u32, stat: &str) -> Option<Process> {
         // comm may contain spaces and parentheses. Fields 4–8 are job
         // control metadata, and field 22 distinguishes reused process IDs.
@@ -174,6 +184,65 @@ mod linux {
         (p.tty != 0 && p.foreground > 0 && p.session > 0).then_some(p)
     }
 
+    /// What the kernel of macOS says about one process: the whole record or nothing.
+    #[cfg(target_os = "macos")]
+    fn record(pid: u32) -> Option<libc::proc_bsdinfo> {
+        let id = i32::try_from(pid).ok().filter(|id| *id > 0)?;
+        // SAFETY: the record holds only integers and character arrays; all zeros is a value of it.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = i32::try_from(std::mem::size_of_val(&info)).ok()?;
+        // SAFETY: the record is writable for the call, and its size in bytes is passed exactly.
+        let filled = unsafe {
+            libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
+        };
+        (filled == size && info.pbi_pid == pid).then_some(info)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn process(pid: u32) -> Option<Process> {
+        let info = record(pid)?;
+        // SAFETY: no memory is passed. A process that has ended gives -1.
+        let session = unsafe { libc::getsid(i32::try_from(pid).ok()?) };
+        job(&info, session)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn job(info: &libc::proc_bsdinfo, session: i32) -> Option<Process> {
+        // Of sys/proc.h. As on Linux, a stopped process and a zombie are no answer.
+        const SRUN: u32 = 2;
+        const SSLEEP: u32 = 3;
+        let text = |field: &[libc::c_char]| {
+            let end = field.iter().position(|c| *c == 0).unwrap_or(field.len());
+            let bytes: Vec<u8> = field[..end].iter().map(|c| *c as u8).collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        // The long name can be empty; the short one is cut to 15 bytes.
+        let mut name = text(&info.pbi_name);
+        if name.is_empty() {
+            name = text(&info.pbi_comm);
+        }
+        let p = Process {
+            pid: info.pbi_pid,
+            name,
+            parent: info.pbi_ppid,
+            group: info.pbi_pgid,
+            session: session.try_into().ok()?,
+            tty: info.e_tdev as i32,
+            foreground: info.e_tpgid,
+            started: info
+                .pbi_start_tvsec
+                .checked_mul(1_000_000)?
+                .checked_add(info.pbi_start_tvusec)?,
+        };
+        // Without a terminal the kernel leaves these at 0 or -1.
+        (matches!(info.pbi_status, SRUN | SSLEEP)
+            && !matches!(p.tty, 0 | -1)
+            && !matches!(p.foreground, 0 | u32::MAX)
+            && p.session > 0
+            && p.started > 0)
+            .then_some(p)
+    }
+
     fn same_terminal(a: &Process, b: &Process) -> bool {
         a.tty == b.tty && a.session == b.session && a.foreground == b.foreground
     }
@@ -186,8 +255,29 @@ mod linux {
             && wrapper(leader)
     }
 
+    // One place more than is allowed: a list that fills it may have been cut.
+    #[cfg(target_os = "macos")]
+    fn children(pid: u32) -> Option<Vec<u32>> {
+        const PROC_PPID_ONLY: u32 = 6; // sys/proc_info.h
+        let mut ids = [0i32; MAX_CHILDREN + 1];
+        let size = i32::try_from(std::mem::size_of_val(&ids)).ok()?;
+        // SAFETY: the array is writable for the call, and its size in bytes is passed exactly.
+        let filled =
+            unsafe { libc::proc_listpids(PROC_PPID_ONLY, pid, ids.as_mut_ptr().cast(), size) };
+        let count = usize::try_from(filled).ok()? / std::mem::size_of::<i32>();
+        if count > MAX_CHILDREN {
+            return None;
+        }
+        ids[..count]
+            .iter()
+            .filter(|id| **id != 0)
+            .map(|id| u32::try_from(*id).ok())
+            .collect()
+    }
+
     // Linux tracks direct children per spawning thread. A missing file
     // or exhausted budget makes the result inconclusive, never partial.
+    #[cfg(target_os = "linux")]
     fn children(pid: u32) -> Option<Vec<u32>> {
         let mut ids = Vec::new();
         let mut remaining = MAX_BYTES;
@@ -261,6 +351,7 @@ mod linux {
         launcher(chain.first().unwrap_or(pane), leader).then_some(chain)
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn lookup(pid: u32) -> Option<&'static str> {
         find(pid).map(|(kind, _)| kind)
     }
@@ -344,6 +435,8 @@ mod linux {
             assert_eq!(agent("codex-x86_64-un"), Some("codex"));
             assert_eq!(agent("codex-cli"), Some("codex"));
             assert_eq!(agent("claude-code"), Some("claude"));
+            assert_eq!(agent("codex-aarch64-apple-darwin"), Some("codex"));
+            assert_eq!(agent("codex-aarch64-apple"), None);
             assert_eq!(agent("codex-helper"), None);
             assert_eq!(agent("node"), None);
         }
@@ -407,6 +500,42 @@ mod linux {
             children[0].group = 20;
             assert!(candidate(&leader, &children).is_none());
             assert!(candidate(&leader, &[row(22, "codex", 99, 20)]).is_none());
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn the_kernel_of_macos_describes_a_child_of_this_process() {
+            let mut child = std::process::Command::new("/bin/sleep")
+                .arg("5")
+                .spawn()
+                .unwrap();
+            let me = std::process::id();
+            assert!(children(me).unwrap().contains(&child.id()));
+            let mut info = record(child.id()).unwrap();
+            assert_eq!(info.pbi_ppid, me);
+            // The test may run without a terminal, so the fields of one are set here.
+            info.e_tdev = 7;
+            info.e_tpgid = info.pbi_pgid;
+            info.pbi_status = 3;
+            let p = job(&info, 10).unwrap();
+            assert_eq!((p.pid, p.parent, p.session), (child.id(), me, 10));
+            assert_eq!(p.name, "sleep");
+            assert!(p.started > 1_600_000_000_000_000);
+            for change in 0..4 {
+                let mut other = info;
+                match change {
+                    0 => other.e_tdev = u32::MAX,
+                    1 => other.e_tpgid = 0,
+                    2 => other.pbi_status = 4, // stopped
+                    _ => other.pbi_status = 5, // zombie
+                }
+                assert!(job(&other, 10).is_none(), "change {change}");
+            }
+            assert!(job(&info, -1).is_none());
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert!(record(child.id()).is_none());
+            assert!(record(0).is_none());
         }
 
         #[test]

@@ -89,14 +89,6 @@ tmux -S "$s" -f /dev/null new-session -d -s studio -n first -x 100 -y 30 -c "$ro
 tmux -S "$s" new-window -d -t studio:1 -n second -c "$root" 'echo SECOND; exec cat > second'
 first=$(pin %0)
 second=$(pin %1)
-if [[ $(uname -s) != Linux ]]; then
-    if "$bin" -S "$s" machine-join "$first" --interactive --own-window 2>"$root/error"; then
-        fail "accepted an unverifiable foreground identity"
-    fi
-    grep -F 'foreground identity unavailable' "$root/error"
-    echo 'PASS  own-window refuses a missing process identity'
-    exit 0
-fi
 tmux -S "$v" -f /dev/null new-session -d -s shared -x 100 -y 30 /usr/bin/env -u TMUX -u TMUX_PANE tmux -S "$s" attach-session -t studio
 seen shared FIRST
 # Let the shared client size both windows (including its status row)
@@ -363,11 +355,12 @@ for n in {1..12}; do
         sleep .02
     done
 done
+printf 'row%s\n' {1..12} > "$socket_dir/rows"
 for _ in {1..100}; do
-    if cmp -s <(printf 'row%s\n' {1..12}) "$socket_dir/lines"; then break; fi
+    if cmp -s "$socket_dir/rows" "$socket_dir/lines"; then break; fi
     sleep .05
 done
-cmp <(printf 'row%s\n' {1..12}) "$socket_dir/lines" || fail "lines typed into a prompt"
+cmp "$socket_dir/rows" "$socket_dir/lines" || fail "lines typed into a prompt"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  15 typing goes on when a prompt changes the paste mode'
@@ -412,6 +405,8 @@ done
 [[ $(cat "$socket_dir/late-key") == k ]] || fail "a key did not arrive under the new paste mode"
 tmux -S "$v" send-keys -t '=one:' C-]
 gone one
+# The bytes of a file with one space between two. od of macOS puts more there.
+hexes() { od -An -tx1 "$1" | xargs; }
 # `vi` changes the mode at each colon. The last letters and Enter come in one read, or even two lines. They arrive.
 for typed in '71 0d' '61 0d 62'; do
     changes_mode late-typed
@@ -420,10 +415,10 @@ for typed in '71 0d' '61 0d 62'; do
     kill -CONT "$reader"
     stopped=
     for _ in {1..100}; do
-        if [[ $(od -An -tx1 "$socket_dir/late-typed") == " $typed" ]]; then break; fi
+        if [[ $(hexes "$socket_dir/late-typed") == "$typed" ]]; then break; fi
         sleep .05
     done
-    [[ $(od -An -tx1 "$socket_dir/late-typed") == " $typed" ]] || fail "typed under another paste mode, and lost: $typed"
+    [[ $(hexes "$socket_dir/late-typed") == "$typed" ]] || fail "typed under another paste mode, and lost: $typed"
     tmux -S "$v" send-keys -t '=one:' C-]
     if [[ $typed == *62 ]]; then code one; fi
     gone one
@@ -550,7 +545,7 @@ echo 'PASS  23 typing by hand leaves at once where a paste would have marks, and
 # Shift and Page Up look back, for this view alone. The lines stand still while the pane writes on. Every other key only
 # comes back to the present: it could answer something that is not on the screen. A paste comes back and is sent whole.
 tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
-    'stty raw -echo; for n in $(seq 1 300); do printf "\033[32mline-%03d\033[0m\r\n" "$n"; done; printf ASK; : > seen-back; while c=$(head -c 1); do printf "%s" "$c" >> seen-back; if [ "$c" = w ]; then for n in $(seq 301 340); do printf "line-%03d\r\n" "$n"; done; fi; done'
+    'stty raw -echo; for n in $(seq 1 300); do printf "\033[32mline-%03d\033[0m\r\n" "$n"; done; printf ASK; : > seen-back; while c=$(dd bs=1 count=1 2>/dev/null); do printf "%s" "$c" >> seen-back; if [ "$c" = w ]; then for n in $(seq 301 340); do printf "line-%03d\r\n" "$n"; done; fi; done'
 seen shared ASK
 first=$(pin %0)
 start_one ASK
@@ -672,8 +667,8 @@ echo 'PASS  20 looking back moves this view alone, and a key goes back to the pr
 
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
-tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -m -c \
-    'echo JOB; cat > job; echo BACK; while IFS= read -r data; do echo "$data" >>caller; done'
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" /bin/bash -c \
+    'set -m; echo JOB; cat > job; echo BACK; while IFS= read -r data; do echo "$data" >>caller; done'
 seen shared JOB
 first=$(pin %0)
 for _ in {1..100}; do
@@ -723,8 +718,8 @@ echo 'PASS  21 a view goes on beside the own sidebar of KOVAN, and ends with a r
 # A view for a shell stays with its pane while programs come and go there. One on the other screen gets the arrow keys that a
 # terminal makes of the wheel, and its cursor keeps its shape. The view ends with the shell. An agent has no such view: what is typed for it would reach the
 # shell behind it. This shell knows three words and gives each program a job of its own, as an interactive one does.
-shell=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s prompt -x 72 -y 20 -c "$socket_dir" /bin/bash -m -c \
-    'while printf "READY "; IFS= read -r line; do case $line in program) cat > inner ;; screen) (stty raw -echo; printf "\033[?1049h\033[2J\033[6 qOTHER"; head -c 12 > wheel; printf "\033[0 q\033[?1049l"; stty sane) ;; leave) exit ;; *) echo "GOT $line" ;; esac; done')
+shell=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s prompt -x 72 -y 20 -c "$socket_dir" /bin/bash -c \
+    'set -m; while printf "READY "; IFS= read -r line; do case $line in program) cat > inner ;; screen) (stty raw -echo; printf "\033[?1049h\033[2J\033[6 qOTHER"; head -c 12 > wheel; printf "\033[0 q\033[?1049l"; stty sane) ;; leave) exit ;; *) echo "GOT $line" ;; esac; done')
 if "$bin" -S "$s" machine-join "$(pin "$shell")" --interactive --follow-pane 2>"$root/error"; then
     fail "accepted --follow-pane without a view of its own"
 fi

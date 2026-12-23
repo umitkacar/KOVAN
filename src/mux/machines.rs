@@ -936,7 +936,7 @@ enum Ask<'a> {
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
 /// What `machine-join` takes for an own view on this system, for a program that opens one. It is named by `snapshot --views`.
-pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
+pub(super) const OWN_VIEW: &[&str] = if cfg!(any(target_os = "linux", target_os = "macos")) {
     &[
         "--own-window",
         "--follow-pane",
