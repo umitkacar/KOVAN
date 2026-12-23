@@ -8,7 +8,7 @@
 
 ## What exists now
 
-The [0.9 Flow coordinator](flow.md) is a local, single-user desktop queue with optional SSH access. Named roles describe the operator's workflow. Independent OS identity, general-purpose agent launch and mobile control remain outside this candidate. The original title-only handoff command keeps its existing behavior.
+The [0.9 Flow coordinator](flow.md) is a local, single-user desktop queue with optional SSH access. Named roles describe the operator's workflow. Independent OS identity remains outside this candidate. [`kovan launch`](workspace-recovery.md#preview-a-task) starts one agent with a task. Control from a phone is a program of its own: [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app). The original title-only handoff command keeps its existing behavior.
 
 **Field report.** In one 15-pane sample the detector identified seven Claude panes as idle and left eight Codex panes unknown. Two inbox entries were observed, with zero confirmed replies at the time. These observations motivated the backlog. They are not a general accuracy study.
 
@@ -29,7 +29,7 @@ P0 protects identity and delivery. P1 closes the work loop. P2 adds automation a
 | A09 | P1 · local pass | Two-way task conversation | Link questions and replies to the request, preserve ordering and unread state, and prevent cross-project delivery. Keep raw terminal transcripts out by default. |
 | A10 | P1 · partial · Linux SSH | Validate the transport on two computers | Verify same-number panes, stale identities, link interruption, reconnection and independent operation. Keep roster data separate from authority to execute. |
 | A11 | P2 · inventory only | Opt-in dispatch and wake-up | Require explicit enrollment, allowed actions, a lease and a stop control. Prove at most one worker starts each attempt. A busy worker keeps its existing input. No blind terminal typing. |
-| A12 | P2 · separate product | Mobile interaction | Wait for the desktop workflow and transport tests. Confirm delivery and cancellation on a physical device. |
+| A12 | P2 · separate app · in use on one iPhone | Mobile interaction, in [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) | A message typed on a physical iPhone reached its agent once, over the home network. Over a mobile network the list and a live terminal were read; typing there and a cancellation still need a recorded check. |
 | U01 | P1 · Linux pass | Make the sidebar easier to follow | Distinguish cursor and actual focus, fit help at 26 columns, clarify Enter and Tab, and label reset accurately. Test keyboard, click and inherited SSH environments. |
 
 ## Evidence against the checks
@@ -39,7 +39,7 @@ P0 protects identity and delivery. P1 closes the work loop. P2 adds automation a
 - **A07–A09** · A five-minute deadline is exercised using controlled timestamps. The private workflow records a question, answer and single immutable result. Real multi-host interruptions at each lifecycle boundary, a long-running field trial and a separately authenticated reviewer remain open.
 - **A10** · [Two physical computers](competition.md#two-computer-trial) passed the five-marker application-outage check. The test does not establish physical network loss recovery or macOS support.
 - **A11** · Only the explicitly enabled inventory action runs. The operator can pause it. No arbitrary prompt, provider credential or external launch is part of this action.
-- **A12** · Deferred to a separate integration. Desktop scoring excludes this item for every product.
+- **A12** · Built as [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app). Its [table](https://github.com/umitkacar/kovan-z-app/blob/main/docs/parity.md) names the tests of each row. Desktop scoring excludes this item for every product.
 - **U01** · [Terminal UI](../tests/experience.py) and [demo](../tests/demo.py) cover focus, search, click, Tab and the SSH zoom hint. Physical GNOME zoom was measured on an earlier build.
 
 ## Task lifecycle
@@ -64,6 +64,6 @@ Declined, cancelled and failed are distinct outcomes. Cancellation after a start
 1. **Observe** — A01–A03. Compare independent labels and state transitions in a disposable session before recommending a worker.
 2. **Deliver** — A04–A06. Demonstrate a recorded request with no response, then a separate acknowledgement and start. Include a rejected duplicate.
 3. **Close the loop** — A07–A10 and U01. Exercise failure, disconnect, a human answer and a delivered result across two hosts.
-4. **Automate** — A11 after operator opt-in. A12 follows desktop validation.
+4. **Automate** — A11 after operator opt-in. A12 has its own repository and its own releases.
 
 Track provider recognition and state correctness separately. Report confusion counts by provider, unknown rate, event latency (median and p95), duplicate starts, wrong destinations, jobs without acknowledged results and reconnect time. Every figure needs the sample size and a reference observation. Never use API consumption or number of running agents as a success metric.

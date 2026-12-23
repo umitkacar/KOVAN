@@ -76,7 +76,7 @@ Evidence is the 0.9.0-alpha.2 source and its `kovan --help` output.
 - **Automation AB** · `kovan list` prints JSON; `kovan wait %ID --until STATE --timeout-ms N --json` waits for a named state with a deadline ([wait](../src/mux/wait.rs)).
 - **Remote AB** · `kovan remote HOST` starts or resumes KOVAN over SSH. `kovan machines FILE` gives a live inventory and `kovan desk --machines FILE` puts local and SSH machines on one rail ([machine desk](machines.md), [machines source](../src/mux/machines.rs), [network test](../tests/network.py)).
 - **Continuity AB** · tmux sessions survive client disconnects. After a server restart, `kovan restore ID %TO` copies a recorded task into an empty pane from the journal, which lives outside tmux ([what persists](architecture.md#data-and-journals)). The later [workspace checkpoint](workspace-recovery.md) also restores a saved layout and labels in fresh shells.
-- **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). There is no mobile client, so Interfaces B is —.
+- **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). The iPhone app [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) is younger than this record. It is not scored until a cancellation on a physical phone is recorded, so Interfaces B stays —.
 
 The two-computer trial in [competition.md](competition.md#two-computer-trial) covered Linux only. macOS, host restart and a dropped link during typing remain untested.
 
@@ -130,10 +130,10 @@ These are design differences, not measured leads. We have not run matched speed 
 
 **Where KOVAN trails**
 
-- **Mobile client.** The only missing check (Interfaces B). Orca and T3 Code ship store apps, Herdr has a phone app, cmux has an iOS beta.
+- **Mobile client.** The only missing check (Interfaces B). Orca and T3 Code ship store apps, Herdr has a phone app, cmux has an iOS beta. [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) can be built from its source and is in no store yet.
 - **Restart recovery depth.** KOVAN's Continuity B rests on restoring a recorded task title into an empty pane. Herdr and Orca restore the whole layout and scrollback; Orca keeps agents alive across an app quit. KOVAN loses pane layout, lanes and task titles when the tmux server dies.
 - **Pull request creation.** KOVAN reads pull requests; Orca drafts them and T3 Code opens, reviews and merges them.
-- **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's `start` opens a workspace; starting the agent and giving it the task are separate steps for the operator ([backlog](BACKLOG.md)).
+- **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's [`launch`](workspace-recovery.md#preview-a-task) starts Claude Code or Codex with the task after one Enter. It does not wait until the agent is ready.
 - **Distribution.** KOVAN has a [source installer and local package targets](install.md). A tested local artifact does not establish that a signed public download is available.
 - **Platforms and field evidence.** KOVAN's machine desk is proven on two Linux computers; macOS and failure during typing are untested. The integrated browser is Linux only.
 
@@ -141,9 +141,9 @@ These are design differences, not measured leads. We have not run matched speed 
 
 A perfect coverage score can only tie Orca and T3 Code. To lead, KOVAN needs the missing check, deeper versions of the thin ones, and a published timing win under the [matched trial protocol](competition.md#how-to-measure-a-lead).
 
-1. **Mobile client (Interfaces B).** Pair a phone with a host, show the request and its source, reply once and verify it on the intended pane, with disconnect, reconnect and cancel tested on a physical device. A static HTML report does not qualify.
+1. **Mobile client (Interfaces B).** Built as [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app); what is left is the recorded cancellation. The check: pair a phone with a host, show the request and its source, reply once and verify it on the intended pane, with disconnect, reconnect and cancel tested on a physical device. A static HTML report does not qualify.
 2. **Crash restore of layout and task titles.** Persist windows, splits, working directories, lanes and task titles outside tmux and rebuild them after a server or host restart, offering (never forcing) agent resume.
-3. **One-key agent launch.** A key or `kovan` command that starts a named agent kind in a new pane, waits until it is ready and registers its name and task, with a timeout and a clear failure.
+3. **One-key agent launch.** `kovan launch` starts an agent with its task. What is left: a command that starts a named agent kind in a new pane, waits until it is ready and registers its name and task, with a timeout and a clear failure.
 4. **Prebuilt packages.** Signed release binaries for Linux and macOS, plus at least one package manager, with the bundled tmux included and checksums published.
 5. **Multi-machine management.** Move from inventory and switching to running and supervising delegated work on another machine from the same rail, with macOS hosts, host restart and a dropped link tested.
 6. **Pull request creation and comments.** Open a pull request from a reviewed diff and send review comments back to the authoring agent.
