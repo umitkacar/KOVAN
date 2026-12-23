@@ -231,6 +231,49 @@ fn a_turkish_client_can_open_a_sidebar_on_an_english_server() {
     }
     let english = studio.run(KOVAN, "work", &["-t", "garden", "board", "--print"]);
     assert!(english.contains("TASK BOARD") && english.contains("REVIEW"));
+    // The interactive board draws a different layout from the printed summary.
+    let source = studio.socket("work");
+    studio.run(
+        "tmux",
+        "screen",
+        &[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "screen",
+            "-x",
+            "76",
+            "-y",
+            "22",
+            "/usr/bin/env",
+            "-u",
+            "TMUX",
+            "-u",
+            "TMUX_PANE",
+            "KOVAN_LANGUAGE=tr",
+            KOVAN,
+            "-S",
+            source.to_str().unwrap(),
+            "-t",
+            "garden",
+            "board",
+        ],
+    );
+    studio.eventually("the Turkish board and its controls", || {
+        let view = studio.screen("screen");
+        [
+            "GÖREV PANOSU",
+            "YAPILACAK",
+            "YAPILIYOR",
+            "İNCELEME",
+            "BİTTİ",
+            "q  Çık",
+        ]
+        .iter()
+        .all(|word| view.contains(word))
+    });
     assert_eq!(
         studio.tmux(&["show-environment", "-g", "KOVAN_LANGUAGE"]),
         "KOVAN_LANGUAGE=en"

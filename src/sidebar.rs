@@ -964,7 +964,7 @@ pub fn run(
                     match previous() {
                         Ok(id) if list.rows.iter().any(|r| r.id == id) => id,
                         _ => {
-                            list.error = Some("Choose a pane with Enter".into());
+                            list.error = Some(Msg::ChoosePane.text(list.lang).into());
                             let _ = wake.try_send(());
                             continue;
                         }

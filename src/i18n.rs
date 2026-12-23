@@ -166,6 +166,7 @@ catalog! {
     KeysTitle => "KEYS   ? close", "TUŞLAR  ? kapat";
     SelectPane => "Select pane", "Panel seç";
     FocusPane => "Focus pane", "Panele geç";
+    ChoosePane => "Choose a pane with Enter", "Enter ile panel seçin";
     Search => "Search", "Ara";
     ClearFilter => "Clear filter", "Filtreyi temizle";
     ShowWaiting => "Needs you", "Sizi bekleyenler";
@@ -187,7 +188,7 @@ catalog! {
     ReviewLane => "REVIEW", "İNCELEME";
     DoneLane => "DONE", "BİTTİ";
     TodoRail => "todo", "sırada";
-    DoingRail => "doing", "aktif";
+    DoingRail => "doing", "süren";
     ReviewRail => "review", "incele";
     DoneRail => "done", "bitti";
     EmptyLane => "   Empty lane", "   Sütun boş";
