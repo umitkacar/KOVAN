@@ -627,7 +627,7 @@ impl List {
                     } else if self.needs_you {
                         Msg::CaughtUp.text(self.lang)
                     } else {
-                        Msg::SidebarEmpty.text(self.lang)
+                        Msg::EmptyList.text(self.lang)
                     };
                     put(
                         msg,

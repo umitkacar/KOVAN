@@ -14,6 +14,14 @@ pub(crate) enum Lang {
 }
 
 impl Lang {
+    /// Only these literal tokens may be interpolated into tmux commands.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Tr => "tr",
+        }
+    }
+
     /// `KOVAN_LANGUAGE=tr|en` decides. Otherwise the first non-empty of `LC_ALL`,
     /// `LC_MESSAGES` and `LANG` selects Turkish when it names the `tr` locale.
     pub(crate) fn from_env() -> Self {
@@ -150,7 +158,7 @@ catalog! {
     Pick => "▌pick  ", "▌seçim ";
     Focus => "▸focus", "▸odak";
     CaughtUp => " All caught up", " Bekleyen yok";
-    SidebarEmpty => " No panes", " Panel yok";
+    EmptyList => " No panes", " Panel yok";
     SidebarFind => " Enter focus   Esc clear", " Enter aç   Esc temizle";
     SidebarKeys => " / Find   ? Keys", " / Ara   ? Tuşlar";
     SidebarFull => " ⬢ KOVAN   / Find  ? Keys", " ⬢ KOVAN  / Ara  ? Tuşlar";

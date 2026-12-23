@@ -554,8 +554,9 @@ impl Mux {
         // are quoted for tmux's own parser; a path it could not quote is refused.
         // An existing server may have inherited a different environment.
         let checkpoints = if workspace::disabled() { "off" } else { "on" };
+        let language = crate::i18n::Lang::from_env().code();
         let split = format!(
-            "split-window -bfhdP -e KOVAN_CHECKPOINTS={checkpoints} -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
+            "split-window -bfhdP -e KOVAN_CHECKPOINTS={checkpoints} -e KOVAN_LANGUAGE={language} -l {panel_width} -F '#{{pane_id}}' -t {} {} sidebar {}",
             tmux_quote(&win),
             tmux_quote(exe),
             tmux_quote(&win)

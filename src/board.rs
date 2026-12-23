@@ -363,7 +363,7 @@ impl Board {
             } else {
                 line.add(
                     if count == 0 {
-                        Msg::SidebarEmpty.text(lang)
+                        Msg::EmptyList.text(lang)
                     } else {
                         Msg::ChangeLanes.text(lang)
                     },
