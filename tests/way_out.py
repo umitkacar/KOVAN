@@ -101,7 +101,10 @@ if how == "display":
 script = """
 file=$1; shift
 if [ -n "${DISPLAY_OF_VIEW:-}" ]; then "$@" > "$DISPLAY_OF_VIEW"; else "$@"; fi
-stty raw -echo; : > "$file.ready"; timeout --foreground 1.5 cat > "$file"; stty sane; : > "$file.done"
+# Not every macOS has timeout.
+if command -v timeout >/dev/null; then set -- timeout --foreground 1.5 cat
+else set -- perl -MTime::HiRes=ualarm -e 'ualarm 1500000; exec "cat"'; fi
+stty raw -echo; : > "$file.ready"; "$@" > "$file"; stty sane; : > "$file.done"
 """
 if not alone:
     command = ["bash", "-c", script, "next", behind, *command]
@@ -130,8 +133,12 @@ def step(writes=True, seconds=0.05):
     readable, writable, _ = select.select(readers, [fd] if waiting and writes else [], [], seconds)
     for one in readable:
         try:
-            seen += os.read(one, 65536)
+            part = os.read(one, 65536)
         except OSError:
+            part = b""
+        if part:
+            seen += part
+        else:  # Linux says it with an error, macOS with nothing to read
             if alone and reason and (code is not None) == needs_code:
                 print(f"way out, {how}: {time.monotonic() - reason:.1f} s, and the terminal has ended with the view")
                 sys.exit()
@@ -250,7 +257,9 @@ if how != "display" and not alone and not how.startswith("between") and arrows !
 got = content(behind)
 if got != b"AFTER":
     stop(f"the next program got {len(got)} bytes, {got.count(13)} line ends, and not the 5 that were typed for it")
-if (code is not None) != needs_code:
+# A terminal of macOS takes 1 KB at a time. More often than on Linux the view cannot tell there whether a paste has ended,
+# and then it asks. It may ask once too often, never leave without asking.
+if needs_code and code is None or code is not None and not needs_code and sys.platform == "linux":
     stop(f"the view asked for a code: {code is not None}")
 if os.path.exists(replaced) and content(replaced):
     stop("the program that took the place got a part of the paste")

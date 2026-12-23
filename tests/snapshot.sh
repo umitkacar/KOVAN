@@ -55,10 +55,12 @@ tmux -S "$two" respawn-pane -k -t %0 "/bin/sh -i"
 [[ $("$bin" -S "$two" snapshot | jq -cS '.panes[0].pin') != "$old" ]] || fail "a new process kept the old pin"
 
 # Two programs started one after the other from one shell: the pin stays, the process does not.
-if [[ $(uname) == Linux ]]; then
+if [[ $(uname) == Linux || $(uname) == Darwin ]]; then
     running() {
         for _ in {1..100}; do
-            [[ $(tmux -S "$two" display-message -pt %0 '#{pane_current_command}') == "$1" ]] && return 0
+            # On macOS /bin/sh is a program that starts bash.
+            now=$(tmux -S "$two" display-message -pt %0 '#{pane_current_command}')
+            [[ $now == "$1" || $1$now == shbash ]] && return 0
             sleep 0.05
         done
         fail "$1 did not start"

@@ -49,6 +49,10 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
     if identity != pin.encode() {
         return Err(gone());
     }
+    // The start of a process is a time only on Linux, and no hook records anything elsewhere yet.
+    if cfg!(not(target_os = "linux")) {
+        return Err(io::Error::other("timeline needs Linux for now"));
+    }
     let process = launcher::subject(pin.pid)
         .ok_or_else(|| io::Error::other("cannot tell the process of this pane"))?;
     let log = Log::parse(log);

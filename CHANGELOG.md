@@ -1,5 +1,9 @@
 # KOVAN changelog
 
+## Unreleased
+
+- **One agent in one terminal, on macOS, too.** `machine-join PIN --interactive --own-window` opens there with every flag and ends when its agent ends. `kovan snapshot` names the agent process on macOS, and `snapshot --views` lists the open views. `kovan timeline` still needs Linux and says so.
+
 ## 0.9.0-alpha.5 · desktop candidate (unreleased)
 
 - **A clearer view of each agent.** Claude background shell counts can remain visible through goal, recap, feedback and clear-hint rows. Codex summaries and queued input have separate checks. A question that needs an answer keeps its waiting signal when a permission event follows.
