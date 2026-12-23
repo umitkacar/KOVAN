@@ -125,7 +125,7 @@ Ajan kenar çubuğunda belirir: çalışıyor, bitti ya da sizi bekliyor.
 
 ## Kaldırmak isterseniz
 
-Önce neyin kapatılacağını ve hangi dosyaların KOVAN'a ait olduğunu [kaldırma sayfası (İngilizce)](../install.md#remove-kovan) anlatır. Sonra `~/.zshrc` dosyasını (Ubuntu'da `~/.bashrc`) açıp 4. adımdaki satırı çıkarın. Rust ve öteki araçlar kalabilir; KOVAN çalışmak için onlara ihtiyaç duymaz.
+Önce neyin kapatılacağını ve hangi dosyaların KOVAN'a ait olduğunu [kaldırma sayfası (İngilizce)](../install.md#remove-kovan) anlatır. Oradaki kapatma komutları `kovan` adlı sunucudaki bütün oturumları kapatır; bu bilgisayarda başka bir KOVAN varsa onunkileri de. Önce `list-sessions` çıktısına bakın. Sonra `~/.zshrc` dosyasını (Ubuntu'da `~/.bashrc`) açıp 4. adımdaki satırı çıkarın. Rust ve öteki araçlar kalabilir; KOVAN çalışmak için onlara ihtiyaç duymaz.
 
 ## Bir şey yolunda gitmezse
 

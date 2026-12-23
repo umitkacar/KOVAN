@@ -116,7 +116,9 @@ KOVAN has no background service and does not edit your shell profile. Removing i
    "$core" -L kovan-demo list-sessions
    ```
 
-   `error connecting to` or `no server running on` means that nothing is open there. A demo that you left with **Ctrl-b d** is still open. Close what is listed:
+   `error connecting to` or `no server running on` means that nothing is open there. A demo that you left with **Ctrl-b d** is still open.
+
+   The next lines end every session on the servers named `kovan` and `kovan-demo`, also those of another KOVAN on this computer. Look at `list-sessions` first. Then close what is listed:
 
    ```sh
    "$core" -L kovan kill-server
