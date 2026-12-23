@@ -946,7 +946,7 @@ gone one
 echo 'PASS  26 a view that nobody sees rests, and is there at once when it is seen again'
 # With --present it says when the picture of now is there: once for each word, also when nothing has changed, and behind the
 # picture. Without the flag it says nothing.
-answers() { LC_ALL=C grep -a -o ']5682;present' "$socket_dir/$1" | wc -l; }
+answers() { LC_ALL=C grep -a -o ']5682;present' "$socket_dir/$1" | wc -l | tr -d ' '; }
 [[ $(answers quiet) == 0 ]] || fail "a view that nobody asked says when it shows the present"
 tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
     "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --present --last

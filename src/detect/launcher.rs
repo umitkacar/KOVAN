@@ -69,6 +69,14 @@ pub fn subject(pane_pid: u32) -> Option<(u32, u64)> {
     }
 }
 
+/// Any process of macOS, with a terminal or without: its state as the kernel numbers it, and its start in microseconds.
+/// None when it has ended.
+#[cfg(target_os = "macos")]
+pub fn lifetime(pid: u32) -> Option<(u32, u64)> {
+    let info = jobs::record(pid)?;
+    Some((info.pbi_status, jobs::began(&info)?))
+}
+
 /// Whether this process is an agent itself, by its name. Unlike the reading of a pane it needs no
 /// terminal: an agent starts the programs of its tools without one.
 #[cfg(target_os = "linux")]
@@ -186,7 +194,7 @@ mod jobs {
 
     /// What the kernel of macOS says about one process: the whole record or nothing.
     #[cfg(target_os = "macos")]
-    fn record(pid: u32) -> Option<libc::proc_bsdinfo> {
+    pub(super) fn record(pid: u32) -> Option<libc::proc_bsdinfo> {
         let id = i32::try_from(pid).ok().filter(|id| *id > 0)?;
         // SAFETY: the record holds only integers and character arrays; all zeros is a value of it.
         let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
@@ -196,6 +204,13 @@ mod jobs {
             libc::proc_pidinfo(id, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size)
         };
         (filled == size && info.pbi_pid == pid).then_some(info)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn began(info: &libc::proc_bsdinfo) -> Option<u64> {
+        info.pbi_start_tvsec
+            .checked_mul(1_000_000)?
+            .checked_add(info.pbi_start_tvusec)
     }
 
     #[cfg(target_os = "macos")]
@@ -229,10 +244,7 @@ mod jobs {
             session: session.try_into().ok()?,
             tty: info.e_tdev as i32,
             foreground: info.e_tpgid,
-            started: info
-                .pbi_start_tvsec
-                .checked_mul(1_000_000)?
-                .checked_add(info.pbi_start_tvusec)?,
+            started: began(info)?,
         };
         // Without a terminal the kernel leaves these at 0 or -1.
         (matches!(info.pbi_status, SRUN | SSLEEP)

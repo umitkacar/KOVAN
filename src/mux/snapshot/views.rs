@@ -48,25 +48,59 @@ fn hex(s: &str) -> bool {
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn boot() -> io::Result<String> {
     let value = fs::read("/proc/sys/kernel/random/boot_id")?;
     Ok(digest(&value))
 }
 
+/// macOS gives each start of the computer a UUID, too.
+#[cfg(target_os = "macos")]
+fn boot() -> io::Result<String> {
+    let mut value = [0u8; 64];
+    let mut size = value.len();
+    // SAFETY: the name ends with a zero, the buffer is writable for the call and its size is passed; nothing is set.
+    let answer = unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            value.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if answer != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // 36 letters and the zero behind them.
+    match value.get(..size) {
+        Some([uuid @ .., 0]) if uuid.len() == 36 => Ok(digest(uuid)),
+        _ => Err(io::Error::other("start of the computer unavailable")),
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn started(pid: u32) -> Option<u64> {
+    // Not a process that has ended and waits for its parent.
+    fs::metadata(format!("/proc/{pid}/exe")).ok()?;
     crate::mux::wait::start_ticks(pid)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn started(pid: u32) -> Option<u64> {
+    const SZOMB: u32 = 5; // sys/proc.h
+    crate::detect::launcher::lifetime(pid)
+        .filter(|(state, _)| *state != SZOMB)
+        .map(|(_, started)| started)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn started(_: u32) -> Option<u64> {
     None
 }
 
 fn live(row: &Lease, boot: &str) -> bool {
-    row.boot == boot
-        && fs::metadata(format!("/proc/{}/exe", row.owner)).is_ok()
-        && started(row.owner) == Some(row.start)
+    row.boot == boot && started(row.owner) == Some(row.start)
 }
 
 fn private(path: &Path, directory: bool) -> io::Result<bool> {
@@ -115,6 +149,7 @@ fn load(dir: &Path) -> io::Result<Vec<Lease>> {
 // Treat an unknown process state as unavailable to readers, not as release.
 // D is no suspension: an own view waits like that for a moment, each time it starts tmux. When both were stopped in that
 // moment the new process never begins, and the view stays in D.
+#[cfg(not(target_os = "macos"))]
 fn updating(pid: u32) -> bool {
     match state(pid) {
         Some(b'R' | b'S') => true,
@@ -130,6 +165,13 @@ fn updating(pid: u32) -> bool {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn updating(pid: u32) -> bool {
+    // SRUN and SSLEEP of sys/proc.h, not SSTOP.
+    matches!(crate::detect::launcher::lifetime(pid), Some((2 | 3, _)))
+}
+
+#[cfg(not(target_os = "macos"))]
 fn state(pid: u32) -> Option<u8> {
     let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
     let end = stat.iter().rposition(|&b| b == b')')?;
@@ -235,6 +277,54 @@ pub(super) fn settle(
 mod tests {
     use super::super::tests::row;
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_view_of_macos_is_live_until_its_process_ends_and_updates_unless_it_is_stopped() {
+        use rustix::process::{kill_process, Pid, Signal};
+        let first = boot().unwrap();
+        assert!(first.len() == 64 && hex(&first) && first == boot().unwrap());
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let id = child.id();
+        let lease = |start, boot: &str| Lease {
+            word_hash: "b".repeat(64),
+            created_s: 10,
+            owner: id,
+            start,
+            boot: boot.into(),
+            target: Pin::parse("10 1700000000 $0 @0 %0 500").unwrap(),
+            job: None,
+        };
+        let start = started(id).unwrap();
+        assert!(live(&lease(start, &first), &first) && updating(id));
+        assert!(!live(&lease(start + 1, &first), &first));
+        assert!(!live(&lease(start, &"a".repeat(64)), &first));
+        let turns = |want: bool| {
+            (0..200).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                updating(id) == want
+            })
+        };
+        kill_process(Pid::from_child(&child), Signal::STOP).unwrap();
+        assert!(turns(false), "a stopped view cannot show fresh output");
+        assert!(live(&lease(start, &first), &first), "but it keeps its word");
+        kill_process(Pid::from_child(&child), Signal::CONT).unwrap();
+        assert!(turns(true));
+        child.kill().unwrap();
+        let ended = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            started(id).is_none()
+        });
+        assert!(
+            ended,
+            "nobody has waited for it yet, and it is over all the same"
+        );
+        child.wait().unwrap();
+        assert!(started(id).is_none() && !updating(id));
+    }
 
     #[test]
     fn independent_views_need_two_identical_readings_and_one_live_subject() {

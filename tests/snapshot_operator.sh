@@ -118,7 +118,7 @@ pin=$(tmux -S "$socket" display-message -p -t '=closed:planted-window' '#{pid}.#
 tmux -S "$other" new-session -d -s closed -x 100 -y 30 /usr/bin/env -u TMUX -u TMUX_PANE XDG_STATE_HOME="$XDG_STATE_HOME" \
     "$bin" -S "$socket" machine-join "$pin" --interactive --own-window --view 0123456789abcdef0123456789abcdef
 views=0
-if [[ $(uname) == Linux ]]; then
+if [[ $(uname) == Linux || $(uname) == Darwin ]]; then
     for _ in {1..100}; do
         views=$("$bin" -S "$socket" snapshot --views | jq '.views|length')
         [[ $views -eq 1 ]] && break

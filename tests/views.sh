@@ -2,7 +2,6 @@
 # Two private servers. Only the outer one owns terminals for the test.
 set -euo pipefail
 fail() { echo "FAIL  views: $*" >&2; exit 1; }
-[[ $(uname) == Linux ]] || { echo 'SKIP  Linux process lifetime required'; exit 0; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 bin=${KOVAN_BIN:?}
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-view.XXXXXX")
@@ -101,7 +100,8 @@ for name in private shared; do
     kill -KILL "$pid"
     if [[ $name == private ]]; then expect 'length==1 and .[0].word_hash==$a'; else expect 'length==0'; fi
 done
-if command -v python3 >/dev/null; then
+# The moment that this one looks for is one of Linux.
+if [[ $(uname) == Linux ]] && command -v python3 >/dev/null; then
     python3 -I "$(dirname "$0")/suspended_view.py" "$bin" "$s" "$(pin %1)" 11223344556677889900aabbccddeeff || [[ $? == 77 ]] ||
         fail "a suspended view"
 fi
