@@ -59,3 +59,16 @@ grep -qF "8:later  $root/work/later -> $root/work" "$root/said" || fail "$(<"$ro
 [[ $(grep -c -- ' -> ' "$root/said") == 2 && -e $XDG_STATE_HOME/kovan/workspace-v1-odd.json ]] || fail "$(<"$root/said")"
 diff -u "$root/original" <(record "$new" third | grep -vE '^[78] ')
 echo 'PASS  a removed folder and odd names: the rest is saved and comes back, and each stand-in is named'
+
+# A person gets their own shell back, as `kovan start` opens it, and not /bin/sh.
+mine="$root/mine"
+trap 'if [[ -S $new ]]; then for s in review third; do tmux -S "$new" kill-session -t "=$s" || true; done; fi; if [[ -S $mine ]]; then tmux -S "$mine" kill-session -t "=own" || true; fi' EXIT
+SHELL=$(command -v bash)
+"$bin" -S "$mine" recover-workspace first own >/dev/null
+for _ in $(seq 100); do
+    shells=$(tmux -S "$mine" list-panes -s -t '=own:' -F '#{?@kovan-sidebar,,#{pane_current_command}}' | grep . | sort | uniq -c | tr -s ' ')
+    [[ $shells != ' 3 bash' ]] || break
+    sleep 0.1
+done
+[[ $shells == ' 3 bash' ]] || fail "not the shell of the person: $shells"
+echo 'PASS  recovery opens the shell of the person'
