@@ -1,5 +1,6 @@
 //! Read-only task monitor. Opening a thread never advances an inbox cursor.
 use super::super::clean;
+use crate::i18n::{fill, flow_state, Lang, Msg};
 use crate::rail::fit;
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
@@ -49,16 +50,16 @@ fn cell(buf: &mut Vec<u8>, text: &str, w: usize, color: u8, selected: bool) -> i
     queue!(buf, Print(line.with(AnsiValue(color)).on(AnsiValue(bg))))
 }
 
-fn recipient(job: &Value) -> String {
+fn recipient(job: &Value, lang: Lang) -> String {
     let name = field(job, "worker");
     if name.is_empty() {
-        "Unassigned".into()
+        Msg::FlowNobody.text(lang).into()
     } else {
         name
     }
 }
 
-fn thread(job: &Value, width: usize) -> io::Result<Vec<String>> {
+fn thread(job: &Value, width: usize, lang: Lang) -> io::Result<Vec<String>> {
     let mut lines = Vec::new();
     let mut push = |text: String| {
         let mut line = String::new();
@@ -75,19 +76,22 @@ fn thread(job: &Value, width: usize) -> io::Result<Vec<String>> {
         lines.push(line);
     };
     let info = |key| field(job, key);
-    let mut state = super::state_word(job).replace('_', " ").to_uppercase();
+    let mut state = flow_state(&super::state_word(job), false, lang);
     if job["review"] == super::NO_VERSION {
-        state.push_str(", NO VERSION GIVEN");
+        state.push_str(Msg::FlowNoVersion.text(lang));
     }
     push(format!("{state}   {}", info("title")));
     if let Some(subject) = job["subject"].as_str() {
-        push(format!("Version {}", clean(subject)));
+        push(fill(Msg::FlowVersion.text(lang), &[&clean(subject)]));
     }
-    let (origin, worker) = (info("origin"), recipient(job));
-    let attempt = job["attempt"].as_u64().unwrap_or_default();
-    push(format!("From {origin}   To {worker}   Attempt {attempt}"));
+    let (origin, worker) = (info("origin"), recipient(job, lang));
+    let attempt = job["attempt"].as_u64().unwrap_or_default().to_string();
+    push(fill(
+        Msg::FlowRoute.text(lang),
+        &[&origin, &worker, &attempt],
+    ));
     if let Some(server) = job["pin"]["server"].as_u64() {
-        push(format!("Assigned tmux server PID {server}"));
+        push(fill(Msg::FlowServer.text(lang), &[&server.to_string()]));
     }
     for (i, e) in rows(job, "events")?.iter().enumerate() {
         super::check(e["seq"] == i + 1, "thread sequence gap")?;
@@ -106,7 +110,7 @@ fn thread(job: &Value, width: usize) -> io::Result<Vec<String>> {
     Ok(lines)
 }
 
-fn item(row: &Value, worker: bool) -> (String, u8) {
+fn item(row: &Value, worker: bool, lang: Lang) -> (String, u8) {
     let state = if row["stale"] == true {
         "stale".into()
     } else if row["enabled"] == false {
@@ -122,7 +126,7 @@ fn item(row: &Value, worker: bool) -> (String, u8) {
         "running" | "working" => 110,
         _ => INK,
     };
-    let label = state.replace('_', " ").to_uppercase();
+    let label = flow_state(&state, worker, lang);
     let label = if worker {
         let mail = row["unread"].as_u64().unwrap_or_default();
         let mark = if row["eligible"] == true { "+" } else { " " };
@@ -134,7 +138,7 @@ fn item(row: &Value, worker: bool) -> (String, u8) {
         format!("{mark}{mail:>2} {label:<8} {name}@{server} · {skill}")
     } else {
         let id = field(row, "id");
-        let owner = recipient(row);
+        let owner = recipient(row, lang);
         let title = field(row, "title");
         format!("{label:<11} {id}  {owner}  {title}")
     };
@@ -143,30 +147,32 @@ fn item(row: &Value, worker: bool) -> (String, u8) {
 
 /// The bottom line. With no room for a list row (three rows or fewer) the lists show
 /// only their headings and Enter does nothing, so the line asks for a taller terminal (#67).
-fn key_hint(focus: usize, no_jobs: bool, page: usize) -> &'static str {
+fn key_hint(focus: usize, no_jobs: bool, page: usize, lang: Lang) -> &'static str {
     match focus {
-        0 | 1 if page < 2 => " Enlarge the terminal to list workers and tasks   q Quit",
-        0 => " Tab Tasks   q Quit   ↑↓ Select   + Ready",
-        1 if no_jobs => " Tab Workers   q Quit   r Refresh",
-        1 => " Enter Open  Tab Crew  q Quit   ↑↓ Select",
-        _ => " Esc Back   q Quit   ↑↓ Scroll   Home/End",
+        0 | 1 if page < 2 => Msg::FlowSmall,
+        0 => Msg::FlowWorkerKeys,
+        1 if no_jobs => Msg::FlowNoTaskKeys,
+        1 => Msg::FlowTaskKeys,
+        _ => Msg::FlowThreadKeys,
     }
+    .text(lang)
 }
 
-fn empty_hint(column: usize, row: usize) -> &'static str {
+fn empty_hint(column: usize, row: usize, lang: Lang) -> &'static str {
     match (column, row) {
-        (0, 1) => "Enroll a worker in a shell",
-        (0, 2) => "kovan flow PROJECT",
-        (0, 3) => "  enroll NAME SKILL %PANE",
-        (0, 5) => "Use the same -L or -S.",
-        (1, 1) => "Start a Flow thread in a shell",
-        (1, 2) => "kovan flow PROJECT",
-        (1, 3) => "  submit ID FROM SKILL TITLE",
-        (1, 5) => "Board and handoff records",
-        (1, 6) => "stay separate from Flow.",
-        (1, 7) => "See kovan inbox for handoffs.",
-        _ => "",
+        // The command lines are typed as they stand, in every language.
+        (0 | 1, 2) => return "kovan flow PROJECT",
+        (0, 3) => return "  enroll NAME SKILL %PANE",
+        (1, 3) => return "  submit ID FROM SKILL TITLE",
+        (0, 1) => Msg::FlowEnroll,
+        (0, 5) => Msg::FlowSameServer,
+        (1, 1) => Msg::FlowStart,
+        (1, 5) => Msg::FlowApart,
+        (1, 6) => Msg::FlowSeparate,
+        (1, 7) => Msg::FlowHandoffs,
+        _ => return "",
     }
+    .text(lang)
 }
 
 pub(super) fn run(
@@ -174,6 +180,7 @@ pub(super) fn run(
     mut request: impl FnMut(&[&str]) -> io::Result<Value>,
 ) -> io::Result<()> {
     super::session_name(project)?;
+    let lang = Lang::from_env();
     terminal::enable_raw_mode()?;
     let _screen = Screen;
     let mut out = io::stdout().lock();
@@ -229,10 +236,10 @@ pub(super) fn run(
         let focus = if detail { 2 } else { column };
         let mut pos = cursor[focus];
         if let Some(id) = &shown {
-            let lines = thread(&data, width)?;
+            let lines = thread(&data, width, lang)?;
             limit = lines.len().saturating_sub(page.max(1));
             pos = pos.min(limit);
-            heading = format!(" {id}  /  {project}    THREAD");
+            heading = fill(Msg::FlowThread.text(lang), &[id, project]);
             for i in 0..page {
                 queue!(frame, MoveTo(0, (i + 1) as u16))?;
                 let line = lines.get(pos + i).map_or("", String::as_str);
@@ -248,7 +255,7 @@ pub(super) fn run(
                 .iter()
                 .map(|w| w["unread"].as_u64().unwrap_or_default())
                 .fold(0, u64::saturating_add);
-            heading.push_str(&format!("    {unread} UNREAD"));
+            heading.push_str(&fill(Msg::FlowUnread.text(lang), &[&unread.to_string()]));
             let left = match (width, column) {
                 (75.., _) => (width / 3).clamp(32, 45),
                 (_, 0) => width,
@@ -262,8 +269,12 @@ pub(super) fn run(
                     }
                     let list = lists[c];
                     if i == 0 {
-                        let name = if c == 0 { "WORKERS" } else { "TASKS" };
-                        let suffix = if c == 0 { "   MAIL · NAME@PID" } else { "" };
+                        let (name, suffix) = if c == 0 {
+                            (Msg::FlowWorkers, Msg::FlowMail.text(lang))
+                        } else {
+                            (Msg::FlowTasks, "")
+                        };
+                        let name = name.text(lang);
                         let text = format!(" {name}  {}{suffix}", list.len());
                         let color = if c == column { GOLD } else { MUTED };
                         cell(&mut frame, &text, w, color, true)?;
@@ -273,8 +284,8 @@ pub(super) fn run(
                     let index = selected.saturating_add(2).saturating_sub(page) + i - 1;
                     let picked = index == selected && c == column && !list.is_empty();
                     let (text, color) = match list.get(index) {
-                        Some(row) => item(row, c == 0),
-                        None if list.is_empty() => (empty_hint(c, i).into(), MUTED),
+                        Some(row) => item(row, c == 0, lang),
+                        None if list.is_empty() => (empty_hint(c, i, lang).into(), MUTED),
                         _ => (String::new(), MUTED),
                     };
                     let mark = if picked { "▌" } else { " " };
@@ -284,12 +295,12 @@ pub(super) fn run(
         }
         if let Some(error) = &stale {
             // First, so a narrow terminal cannot clip the warning away.
-            heading = format!(" STALE, retrying (r now): {error}   ·{heading}");
+            heading = fill(Msg::FlowStale.text(lang), &[error, &heading]);
         }
         queue!(frame, MoveTo(0, 0))?;
         cell(&mut frame, &heading, width, GOLD, false)?;
         if height > 1 {
-            let keys = key_hint(focus, jobs.is_empty(), page);
+            let keys = key_hint(focus, jobs.is_empty(), page, lang);
             queue!(frame, MoveTo(0, (height - 1) as u16))?;
             cell(&mut frame, keys, width, MUTED, false)?;
         }
@@ -348,34 +359,79 @@ mod tests {
     #[test]
     fn a_three_row_desk_asks_for_room_instead_of_offering_enter() {
         // #67: at three rows (page 1) no task row is drawn and Enter is ignored.
-        assert!(!key_hint(1, false, 1).contains("Enter"));
-        assert!(key_hint(1, false, 1).contains("Enlarge"));
-        assert!(key_hint(0, false, 1).contains("Enlarge"));
-        assert!(key_hint(1, false, 2).contains("Enter Open"));
-        assert!(key_hint(2, false, 1).contains("Esc Back"));
+        let hint = |focus, page| key_hint(focus, false, page, Lang::En);
+        assert!(!hint(1, 1).contains("Enter"));
+        assert!(hint(1, 1).contains("Enlarge"));
+        assert!(hint(0, 1).contains("Enlarge"));
+        assert!(hint(1, 2).contains("Enter Open"));
+        assert!(hint(2, 1).contains("Esc Back"));
+        assert!(!key_hint(1, false, 1, Lang::Tr).contains("Enter"));
     }
 
     #[test]
     fn empty_flow_offers_distinct_actions() {
-        assert!(empty_hint(0, 3).contains("enroll"));
-        assert!(empty_hint(1, 3).contains("submit"));
-        assert!(empty_hint(1, 7).contains("inbox"));
+        for lang in [Lang::En, Lang::Tr] {
+            assert!(empty_hint(0, 3, lang).contains("enroll"));
+            assert!(empty_hint(1, 3, lang).contains("submit"));
+            assert!(empty_hint(1, 7, lang).contains("inbox"));
+        }
+    }
+
+    #[test]
+    fn the_turkish_view_leaves_no_english_word() {
+        let job = json!({"id":"a7","title":"Kart","origin":"ali","worker":"","state":"waiting","review":super::super::NO_VERSION,
+            "subject":"9f","attempt":2,"events":[],"pin":{"server":419}});
+        let all = |lang| {
+            let mut text = thread(&job, 90, lang).unwrap();
+            text.push(item(&job, false, lang).0);
+            for state in ["idle", "working", "blocked", "unknown", "stale"] {
+                let row = json!({"server":419,"name":"ali","skill":"kart","state":state,"stale":state == "stale"});
+                text.push(item(&row, true, lang).0);
+            }
+            for page in [1, 9] {
+                for (focus, none) in [(0, false), (1, false), (1, true), (2, false)] {
+                    text.push(key_hint(focus, none, page, lang).into());
+                }
+            }
+            for (column, row) in [(0, 1), (0, 5), (1, 1), (1, 5), (1, 6), (1, 7)] {
+                text.push(empty_hint(column, row, lang).into());
+            }
+            for key in [
+                Msg::FlowWorkers,
+                Msg::FlowTasks,
+                Msg::FlowMail,
+                Msg::FlowUnread,
+                Msg::FlowThread,
+                Msg::FlowStale,
+            ] {
+                text.push(key.text(lang).into());
+            }
+            text.join("\n")
+        };
+        let left = crate::i18n::untranslated(
+            &all(Lang::En),
+            &all(Lang::Tr),
+            &["Kart", "kart", "ali", "Flow", "inbox"],
+        );
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]
     fn waiting_and_assigned_recipients_are_explicit() {
         let mut job = json!({"worker":"","state":"waiting","events":[],"pin":null});
-        assert!(item(&job, false).0.contains("Unassigned"));
-        assert!(thread(&job, 80).unwrap()[1].contains("To Unassigned"));
+        assert!(item(&job, false, Lang::En).0.contains("Unassigned"));
+        assert!(thread(&job, 80, Lang::En).unwrap()[1].contains("To Unassigned"));
         job["worker"] = json!("alice");
         job["pin"] = json!({"server":419});
-        let lines = thread(&job, 80).unwrap();
+        let lines = thread(&job, 80, Lang::En).unwrap();
         assert!(lines[1].contains("To alice"));
         assert!(lines[2].contains("PID 419"));
-        assert!(
-            item(&json!({"server":419,"name":"alice","stale":true}), true)
-                .0
-                .contains("alice@419")
-        );
+        assert!(item(
+            &json!({"server":419,"name":"alice","stale":true}),
+            true,
+            Lang::En
+        )
+        .0
+        .contains("alice@419"));
     }
 }

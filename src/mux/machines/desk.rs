@@ -1,6 +1,7 @@
 //! Multi-machine presentation has a private view server. The right pane
 //! only ever runs a welcome screen or a KOVAN/SSH attachment client.
 use super::{load, Machine, Pin, Row};
+use crate::i18n::{Lang, Msg};
 use crate::{mux::Mux, rail::Item};
 use std::{
     env, fs,
@@ -12,13 +13,14 @@ use std::{
 };
 
 fn links(routes: &[Machine]) -> Vec<crate::rail::MachineLink> {
+    let lang = Lang::from_env();
     routes
         .iter()
         .map(|m| crate::rail::MachineLink {
             name: m.name.clone(),
             section: m.colony.map(|c| match c {
-                super::Colony::Ours => "OUR COLONIES",
-                super::Colony::Outside => "OUTSIDE COLONIES",
+                super::Colony::Ours => Msg::OurColonies.text(lang),
+                super::Colony::Outside => Msg::OutsideColonies.text(lang),
             }),
             external: m.ssh.is_some(),
             input: m.input,
@@ -244,7 +246,6 @@ impl Probe {
     }
     /// The placeholder in a given language (#175): the words come from the catalog.
     fn placeholder_in(&self, lang: crate::i18n::Lang) -> Option<(String, &'static str)> {
-        use crate::i18n::Msg;
         match self {
             Probe::Connecting => Some((Msg::Connecting.text(lang).into(), "unknown")),
             Probe::Failed(_, None) => Some((Msg::NoConnection.text(lang).into(), "offline")),
@@ -273,7 +274,6 @@ fn reason(kind: io::ErrorKind) -> &'static str {
 }
 /// Why a host is offline, in a given language (#175).
 fn reason_in(kind: io::ErrorKind, lang: crate::i18n::Lang) -> &'static str {
-    use crate::i18n::Msg;
     match kind {
         io::ErrorKind::ConnectionRefused => Msg::SshRefused,
         io::ErrorKind::TimedOut => Msg::Timeout,
@@ -318,8 +318,8 @@ impl Host {
         let snapshot = self.latest.lock().unwrap();
         let heading = match (&*snapshot, self.route.current_route()) {
             (Probe::Ready(_), Some(alias)) => {
-                let via = crate::i18n::Msg::ViaRoute.text(crate::i18n::Lang::from_env());
-                format!("{machine} · {via} {alias}")
+                let via = Msg::ViaRoute.text(Lang::from_env());
+                format!("{machine} · {}", crate::i18n::fill(via, &[alias]))
             }
             (Probe::Failed(error, _), Some(_)) => format!("{machine} · {error}"),
             _ => snapshot.heading(machine),
@@ -609,9 +609,10 @@ mod tests {
         let outside: Machine = toml::from_str("name='partner'\ncolony='outside'").unwrap();
         let links = links(&[own, outside]);
         assert!(links[0].external && !links[0].input);
-        assert_eq!(links[0].section, Some("OUR COLONIES"));
+        let lang = Lang::from_env();
+        assert_eq!(links[0].section, Some(Msg::OurColonies.text(lang)));
         assert!(!links[1].external && !links[1].input);
-        assert_eq!(links[1].section, Some("OUTSIDE COLONIES"));
+        assert_eq!(links[1].section, Some(Msg::OutsideColonies.text(lang)));
     }
 
     fn host(probe: Probe) -> Host {
@@ -637,7 +638,12 @@ mod tests {
             .connected(1, std::time::Instant::now());
         let mut out = Vec::new();
         endpoint.append(&mut out, "");
-        assert_eq!(out[0].group, "east · via wifi");
+        let via = |lang| crate::i18n::fill(Msg::ViaRoute.text(lang), &["wifi"]);
+        assert_eq!(out[0].group, format!("east · {}", via(Lang::from_env())));
+        assert_eq!(
+            [via(Lang::En), via(Lang::Tr)],
+            ["via wifi", "wifi üzerinden"]
+        );
         assert_eq!(out[0].key, "east/-");
     }
 
@@ -647,21 +653,21 @@ mod tests {
         let mut out = Vec::new();
         host(Probe::default()).append(&mut out, "");
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].label, "Connecting…");
+        assert_eq!(out[0].label, Msg::Connecting.text(Lang::from_env()));
         assert_ne!(out[0].state, "offline");
 
         let mut out = Vec::new();
         host(Probe::Failed(io::ErrorKind::Other.into(), None)).append(&mut out, "");
         assert_eq!(
             (out[0].label.as_str(), out[0].state.as_str()),
-            ("No connection", "offline")
+            (Msg::NoConnection.text(Lang::from_env()), "offline")
         );
 
         let mut out = Vec::new();
         host(Probe::Ready(Vec::new())).append(&mut out, "");
         assert_eq!(
             (out[0].label.as_str(), out[0].state.as_str()),
-            ("No panes", "empty")
+            (Msg::NoPanes.text(Lang::from_env()), "empty")
         );
     }
 
@@ -672,14 +678,15 @@ mod tests {
         let never = Probe::record(Err(io::ErrorKind::TimedOut.into()), &mut seen);
         let mut out = Vec::new();
         host(never).append(&mut out, "");
-        assert_eq!(out[0].group, "east · timeout");
+        let lang = Lang::from_env();
+        assert_eq!(out[0].group, format!("east · {}", Msg::Timeout.text(lang)));
         assert_eq!(
             (
                 out[0].label.as_str(),
                 out[0].state.as_str(),
                 out[0].key.as_str()
             ),
-            ("No connection", "offline", "east/-")
+            (Msg::NoConnection.text(lang), "offline", "east/-")
         );
 
         assert!(matches!(
@@ -691,14 +698,23 @@ mod tests {
         let lost = Probe::record(Err(io::ErrorKind::ConnectionRefused.into()), &mut seen);
         let mut out = Vec::new();
         host(lost).append(&mut out, "");
-        assert_eq!(out[0].group, "east · ssh refused");
+        assert_eq!(
+            out[0].group,
+            format!("east · {}", Msg::SshRefused.text(lang))
+        );
+        let gone = Msg::NoConnection.text(lang);
+        let seen = Msg::LastSeen.text(lang);
         assert_eq!(
             (
                 out[0].label.as_str(),
                 out[0].state.as_str(),
                 out[0].key.as_str()
             ),
-            ("No connection · last seen 03:41Z", "offline", "east/-")
+            (
+                format!("{gone} · {seen} 03:41Z").as_str(),
+                "offline",
+                "east/-"
+            )
         );
         // #175: the same rows in Turkish.
         let tr = crate::i18n::Lang::Tr;

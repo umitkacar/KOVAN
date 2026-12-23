@@ -1,6 +1,7 @@
 //! Start one new terminal from an explicit user action. Never type into an existing pane.
 use super::{home, journal, valid_id, Mux};
 use crate::detect;
+use crate::i18n::{fill, Lang, Msg};
 use std::{
     env,
     io::{self, IsTerminal, Write},
@@ -37,7 +38,7 @@ const SHARING_FORMAT: &str = concat!(
 /// Claude or Codex pane whose working directory is `folder`, a folder inside it, or a
 /// folder that contains it. The agent comes from `@kovan-agent`, else the command, else the
 /// pane's process (the same order as `kovan list`).
-fn shared_row(row: &str, folder: &Path) -> Option<String> {
+fn shared_row(row: &str, folder: &Path, lang: Lang) -> Option<String> {
     let [dead, sidebar, tag, command, pid, session, pane, path] =
         row.splitn(8, '\t').collect::<Vec<_>>()[..]
     else {
@@ -54,25 +55,28 @@ fn shared_row(row: &str, folder: &Path) -> Option<String> {
     let place = if other == folder {
         ""
     } else if other.starts_with(folder) {
-        " (in a subfolder)"
+        Msg::LaunchBelow.text(lang)
     } else if folder.starts_with(&other) {
-        " (in a parent folder)"
+        Msg::LaunchAbove.text(lang)
     } else {
         return None;
     };
-    Some(format!("{kind} in {session} {pane}{place}"))
+    Some(fill(
+        Msg::LaunchWhere.text(lang),
+        &[kind, session, pane, place],
+    ))
 }
 
 /// #39: the panes of a `SHARING_FORMAT` listing that share `folder` (see `shared_row`), and
 /// how many rows are not pane rows at all. A row with too few fields means tmux did not
 /// print the format as asked, so it must not pass for "no agent here".
-fn shared_rows(rows: &str, folder: &Path) -> (Vec<String>, usize) {
+fn shared_rows(rows: &str, folder: &Path, lang: Lang) -> (Vec<String>, usize) {
     let mut shared = Vec::new();
     let mut unread = 0;
     for row in rows.lines().filter(|row| !row.is_empty()) {
         if row.matches('\t').count() < 7 {
             unread += 1;
-        } else if let Some(found) = shared_row(row, folder) {
+        } else if let Some(found) = shared_row(row, folder, lang) {
             shared.push(found);
         }
     }
@@ -81,26 +85,22 @@ fn shared_rows(rows: &str, folder: &Path) -> (Vec<String>, usize) {
 
 /// #39: what the preview says about a pane listing of the personal server. No server means
 /// nothing to say; a failed listing or an unreadable row is said, never dropped.
-fn sharing_notice(listed: io::Result<String>, folder: &Path) -> String {
+fn sharing_notice(listed: io::Result<String>, folder: &Path, lang: Lang) -> String {
     let rows = match listed {
         Ok(rows) => rows,
         Err(e) if e.kind() == io::ErrorKind::NotConnected => return String::new(),
-        Err(e) => return format!("Could not check this folder for other agents: {e}\n\n"),
+        Err(e) => return fill(Msg::LaunchUnchecked.text(lang), &[&e.to_string()]),
     };
-    let (shared, unread) = shared_rows(&rows, folder);
+    let (shared, unread) = shared_rows(&rows, folder, lang);
     let warning = if shared.is_empty() {
         String::new()
     } else {
-        format!(
-            "Warning: an agent is open in this folder: {}.\n\
-             Two agents in one folder can overwrite each other's files.\n\n",
-            shared.join(", ")
-        )
+        fill(Msg::LaunchShared.text(lang), &[&shared.join(", ")])
     };
     let unreadable = if unread == 0 {
         String::new()
     } else {
-        format!("Could not read {unread} pane(s) while checking for other agents.\n\n")
+        fill(Msg::LaunchUnread.text(lang), &[&unread.to_string()])
     };
     warning + &unreadable
 }
@@ -108,7 +108,7 @@ fn sharing_notice(listed: io::Result<String>, folder: &Path) -> String {
 /// #39: the preview notice for `folder` from the panes of the personal server.
 fn sharing(mux: &Mux, folder: &Path) -> String {
     let listed = mux.query(SHARING_QUERY);
-    sharing_notice(listed, folder)
+    sharing_notice(listed, folder, Lang::from_env())
 }
 
 pub(super) const SHARING_QUERY: &[&str] = &["-N", "list-panes", "-a", "-F", SHARING_FORMAT];
@@ -138,21 +138,22 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
         socket: vec!["-L".into(), "kovan".into()],
         anchor: None,
     };
-    println!("\nKOVAN  /  New task\n\n  Program  {exe}\n  Folder   {dir}\n  Task     {task}\n");
+    let lang = Lang::from_env();
+    println!("{}", fill(Msg::LaunchCard.text(lang), &[&exe, dir, task]));
     if agent != "shell" {
         print!("{}", sharing(&mux, &folder));
     }
     if agent == "shell" {
-        println!("The shell opens with a task label only.");
+        println!("{}", Msg::LaunchShell.text(lang));
     } else {
-        println!("The task becomes the initial prompt. The provider may charge for this run.");
+        println!("{}", Msg::LaunchAgent.text(lang));
     }
-    print!("Press Enter to launch or type q and Enter to cancel. ");
+    print!("{}", Msg::LaunchAsk.text(lang));
     io::stdout().flush()?;
     let mut line = String::new();
     io::stdin().read_line(&mut line)?;
     if !matches!(line.as_str(), "\n" | "\r\n") {
-        println!("Cancelled.");
+        println!("{}", Msg::LaunchCancelled.text(lang));
         return Ok(());
     }
     let lock = Mux::launch_lock()?;
@@ -191,7 +192,7 @@ pub(super) fn run(agent: &str, dir: &str, title: &str) -> io::Result<()> {
         .ok_or_else(|| {
             io::Error::other("Could not identify the new session. Inspect Home before retrying.")
         })?;
-    println!("Created {name} {pane}. Work start is unconfirmed.");
+    println!("{}", fill(Msg::LaunchCreated.text(lang), &[&name, pane]));
     mux.anchor = Some(format!("{sid}:"));
     mux.task(pane, task)?;
     if agent != "shell" {
@@ -329,39 +330,44 @@ mod tests {
         let below = sub.to_str().unwrap();
         let live = |tag, cmd, path| row(["0", "0", tag, cmd, "1", "s", "%1", path]);
         assert_eq!(
-            shared_row(&live("codex", "sleep", here), &dir).as_deref(),
+            shared_row(&live("codex", "sleep", here), &dir, Lang::En).as_deref(),
             Some("codex in s %1")
         );
         assert_eq!(
-            shared_row(&live("", "claude", here), &dir).as_deref(),
+            shared_row(&live("", "claude", here), &dir, Lang::En).as_deref(),
             Some("claude in s %1")
         );
         assert_eq!(
-            shared_row(&live("claude", "2.1.332", below), &dir).as_deref(),
+            shared_row(&live("claude", "2.1.332", below), &dir, Lang::En).as_deref(),
             Some("claude in s %1 (in a subfolder)")
         );
         assert_eq!(
-            shared_row(&live("codex", "codex", here), &sub).as_deref(),
+            shared_row(&live("codex", "codex", here), &sub, Lang::En).as_deref(),
             Some("codex in s %1 (in a parent folder)")
         );
         // dead with a matching path, sidebar, no agent, other agents, short rows
         assert_eq!(
             shared_row(
                 &row(["1", "0", "codex", "codex", "1", "s", "%1", here]),
-                &dir
+                &dir,
+                Lang::En
             ),
             None
         );
         assert_eq!(
             shared_row(
                 &row(["0", "1", "codex", "codex", "1", "s", "%1", here]),
-                &dir
+                &dir,
+                Lang::En
             ),
             None
         );
-        assert_eq!(shared_row(&live("", "zsh", here), &dir), None);
-        assert_eq!(shared_row(&live("gemini", "gemini", here), &dir), None);
-        assert_eq!(shared_row("0\t0\tcodex", &dir), None);
+        assert_eq!(shared_row(&live("", "zsh", here), &dir, Lang::En), None);
+        assert_eq!(
+            shared_row(&live("gemini", "gemini", here), &dir, Lang::En),
+            None
+        );
+        assert_eq!(shared_row("0\t0\tcodex", &dir, Lang::En), None);
         let _ = std::fs::remove_dir(&sub);
     }
     /// A fresh, canonical directory for one test.
@@ -384,10 +390,10 @@ mod tests {
             row(["0", "0", "claude", "sleep", "0", "s", "%1", path])
         };
         // review item 4: "project-2" begins with the text "project" but is not inside it
-        assert_eq!(shared_row(&live(&twin), &real), None);
-        assert_eq!(shared_row(&live(&real), &twin), None);
+        assert_eq!(shared_row(&live(&twin), &real, Lang::En), None);
+        assert_eq!(shared_row(&live(&real), &twin, Lang::En), None);
         assert_eq!(
-            shared_row(&live(&real), &real).as_deref(),
+            shared_row(&live(&real), &real, Lang::En).as_deref(),
             Some("claude in s %1")
         );
         let _ = std::fs::remove_dir_all(&root);
@@ -400,30 +406,30 @@ mod tests {
         let dead = row(["1", "0", "codex", "sleep", "0", "s", "%2", here]);
         // no server, or no matching pane: nothing to say
         let gone = std::io::Error::new(std::io::ErrorKind::NotConnected, "no server");
-        assert!(sharing_notice(Err(gone), &root).is_empty());
-        let quiet = sharing_notice(Ok(format!("{dead}\n\n")), &root);
+        assert!(sharing_notice(Err(gone), &root, Lang::En).is_empty());
+        let quiet = sharing_notice(Ok(format!("{dead}\n\n")), &root, Lang::En);
         assert!(quiet.is_empty());
         // review item 6: any other failure is said
-        let failed = sharing_notice(Err(std::io::Error::other("unknown flag")), &root);
+        let failed = sharing_notice(Err(std::io::Error::other("unknown flag")), &root, Lang::En);
         assert_eq!(
             failed,
             "Could not check this folder for other agents: unknown flag\n\n"
         );
-        let named = sharing_notice(Ok(format!("{dead}\n{agent}\n")), &root);
+        let named = sharing_notice(Ok(format!("{dead}\n{agent}\n")), &root, Lang::En);
         assert_eq!(
             named,
             "Warning: an agent is open in this folder: codex in s %1.\n\
              Two agents in one folder can overwrite each other's files.\n\n"
         );
         // review item 6: rows that are not pane rows are counted, a readable match is kept
-        let mixed = sharing_notice(Ok(format!("0_0_codex_sleep\n{agent}\n")), &root);
+        let mixed = sharing_notice(Ok(format!("0_0_codex_sleep\n{agent}\n")), &root, Lang::En);
         assert_eq!(
             mixed,
             "Warning: an agent is open in this folder: codex in s %1.\n\
              Two agents in one folder can overwrite each other's files.\n\n\
              Could not read 1 pane(s) while checking for other agents.\n\n"
         );
-        let lost = sharing_notice(Ok("0_0_codex_sleep\n0_0\n".into()), &root);
+        let lost = sharing_notice(Ok("0_0_codex_sleep\n0_0\n".into()), &root, Lang::En);
         assert_eq!(
             lost,
             "Could not read 2 pane(s) while checking for other agents.\n\n"

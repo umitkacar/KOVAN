@@ -263,11 +263,25 @@ const STATUS_RIGHT: &str = concat!(
     "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
     "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
 );
+/// The same line in Turkish, for whoever starts the session with Turkish words.
+const STATUS_RIGHT_TR: &str = concat!(
+    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+    "#[fg=colour220]kovan open#[fg=colour244]  Liste   }",
+    "#[fg=colour244]Ctrl-b d  Ayrıl  #[fg=colour220]%H:%M "
+);
+fn status_right() -> &'static str {
+    match crate::i18n::Lang::from_env() {
+        crate::i18n::Lang::En => STATUS_RIGHT,
+        crate::i18n::Lang::Tr => STATUS_RIGHT_TR,
+    }
+}
 // The line written before the hint existed. A resumed session is upgraded only from this exact value.
 const STATUS_RIGHT_BEFORE_HINT: &str = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
 const STATUS_RIGHT_LENGTH: &str = "48";
 const STATUS_RIGHT_LENGTH_BEFORE_HINT: &str = "38";
-const CLOSED_HINT: &str = "Sidebar closed. Run kovan open to bring it back";
+fn closed_hint() -> &'static str {
+    crate::i18n::Msg::SidebarClosed.text(crate::i18n::Lang::from_env())
+}
 
 fn sidebar_width(total: u16) -> u16 {
     ((total as u32 * 2 / 5) as u16)
@@ -1040,7 +1054,7 @@ impl Mux {
                         "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
                     ),
                     ("status-left-length", "36"),
-                    ("status-right", STATUS_RIGHT),
+                    ("status-right", status_right()),
                     ("status-right-length", STATUS_RIGHT_LENGTH),
                     ("window-status-current-style", "fg=colour220,bold"),
                     ("window-status-current-format", " #I #W "),
@@ -1132,7 +1146,8 @@ impl Mux {
             // `query` keeps trailing spaces must not decide the upgrade (#140 defect 8).
             let before = STATUS_RIGHT_BEFORE_HINT.trim_end();
             if fits && shown("status-right").is_ok_and(|value| value.trim_end() == before) {
-                self.query(&["set-option", "-t", &sid, "status-right", STATUS_RIGHT])?;
+                let line = status_right();
+                self.query(&["set-option", "-t", &sid, "status-right", line])?;
                 if ours {
                     self.query(&[
                         "set-option",
@@ -1547,7 +1562,8 @@ pub fn run() -> io::Result<()> {
             // `Mux::client` keeps TMUX_PANE and tmux shows the message to a client
             // of this pane's own session, not of the most recently used one.
             if exit == sidebar::Exit::Closed {
-                let _ = mux.query(&["display-message", "-d", "5000", "-t", id, CLOSED_HINT]);
+                let hint = closed_hint();
+                let _ = mux.query(&["display-message", "-d", "5000", "-t", id, hint]);
             }
         }
         _ => return Err(io::Error::other(help(crate::i18n::Lang::from_env()))),
@@ -1784,7 +1800,7 @@ mod tests {
         // #140 review, defect 2. The sidebar's closing hint is sent without -c, so
         // tmux picks the client through TMUX_PANE. A pane-local client must keep it.
         let removed = |mux: &Mux| {
-            let command = mux.client(&["display-message", CLOSED_HINT]);
+            let command = mux.client(&["display-message", closed_hint()]);
             let mut names: Vec<String> = command
                 .get_envs()
                 .filter(|(_, value)| value.is_none())
