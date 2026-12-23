@@ -24,6 +24,7 @@ cleanup() {
     for name in m1 m2 m3; do
         tmux -S "$socket_dir/$name" kill-session -t '=middle' 2>/dev/null || true
     done
+    tmux -S "$s" kill-session -t '=short' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=studio' 2>/dev/null || true
     tmux -S "$s" kill-session -t '=renamed' 2>/dev/null || true
 }
@@ -34,6 +35,7 @@ seen() {
         if tmux -S "$v" capture-pane -p -t "=$1:" 2>/dev/null | grep -F "$2" >/dev/null; then return 0; fi
         sleep .05
     done
+    tmux -S "$v" capture-pane -p -t "=$1:" >&2 || true
     fail "view $1 did not show $2"
 }
 # The terminal echoes input before cat necessarily reads the line. Wait
@@ -520,6 +522,129 @@ leaves() { # begins with marks or without, whether it has to ask
 leaves h at-once
 leaves l asks
 echo 'PASS  23 typing by hand leaves at once where a paste would have marks, and asks where it would not'
+
+# Shift and Page Up look back, for this view alone. The lines stand still while the pane writes on. Every other key only
+# comes back to the present: it could answer something that is not on the screen. A paste comes back and is sent whole.
+tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+    'stty raw -echo; for n in $(seq 1 300); do printf "\033[32mline-%03d\033[0m\r\n" "$n"; done; printf ASK; : > seen-back; while c=$(head -c 1); do printf "%s" "$c" >> seen-back; if [ "$c" = w ]; then for n in $(seq 301 340); do printf "line-%03d\r\n" "$n"; done; fi; done'
+seen shared ASK
+first=$(pin %0)
+start_one ASK
+top() { tmux -S "$v" capture-pane -p -t '=one:' | head -n 1; }
+present=$(top)
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e 1b 5b 35 3b 32 7e
+seen one 'lines back'
+past=$(top)
+[[ $past == line-* && $present == line-* && $((10#${past#line-})) -lt $((10#${present#line-} - 20)) ]] || fail "looking back: $present, then $past"
+[[ $(tmux -S "$v" capture-pane -e -p -t '=one:' | head -n 1) == *$'\033[32m'* ]] || fail "the past has no colours"
+[[ $(tmux -S "$s" display-message -pt %0 '#{pane_in_mode}') == 0 ]] || fail "looking back moved the pane of everybody"
+tmux -S "$s" send-keys -t %0 w
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t %0 | grep -q line-340; then break; fi
+    sleep .05
+done
+sleep .6
+[[ $(top) == "$past" ]] || fail "the past moved while the pane wrote on: $past, then $(top)"
+tmux -S "$v" send-keys -t '=one:' -H 1b
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' k
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' k
+# The wheel comes as reports that no key can make, three lines each. Down at the present it does nothing.
+for up in 6 9; do
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d
+    if [[ $up == 6 ]]; then tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 34 3b 35 3b 35 4d; fi
+    seen one "$up lines back"
+done
+for _ in 1 2 3 4 5; do tmux -S "$v" send-keys -t '=one:' -H 1b 5b 3c 36 35 3b 35 3b 35 4d; done
+seen one line-340
+for key in Enter Space Right y 1; do
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+    seen one 'lines back'
+    tmux -S "$v" send-keys -t '=one:' "$key"
+    seen one line-340
+done
+# Three arrows of a hand that a slow line delivers in one piece, and Enter behind: a menu has to see each of them. The
+# wheel down in the same read is not typed. The same out of the past, with the key that comes back in the same read. Then a paste
+# without marks out of the past, in one read with more than a hand types.
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 42 1b 5b 3c 36 35 3b 35 3b 35 4d 1b 5b 42 1b 5b 42
+tmux -S "$v" send-keys -t '=one:' -H 0d
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/seen-back") == *$'\r' ]]; then break; fi
+    sleep .05
+done
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 36 3b 32 7e 1b 5b 42 1b 5b 42
+tmux -S "$v" send-keys -t '=one:' Enter
+seen one line-340
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+seen one 'lines back'
+tmux -S "$v" send-keys -t '=one:' -l "do not begin in the middle of this line"
+got=$'wk\033[B\033[B\033[B\r\033[B\033[B\rdo not begin in the middle of this line'
+for _ in {1..100}; do
+    if [[ $(cat "$socket_dir/seen-back") == "$got" ]]; then break; fi
+    sleep .05
+done
+[[ $(cat "$socket_dir/seen-back") == "$got" ]] || fail "what the program got: $(od -c "$socket_dir/seen-back" | head -n 3)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+
+# The program clears its history while somebody looks back, as Claude Code does, or takes the other screen, and shows a menu.
+# Enter was meant for the text that was there. It only comes back, and the second one answers.
+for how in '\033[2J\033[3J\033[H' '\033[?1049h\033[2J\033[H'; do
+    tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
+        "stty raw -echo; for n in \$(seq 1 120); do printf 'line-%03d\r\n' \$n; done; printf ASK; head -c 1 > away; printf '${how}MENU'; exec cat > away"
+    seen shared ASK
+    first=$(pin %0)
+    start_one ASK
+    tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e
+    seen one 'lines back'
+    tmux -S "$s" send-keys -t %0 w
+    seen one MENU
+    seen one 'lines back'
+    tmux -S "$v" send-keys -t '=one:' Enter
+    for _ in {1..100}; do
+        if ! tmux -S "$v" capture-pane -p -t '=one:' | grep -F 'lines back' >/dev/null; then break; fi
+        sleep .05
+    done
+    [[ ! -s $socket_dir/away ]] || fail "a key for the past answered: $(od -c "$socket_dir/away" | head -n 1)"
+    tmux -S "$v" send-keys -t '=one:' Enter
+    for _ in {1..100}; do
+        if [[ -s $socket_dir/away ]]; then break; fi
+        sleep .05
+    done
+    [[ $(od -An -c "$socket_dir/away" | tr -d ' \n') == '\r' ]] || fail "the second Enter did not arrive"
+    tmux -S "$v" send-keys -t '=one:' C-]
+    gone one
+done
+
+# At its limit tmux drops a tenth of the history at once. The lines that somebody looks at stay where they are.
+tmux -S "$s" set-option -g history-limit 100
+short=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s short -x 72 -y 20 -c "$socket_dir" \
+    'stty raw -echo; for n in $(seq 1 125); do printf "line-%03d\r\n" "$n"; done; printf ASK; head -c 1; for n in $(seq 126 160); do printf "line-%03d\r\n" "$n"; done; printf DONE; exec cat')
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t "$short" | grep -q ASK; then break; fi
+    sleep .05
+done
+first=$(pin "$short")
+start_one ASK
+tmux -S "$v" send-keys -t '=one:' -H 1b 5b 35 3b 32 7e 1b 5b 35 3b 32 7e
+seen one 'lines back'
+past=$(top)
+tmux -S "$s" send-keys -t "$short" w
+for _ in {1..100}; do
+    if tmux -S "$s" capture-pane -p -t "$short" | grep -q DONE; then break; fi
+    sleep .05
+done
+sleep .6
+[[ $past == line-* && $(top) == "$past" ]] || fail "the past moved at the limit of the history: $past, then $(top)"
+tmux -S "$v" send-keys -t '=one:' C-]
+gone one
+tmux -S "$s" kill-session -t '=short'
+echo 'PASS  20 looking back moves this view alone, and a key goes back to the present'
 
 # The pane and its shell survive, but a foreground job exits with input
 # pending in the view. The returning shell reads inert data, never commands.
