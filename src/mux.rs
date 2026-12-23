@@ -12,6 +12,7 @@ mod machines;
 mod paint;
 mod past;
 mod preview;
+mod question;
 mod screens;
 mod snapshot;
 mod tasks;
@@ -32,6 +33,8 @@ use std::{
     time::Duration,
 };
 use wait_timeout::ChildExt;
+
+pub(crate) use inbox::clean;
 
 const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan                                Home outside tmux, sidebar inside tmux
@@ -59,8 +62,10 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
   kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Pane state and optional client bindings as JSON
   kovan [-L NAME | -S SOCKET] timeline PIN    What one agent did since it began, from its own hooks
+  kovan [-L NAME | -S SOCKET] question PIN    What one agent asks right now, as it stands on its screen
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Read the last lines (default 40, maximum 500)
   kovan classify --agent NAME [--title TITLE]   Read a visible screen from stdin
+  kovan classify --agent NAME --question        The question on a screen from stdin, or null
   kovan observe claude|codex            Project provider JSON from stdin without attaching
   kovan observe --catalog               List state names and evidence sources
   kovan observe --timeline SOURCE       Summarize ordered status samples for one subject
@@ -114,8 +119,10 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
   kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
   kovan [-L NAME | -S SOCKET] timeline PIN    Bir ajanın başladığından beri ne yaptığı, kendi kancalarından
+  kovan [-L NAME | -S SOCKET] question PIN    Bir ajanın şu anda ne sorduğu, ekranında yazdığı gibi
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Son satırları oku (varsayılan 40, en çok 500)
   kovan classify --agent NAME [--title TITLE]   Görünen ekranı standart girdiden oku
+  kovan classify --agent NAME --question        Standart girdideki ekranın sorusu, yoksa null
   kovan observe claude|codex            Standart girdiden sağlayıcı durumlarını oku
   kovan observe --catalog               Durum adlarını ve kanıt kaynaklarını listele
   kovan observe --timeline SOURCE       Tek bir hedefin sıralı durum kayıtlarını özetle
@@ -1443,6 +1450,7 @@ pub fn run() -> io::Result<()> {
                 option_env!("KOVAN_BUILD_ID"),
             )
         ),
+        ["classify", "--agent", agent, "--question"] => question::classify(agent)?,
         ["classify", "--agent", agent] | ["classify", "--agent", agent, "--title", _] => {
             let mut screen = String::new();
             io::stdin().take(1_048_577).read_to_string(&mut screen)?;
@@ -1470,6 +1478,7 @@ pub fn run() -> io::Result<()> {
         ["list"] => println!("{}", serde_json::to_string(&mux.list()?)?),
         ["snapshot", flags @ ..] => snapshot::run(&mux, flags)?,
         ["timeline", args @ ..] => timeline::run(&mux, args)?,
+        ["question", args @ ..] => question::run(&mux, args)?,
         ["preview", rest @ ..] => preview::run(&mux, rest)?,
         ["sidebar", origin] if mux.anchor.as_deref().is_some_and(|a| valid_id(a, '%')) => {
             let (sid, wid) = origin

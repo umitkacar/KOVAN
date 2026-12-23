@@ -1,0 +1,27 @@
+{
+ "hash": "d3db74dc0cc22e0fdabea1cbd0855c6f9b11db09d459ef778a411581b2740bd8",
+ "kind": "start",
+ "title": "New MCP server found in this project: lab",
+ "detail": "MCP servers may execute code or access system resources. All tool calls require approval. Learn\nmore in the MCP documentation.",
+ "command": "",
+ "choices": [
+  {
+   "n": null,
+   "label": "Use this MCP server",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Use this and all future MCP servers in this project",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Continue without using this MCP server",
+   "marked": true
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

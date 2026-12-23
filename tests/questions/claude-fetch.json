@@ -1,0 +1,27 @@
+{
+ "hash": "5ac48e17939307970b58e6d14ebae171c4c61bbb5c43ec2bea1898e761e14cbf",
+ "kind": "permission",
+ "title": "Fetch",
+ "detail": "Claude wants to fetch content from example.com\nurl: https://example.com/docs/cache\nprompt: What does it say about age?\nDo you want to allow Claude to fetch this content?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and don't ask again for example.com",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "No, and tell Claude what to do differently",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

@@ -1,0 +1,20 @@
+ output
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ touch out/list.txt && find ./build
+ │  ./dist ./coverage -type f -name
+ │  '*.map' -newer package.json -print0
+ │  | xargs -0 -n 20 grep -l
+ │  'sourceMappingURL' | sort | uniq -c
+ │  | sort -rn | head -40
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to
+      /home/someone/projects/2026/garden/
+      w/out from this project
+   3. Yes, and switch to auto mode ·
+      auto mode handles these prompts
+      for you
+   4. No
+ ↑ 3 more lines
+ tab to amend · esc to cancel

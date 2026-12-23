@@ -1,0 +1,22 @@
+{
+ "hash": "7a66a9c8d9f06b8803b1fcdd8522996b93f76924a04fdaecd9b129c5128b7405",
+ "kind": "permission",
+ "title": "Would you like to run the following\ncommand?",
+ "detail": "Environment: local\nReason: Count the maps that are\nnamed in the output",
+ "command": "touch out/list.txt && find ./build\n./dist ./coverage -type f -name\n'*.map' -newer package.json -print0\n| xargs -0 -n 20 grep -l\n'sourceMappingURL' | sort | uniq -c\n| sort -rn | head -40",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes, proceed (y)",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and don't ask again for\ncommands that start with `touch",
+   "marked": false
+  }
+ ],
+ "truncated": true,
+ "altered": false,
+ "source": "screen"
+}

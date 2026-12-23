@@ -1,0 +1,20 @@
+
+  Would you like to run the following
+  command?
+
+  Environment: local
+
+  Reason: Count the maps that are
+  named in the output
+
+  $ touch out/list.txt && find ./build
+  ./dist ./coverage -type f -name
+  '*.map' -newer package.json -print0
+  | xargs -0 -n 20 grep -l
+  'sourceMappingURL' | sort | uniq -c
+  | sort -rn | head -40
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for
+     commands that start with `touch
+  Press enter to confirm or esc to
+  cancel

@@ -6,6 +6,7 @@
 mod claude_capture;
 pub mod launcher;
 mod manifest;
+pub mod question;
 mod startup;
 
 pub fn canonical_agent(name: &str) -> Option<&'static str> {
@@ -353,7 +354,12 @@ pub fn classify_with_progress(
     if rule == "live_prompt_box" && capture.as_ref().is_some_and(|c| c.retry) {
         return ("unknown".into(), "last_turn_failed".into());
     }
-    refine(id, screen, title, progress, state, rule)
+    let read = refine(id, screen, title, progress, state, rule);
+    // The agent writes a part of its dialog, and a row of that can look like a turn that runs.
+    if id == "claude" && read.0 != "blocked" && question::claude_waits(screen) {
+        return ("blocked".into(), "known_dialog".into());
+    }
+    read
 }
 
 // Everything `classify` decides after the bundled rules have read the screen.
@@ -780,6 +786,41 @@ mod tests {
         // The words of the last row without a list of boxes.
         let list = format!("{rule}\n  Plugins\n  ❯ garden\n\n  space to toggle · esc to cancel\n");
         assert_ne!(classify("claude", &list, "").0, "blocked");
+    }
+
+    #[test]
+    fn a_row_like_a_turn_inside_a_dialog_hides_no_question() {
+        // A dialog that is known already keeps its name, also below a busy title.
+        let known = format!("{0}\n Bash command\n Install\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel", "─".repeat(80));
+        for title in ["", "⠂ Tidy the parser"] {
+            assert_eq!(
+                classify("claude", &known, title).1,
+                "bash_permission_prompt"
+            );
+        }
+        let (line, cut) = ("─".repeat(80), "╌".repeat(80));
+        let turn = "* Searching the tree…";
+        let command = format!(" Bash command\n {turn}\n{cut}\n make install\n{cut}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel");
+        let plan = format!(" Ready to code?\n{cut}\n {turn}\n{cut}\n{line}\n Would you like to proceed?\n ❯ 1. Yes\n   2. No\n\n ctrl+g to edit in VS Code · esc to cancel");
+        let ask = format!("  Ask · Store\n\n  Which one?\n  ❯ 1. SQLite\n       {turn}\n    2. Redis\n\n  space to toggle · esc to cancel");
+        for dialog in [command, plan, ask] {
+            for title in ["", "✳ Claude Code", "⠂ Tidy the parser"] {
+                let screen = format!("● Look:\n{line}\n{dialog}\n");
+                assert_eq!(
+                    classify("claude", &screen, title).0,
+                    "blocked",
+                    "{title}\n{screen}"
+                );
+            }
+            // The agent only prints it, and its own box or a turn that runs stands below.
+            for below in [
+                format!("{line}\n❯ \n{line}\n  ? for shortcuts"),
+                format!("✻ Cooking… (3s · esc to interrupt)\n\n{line}\n❯ \n{line}\n  ⏵⏵ accept edits on · esc to interrupt"),
+            ] {
+                let screen = format!("● It looks like this:\n{line}\n{dialog}\n\n{below}");
+                assert_ne!(classify("claude", &screen, "").0, "blocked", "{screen}");
+            }
+        }
     }
 
     #[test]

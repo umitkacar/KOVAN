@@ -1,0 +1,12 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /home/someone/projects/2026/garden/w
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

@@ -1,0 +1,27 @@
+{
+ "hash": "e93fe84ad6b3cf2ad1d9c0290248bf93d00331c180edb9590207f4404130d3f9",
+ "kind": "choice",
+ "title": "Ready to code?",
+ "detail": "Plant the garden\n1. Dig bed number 1\n2. Dig bed number 2\n3. Dig bed number 3\n4. Dig bed number 4\n5. Dig bed number 5\n6. Dig bed number 6\n7. Dig bed number 7\n8. Dig bed number 8\n9. Dig bed number 9\nWould you like to proceed?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes, and use auto mode",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, manually approve edits",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Tell Claude what to change\nshift+tab to approve with this feedback",
+   "marked": false
+  }
+ ],
+ "truncated": true,
+ "altered": false,
+ "source": "screen"
+}

@@ -1,0 +1,32 @@
+{
+ "hash": "898f68057d3eab839d275d2d18ddbf8f0c950a31662cb78e7608d55b455ed375",
+ "kind": "permission",
+ "title": "Bash command",
+ "detail": "Remove the build output\nDo you want to proceed?",
+ "command": "npm run clean -- --all",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and don’t ask again for: npm run *",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+   "marked": false
+  },
+  {
+   "n": 4,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

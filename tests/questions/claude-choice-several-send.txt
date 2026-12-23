@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/someone/projects/2026/garden/w
+
+
+❯ Please do this: CASE=many
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+  Ask · Checks
+
+  Which checks should run before a merge?
+    1. [ ] Format
+           Fast
+    2. [ ] Tests
+           Slow
+    3. [ ] Links
+           Needs the network
+    4. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

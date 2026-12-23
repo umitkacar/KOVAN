@@ -1,0 +1,27 @@
+{
+ "hash": "e2029f3bffc05ad1d719c09d272329af6abd0f99251be4e58f61233a528a0e24",
+ "kind": "choice",
+ "title": "Ask  Store   Age   Checks   Submit",
+ "detail": "Which store should the cache use?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "SQLite\nOne file, no server",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Redis\nShared between machines, needs a server that somebody has to run and to watch",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Type something else",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

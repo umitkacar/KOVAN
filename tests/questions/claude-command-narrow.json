@@ -1,0 +1,32 @@
+{
+ "hash": "38b1b9b38bf658974ab404191cdb04fcaefc5c09007432fb19fc9fbfbfc93c36",
+ "kind": "permission",
+ "title": "Do you want to proceed?",
+ "detail": "output\ntouch out/list.txt && find ./build\n ./dist ./coverage -type f -name\n '*.map' -newer package.json -print0\n | xargs -0 -n 20 grep -l\n 'sourceMappingURL' | sort | uniq -c\n | sort -rn | head -40",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and always allow access to\n/home/someone/projects/2026/garden/\nw/out from this project",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Yes, and switch to auto mode ·\nauto mode handles these prompts\nfor you",
+   "marked": false
+  },
+  {
+   "n": 4,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": true,
+ "altered": false,
+ "source": "screen"
+}

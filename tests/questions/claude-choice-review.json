@@ -1,0 +1,22 @@
+{
+ "hash": "1c13bef306d15a84e60fcd4a8f3e5f5465f8ce8a59e88093da592686279a59b8",
+ "kind": "choice",
+ "title": "Ask  Store ✔   Age ✔   Checks ✔   Submit",
+ "detail": "Store:   SQLite\nAge:     One hour\nChecks:  Format",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Submit answers",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Cancel",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

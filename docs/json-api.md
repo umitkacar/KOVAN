@@ -142,6 +142,46 @@ The identities are read before and after the screens. A pane that differs is lef
 
 A hook is a hint and not a proof. No dispatch, merge or approval may rest on it alone. <!-- src/mux/timeline.rs, src/observe/history.rs -->
 
+## `question`
+
+`kovan [-L|-S] question PIN` prints what one agent asks right now, taken from its screen. It reads only and answers nothing. The output is always JSON, `--json` is accepted. **It holds text of the agent, also commands and paths.** The pin and the process are compared before and after the screen is read, so no text of a pane that was replaced meanwhile comes out.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | 1. |
+| `captured_ms` | integer | The time of the reading, in Unix milliseconds. |
+| `pin`, `process` | object | As in [`snapshot`](#snapshot). |
+| `question` | object or null | `null`: on the screen that was just read KOVAN recognizes no question. It does not say that the agent works, or that nobody has to look: a form that KOVAN does not know can stand there. |
+
+When the present screen cannot be seen there is no answer, but exit 1 without JSON: the pane is gone or in copy mode, the agent itself shows an older part of the conversation, the screen could not be read, or no agent that KOVAN knows runs there.
+
+| Question field | Type | Meaning |
+| --- | --- | --- |
+| `hash` | string | Names the words of the question, see below. |
+| `kind` | string | `permission`: to run a command, to change a file or to use another tool. `choice`: the agent's own question, or a plan. `start`: a question before the first task. `unknown`: there is a question that KOVAN cannot take apart; then every text is empty, `choices` is empty and `truncated` is `true`. That is also the answer when words of the agent could be taken for the dialog itself. |
+| `title` | string | The heading of the dialog, without the hint of a key at its right end. When it is not on the screen, the row that asks. |
+| `detail` | string | All other rows between the heading and the choices, without empty ones and without the frame. The rows of an edit or of a plan are here. |
+| `command` | string | Only what the program itself sets apart as the command. |
+| `choices` | array | `n`: the number on the screen, or `null` where none stands. `label`: all rows of this choice. `marked`: the cursor is on it. |
+| `since_ms` | integer, optional | Since when it is open, in Unix milliseconds. Only from the agent's own [hooks](live-events.md), and only when they know exactly one open question that fits. |
+| `truncated` | bool | Something is missing: the dialog is higher than the screen, the program says that it left rows out or left out a choice, or a field was longer than 8192 bytes. |
+| `altered` | bool | Something was replaced by U+FFFD: a control character, a mark that turns the direction of the writing, or a character that nobody sees (U+00AD, U+200B, U+2060, U+FEFF, U+3164, U+2800 and the tags U+E0000 to U+E007F). The joiners U+200C and U+200D stay, because writing and emoji need them. |
+| `source` | string | `screen`. |
+
+A text that is not there is `""`. Rows are joined by a line feed. Each row stands on the screen as it is here, without the margin and the frame of the dialog. A command that the program itself has wrapped keeps those rows: on a screen nobody can tell a wrapped row from a new line. For the same reason do not put a blank between the rows of a label when you join them: the program can break a path in the middle of a word.
+
+**The hash names a question, not its asking**: the same command asked twice has the same hash. No answer may rest on the hash alone. All questions of the kind `unknown` share one hash, too.
+
+`hash` is the SHA-256, in lower-case hexadecimal, over `kind`, `title`, `detail`, `command` and then each `label`. Each of them is written as its length in bytes in decimal digits, `:` and its UTF-8 bytes. For a permission `Bash command` with the detail `Do you want to proceed?`, the command `echo ğ` and the choices `Yes` and `No` these bytes are
+
+```text
+10:permission12:Bash command23:Do you want to proceed?7:echo ğ3:Yes2:No
+```
+
+and the hash is `eba696dfe144fe56b697e7d7be0040119c53afa70917a33dedb57c7854689e95`.
+
+The screen belongs to the agent. What it writes there is a claim and not a proof, also in a dialog. <!-- src/mux/question.rs, src/detect/question.rs -->
+
 ## `preview`
 
 `kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]`
