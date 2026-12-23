@@ -712,6 +712,27 @@ mod tests {
     }
 
     #[test]
+    fn a_question_that_esc_declines_waits_for_somebody() {
+        // The screen of Claude Code 2.1.356 at its first start.
+        let rule = "─".repeat(40);
+        let asks = "  Make auto mode your default permission mode?\n\n  Auto mode lets Claude handle permission prompts\n  \
+                    automatically.\n\n  ❯ Yes, set auto mode as my default permission mode\n    No, keep manual mode\n";
+        let footer = "\n  enter to confirm · esc to decline\n";
+        assert_eq!(
+            classify("claude", &format!("{rule}\n{asks}{footer}"), ""),
+            ("blocked".into(), "live_question_to_decline".into())
+        );
+        // The same words in an answer above the field, in a sentence, or without a marked answer.
+        for quiet in [
+            format!("⏺ It said:\n{asks}{footer}\n{rule}\n❯ \n{rule}\n  ? for shortcuts"),
+            format!("{rule}\n{asks}\n  Press enter to confirm · esc to decline it."),
+            format!("{rule}\n  Make it the default?{footer}"),
+        ] {
+            assert_ne!(classify("claude", &quiet, "").0, "blocked", "{quiet}");
+        }
+    }
+
+    #[test]
     fn screen_dialogs_and_transcripts_override_busy_titles() {
         for (agent, screen, title, rule) in [
             (
