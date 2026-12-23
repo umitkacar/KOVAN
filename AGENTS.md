@@ -1,5 +1,7 @@
 # KOVAN repository responsibilities
 
+Installing KOVAN for somebody? Follow [docs/from-zero.md](docs/from-zero.md). The rest of this file is for whoever changes KOVAN itself.
+
 On 2026-12-16, the owner of [umitkacar/kovan-z](https://github.com/umitkacar/kovan-z)
 designated **kovan-master** as the sole maintainer responsible for KOVAN.
 This covers both the local repository and its GitHub remote. The maintainer

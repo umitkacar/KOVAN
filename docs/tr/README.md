@@ -19,9 +19,17 @@ Home ekranı ile `inbox` ve `wait` metin çıktılarında `blocked` için **SİZ
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
+```
+
+Yeni bir terminal açın:
+
+```sh
 kovan doctor
 kovan demo
 ```
+
+Satır satır anlatım: [Sıfırdan kurulum](from-zero.md).
 
 Türkçe sayfalar: [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md). Kurulum ayrıntıları İngilizce: [install](../install.md).
 

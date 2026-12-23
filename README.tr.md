@@ -55,6 +55,8 @@
 
 ## Hızlı başlangıç
 
+**Bunlara yabancı mısınız?** [Sıfırdan kurulum](docs/tr/from-zero.md) sizi Mac'te ya da Ubuntu'da satır satır götürür. İçinde Claude Code'a ya da Codex'e verebileceğiniz bir metin de var; kurulumu onlar yapar.
+
 macOS'ta sekmeler, bölmeler ve Toolbelt görünümleri için isteğe bağlı [iTerm2 önizlemesine](docs/iterm2.md#install-with-one-command) bakabilirsiniz.
 
 **API anahtarı olmadan deneyin.** Çevrimdışı tanıtım, ayrı bir tmux sunucusunda üç örnek terminal açar. Bilgisayarınızdaki örnek konuşmaları kullanır, hiçbir model sağlayıcısına bağlanmaz.
@@ -68,6 +70,17 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh |
 ```
 
 [Kurulum betiği](install.sh) önce gerekenleri denetler, sonra sabitlenmiş **0.9.0-alpha.5** kaynağını indirir, SHA-256 değerini doğrular, KOVAN ile tmux'u derler ve `doctor --smoke` çalıştırır. Yazdırdığı **Verified installation** yolunu kullanın. Varsayılan yerde eski bir kurulum varsa yenisi onun yanına kurulur, var olan komutunuz değişmez.
+
+Kabuk ayarlarınıza dokunmaz. Komutun yerini bir kez söyleyin, yeni bir terminal açın ve başlayın:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
+```
+
+```sh
+kovan demo                   # hesap istemeyen bir örnek
+cd ~/projem && kovan start   # kendi projeniz: içinde claude ya da codex yazın
+```
 
 Elinizdeki kaynağı derlemek için ayrı bir kurulum klasörü kullanın:
 

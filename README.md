@@ -56,6 +56,8 @@
 
 ## Quick start
 
+**New to this?** [From zero](docs/from-zero.md) takes you there line by line, on a Mac or on Ubuntu. It also has a text that you can give to Claude Code or Codex, and they install it.
+
 On macOS, see the [optional native iTerm2 preview](docs/iterm2.md#install-with-one-command) for tabs, splits and Toolbelt views.
 
 **Try it without an API key.** The offline demo opens three example terminals on a dedicated tmux server. It uses local sample conversations and never contacts a model provider.
@@ -73,6 +75,17 @@ The [installer](install.sh) checks prerequisites before downloading the pinned
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
+
+It changes no shell settings. Say once where the command is, open a new terminal, and start:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
+```
+
+```sh
+kovan demo                     # a sample, without an account
+cd ~/my-project && kovan start # your own: type claude or codex in it
+```
 
 To build the current checkout instead, use a separate installation directory.
 
