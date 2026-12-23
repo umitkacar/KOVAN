@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -141,6 +143,57 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cli("-S", self.socket, "timeline", gone).returncode,
                          self.kovan("-S", self.socket, "timeline", gone).returncode,
                          "a pin that is gone fails exactly as KOVAN fails")
+
+    # What Codex shows when it starts in a new folder: a made-up screen, as in KOVAN's own tests/questions.
+    CODEX_ASKS = (
+        "  Folder access\n"
+        "  /home/someone/projects/garden\n"
+        "\n"
+        "  Trust this folder? Codex can read, edit, and run files here, subject to your\n"
+        "  permission settings. Continue only if you trust these files.\n"
+        "\n"
+        "› 1. Trust and continue\n"
+        "  2. Go back\n"
+        "\n"
+        "  enter continue · esc back · ^c quit\n"
+    )
+
+    def test_verb_question_l258(self):
+        # docs/json-api.md `question`: read only, no consumer in the front end, so it passes through unchanged.
+        if "] question PIN" not in self.kovan("--help").stdout:
+            self.skipTest("NOT RUN: this kovan has no question verb")
+        self.started("t1")
+        agent, screen, script = self.dir / "codex", self.dir / "screen.txt", self.dir / "agent.sh"
+        shutil.copyfile("/bin/bash", agent)              # a stand-in with the name of the program
+        agent.chmod(0o755)
+        if sys.platform == "darwin":                     # macOS ends a copy of its own bash; signed again it runs
+            subprocess.run(["codesign", "-s", "-", "-f", str(agent)], capture_output=True, check=True, timeout=30)
+        screen.write_text(self.CODEX_ASKS, encoding="utf-8")
+        script.write_text(f"stty -echo; printf '\\033[H\\033[2J'; printf '%s' \"$(cat '{screen}')\"; while read -r _; do :; done\n")
+        made = self.core_cmd("-S", self.socket, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=t1:", f"'{agent}' '{script}'")
+        self.assertEqual(made.returncode, 0, made.stderr)
+
+        def pin(pane):
+            found = [p["pin"] for p in json.loads(self.kovan("-S", self.socket, "snapshot").stdout)["panes"]
+                     if p["pin"]["pane"] == int(pane.lstrip("%"))]
+            return ".".join(str(found[0][k]) for k in ("server", "started", "session", "window", "pane", "pid"))
+
+        asks = pin(made.stdout.strip())
+        for _ in range(100):
+            theirs = self.kovan("-S", self.socket, "question", asks)
+            if theirs.returncode == 0 and json.loads(theirs.stdout).get("question"):
+                break
+            time.sleep(0.05)
+        a, b = json.loads(self.cli("-S", self.socket, "question", asks).stdout), json.loads(theirs.stdout)
+        self.assertEqual((a.pop("captured_ms") > 0, b.pop("captured_ms") > 0), (True, True))
+        self.assertEqual(a, b, "the front end adds nothing and leaves nothing out")
+        self.assertEqual(a["version"], 1)
+        self.assertGreaterEqual(len(a["question"]["choices"]), 2)
+        shell = pin(self.ids_states(self.kovan("-S", self.socket, "-t", "t1", "list").stdout)[0][0])
+        for other in (shell, "1.1.1.1.999999.1"):
+            mine, theirs = self.cli("-S", self.socket, "question", other), self.kovan("-S", self.socket, "question", other)
+            self.assertEqual((mine.returncode, mine.stdout), (theirs.returncode, theirs.stdout), "no agent, or gone: as KOVAN")
+            self.assertEqual((mine.returncode, mine.stdout), (1, ""))
 
     def test_verb_wait_l265(self):
         self.started("t1")
