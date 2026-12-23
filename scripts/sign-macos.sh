@@ -26,6 +26,8 @@ CARGO_TARGET_DIR=$(mktemp -d "$TMPDIR/kovan-sign.XXXXXX")
 out=$CARGO_TARGET_DIR
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
 arch=$(uname -m)
+# A shell under Rosetta calls an Apple Silicon Mac x86_64.
+if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then arch=arm64; fi
 name="kovan-$version-Darwin-$arch"
 echo "Release commit $commit, version $version, build directory $out"
 

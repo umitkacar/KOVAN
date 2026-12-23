@@ -4,7 +4,10 @@ set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'Build the DMG on a Mac.' >&2; exit 2; }
 out=${1:?build directory}
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
-name="kovan-$version-Darwin-$(uname -m)"
+machine=$(uname -m)
+# A shell under Rosetta calls an Apple Silicon Mac x86_64.
+if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then machine=arm64; fi
+name="kovan-$version-Darwin-$machine"
 work=$(mktemp -d "$out/dmg.XXXXXX")
 (cd "$out/dist" && shasum -a 256 -c "$name.tar.gz.sha256")
 tar -xzf "$out/dist/$name.tar.gz" -C "$work"

@@ -5,7 +5,10 @@ kovan_install() (
     set -eu
     umask 077
     version='@VERSION@'
-    case "$(uname -s)-$(uname -m)" in
+    machine=$(uname -m)
+    # A shell under Rosetta calls an Apple Silicon Mac x86_64.
+    if [ "$(uname -s)" = Darwin ] && [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then machine=arm64; fi
+    case "$(uname -s)-$machine" in
         Linux-x86_64) sha='@LINUX@' ;;
         Darwin-arm64) sha='@DARWIN@' ;;
         *) echo "KOVAN requires Linux x86-64 or Apple Silicon. See the source guide." >&2; exit 2 ;;
@@ -20,7 +23,7 @@ kovan_install() (
     fi
     prefix=${KOVAN_PREFIX:-"$HOME/.local"}
     case "$prefix" in /*) ;; *) echo "An absolute KOVAN_PREFIX is required." >&2; exit 2 ;; esac
-    name="kovan-$version-$(uname -s)-$(uname -m)"
+    name="kovan-$version-$(uname -s)-$machine"
     if [ -n "${KOVAN_ARCHIVE_DIR:-}" ]; then
         case "$KOVAN_ARCHIVE_DIR" in /*) ;; *) echo "Use an absolute archive directory." >&2; exit 2 ;; esac
     fi
@@ -48,7 +51,9 @@ kovan_install() (
         printf '%s  %s\n' "$sha" "$name.tar.gz" | shasum -a 256 -c -
     fi
     tar -xzf "$name.tar.gz"
-    bash "$name/Install.command" "$prefix" </dev/null
+    # Without a prefix of the person the package decides, since another KOVAN may stand in the default place.
+    if [ -n "${KOVAN_PREFIX:-}" ]; then set -- "$prefix"; else set --; fi
+    bash "$name/Install.command" "$@" </dev/null
     printf 'Installer cache: %s\n' "$tmp"
 )
 kovan_install

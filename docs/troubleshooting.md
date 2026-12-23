@@ -207,13 +207,13 @@ Configuration and recovery for machines are covered in [Machine desk](machines.m
 | `Missing TOOL. This preview builds from source.` | The installer did not find a tool it needs. Nothing was installed | [Prepare the computer](install.md#install-from-source), then run the same command again |
 | `Rust 1.89 or newer is required. Update the active toolchain and retry.` | The Rust on PATH is older, for example Ubuntu's own | Install Rust with [rustup](https://rustup.rs), or `rustup update` |
 | `The downloaded source is not the pinned one. Nothing was installed.` | The download is damaged or not the release that the installer names | Run it again. If it repeats, do not install; [report it](https://github.com/umitkacar/kovan-z/issues) |
-| `Keeping the existing installation. Installing alongside it in PATH` | `~/.local/bin/kovan` exists already | Nothing to fix. Use the path of the `Verified installation:` line |
+| `Keeping the existing installation. Installing alongside it in PATH` | `~/.local/bin/kovan` exists already | Nothing to fix. Use the path that the installer names at its end |
 | `TMPDIR path is too long for the isolated tmux socket` (in `doctor --smoke`) | The program is installed, only its check failed: a tmux socket path must be short | `TMPDIR=/tmp "$HOME/.local/bin/kovan" doctor --smoke`, or the path of `Verified installation:`. Do not reinstall |
 | `kovan: command not found` after installing | The installer leaves PATH alone | `export PATH="$HOME/.local/bin:$PATH"`, or use the path of the `Verified installation:` line |
 | `missing KOVAN tmux core; run make core` | `kovan` cannot find its tmux next to it | Run `make core`, and keep `core/tmux` beside `release/kovan`, or `lib/kovan/tmux` beside `bin/kovan` |
 | Cargo fails offline | The dependency cache is empty | Run `cargo fetch --locked` once with network access |
 | `make core` stops on a missing `bison`, libevent or ncurses | Missing build packages | Install `bison`, `libevent-dev`, `libncurses-dev` and `pkg-config` |
-| `Installation conflict at PATH. Choose a fresh PREFIX.` | A different file already exists at the install path | Use a new `PREFIX`, for example one per version |
+| `Installation conflict at PATH. Choose a fresh PREFIX.` | A different file already exists at the prefix that you named | Use a new `PREFIX`, for example one per version, or name none: then it goes beside the other one |
 | `Expected an unlinked directory at PATH` | A directory of the prefix (`bin`, `lib/kovan`, `share/doc/kovan/VERSION` and their parents) is a symbolic link or a file | Install into a prefix made of real directories |
 | `Binary and source versions differ. Rebuild before installing.` | `kovan --version` does not match the version in `Cargo.toml` | Run `make` again, then `make install` |
 | `Invalid install source PATH` | A license or notice file of the checkout is missing, unreadable or a link | Restore the file from a clean checkout |

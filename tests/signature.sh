@@ -47,8 +47,11 @@ put(f"kovan-{version}-Darwin-arm64.dmg", b"koly".ljust(512, b"\0"))
 put(f"kovan_{version}-1_amd64.deb", b"!<arch>\n")
 PY
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' "$repo/Cargo.toml")
-case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64 | Darwin-arm64) archive="kovan-$version-$(uname -s)-$(uname -m).tar.gz" ;;
+machine=$(uname -m)
+# A shell under Rosetta calls an Apple Silicon Mac x86_64.
+if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then machine=arm64; fi
+case "$(uname -s)-$machine" in
+    Linux-x86_64 | Darwin-arm64) archive="kovan-$version-$(uname -s)-$machine.tar.gz" ;;
     *) fail "no release for this computer" ;;
 esac
 

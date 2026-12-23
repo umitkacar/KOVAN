@@ -5,7 +5,10 @@ fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 out=${1:?build directory}
 version=$(awk -F '"' '/^version = "/ {print $2; exit}' Cargo.toml)
-name="kovan-$version-$(uname -s)-$(uname -m)"
+machine=$(uname -m)
+# A shell under Rosetta calls an Apple Silicon Mac x86_64.
+if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then machine=arm64; fi
+name="kovan-$version-$(uname -s)-$machine"
 testroot=$(mktemp -d "${TMPDIR:-/tmp}/kv-pkg.XXXXXX")
 builder=$HOME
 export HOME="$testroot" XDG_STATE_HOME="$testroot/state" SHELL=/bin/sh
@@ -36,6 +39,24 @@ check_pair "$prefix"
 "$bundle/Install.command" >/dev/null
 check_pair "$HOME/.local"
 grep -q '=== crossterm ' "$prefix/share/doc/kovan/$version/licenses/Cargo-notices.txt"
+# Another KOVAN in the default place stays, and this one goes beside it. Twice, since a person may run it again.
+older="$testroot/older"
+mkdir -p "$older/.local/bin"
+printf '#!/bin/sh\necho older\n' > "$older/.local/bin/kovan"
+chmod 755 "$older/.local/bin/kovan"
+for _ in 1 2; do HOME="$older" "$bundle/Install.command" > "$testroot/log"; done
+grep -Fq "Installing alongside it in $older/.local/kovan-$version" "$testroot/log" || fail
+[[ $("$older/.local/bin/kovan") == older && ! -e $older/.local/lib ]] || fail
+check_pair "$older/.local/kovan-$version"
+# A prefix that the person names is taken by its word.
+if HOME="$older" "$bundle/Install.command" "$older/.local" > "$testroot/log" 2>&1; then fail; fi
+grep -q 'Installation conflict' "$testroot/log"
+echo 'PASS another installation is kept'
+if [[ $name == *-Darwin-arm64 ]] && arch -x86_64 /usr/bin/true 2>/dev/null; then
+    arch -x86_64 /bin/bash "$bundle/Install.command" "$testroot/rosetta" >/dev/null
+    check_pair "$testroot/rosetta"
+    echo 'PASS the shell runs under Rosetta'
+fi
 printf 'changed' >> "$bundle/release/kovan"
 if "$bundle/Install.command" "$testroot/bad" > "$testroot/log" 2>&1; then exit 1; fi
 [[ ! -e $testroot/bad ]] || fail
