@@ -884,11 +884,11 @@ tmux -S "$v" send-keys -t '=one:' C-]
 gone one
 echo 'PASS  25 a pane gets the size of the view that is used, while nobody else looks at it'
 # With --sight the terminal around the view says whether somebody sees it. Nobody: one look in five seconds, and nothing of
-# the words reaches the pane. Somebody again: at once.
+# the words reaches the pane. Somebody again: at once. With --fit, and the pane has the size already: it rests all the same.
 dark=$(tmux -S "$s" new-session -d -P -F '#{pane_id}' -s unseen -x 72 -y 20 -c "$socket_dir" 'stty raw -echo; printf ASK; exec cat > unseen')
 tty=$(tmux -S "$s" display-message -p -t "$dark" '#{pane_tty}')
 tmux -S "$v" new-session -d -s one -x 72 -y 20 /usr/bin/env -u TMUX -u TMUX_PANE \
-    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --sight --last
+    "$bin" -S "$s" machine-join "$(pin "$dark")" --interactive --own-window --fit --sight --last
 seen one ASK
 tmux -S "$v" pipe-pane -t '=one:' "cat > '$socket_dir/quiet'"
 says() { tmux -S "$v" send-keys -t '=one:' -H 1b 5b "$1" 74; }

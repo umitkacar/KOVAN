@@ -892,6 +892,8 @@ impl Fit {
         // would keep the size when it is closed.
         let small = size.0 < 40 || size.1 < 10;
         if small || pane == (size.0.into(), size.1.into()) {
+            // There is nothing to ask for this size any more. If somebody changes the pane later, only typing asks again.
+            self.asked.get_or_insert(now);
             return false;
         }
         let due = match self.asked {
@@ -2087,13 +2089,22 @@ mod tests {
         assert!(fit.due(large, pane, true, at(5001)));
         assert!(!fit.due(large, pane, true, at(5900)));
         assert!(fit.due(large, pane, true, at(6002)));
-        // It fits, or our terminal is no place to work in.
+        // It fits, or our terminal is no place to work in. Then there is nothing to wait for, and the view may rest.
         assert!(!fit.due(large, (200, 50), true, at(9000)));
         for size in [(0, 0), (39, 50), (200, 9)] {
-            assert!(!fit.due(size, pane, true, at(9001)));
+            assert!(!fit.due(size, pane, true, at(9001)) && !fit.waits());
             assert!(!fit.due(size, pane, true, at(19_000)));
         }
-        assert!(!fit.due(small, pane, true, at(20_000)));
+        assert!(!fit.due(small, pane, true, at(20_000)) && !fit.waits());
+        // A pane that has the size from the beginning, for example because an agent is opened again. When another view gives
+        // it another size later, that one keeps it until somebody types here.
+        let mut fit = Fit::new(start);
+        assert!(!fit.due(small, pane, false, at(0)) && !fit.waits());
+        assert!(!fit.due(small, (100, 30), false, at(5000)) && !fit.waits());
+        assert!(fit.due(small, (100, 30), true, at(5001)));
+        // Another size, and back to the one that the pane has.
+        assert!(!fit.due(large, pane, false, at(9000)) && fit.waits());
+        assert!(!fit.due(small, pane, false, at(9050)) && !fit.waits());
     }
 
     #[test]
