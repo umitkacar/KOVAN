@@ -28,6 +28,8 @@ if printf '  Earlier messages available\n' | "$bin" classify --agent codex --que
 mkdir -p "$dir/bin"
 cp /bin/bash "$dir/bin/claude"
 cp /bin/bash "$dir/bin/codex"
+# macOS ends a copy of its own bash at once; signed again, here, it runs.
+if [[ $(uname) == Darwin ]]; then codesign -s - -f "$dir/bin/claude" "$dir/bin/codex" 2>/dev/null; fi
 cat > "$dir/agent.sh" <<'EOF'
 stty -echo
 echo $$ > "$1.pid"
