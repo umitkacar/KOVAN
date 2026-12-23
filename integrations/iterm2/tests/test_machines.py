@@ -14,8 +14,11 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
 from kovan_iterm2 import machines as mm  # noqa: E402
-from kovan_iterm2.core_link import LinkError  # noqa: E402
+from kovan_iterm2.core_link import LinkError, checked_core  # noqa: E402
+from tests.test_core_link import installed_kovan  # noqa: E402
 
+KOVAN = installed_kovan()
+NEEDS_KOVAN = "NOT RUN: no installed kovan with its core on PATH"
 
 _TEMPS = []
 
@@ -46,12 +49,15 @@ def local_probe(argv, **kwargs):
 
 
 
+@unittest.skipUnless(KOVAN, NEEDS_KOVAN)
 class Load(unittest.TestCase):
+    """The installed KOVAN reads the file; the front end takes its answer."""
+
     def setUp(self):
         self.root = private_dir("km-")
 
     def load(self, text):
-        return mm.load(write(self.root / "machines.toml", text))
+        return mm.load(write(self.root / "machines.toml", text), KOVAN)
 
     def test_the_documented_example_loads(self):
         machines = self.load(f"""
@@ -82,7 +88,6 @@ program = "/opt/lab/bin/kovan"
             "empty server": '[[machine]]\nname = "a"\nserver = ""\n',
             "duplicate name, any case": one + '[[machine]]\nname = "A"\nssh = "h"\n',
             "duplicate route": '[[machine]]\nname = "a"\n[[machine]]\nname = "b"\n',
-            "operator without input": '[[machine]]\nname = "a"\noperator = true\n',
             "bad host": '[[machine]]\nname = "a"\nssh = "-oProxyCommand=x"\n',
             "program without ssh": '[[machine]]\nname = "a"\nprogram = "/opt/bin/kovan"\n',
             "relative program": '[[machine]]\nname = "a"\nssh = "h"\nprogram = "bin/kovan"\n',
@@ -98,18 +103,64 @@ program = "/opt/lab/bin/kovan"
             with self.subTest(case=name), self.assertRaises(LinkError):
                 self.load(text)
 
+    def test_a_file_that_kovan_accepts_is_accepted_here(self):
+        """Each of these was refused by the front end's own copy of the file rules."""
+        for name, text in {"operator without input": '[[machine]]\nname = "a"\noperator = true\n',
+                           "TOML 1.1 inline table": 'machine = [{name = "a",\n}]\n',
+                           "TOML 1.1 escape": '[[machine]]\nname = "\\x61"\n',
+                           "byte order mark": '\ufeff[[machine]]\nname = "a"\n'}.items():
+            with self.subTest(case=name):
+                (m,) = self.load(text)
+                self.assertEqual((m.name, m.server_name(), m.input), ("a", "kovan", False))
+
     def test_file_rules(self):
-        with self.assertRaises(LinkError):
-            mm.load(write(self.root / "big.toml", "#" * (mm.LIMIT + 1)))
         (self.root / "dir.toml").mkdir()
-        with self.assertRaises(LinkError):
-            mm.load(self.root / "dir.toml")
+        for path in (write(self.root / "big.toml", "#" * 65537), self.root / "dir.toml"):
+            with self.subTest(path=path.name), self.assertRaisesRegex(LinkError, "^expected a regular machines file"):
+                mm.load(path, KOVAN)
+        with self.assertRaisesRegex(LinkError, "No such file"):
+            mm.load(self.root / "none.toml", KOVAN)
+
+    def test_the_front_end_holds_what_kovan_prints(self):
+        file = write(self.root / "m.toml", f"""
+[[machine]]
+name = "Mac"
+colony = "ours"
+ssh = ["wired", "wifi"]
+program = "/opt/lab/bin/kovan"
+input = true
+operator = true
+
+[[machine]]
+name = "bare"
+ssh = "lab"
+
+[[machine]]
+name = "here"
+socket = "{self.root}/a \\"b\\" ö.sock"
+""")
+        mac, bare, here = mm.load(file, KOVAN)
+        self.assertEqual(mac, mm.Machine(name="Mac", colony="ours", ssh=("wired", "wifi"), server="kovan",
+                                         program="/opt/lab/bin/kovan", input=True, operator=True))
+        self.assertEqual(bare, mm.Machine(name="bare", ssh=("lab",), server="kovan"),
+                         "no program in the file stays unset: the core next to it is unknown")
+        self.assertEqual(here, mm.Machine(name="here", socket=f'{self.root}/a "b" ö.sock'))
 
     def test_host_rule(self):
         for good in ("lab-east", "ops@lab.example", "10.0.0.1"):
             self.assertTrue(mm.host_name(good), good)
         for bad in ("", "-x", "a@b@c", "a b", "a;b", ".hidden", "x" * 255):
             self.assertFalse(mm.host_name(bad), bad)
+
+
+class OldKovan(unittest.TestCase):
+    def test_a_kovan_without_the_configuration_document_is_named(self):
+        """A script that answers as 0.9.0-alpha.2 did (exit 1 and its usage line)."""
+        root = private_dir("ko-")
+        old = write(root / "kovan", "#!/bin/sh\necho 'kovan: see kovan --help for machine commands' >&2\nexit 1\n")
+        old.chmod(0o755)
+        with self.assertRaisesRegex(LinkError, "too old for this front end"):
+            mm.load(root / "m.toml", old)
 
 
 class Commands(unittest.TestCase):
@@ -243,13 +294,29 @@ class Commands(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(LinkError):
                 mm.ssh_prefix("h", tty=True)
 
+    def test_a_machine_is_checked_before_it_becomes_a_command(self):
+        for fields in ({"name": "a b"}, {"name": "a", "server": "-x"}, {"name": "a", "colony": "theirs"},
+                       {"name": "a", "ssh": "-oProxyCommand=x"}, {"name": "a", "ssh": ()},
+                       {"name": "a", "ssh": ("h", 3)},
+                       {"name": "a", "program": "/opt/bin/kovan"},
+                       {"name": "a", "ssh": "h", "program": "/opt/bin/sh"},
+                       {"name": "a", "ssh": "h", "program": "/opt/../bin/kovan"},
+                       {"name": "a", "ssh": "h", "program": "/opt/a;b/kovan"},
+                       {"name": "a", "ssh": "h", "socket": "/tmp/s"}, {"name": "a", "server": "x", "socket": "/tmp/s"},
+                       {"name": "a", "socket": "s"}, {"name": "a", "socket": "/tmp/a;b"}):
+            with self.subTest(fields=fields):
+                with self.assertRaises(LinkError):
+                    mm.check_entry(mm.Machine(**fields))
+                with self.assertRaises(LinkError):
+                    mm.machine_argv(mm.Machine(**fields), "/k", "/c", probe=False)
+
+    @unittest.skipUnless(KOVAN, NEEDS_KOVAN)
     def test_dry_run_lists_one_window_per_machine_without_network(self):
         cfg = write(self.root / "m.toml", f'[[machine]]\nname = "local"\ninput = true\nsocket = "{self.root}/s"\n'
                                           '[[machine]]\nname = "lab"\nserver = "lab"\n'
                                           '[[machine]]\nname = "far"\ninput = true\nssh = "far.invalid"\n'
                                           'program = "/opt/far/bin/kovan"\n')
-        kovan = self.exe("/inst/bin/kovan")
-        core = self.exe("/inst/lib/kovan/tmux")
+        kovan, core = str(KOVAN), str(checked_core(KOVAN))
         run = subprocess.run([sys.executable, "-B", "-m", "kovan_iterm2.machines", str(cfg), "--kovan", kovan,
                               "--dry-run"], capture_output=True, text=True, cwd=HERE, timeout=20,
                              env={"PATH": "/usr/bin:/bin", "HOME": str(self.root), "PYTHONPATH": str(HERE)})
@@ -274,8 +341,9 @@ class Routes(unittest.TestCase):
         self.root = private_dir("kr-")
 
     def load(self, text):
-        return mm.load(write(self.root / "machines.toml", text))
+        return mm.load(write(self.root / "machines.toml", text), KOVAN)
 
+    @unittest.skipUnless(KOVAN, NEEDS_KOVAN)
     def test_prefer_ethernet_then_wi_fi_then_tailscal_l150(self):
         for value in ['"wired"', '["wired", "wifi", "tail"]']:
             (m,) = self.load(f'[[machine]]\nname = "desk"\nssh = {value}\n')
@@ -377,6 +445,7 @@ class Routes(unittest.TestCase):
 class Colony(unittest.TestCase):
     """docs/machines.md "Navigate across machines" (PARITY row 190): the ownership label is display only."""
 
+    @unittest.skipUnless(KOVAN, NEEDS_KOVAN)
     def test_navigate_across_machines_l50(self):
         root = private_dir("kc-")
         machines = mm.load(write(root / "machines.toml", f"""
@@ -395,7 +464,7 @@ program = "/opt/kovan/bin/kovan"
 [[machine]]
 name = "local"
 socket = "{root}/local.sock"
-"""))
+"""), KOVAN)
         self.assertEqual([mm.window_title(m) for m in machines],
                          ["KOVAN laptop (our colonies)", "KOVAN partner (outside)", "KOVAN local"])
         unlabelled = [mm.machine_argv(mm.Machine(**{**m.__dict__, "colony": None}), "kovan", "/core", probe=False)
@@ -403,7 +472,7 @@ socket = "{root}/local.sock"
         self.assertEqual([mm.machine_argv(m, "kovan", "/core", probe=False) for m in machines[:2]], unlabelled,
                          "a label never changes the window command")
         with self.assertRaises(LinkError):
-            mm.load(write(root / "bad.toml", '[[machine]]\nname = "x"\ncolony = "theirs"\n'))
+            mm.load(write(root / "bad.toml", '[[machine]]\nname = "x"\ncolony = "theirs"\n'), KOVAN)
 
 
 class Parse(unittest.TestCase):
@@ -458,6 +527,39 @@ class Parse(unittest.TestCase):
         with self.assertRaises(LinkError):
             mm.parse_inventory(self.inventory(), [mm.Machine(name="west", socket="/s")])
 
+    REMOTE = {"name": "Mac", "colony": "ours", "ssh": ["wired", "wifi"], "program": "/opt/lab/bin/kovan",
+              "server": "kovan", "input": True, "operator": False}
+    HERE = {"name": "here", "socket": "/tmp/s", "input": False, "operator": False}
+
+    def config(self, *entries, **change):
+        return json.dumps({"version": 1, "machines": list(entries), **change})
+
+    def test_parse_machines_file_config_json_l306(self):
+        mac, here = mm.parse_config(self.config(self.REMOTE, self.HERE))
+        self.assertEqual((mac.ssh, mac.program, mac.server, mac.socket, mac.input, mac.operator, mac.colony),
+                         (("wired", "wifi"), "/opt/lab/bin/kovan", "kovan", None, True, False, "ours"))
+        self.assertEqual((here.ssh, here.program, here.server, here.socket, here.input, here.colony),
+                         (None, None, None, "/tmp/s", False, None))
+        (bare,) = mm.parse_config(self.config({**self.REMOTE, "program": "kovan"}))
+        self.assertIsNone(bare.program, "the default program is not a path whose core can be found")
+        self.assertEqual(mm.parse_config(self.config({**self.HERE, "later": 1})), [here], "a new field changes nothing")
+
+        def without(entry, key):
+            return {k: v for k, v in entry.items() if k != key}
+
+        for entry in (without(self.HERE, "name"), without(self.HERE, "input"), without(self.HERE, "operator"),
+                      without(self.HERE, "socket"), {**self.HERE, "server": "kovan"}, {**self.HERE, "input": 1},
+                      {**self.HERE, "operator": "no"}, {**self.HERE, "socket": 3}, {**self.HERE, "colony": None},
+                      {**self.HERE, "program": "kovan"}, without(self.REMOTE, "program"), without(self.REMOTE, "ssh"),
+                      {**self.REMOTE, "ssh": "wired"}, {**self.REMOTE, "ssh": []}, {**self.REMOTE, "ssh": ["-oX=y"]},
+                      {**self.REMOTE, "program": "/bin/sh"}, {**self.REMOTE, "colony": "theirs"}, "here"):
+            with self.subTest(entry=entry), self.assertRaises(LinkError):
+                mm.parse_config(self.config(self.HERE, entry))
+        for text in (self.config(), self.config(self.HERE, version=2), self.config(self.HERE, version=True),
+                     self.config(self.HERE, version="1"), self.config(machines={}), "[]", "", "not json", b"\xff"):
+            with self.subTest(text=text), self.assertRaises(LinkError):
+                mm.parse_config(text)
+
     def test_parse_transfer_l181(self):
         text = '{"request":"review-01","id":"h1797741948133000001","to":"14667.1797741937.0.0.0.14675","state":"pending"}'
         receipt = mm.parse_receipt(text, "review-01")
@@ -489,12 +591,7 @@ class Parse(unittest.TestCase):
                          "a roster row is never a target")
 
 
-from tests.test_core_link import installed_kovan  # noqa: E402
-
-KOVAN = installed_kovan()
-
-
-@unittest.skipUnless(KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+@unittest.skipUnless(KOVAN, NEEDS_KOVAN)
 class Live(unittest.TestCase):
     """The machines family against the installed KOVAN on two private servers (no stand-ins): every result is compared
     with the same call made to kovan directly. Two local servers exercise KOVAN's routing, not a real network."""
@@ -525,7 +622,7 @@ class Live(unittest.TestCase):
     def test_verb_machines_l407(self):
         out = self.cli("machines", str(self.file), "--json")
         self.assertEqual(out.returncode, 0, out.stderr)
-        inv = mm.parse_inventory(out.stdout, mm.load(self.file))
+        inv = mm.parse_inventory(out.stdout, mm.load(self.file, KOVAN))
         self.assertEqual([st.machine for st in inv.machines], ["east", "west"])
         self.assertTrue(all(st.online and st.panes for st in inv.machines))
         text = self.cli("machines", str(self.file), "--list")

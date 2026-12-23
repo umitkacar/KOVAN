@@ -10,6 +10,9 @@ HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 
 from kovan_iterm2 import doctor  # noqa: E402
+from tests.test_core_link import installed_kovan  # noqa: E402
+
+KOVAN = installed_kovan()
 
 
 _TEMPS = []
@@ -63,14 +66,26 @@ class Doctor(unittest.TestCase):
         launcher.write_text(doctor.MARK + "\n")
         self.assertTrue(self.by_name(doctor.checks(self.home, str(kovan), read_pref=lambda key: "1"))["AutoLaunch entry"])
 
-    def test_a_missing_core_and_a_bad_machines_file_fail(self):
+    def test_a_missing_core_fails(self):
         kovan = fake_install(self.home)
         (self.home / "inst/lib/kovan/tmux").unlink()
-        bad = self.home / "m.toml"
-        bad.write_text('[[machine]]\nname = "a"\noperator = true\n')
-        results = self.by_name(doctor.checks(self.home, str(kovan), str(bad), read_pref=lambda key: "1"))
+        results = self.by_name(doctor.checks(self.home, str(kovan), read_pref=lambda key: "1"))
         self.assertFalse(results["kovan core"])
-        self.assertFalse(results["machines file"])
+
+    @unittest.skipUnless(KOVAN, "NOT RUN: no installed kovan with its core on PATH")
+    def test_the_machines_file_is_judged_by_kovan(self):
+        file = self.home / "m.toml"
+
+        def judged(text, kovan=str(KOVAN)):
+            file.write_text(text)
+            results = doctor.checks(self.home, kovan, str(file), read_pref=lambda key: "1")
+            (found,) = [(ok, said) for ok, name, said in results if name == "machines file"]
+            return found
+
+        good = '[[machine]]\nname = "a"\n\n[[machine]]\nname = "b"\nssh = "lab"\n'
+        self.assertEqual(judged(good), (True, f"{file}: 2 machine(s)"))
+        self.assertEqual(judged('[[machine]]\nname = "a"\ncolor = "red"\n'), (False, f"{file}: invalid machines TOML"))
+        self.assertFalse(judged(good, str(self.home / "none"))[0], "without a kovan nothing can read the file")
 
     def test_versions_compare_numerically(self):
         self.assertGreaterEqual(doctor._version_tuple("2.13"), doctor.MIN_ITERM2_PACKAGE)

@@ -369,9 +369,10 @@ def _session_groups_file(core, target) -> str:
     return str(path)
 
 
-def _route_machines_file(target) -> str:
+def _route_machines_file(target) -> tuple[str, str]:
     """One private file per route, rewritten at each start, in a 0700 state directory of this user: no directory is
-    left behind per start (a reader of #219). The directory must be a real directory owned by this user, mode 0700."""
+    left behind per start (a reader of #219). The directory must be a real directory owned by this user, mode 0700.
+    Returns the path and the name of its one machine."""
     import hashlib
     import tempfile
 
@@ -385,7 +386,7 @@ def _route_machines_file(target) -> str:
     with os.fdopen(fd, "w") as f:
         f.write(f'[[machine]]\nname = "{name}"\n{line}\ninput = true\n')
     os.replace(temporary, path)
-    return str(path)
+    return str(path), name
 
 
 def desk_config(target, kovan, core, machines_file: str | None) -> dict:
@@ -395,8 +396,12 @@ def desk_config(target, kovan, core, machines_file: str | None) -> dict:
     from . import machines as mm
 
     if machines_file is None:
-        machines_file = _route_machines_file(target)
-    machines = mm.load(machines_file)
+        machines_file, name = _route_machines_file(target)
+        # Its content is known here, so the views of one server also open with a kovan that has no --config.
+        machines = [mm.Machine(name=name, socket=target.socket,
+                               server=None if target.socket else target.server or cl.DEFAULT_SERVER, input=True)]
+    else:
+        machines = mm.load(machines_file, kovan)
     inputs = {}
     for m in machines:
         writable = m.input

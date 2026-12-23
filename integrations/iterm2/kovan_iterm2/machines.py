@@ -1,7 +1,8 @@
 """One iTerm2 window per endpoint of a KOVAN machines file.
 
-The file is read with KOVAN's own rules (src/mux/machines.rs `load` and `validate`): a regular file under 64 KiB, only
-`[[machine]]` tables, only the known keys, 1-16 machines, unique names and routes, an operator needs input.
+KOVAN alone reads the file: `kovan machines FILE --config --json` checks it and prints its entries, and contacts nobody
+(docs/json-api.md). The front end has no second set of file rules, so both accept and refuse the same files. What goes
+into a command line is still checked here (`check_entry`).
 
 - `input = true`: a tmux control-mode client (iTerm2 shows the windows natively and a person may type). Remote:
   `ssh -tt <KOVAN's options> -- HOST <core> -f /dev/null -L SERVER -CC attach-session`, KOVAN_SSH_CONFIG honoured. The
@@ -24,18 +25,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import stat
 import subprocess
 import sys
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from .core_link import (LinkError, Target, attach_argv, check_socket, checked_core, has_control, kovan_executable,
                         managed, monitor_argv, session_name, socket_path, window_command)
 
-LIMIT = 65536
-KEYS = {"name", "colony", "ssh", "program", "socket", "server", "input", "operator"}
 COLONIES = {"ours": "our colonies", "outside": "outside"}
 SSH_KEEPALIVE = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
 SSH_UNREACHABLE = 255
@@ -90,60 +87,62 @@ def _socket_ok(m: Machine) -> bool:
     return m.ssh is None and m.server is None and Path(s).is_absolute() and ";" not in s and not has_control(s)
 
 
-def validate(machines: list[Machine]) -> list[Machine]:
-    """src/mux/machines.rs validate: every SSH alias is its own route, unique with the socket and server."""
-    if not 1 <= len(machines) <= 16:
-        raise LinkError("configure 1-16 machines")
-    names, routes = set(), set()
-    for m in machines:
-        session_name(m.name)
-        session_name(m.server_name())
-        if m.colony is not None and m.colony not in COLONIES:
-            raise LinkError("colony is ours or outside")
-        if m.ssh is not None:
-            if not m.ssh:
-                raise LinkError("SSH route list must not be empty")
-            for alias in m.ssh:
-                if not isinstance(alias, str) or not host_name(alias):
-                    raise LinkError("empty or invalid SSH route")
-                if (alias, m.socket, m.server_name()) in routes:
-                    raise LinkError("duplicate SSH route for this server")
-                routes.add((alias, m.socket, m.server_name()))
-        if (m.name.lower() in names or (m.operator and not m.input)
-                or (m.ssh is None and (None, m.socket, m.server_name()) in routes)
-                or (m.program is not None and not _program_ok(m))
-                or (m.socket is not None and not _socket_ok(m))):
-            raise LinkError("duplicate or invalid machine name, endpoint or socket")
-        names.add(m.name.lower())
-        if m.ssh is None:
-            routes.add((None, m.socket, m.server_name()))
+def check_entry(m: Machine) -> Machine:
+    """The parts of an entry that become words of a command line or a window title, in KOVAN's own form. Everything
+    about the file as a whole (its keys, unique names and routes, the number of machines) is KOVAN's to decide."""
+    session_name(m.name)
+    session_name(m.server_name())
+    if m.colony is not None and m.colony not in COLONIES:
+        raise LinkError("colony is ours or outside")
+    if m.ssh is not None and (not m.ssh or not all(isinstance(a, str) and host_name(a) for a in m.ssh)):
+        raise LinkError("empty or invalid SSH route")
+    if (m.program is not None and not _program_ok(m)) or (m.socket is not None and not _socket_ok(m)):
+        raise LinkError("invalid machine program or socket")
+    return m
+
+
+def parse_config(text: str | bytes) -> list[Machine]:
+    """`kovan machines FILE --config --json`: version 1 and the entries in the order of the file. A field that is not
+    known here is left alone, as in the inventory; a missing or mistyped one is refused."""
+    bad = LinkError("invalid machine configuration")
+    try:
+        data = json.loads(text)
+    except (ValueError, UnicodeDecodeError):
+        raise bad from None
+    # type check: True == 1 in Python, so a boolean version must not pass as 1
+    if not isinstance(data, dict) or type(data.get("version")) is not int or data["version"] != 1 \
+            or not isinstance(data.get("machines"), list) or not data["machines"]:
+        raise bad
+    machines = []
+    for raw in data["machines"]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("name"), str) \
+                or any(not isinstance(raw.get(k), bool) for k in ("input", "operator")) \
+                or any(not isinstance(raw[k], str) for k in ("colony", "program", "server", "socket") if k in raw) \
+                or ("server" in raw) == ("socket" in raw) or ("ssh" in raw) != ("program" in raw) \
+                or ("ssh" in raw and not isinstance(raw["ssh"], list)):
+            raise bad
+        fields = {k: raw[k] for k in ("name", "colony", "ssh", "program", "server", "socket", "input", "operator")
+                  if k in raw}
+        if fields.get("program") == "kovan":        # KOVAN's word for "the file has none": found on the remote PATH
+            del fields["program"]
+        machines.append(check_entry(Machine(**fields)))
     return machines
 
 
-def load(path: str | Path) -> list[Machine]:
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
-        raise LinkError("expected a regular machines file under 64 KiB")
+def load(path: str | Path, kovan: Path | str) -> list[Machine]:
+    """The entries of a machines file as this kovan reads them. Nobody is contacted."""
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
     try:
-        # Bytes, then UTF-8: no newline translation before the TOML parser (KOVAN reads the file as it is).
-        data = tomllib.loads(Path(path).read_bytes().decode("utf-8"))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
-        raise LinkError("invalid machines TOML") from None
-    rows = data.get("machine")
-    if set(data) != {"machine"} or not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
-        raise LinkError("invalid machines TOML")
-    machines = []
-    for row in rows:
-        if not set(row) <= KEYS or "name" not in row:
-            raise LinkError("invalid machines TOML")
-        if any(not isinstance(row[k], str) for k in ("name", "colony", "program", "socket", "server") if k in row) or any(
-                not isinstance(row[k], bool) for k in ("input", "operator") if k in row):
-            raise LinkError("invalid machines TOML")
-        if "ssh" in row and not (isinstance(row["ssh"], str) or (
-                isinstance(row["ssh"], list) and all(isinstance(a, str) for a in row["ssh"]))):
-            raise LinkError("invalid machines TOML")
-        machines.append(Machine(**row))
-    return validate(machines)
+        done = subprocess.run([str(kovan), "machines", str(path), "--config", "--json"], capture_output=True, env=env,
+                              stdin=subprocess.DEVNULL, timeout=10)
+    except subprocess.TimeoutExpired:
+        raise LinkError("kovan did not answer within 10 seconds") from None
+    if done.returncode != 0:
+        said = done.stderr.decode("utf-8", "replace").strip().removeprefix("kovan: ")
+        if "--help" in said:        # a kovan without --config answers with its usage line
+            raise LinkError(f"{kovan} is too old for this front end: it has no `machines FILE --config --json`")
+        raise LinkError(said or f"kovan machines exited {done.returncode}")
+    return parse_config(done.stdout)
 
 
 def ssh_prefix(host: str, *, tty: bool, last: bool = True, verbose: bool = False) -> list[str]:
@@ -293,8 +292,8 @@ def remote_managed(m: Machine, run=subprocess.run, host: str | None = None) -> b
 
 def machine_argv(m: Machine, kovan: Path | str, local_core: Path | str, session: str | None = None,
                  run=subprocess.run, probe: bool = True) -> list[str]:
-    """The window command for one machine. Validates again: callers may build a Machine directly."""
-    validate([m])
+    """The window command for one machine. Checks the entry again: callers may build a Machine directly."""
+    check_entry(m)
     if session is not None:
         session_name(session)
     target = m.target(session)
@@ -552,8 +551,8 @@ def parser() -> argparse.ArgumentParser:
 
 def inventory_main(a) -> int:
     """`kovan machines FILE --json`, checked against KOVAN's schema and the file; exit 1 when a machine is offline."""
-    machines = load(a.machines)
     kovan = kovan_executable(a.kovan)
+    machines = load(a.machines, kovan)
     env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
     done = subprocess.run([str(kovan), "machines", a.machines, "--json"], capture_output=True, env=env,
                           stdin=subprocess.DEVNULL, timeout=30)
@@ -578,10 +577,9 @@ def main(argv: list[str] | None = None) -> int:
             if a.dry_run or a.session is not None or (a.json and a.list):
                 raise LinkError("--json and --list read the inventory only: no -t, --dry-run or both")
             return inventory_main(a)
-        machines = load(a.machines)
-        local = [m for m in machines if m.ssh is None]
-        kovan = kovan_executable(a.kovan) if local else ""
-        core = checked_core(kovan) if any(m.input for m in local) else ""
+        kovan = kovan_executable(a.kovan)
+        machines = load(a.machines, kovan)
+        core = checked_core(kovan) if any(m.input for m in machines if m.ssh is None) else ""
         windows = plan(machines, kovan, core, a.session, probe=not a.dry_run)
     except (LinkError, OSError, subprocess.SubprocessError) as exc:
         print(f"kovan-iterm2: {exc}", file=sys.stderr)

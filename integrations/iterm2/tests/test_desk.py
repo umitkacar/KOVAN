@@ -98,7 +98,7 @@ class Desk(unittest.TestCase):
         dry = self.cli("-L", "kovan", "desk", "--dry-run")
         self.assertIn("toolbelt -L kovan", dry.stdout)
         page, url, config = self.desk_page(cl.Target(socket=self.sock))
-        self.assertEqual(mm.load(config["file"])[0].socket, self.sock, "the named route, as given")
+        self.assertEqual(mm.load(config["file"], KOVAN)[0].socket, self.sock, "the named route, as given")
         self.assert_read_only(page, url)
 
     def test_mode_kovan_l_kovan_t_studio_desk_l34(self):
@@ -190,7 +190,13 @@ class DeskFile(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in state.iterdir()), [Path(first).name], "nothing left behind per start")
         self.assertEqual(oct(state.stat().st_mode & 0o777), "0o700")
         self.assertEqual(oct(Path(first).stat().st_mode & 0o777), "0o600")
-        self.assertEqual(mm.load(first)[0].socket, str(odd / "s"), "the quote and backslash survive as data")
+        self.assertEqual(mm.load(first, KOVAN)[0].socket, str(odd / "s"), "the quote and backslash survive as data")
+        for route in (target, cl.Target(server="lab"), cl.Target()):
+            config = toolbelt.desk_config(route, KOVAN, self.core, None)
+            read = mm.load(config["file"], KOVAN)
+            self.assertEqual((config["inputs"], config["kinds"]),
+                             ({m.name: m.input for m in read}, {m.name: "local" for m in read}),
+                             "what the front end holds for its own file is what KOVAN reads in it")
         other = toolbelt.desk_config(cl.Target(server="kovan"), KOVAN, self.core, None)["file"]
         self.assertNotEqual(other, first)
         os.chmod(state, 0o755)
