@@ -851,6 +851,59 @@ const LONGEST: Duration = Duration::from_millis(400);
 /// KOVAN makes its sidebar and marks it a moment later. Until then it looks like a neighbour, and no key passes.
 const MARKED: Duration = Duration::from_millis(100);
 
+/// A size of our terminal counts when it has stood still this long. A window that opens or is pulled has many, and the
+/// program in the pane draws itself anew for each.
+const SETTLED: Duration = Duration::from_millis(120);
+/// While the size of the pane is somebody else's, we ask for ours at most this often.
+const THEIRS: Duration = Duration::from_secs(1);
+
+/// When a pane gets the size of our terminal: once for each size that our terminal has, and again when somebody types here
+/// and another view has changed it since. So the size follows the hands, as tmux does it with its clients.
+struct Fit {
+    size: (u16, u16),
+    since: Instant,
+    asked: Option<Instant>,
+}
+
+impl Fit {
+    fn new(now: Instant) -> Self {
+        Self {
+            size: (0, 0),
+            since: now,
+            asked: None,
+        }
+    }
+
+    /// `typed`: keys have just gone to the program.
+    fn due(&mut self, size: (u16, u16), pane: (usize, usize), typed: bool, now: Instant) -> bool {
+        if self.size != size {
+            *self = Self {
+                size,
+                ..Self::new(now)
+            };
+        }
+        // Nobody works in a terminal like that. It is one that has not got its size yet, or a corner of a window, and the pane
+        // would keep the size when it is closed.
+        let small = size.0 < 40 || size.1 < 10;
+        if small || pane == (size.0.into(), size.1.into()) {
+            return false;
+        }
+        let due = match self.asked {
+            None => now.duration_since(self.since) >= SETTLED,
+            Some(asked) => typed && now.duration_since(asked) >= THEIRS,
+        };
+        if due {
+            self.asked = Some(now);
+        }
+        due
+    }
+
+    /// Whether our terminal has a size that nobody has asked for yet.
+    fn waits(&self) -> bool {
+        self.asked.is_none()
+    }
+}
+
 /// What one request asks of tmux.
 #[derive(Clone, Copy)]
 enum Ask<'a> {
@@ -858,13 +911,15 @@ enum Ask<'a> {
     Picture(Option<(isize, isize)>),
     /// Keys, and whether the program has to want paste marks for them.
     Keys(&'a [u8], bool),
+    /// Columns for the pane, the size that its window needs for that, and how many panes are in it.
+    Fit(u16, (usize, usize), usize),
 }
 
 // A grouped session still shares the window's active pane. Keep the view
 // entirely local instead. Never attach an input-capable client to the source.
 /// What `machine-join` takes for an own view on this system, for a program that opens one. It is named by `snapshot --views`.
 pub(super) const OWN_VIEW: &[&str] = if cfg!(target_os = "linux") {
-    &["--own-window", "--follow-pane", "--last"]
+    &["--own-window", "--follow-pane", "--fit", "--last"]
 } else {
     &[]
 };
@@ -874,6 +929,8 @@ struct OwnWindow<'a> {
     pin: &'a Pin,
     /// The program that gets the keys. None: whatever runs in the pane, as in a terminal.
     subject: Option<(u32, u64)>,
+    /// Whether the pane gets the size of our terminal while nobody else looks at it.
+    fit: bool,
     /// Who started this view says that nothing reads the terminal after it.
     last: bool,
     stopping: Arc<AtomicBool>,
@@ -1027,6 +1084,21 @@ impl OwnWindow<'_> {
                     write!(keys, " {byte:02x}").unwrap();
                 }
                 format!("{keys} ; display-message -p ok")
+            }
+            // Only while no client of tmux has this window, in its session, one of the same group or another one: it would
+            // draw what they see anew. The option goes back at once, so that the next client decides on the size, as always.
+            Ask::Fit(columns, (width, height), panes) => {
+                fields.push_str(".#{window_panes}.#{window_zoomed_flag}.#{window_linked_sessions}.#{session_attached}.#{?session_group_attached,1,0}.#{==:#{window-size},manual}");
+                expected.push_str(&format!(".{panes}.0.1.0.0.0"));
+                // Beside the own sidebar of KOVAN tmux shares the new columns out between the two. They are all for the pane.
+                let all = if panes > 1 {
+                    format!(" ; resize-pane -t '{dest}' -x {columns}")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "resize-window -t '{dest}' -x {width} -y {height}{all} ; set-option -wu -t '{dest}' window-size ; display-message -p ok"
+                )
             }
             // The window's own value of synchronize-panes is no part of the
             // condition above, so it is the first line of the answer.
@@ -1188,6 +1260,14 @@ impl OwnWindow<'_> {
         self.look(past.lines(rows))
     }
 
+    /// Whether somebody has decided on the size of this window, by a value of its own for `window-size`. Then it is not
+    /// ours to change, and the value is not ours to take away. Asked each time, because they can do it at any time.
+    fn fixed(&self) -> bool {
+        let dest = self.pin.dest();
+        let own = ["-N", "show-options", "-wqv", "-t", &dest, "window-size"];
+        self.mux.query(&own).map_or(true, |value| !value.is_empty())
+    }
+
     /// Shows the pane and sends the keys, until somebody leaves or a condition fails.
     fn watch(
         &self,
@@ -1212,9 +1292,24 @@ impl OwnWindow<'_> {
         let mut looked = Instant::now();
         let mut tries = 0;
         let mut past = Past::default();
+        let mut typing = false;
+        let mut fit = self.fit.then(|| Fit::new(Instant::now()));
         let lang = crate::i18n::Lang::from_env();
         loop {
             let size = terminal::size()?;
+            let typed_now = std::mem::take(&mut typing);
+            if let Some(fit) = fit.as_mut().filter(|_| past.below().is_none()) {
+                if fit.due(size, frame.size(), typed_now, Instant::now()) {
+                    // Refused: somebody looks at it. It may also fail, for example by a hook of the user. The view is good
+                    // without it, and the next look says what is really wrong.
+                    if let Some(window) = frame.window_for(size).filter(|_| !self.fixed()) {
+                        let _ = self.guarded(Ask::Fit(size.0, window, frame.panes));
+                    }
+                    wait = FLOWING;
+                } else if fit.waits() {
+                    wait = wait.min(FLOWING);
+                }
+            }
             // The last row says that this is the past.
             let rows = usize::from(size.1).saturating_sub(1);
             screen.arrows(out, self.subject.is_none() && frame.other_screen)?;
@@ -1275,6 +1370,7 @@ impl OwnWindow<'_> {
                         continue;
                     }
                     tries = 0;
+                    typing = true;
                     *pasting = batch.open;
                     // The last picture of somebody who has just come back is one of the past.
                     if looked.elapsed() < LONGEST && !looking {
@@ -1348,7 +1444,8 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
 
         ("machine-join", [_]) => Err(io::Error::other("explicit input required for machine-join")),
         ("machine-join", [encoded, mode @ ("--interactive" | "--operator"), extra @ ..]) => {
-            let (mut own, mut follow, mut last, mut view) = (false, false, false, None);
+            let (mut own, mut follow, mut fit, mut last) = (false, false, false, false);
+            let mut view = None;
             let mut rest = extra;
             while !rest.is_empty() {
                 rest = match rest {
@@ -1358,6 +1455,10 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     }
                     ["--follow-pane", rest @ ..] if !follow => {
                         follow = true;
+                        rest
+                    }
+                    ["--fit", rest @ ..] if !fit => {
+                        fit = true;
                         rest
                     }
                     ["--last", rest @ ..] if !last => {
@@ -1371,9 +1472,9 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     _ => return Err(io::Error::other("invalid machine-join flags")),
                 };
             }
-            if (follow || last) && !own {
+            if (follow || fit || last) && !own {
                 return Err(io::Error::other(
-                    "--follow-pane and --last need --own-window",
+                    "--follow-pane, --fit and --last need --own-window",
                 ));
             }
             let p = Pin::parse(encoded)?;
@@ -1412,6 +1513,7 @@ pub(super) fn run(mux: &Mux, op: &str, args: &[&str]) -> io::Result<()> {
                     stopping: Arc::new(AtomicBool::new(false)),
                     closing: Cell::new(false),
                     subject: subject.filter(|_| !follow),
+                    fit,
                     last,
                     socket: &socket,
                     operator_session,
@@ -1875,6 +1977,33 @@ fn exchange_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pane_is_asked_to_fit_once_for_a_size_and_again_for_whoever_types() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let (small, large) = ((80, 24), (200, 50));
+        let pane = (80usize, 24usize);
+        let mut fit = Fit::new(start);
+        // A window that is pulled: only the size at which it stops.
+        for (ms, width) in [(0, 90), (50, 120), (100, 160), (150, 200)] {
+            assert!(!fit.due((width, 50), pane, false, at(ms)) && fit.waits());
+        }
+        assert!(!fit.due(large, pane, false, at(200)) && fit.waits());
+        assert!(fit.due(large, pane, false, at(271)) && !fit.waits());
+        // Somebody else has the pane: once, and then at most once in a second, for keys alone.
+        assert!(!fit.due(large, pane, false, at(5000)));
+        assert!(fit.due(large, pane, true, at(5001)));
+        assert!(!fit.due(large, pane, true, at(5900)));
+        assert!(fit.due(large, pane, true, at(6002)));
+        // It fits, or our terminal is no place to work in.
+        assert!(!fit.due(large, (200, 50), true, at(9000)));
+        for size in [(0, 0), (39, 50), (200, 9)] {
+            assert!(!fit.due(size, pane, true, at(9001)));
+            assert!(!fit.due(size, pane, true, at(19_000)));
+        }
+        assert!(!fit.due(small, pane, true, at(20_000)));
+    }
 
     #[test]
     fn only_a_number_known_to_be_older_is_refused() {
