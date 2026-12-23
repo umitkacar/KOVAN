@@ -31,6 +31,8 @@ def main():
     # Keep the Unix socket short on both macOS and Linux. mkdtemp creates mode 0700.
     socket = Path(tempfile.mkdtemp(prefix="kovan-ui-", dir="/tmp")) / "test.sock"
     signal = socket.with_name("show-working")
+    # The sidebar saves the layout: into this folder, not into that of the person who runs the test.
+    env.update(HOME=str(socket.parent), XDG_STATE_HOME=str(socket.with_name("state")))
     session = "experience"
 
     def run(*args):
