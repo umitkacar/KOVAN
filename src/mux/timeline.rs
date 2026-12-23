@@ -49,15 +49,10 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
     if identity != pin.encode() {
         return Err(gone());
     }
-    // The start of a process is a time only on Linux, and no hook records anything elsewhere yet.
-    if cfg!(not(target_os = "linux")) {
-        return Err(io::Error::other("timeline needs Linux for now"));
-    }
     let process = launcher::subject(pin.pid)
         .ok_or_else(|| io::Error::other("cannot tell the process of this pane"))?;
     let log = Log::parse(log);
-    // Linux counts the start of a process in hundredths of a second.
-    let segments = segments(log.as_ref(), process, now);
+    let segments = segments(log.as_ref(), hook::life(process), now);
     let mut text = serde_json::to_vec(&Timeline {
         version: VERSION,
         captured_ms: now.wall_ms,
