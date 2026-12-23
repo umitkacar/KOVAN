@@ -78,8 +78,10 @@ Host Mac-ethernet Mac-wifi Mac-ts
 ```
 
 SSH böylece her yolda sunucu anahtarını `my-mac` için bildiği anahtarla karşılaştırır
-ve başka bir bilgisayara çıkan takma adı reddeder. Etkileşimli bağlantı ve görev devri
-hedef bölmeyi ayrıca denetler. Flow'un bunu fark etmesinin başka yolu yoktur.
+ve başka bir bilgisayara çıkan takma adı reddeder. Bunun için SSH'nin sunucu anahtarı
+denetimi açık olmalı: `StrictHostKeyChecking no` ile öbür bilgisayarı da kabul eder.
+Etkileşimli bağlantı ve görev devri hedef bölmeyi ayrıca denetler. Flow'un bunu fark
+etmesinin başka yolu yoktur.
 SSH anahtarı yeni adla sakladığı için değişiklikten sonra bir kez elle bağlanın.
 
 KOVAN verdiğiniz sırayı izler. Boş liste, boş takma ad ve yinelenen yol
