@@ -33,6 +33,11 @@
 <p align="center"><sub>macOS'ta gerçek bir pencere: örnek bir projede, örnek yanıtlarla Claude Code.</sub></p>
 
 <p align="center">
+  <img src="docs/media/linux-workspace-tr.png" width="100%" alt="Ubuntu'da bir GNOME Terminal penceresinde KOVAN. Kenar çubuğunda yedi ajan var: biri onay bekliyor, biri soru soruyor, ikisi çalışıyor, üçünün işi bitti ve henüz okunmadı. Yanında Claude Code değişikliğini kaydetmek için izin istiyor, Codex bir testi düzeltmiş.">
+</p>
+<p align="center"><sub>Ubuntu'da gerçek bir pencere: örnek bir projede Claude Code ve Codex, örnek cevaplarla.</sub></p>
+
+<p align="center">
   <img src="docs/media/mac-board-tr.png" width="100%" alt="Dört sütunda altı görevle görev panosu: yapılacak, yapılıyor, inceleme ve bitti">
 </p>
 
@@ -104,6 +109,11 @@ Kurulum, Rust istemcisini ve ona uyan tmux 3.8a çekirdeğini birlikte derler; k
 </details>
 
 ## Nereye bakacağınızı bilin
+
+<p align="center">
+  <img src="docs/media/linux-question-tr.png" width="100%" alt="Bir ajan kendi sorusunu soruyor: arama neyi bulsun? Kenar çubuğunda SİZİ BEKLİYOR yazıyor.">
+</p>
+<p align="center"><sub>Karar bekleyen ajan bunu kenar çubuğunda söyler: SİZİ BEKLİYOR.</sub></p>
 
 | Gördüğünüz | Yapmanız gereken |
 | --- | --- |

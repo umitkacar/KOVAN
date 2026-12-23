@@ -37,6 +37,11 @@
 <p align="center"><sub>A real window on macOS: Claude Code in a sample project, with sample answers.</sub></p>
 
 <p align="center">
+  <img src="docs/media/linux-workspace-en.png" width="100%" alt="KOVAN in a GNOME Terminal window on Ubuntu. The sidebar lists seven agents: one waits for approval, one asks a question, two work, three are done and unread. Beside it Claude Code asks whether it may commit its change, and Codex has repaired a test.">
+</p>
+<p align="center"><sub>A real window on Ubuntu: Claude Code and Codex in a sample project, with sample answers.</sub></p>
+
+<p align="center">
   <img src="docs/media/mac-board-en.png" width="100%" alt="The task board with six tasks in four lanes: to do, doing, review and done">
 </p>
 
@@ -115,6 +120,11 @@ Open `docs/index.html` from the checkout for the offline presentation, or [expor
 </details>
 
 ## Know where to look
+
+<p align="center">
+  <img src="docs/media/linux-question-en.png" width="100%" alt="An agent asks its own question: what should the search find? In the sidebar it says NEEDS YOU.">
+</p>
+<p align="center"><sub>An agent that needs a decision says so in the sidebar: NEEDS YOU.</sub></p>
 
 | What you see | What to do |
 | --- | --- |
