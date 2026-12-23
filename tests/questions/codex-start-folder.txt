@@ -1,0 +1,10 @@
+  Folder access
+  /home/someone/projects/garden
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your
+  permission settings. Continue only if you trust these files.
+
+› 1. Trust and continue
+  2. Go back
+
+  enter continue · esc back · ^c quit

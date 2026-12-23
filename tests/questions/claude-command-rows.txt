@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/someone/projects/2026/garden/w
+
+
+❯ Please do this: CASE=bashrows
+
+● Building three packages
+  ⎿  $ set -e
+     for name in alpha beta gamma; do
+     echo "building $name"
+     make -C "packages/$name" clean all
+     done…
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Build three packages
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ set -e
+ │ for name in alpha beta gamma; do
+ │   echo "building $name"
+ │   make -C "packages/$name" clean all
+ │ done
+ │ echo finished
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ A variable in this command can't be checked before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles these prompts for you
+   3. No
+
+ tab to amend · esc to cancel

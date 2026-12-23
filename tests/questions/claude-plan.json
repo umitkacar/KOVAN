@@ -1,0 +1,27 @@
+{
+ "hash": "bf19280faaa54789c8da9d9f22abf5a2bbc1f11e5dd66187ba674dfebddb82f9",
+ "kind": "choice",
+ "title": "Ready to code?",
+ "detail": "Tidy the parser\n\n1. Move the table into its own file\n2. Add a test for an empty line\n3. Remove the old switch\nWould you like to proceed?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes, and use auto mode",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, manually approve edits",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Tell Claude what to change\nshift+tab to approve with this feedback",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

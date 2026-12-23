@@ -64,8 +64,9 @@ Every tmux query has a hard 3-second deadline. A slow server makes the command f
 | `list` | Panes of one session | always JSON |
 | `snapshot` | Identity, state, reason and read time of every pane of a server | always JSON |
 | `timeline` | What one agent did since it began, from its own hooks | always JSON |
+| `question` | What one agent asks right now, as it stands on its screen | always JSON |
 | `preview` | Read the end of one pane | `--json` required |
-| `classify` | Classify a screen read from stdin | always JSON |
+| `classify` | Classify a screen read from stdin, or take the question from it | always JSON |
 | `report` | Publish a 30-second status for the calling pane | — |
 | `board`, `task`, `lane` | Local task board and pane metadata | — |
 | `wait` | Wait for a pane state | `--json` |
@@ -254,6 +255,14 @@ kovan [-L NAME | -S SOCKET] timeline PIN
 
 Prints what one agent did since it began, as segments with a state, a start and an end. It needs the [hooks](live-events.md#switch-it-on) of the agent. Without them the whole time is one segment `unknown`. `PIN` is `SERVER.STARTED.SESSION.WINDOW.PANE.PID`, from the `pin` of [`snapshot`](#snapshot). [Fields](json-api.md#timeline) <!-- src/mux/timeline.rs -->
 
+### `question`
+
+```text
+kovan [-L NAME | -S SOCKET] question PIN
+```
+
+Prints the question that Claude Code or Codex shows right now: a permission, a choice or a question at the start, with its command and its choices. It needs no hooks, reads only and has no way to answer. `PIN` is the same as for [`timeline`](#timeline). Copy mode, a scrolled agent, a screen that could not be read and a pane without a known agent are exit 1 without JSON, because a question can wait there. [Fields and limits](json-api.md#question) <!-- src/mux/question.rs -->
+
 ### `preview`
 
 ```text
@@ -270,6 +279,7 @@ returns exit 1 without JSON. See [the JSON fields](json-api.md#preview).
 
 ```text
 kovan classify --agent NAME [--title TITLE]
+kovan classify --agent NAME --question
 ```
 
 Reads a visible screen (UTF-8, at most 1 MiB) from stdin and prints `{"state": ..., "detail": ...}` using the bundled detection rules. `NAME` is an agent name or alias such as `claude`, `codex` or `gemini`. An unknown agent gives `unknown`/`unknown_agent`. The option order is fixed. <!-- src/mux.rs:919-928 -->
@@ -278,6 +288,8 @@ Reads a visible screen (UTF-8, at most 1 MiB) from stdin and prints `{"state": .
 $ printf 'Allow command?\n' | kovan classify --agent codex
 {"detail":"live_strong_blocker","state":"blocked"}
 ```
+
+With `--question` it prints the [question](json-api.md#question) on that screen, or `null`. An unknown agent, and a screen that shows an older part of the conversation, are exit 1. For Claude Code the screen can hold the attributes of `tmux capture-pane -e`.
 
 ### `report`
 

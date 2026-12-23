@@ -1,0 +1,12 @@
+❯ Tell me about the garden
+
+● Do you want to proceed? I would say yes.
+  1. Yes
+  2. No
+
+✻ Baked for 3s
+
+────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────
+  ? for shortcuts

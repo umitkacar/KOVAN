@@ -1,0 +1,32 @@
+{
+ "hash": "4111e3f00dbcf986062bebcfe4f596a93b30428edd20e920f9fba51e1f8024ad",
+ "kind": "permission",
+ "title": "Bash command",
+ "detail": "A line\n────────────\n╌╌╌╌╌╌╌╌╌╌╌\nDo you want to proceed?",
+ "command": "cat <<'X'\n────────────────────\nBash command\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\nls\n1. Yes\n2. No\nX\nrm out.txt",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and always allow access to /home/someone/projects/2026/garden/w from\nthis project",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Yes, and switch to auto mode · auto mode handles these prompts for you",
+   "marked": false
+  },
+  {
+   "n": 4,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

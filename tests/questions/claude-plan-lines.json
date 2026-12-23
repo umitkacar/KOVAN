@@ -1,0 +1,27 @@
+{
+ "hash": "8c61bc28ef32bbc2fdc813f849015e53081b1d625d228479ec0fbdbbd24065cd",
+ "kind": "choice",
+ "title": "Ready to code?",
+ "detail": "Here is Claude's plan:\nPlant the garden\n\n1. Dig\n2. Water\nWould you like to proceed?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes, and use auto mode",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, manually approve edits",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "Tell Claude what to change",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

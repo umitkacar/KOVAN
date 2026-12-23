@@ -6,6 +6,7 @@
 mod claude_capture;
 pub mod launcher;
 mod manifest;
+pub mod question;
 mod startup;
 
 pub fn canonical_agent(name: &str) -> Option<&'static str> {

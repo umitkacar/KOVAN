@@ -9,7 +9,7 @@ Show blocked panes, exited panes, pending handoffs and completed work.
 Use --all for every session on this socket, or -t SESSION for one session.
 Reading this report leaves focus, tasks and handoff acknowledgements unchanged.";
 
-pub(super) fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars().map(clean_char).collect()
 }
 

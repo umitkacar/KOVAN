@@ -1,0 +1,27 @@
+{
+ "hash": "cf934c17d2f36d781ae02b159e6caaef2967b51f8b16be29605c72b0fec02395",
+ "kind": "permission",
+ "title": "Create file",
+ "detail": "watering_schedule_of_the_garden.rs\n 1 fn main() {}\nDo you want to create\nwatering_schedule_of_the_garden.rs?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "Yes",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Yes, and switch to accept edits\n(auto-approve file edits and\ncommon file commands) for this\nsession (shift+tab)",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "No",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

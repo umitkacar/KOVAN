@@ -1,0 +1,27 @@
+{
+ "hash": "9793e963b5ba7a7d0789926647a041d1d6fa2a6f53b683b1d2c9621bc7079929",
+ "kind": "choice",
+ "title": "Question 1/1 (1 unanswered)",
+ "detail": "Which store should the cache use?",
+ "command": "",
+ "choices": [
+  {
+   "n": 1,
+   "label": "SQLite             One file, no server",
+   "marked": true
+  },
+  {
+   "n": 2,
+   "label": "Redis              Shared between machines, needs a server that somebody has to run and to\nwatch",
+   "marked": false
+  },
+  {
+   "n": 3,
+   "label": "None of the above  Optionally, add details in notes (tab)",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

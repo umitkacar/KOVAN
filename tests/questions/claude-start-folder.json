@@ -1,0 +1,22 @@
+{
+ "hash": "d99eb3e124ca372c7b0b0f527a924e47c6a9df7f427d5fd8bfce61bf783637a4",
+ "kind": "start",
+ "title": "Trust this folder?",
+ "detail": "/home/someone/projects/2026/garden/w\nFiles here can run code without asking. Learn more",
+ "command": "",
+ "choices": [
+  {
+   "n": null,
+   "label": "No, exit",
+   "marked": true
+  },
+  {
+   "n": null,
+   "label": "Yes, I trust this folder",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}
