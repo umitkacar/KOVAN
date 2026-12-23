@@ -3,8 +3,8 @@
 install_immutable_source() (
     set -eu
     umask 077
-    revision=299a0e9fbecbce5a3c23c0cb395de191d80f7e5a
-    digest=148d2d6959ed789bfc4d0b67ba958a980c0da6b7dd3d66fad12fa634c3adee8f
+    revision=e73db0376fa89fc4089895a620d22a4c17eaa651
+    digest=d52b0e9a0e89867dd26f3c5e2ce5273ba02affcf5b5e48258a1a2520da1a4dc5
     case "$(uname -s)" in Linux|Darwin) ;; *) echo "Use Ubuntu or macOS" >&2; exit 2 ;; esac
     prefix=${KOVAN_PREFIX:-"$HOME/.local"}
     case "$prefix" in /|'') echo 'Choose a non-root install prefix' >&2; exit 2 ;; /*) ;; *) echo 'KOVAN_PREFIX must be absolute' >&2; exit 2 ;; esac
