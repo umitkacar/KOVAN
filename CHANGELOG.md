@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A busy computer no longer ends your view.** tmux gives an answer 100 ms, leaves the rest of it empty and says nothing. On a computer under a heavy load KOVAN took that for a pane that had gone, or ended a view with "unexpected answer about the pane", also in the middle of a paste. A mark at the end of each answer shows now whether it is whole, and a cut one is read again. When none is whole, KOVAN says so and does not guess. Only questions are repeated, never anything that types or opens.
 - **Open a pull request from what you have read.** `kovan review --open` shows GitHub's own difference and opens the request after a typed `yes`. [How it asks](docs/cli.md#open-a-pull-request)
 - **Comments reach the agent that opened the request.** She runs `kovan review --pr N --comments --wait` in the background. It ends when somebody who may write there has written something, and nothing is typed into her pane. [Comments](docs/cli.md#comments-for-the-agent-that-opened-it)
 - **Has it begun?** `kovan launch AGENT DIR TASK --wait` says whether the new agent has begun, needs you or has ended, with an exit code for each. `--yes` starts it from a script and stops when another agent works in the folder. [The five answers](docs/workspace-recovery.md#know-whether-the-agent-has-begun)
