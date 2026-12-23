@@ -142,6 +142,56 @@ catalog! {
     ExpandAll => " a Expand all machines", " a Tüm makineleri aç";
     NoTerminals => " No terminals", " Terminal yok";
     NoMatches => " No matches", " Eşleşme yok";
+    // The local sidebar. Keep the shortcut column separate from the actions.
+    Windows => " windows", " pencereler";
+    WindowsShort => " windows", " pencere";
+    Agents => " agents", " ajanlar";
+    Attention => " needs you", " sizi bekliyor";
+    Pick => "▌pick  ", "▌seçim ";
+    Focus => "▸focus", "▸odak";
+    CaughtUp => " All caught up", " Bekleyen yok";
+    SidebarEmpty => " No panes", " Panel yok";
+    SidebarFind => " Enter focus   Esc clear", " Enter aç   Esc temizle";
+    SidebarKeys => " / Find   ? Keys", " / Ara   ? Tuşlar";
+    SidebarFull => " ⬢ KOVAN   / Find  ? Keys", " ⬢ KOVAN  / Ara  ? Tuşlar";
+    SidebarZoom => " Zoom Ctrl+ Ctrl- Ctrl+0", " Boyut Ctrl+ Ctrl- Ctrl+0";
+    KeysTitle => "KEYS   ? close", "TUŞLAR  ? kapat";
+    SelectPane => "Select pane", "Panel seç";
+    FocusPane => "Focus pane", "Panele geç";
+    Search => "Search", "Ara";
+    ClearFilter => "Clear filter", "Filtreyi temizle";
+    ShowWaiting => "Needs you", "Sizi bekleyenler";
+    NextAlert => "Alert / unread", "Uyarı / yeni";
+    PageMove => "Move by page", "Sayfa değiştir";
+    FirstLast => "First / last", "İlk / son";
+    RefreshNow => "Refresh now", "Şimdi yenile";
+    Click => " Click", " Tıkla";
+    Scroll => " Scroll", " Kaydır";
+    Cursor => "Cursor", "İmleç";
+    FocusedPane => "Active pane", "Etkin panel";
+    PreviousPane => "Previous pane", "Önceki panel";
+    ZoomReset => "Zoom / reset", "Boyut / sıfırla";
+    QuitSidebar => "Quit sidebar", "Listeyi kapat";
+    // The board's stored lane names and JSON values stay in English.
+    TaskBoard => "TASK BOARD", "GÖREV PANOSU";
+    TodoLane => "TODO", "YAPILACAK";
+    DoingLane => "DOING", "YAPILIYOR";
+    ReviewLane => "REVIEW", "İNCELEME";
+    DoneLane => "DONE", "BİTTİ";
+    TodoRail => "todo", "sırada";
+    DoingRail => "doing", "aktif";
+    ReviewRail => "review", "incele";
+    DoneRail => "done", "bitti";
+    EmptyLane => "   Empty lane", "   Sütun boş";
+    Empty => "   Empty", "   Boş";
+    ChangeLanes => " Use h / l to change lanes", " h / l ile sütun değiştir";
+    BoardFull => " hjkl / arrows  Move    1–4  Set lane    0  Auto    Enter  Focus    q  Quit",
+        " hjkl / oklar  Gezin   1–4  Sütuna taşı   0  Otomatik   Enter  Aç   q  Çık";
+    BoardMedium => " hjkl Move  1–4 Set  0 Auto  Enter Focus  q Quit",
+        " hjkl Gezin  1–4 Taşı  0 Oto  Enter Aç  q Çık";
+    BoardShort => " hjkl  1–4 Set  0 Auto  ↵  q", " hjkl  1–4 Taşı  0 Oto  ↵  q";
+    FocusError => "Focus", "Odak";
+    MoveError => "Move", "Taşıma";
     // Errors.
     ReadError => "Read", "Okuma";
     OpenError => "Open", "Açma";
@@ -222,6 +272,30 @@ pub(crate) fn pane_label(state: &str, lang: Lang, cells: usize) -> Option<&'stat
 pub(crate) fn state(state: &str, roomy: bool) -> Option<Msg> {
     let &(_, full, short) = STATES.iter().find(|entry| entry.0 == state)?;
     Some(if roomy { full } else { short })
+}
+
+// Preserve the 16 ASCII cells and the three click targets on all terminals.
+pub(crate) fn zoom_buttons(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => crate::zoom::BUTTONS,
+        Lang::Tr => " [-] 100%   [+] ",
+    }
+}
+
+/// The board and sidebar have different legacy English labels. Preserve those
+/// fallbacks while fitting the Turkish state into the available column.
+pub(crate) fn panel_label(code: &str, lang: Lang, cells: usize) -> Option<&'static str> {
+    pane_label(code, lang, cells).or_else(|| {
+        if lang != Lang::Tr {
+            return None;
+        }
+        let full = state(code, true)?.text(lang);
+        Some(if full.chars().count() <= cells {
+            full
+        } else {
+            state(code, false)?.text(lang)
+        })
+    })
 }
 
 #[cfg(test)]
