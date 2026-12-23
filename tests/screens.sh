@@ -4,13 +4,15 @@
 set -euo pipefail
 fail() { printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2; exit 1; }
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
-dir=$(mktemp -d "${TMPDIR:-/tmp}/kv-screens.XXXXXX")
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+source "$(dirname "$0")/test-root.sh"
+test_root kv-screens
+dir=$root
 export HOME="$dir" SHELL=/bin/sh TERM=xterm-256color XDG_STATE_HOME="$dir/state"
 one="$dir/s"
 real=$(command -v tmux)
 if [[ -n ${KOVAN_PLAIN_TMUX:-} ]]; then PATH="$KOVAN_PLAIN_TMUX:$PATH"; fi
-# The folder stays, as those of the other tests. The copy of the program in it is large, so it is emptied.
+# The slot stays for the next run. The copy of the program in it is large, so it is emptied.
 over() {
     if [[ -S $one ]]; then tmux -S "$one" kill-session -t "=snap" 2>/dev/null || true; fi
     if [[ -f $dir/app/bin/kovan ]]; then : > "$dir/app/bin/kovan"; fi
@@ -26,7 +28,7 @@ cat > "$dir/app/lib/kovan/tmux" <<CORE
 printf '%s\n' "\$*" >> '$dir/requests'
 for word do
     if [ "\$word" = source-file ]; then
-        if [ -e '$dir/old' ]; then exit 1; fi
+        if [ "\$(cat '$dir/takes')" = none ]; then exit 1; fi
         '$real' -S '$one' kill-window -t '=snap:gone' 2>/dev/null
     fi
 done
@@ -42,6 +44,7 @@ agent() { # NAME AGENT SCREEN
     tmux -S "$one" new-window -d -t snap: -n "$1" "cat '$dir/screen-$1'; exec cat"
     tmux -S "$one" set-option -p -t "=snap:$1" @kovan-agent "$2"
 }
+echo one > "$dir/takes"
 reads() { # SKIPPED SOURCE-FILES CAPTURES
     : > "$dir/requests"
     "$dir/app/bin/kovan" -S "$one" snapshot --names > "$dir/many.json" || fail "no reading"
@@ -59,6 +62,6 @@ sleep .3
 reads 1 1 0
 reads 0 1 0
 # A server that does not take the request: each screen by itself.
-touch "$dir/old"
+echo none > "$dir/takes"
 reads 0 1 3
 echo "PASS  one request reads all screens of tmux $(tmux -S "$one" display-message -p '#{version}'), and a pane that ends meanwhile mixes nothing up"
