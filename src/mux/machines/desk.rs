@@ -381,17 +381,21 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
         return Err(io::Error::other("run desk --machines"));
     }
     let get_right = || -> io::Result<(String, String, bool)> {
-        let data = view.query(&["list-panes", "-F", "#{pane_id} #{pane_pid} #{pane_dead}"])?;
+        let data = view.query(&["list-panes", "-F", "#{pane_id} #{pane_dead} #{pane_pid}"])?;
         let rows = data
             .lines()
             .filter(|line| line.split_whitespace().next() != Some(anchor))
             .collect::<Vec<_>>();
         if let [row] = rows.as_slice() {
             let fields = row.split_whitespace().collect::<Vec<_>>();
-            if let [right, pid, dead] = fields.as_slice() {
-                if super::super::valid_id(right, '%') && pid.parse::<u32>().is_ok() {
-                    return Ok((right.to_string(), pid.to_string(), *dead == "1"));
-                }
+            // A terminal that has ended has no process any more, and tmux leaves its number out.
+            let (right, pid, dead) = match fields.as_slice() {
+                [right, "0", pid] if pid.parse::<u32>().is_ok() => (right, *pid, false),
+                [right, "1", ..] => (right, "", true),
+                _ => return Err(io::Error::other("unexpected desk layout")),
+            };
+            if super::super::valid_id(right, '%') {
+                return Ok((right.to_string(), pid.to_string(), dead));
             }
         }
         Err(io::Error::other("unexpected desk layout"))

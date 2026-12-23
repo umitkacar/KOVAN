@@ -450,6 +450,19 @@ wait_text Recovered
 reject "$bin" transfer "$file" "$a" "$b" --id job-02 --note 'No stale route'
 grep -q 'destination refused the proposal; unavailable:' "$root/rejected.log" || fail "#59 unavailable code: $(cat "$root/rejected.log")"
 choose west "$west"
+pass_step
+
+step='the open terminal ends with its server, and another one opens in its place'
+tmux -S "$west" kill-session -t '=studio'
+wait_text 'Pane is dead'
+wait_text 'OFF'
+choose Alpha "$east"
+input -l 'opened-again'
+wait_text 'still-connectedopened-again'
+create_host "$west" Returned
+wait_text Returned
+[[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] || fail "opened by itself"
+choose west "$west"
 input F9
 sleep .1
 input q
@@ -458,6 +471,6 @@ for try in {1..80}; do
     sleep .05
 done
 [[ -z $(tmux -S "$west" list-clients -F '#{client_pid}') ]] || fail
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connected ]] || fail
+[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-eaststill-connectedopened-again ]] || fail
 pass_step
 completed=yes
