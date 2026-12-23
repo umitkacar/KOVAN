@@ -21,7 +21,28 @@ Claude and Codex receive the task as an initial prompt. They may use credits and
 
 If a live Claude or Codex pane on the personal server is open in the chosen folder, in a folder inside it or in a folder that contains it, the preview names it with a warning: two agents in one folder can overwrite each other's files. Panes started by `kovan launch` carry `@kovan-agent`, so they are recognised whatever process name the agent shows. Enter still launches; q then Enter cancels.
 
-The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work. If attachment fails, check Home before retrying. Running the command again creates a separate session.
+The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work; `--wait` can. If attachment fails, check Home before retrying. Running the command again creates a separate session.
+
+## Know whether the agent has begun
+
+```sh
+kovan launch claude "$PWD" "Summarize the changes in this directory" --wait
+kovan launch claude "$PWD" "Summarize the changes in this directory" --yes --wait --json
+```
+
+`--wait` looks at the new pane, types nothing into it and ends with one of these codes. It gives up after 60 seconds; choose another limit with `--timeout-ms N`.
+
+| Exit | Outcome | Meaning |
+| ---: | --- | --- |
+| 0 | `begun` | The agent was seen at work, or its own [hook](live-events.md) recorded that it took the task. For `shell`: the shell runs |
+| 3 | `needs_you` | It asks something first, for example whether to trust the folder. `--json` has the question as data |
+| 1 | `ended` | The program ended. Its last line is shown |
+| 124 | `not_known` | None of this was seen in time. The agent may still begin: look at the pane |
+| 4 | nothing was started | You said no at the preview, or `--yes` found another agent in the same folder, inside it or above it |
+
+An agent that rests is not called begun, since it rests before it has read the task, too. An agent that is very quick can therefore end as `not_known` when no hook is set up.
+
+`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json` standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. The preview goes to standard error.
 
 ## Checkpoint a workspace
 

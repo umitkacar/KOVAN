@@ -45,7 +45,7 @@ KOVAN never looks up `tmux` on `PATH`. Every query runs the core with `-u`, so t
 | ---: | --- |
 | 0 | Success. |
 | 1 | Any error. The message goes to stderr as `kovan: MESSAGE`. An unknown verb or wrong argument shape prints the full help to stderr. <!-- src/main.rs:11-16, src/mux.rs:984 --> |
-| 124 | `wait` only: the time budget ran out before a requested state was observed. <!-- src/mux/wait.rs:269 --> |
+| 124 | `wait` and `launch --wait`: the time budget ran out before a requested state was observed. <!-- src/mux/wait.rs:269 --> |
 
 Some commands print a complete report *and then* exit 1 to signal that the report is partial: `inbox` (incomplete), `machines` (a machine unavailable) and `fleet` (an incomplete snapshot). Always read the exit status before trusting the payload.
 
@@ -169,7 +169,7 @@ Example: `kovan desk --machines machines.toml --mesh`
 
 ### `start`
 
-For a prepared prompt use `kovan launch AGENT DIR TASK` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
+For a prepared prompt use `kovan launch AGENT DIR TASK` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. With `--wait` it also says [whether the agent has begun](workspace-recovery.md#know-whether-the-agent-has-begun). To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
 
 ```text
 kovan [-L NAME | -S SOCKET] start [--detach] [NAME]
