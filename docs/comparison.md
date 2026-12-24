@@ -127,7 +127,7 @@ Repository head [b99374d](https://github.com/pingdotgg/t3code/blob/b99374db6e923
 - Its handoff is an explicit, recorded, acceptable and cancellable transfer, with a journal that survives the tmux server ([flow](flow.md)).
 - It is scriptable end to end from a shell: JSON listing, timed waits, inbox, handoff and history.
 
-These are design differences, not measured leads. We have not run matched speed or reliability trials against any other tool, so **KOVAN does not lead any product in this table**.
+These are design differences, not measured leads. One matched trial has been run so far, [bringing a layout back after a kill](#measured-side-by-side): both tools restored everything and Herdr was faster. **KOVAN does not lead any product in this table**.
 
 **Where KOVAN trails**
 
@@ -137,6 +137,17 @@ These are design differences, not measured leads. We have not run matched speed 
 - **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's [`launch`](workspace-recovery.md#preview-a-task) starts Claude Code or Codex with the task after one Enter, and with `--wait` it says whether the agent has begun, needs you or has ended.
 - **Distribution.** KOVAN has a [source installer and local package targets](install.md). A tested local artifact does not establish that a signed public download is available.
 - **Platforms and field evidence.** KOVAN's machine desk was tried between Linux computers and between a Mac and a Linux computer, also with a server that ended while somebody typed ([evidence](BACKLOG.md#evidence-against-the-checks)). A Linux computer that restarted eight times under an open desk came back by itself. A cable that is pulled, a Mac that restarts and more than one Mac are untested. The integrated browser is Linux only.
+
+### Measured side by side
+
+The server is killed while 12 windows with 30 panes are open. The clock runs from the first command to a shell that answers in the restored layout. Each tool was killed 90 times.
+
+| | Whole layout back | Median | 95 of 100 within | Commands |
+|---|---:|---:|---:|---:|
+| Herdr 0.9.5 | 90 of 90 | **1.18 s** | **1.33 s** | **1** |
+| KOVAN, 24 December, before 0.9.0-alpha.6 | 90 of 90 | 2.58 s | 2.71 s | 3 |
+
+Herdr was ahead in time and in commands. Measured in an Ubuntu 24.04 guest. A program sent the commands, so the time that a person needs to type them is not in it. Newer KOVAN versions offer the last layout [with one question](workspace-recovery.md#after-a-crash); that way has not been measured yet.
 
 ## Roadmap to lead
 
