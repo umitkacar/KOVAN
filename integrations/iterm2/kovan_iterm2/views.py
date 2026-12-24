@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -524,8 +525,9 @@ def render_sidebar(
     query: str = "",
     navigation: dict[str, str] | None = None,
     native_url: str | None = None,
+    unsaved: Iterable[tuple[str, str]] = (),
 ) -> str:
-    """Render filtered panes in snapshot order."""
+    """Render filtered panes in snapshot order. `unsaved`: sessions whose layout is not saved, and why."""
     action = _focus_action(focus_url)
 
     if type(attention_only) is not bool:
@@ -561,7 +563,8 @@ def render_sidebar(
         if row is not None:             # `kovan next`: submits that pane's own row form (native focus POST)
             controls += (f'<button id="next" type="submit" form="pane-{row}">'
                          f'Next needing attention: {_html(target)}</button>')
-    return _document("PANES", controls + "".join(rows) + _native_controls(native_url))
+    notes = "".join(f'<p class="stale">Layout not saved · {_html(session)} · {_html(why)}</p>' for session, why in unsaved)
+    return _document("PANES", controls + notes + "".join(rows) + _native_controls(native_url))
 
 
 _AUTOMATIC_LANE = {"working": "doing", "blocked": "review", "down": "review", "done": "done"}

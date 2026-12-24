@@ -31,6 +31,7 @@
 
 - **How to update.** After the one command, `kovan` still starts the version that was there before. [The page](docs/install.md#update-from-an-older-version) says how to change over with your sessions open, how to go back, and what to do when the Ubuntu package is there as well.
 - **Without colours, and without a mouse.** `NO_COLOR=1 kovan open` reaches a sidebar on a server that is already running. [The keys](docs/keyboard.md#without-a-mouse) now include the way into the sidebar.
+- **iTerm2 says when a layout is not saved.** The Sidebar view names the session and the reason. Until now only the sidebar in a terminal did.
 
 ## 0.9.0-alpha.5 · desktop candidate (unreleased)
 

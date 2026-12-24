@@ -97,6 +97,8 @@ Under `tmux -CC` the tmux prefix key is not active: `Ctrl-b` reaches the program
 
 After a KOVAN server restart the same pane IDs come back for other panes. The front end tells server lifetimes apart by the server's PID and start time (the identity KOVAN's pins use): every tab badged in the old lifetime is marked **Stale: server restarted** and is never used for a pane of the new server. Planned: after an iTerm2 restart, starting `kovan-iterm2` again attaches and rebuilds the badges from `list`.
 
+The Sidebar view says when a layout is not saved, with the session and the reason, as `kovan -L SERVER checkpoints` gives them. It says nothing when you have switched the saves off yourself.
+
 ## Keys that work differently here
 
 The Toolbelt views are pages without any script, and the only thing they may ask for is to focus a pane. That is on purpose: a page that shows the names and tasks of your agents can start nothing and change nothing. So some keys of the terminal screens have another way here:

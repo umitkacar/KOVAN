@@ -447,7 +447,8 @@ def build(a: argparse.Namespace):
     review = ReviewSource(str(kovan), os.path.abspath(a.review_dir)) if a.review_dir else None
     fleet = FleetSource(str(kovan), list(a.fleet)) if a.fleet else None
     server = ViewServer(source, focus, flow_source=flow if a.flow_project else None,
-                        preview_source=home_source.preview, review_source=review, native=native, fleet_source=fleet,
+                        preview_source=home_source.preview, unsaved_source=home_source.unsaved, review_source=review,
+                        native=native, fleet_source=fleet,
                         lifetime_of=lambda socket: cl.server_lifetime(core, cl.Target(None, socket, None)))
 
     async def run(connection):
