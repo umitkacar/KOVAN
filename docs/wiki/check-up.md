@@ -29,6 +29,14 @@ KOVAN_LANGUAGE=tr kovan
 
 `kovan doctor` itself answers in English only. JSON, the names of states and what goes to other programs are the same in both. So a script does not break when somebody changes the language.
 
+## What KOVAN may do
+
+```sh
+kovan settings
+```
+
+Two switches, both at `forbidden` until you change them, and who decides about each. They are for a later version that can give an agent a folder and a branch of its own; this one does not do it yet. The owner of a computer can lock them, and nothing in a repository can turn them on. [Settings](../cli.md#settings)
+
 ## Which one do I have?
 
 `kovan --version` prints the number, and for a release the commit that it was built from. A new version is installed beside the old one, and open sessions go on. [Update](../install.md)
@@ -48,11 +56,11 @@ KOVAN_LANGUAGE=tr kovan
 
 | | |
 | --- | --- |
-| **Commands** | [`kovan doctor`](../cli.md) |
-| **Settings** | [`KOVAN_LANGUAGE`](../settings.md) · [`KOVAN_PREFIX`](../settings.md) · [`KOVAN_ARCHIVE_DIR`](../settings.md) |
+| **Commands** | [`kovan doctor`](../cli.md) · [`kovan settings`](../cli.md#settings) |
+| **Settings** | [`KOVAN_LANGUAGE`](../settings.md) · [`KOVAN_PREFIX`](../settings.md) · [`KOVAN_ARCHIVE_DIR`](../settings.md) · [`KOVAN_WORKTREES`](../settings.md) · [`KOVAN_LINKS`](../settings.md) |
 | **Go deeper** | [Install KOVAN](../install.md) · [Troubleshooting](../troubleshooting.md) · [Native distribution](../distribution.md) |
-| **In the code** | [`src/doctor.rs`](../../src/doctor.rs) · [`src/i18n.rs`](../../src/i18n.rs) |
-| **Proved by** | [`doctor.sh`](../../tests/doctor.sh) · [`doctor-path.sh`](../../tests/doctor-path.sh) · [`install.sh`](../../tests/install.sh) · [`smoke.sh`](../../tests/smoke.sh) · [`subcommand_help.rs`](../../tests/subcommand_help.rs) |
+| **In the code** | [`src/doctor.rs`](../../src/doctor.rs) · [`src/i18n.rs`](../../src/i18n.rs) · [`src/mux/settings.rs`](../../src/mux/settings.rs) |
+| **Proved by** | [`settings.sh`](../../tests/settings.sh) · [`doctor.sh`](../../tests/doctor.sh) · [`doctor-path.sh`](../../tests/doctor-path.sh) · [`install.sh`](../../tests/install.sh) · [`smoke.sh`](../../tests/smoke.sh) · [`subcommand_help.rs`](../../tests/subcommand_help.rs) |
 
 [Map of KOVAN](README.md)
 

@@ -359,14 +359,14 @@ pub(super) fn children(_: u32) -> Option<Vec<Child>> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use launcher::is_agent;
+pub(super) use launcher::is_agent;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn is_agent(_: u32) -> bool {
     true
 }
 
 #[cfg(target_os = "linux")]
-fn parent(pid: u32) -> Option<u32> {
+pub(super) fn parent(pid: u32) -> Option<u32> {
     stat(pid, 1)?.try_into().ok()
 }
 
@@ -386,7 +386,7 @@ fn stat(pid: u32, field: usize) -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-use launcher::parent;
+pub(super) use launcher::parent;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn parent(_: u32) -> Option<u32> {
     None

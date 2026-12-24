@@ -2,7 +2,7 @@
 
 # Settings
 
-KOVAN has no file for your everyday settings. It reads the variables below when a command begins, and keeps its marks in tmux. The [documentation graph](wiki/README.md) checks the names on this page against the program: a setting that is missing here fails the tests. What is said about them was read by the people who built it.
+KOVAN has one small file of yours, for [what it may do](#what-kovan-may-do). For everything else it reads the variables below when a command begins, and keeps its marks in tmux. The [documentation graph](wiki/README.md) checks the names on this page against the program: a setting that is missing here fails the tests. What is said about them was read by the people who built it.
 
 ## For every day
 
@@ -12,6 +12,14 @@ KOVAN has no file for your everyday settings. It reads the variables below when 
 | `KOVAN_CHECKPOINTS` | `off` | A sidebar opened with it does not [save the layout](wiki/checkpoint.md) by itself. Saving by hand still works |
 | `KOVAN_HANDOFF_EXPIRE_HOURS` | `1` to `8760`, else 72 | After so many hours an open [handoff](wiki/handoff.md) cannot be accepted any more. It stays in the history |
 | `NO_COLOR` | anything but empty | Every screen without colours |
+
+## What KOVAN may do
+
+`kovan settings` shows two switches, `worktrees` and `links`, and who decides about each. Both start at `forbidden`, and this version does neither yet. They stand in `~/.config/kovan/settings.toml`; [the command](cli.md#settings) says how the file is read and how the owner of a computer locks them.
+
+| Variable | Values | What it changes |
+| --- | --- | --- |
+| `KOVAN_WORKTREES`, `KOVAN_LINKS` | `forbidden` | Forbids it for whatever runs with this variable. It can never allow: any other word forbids as well, and `kovan settings` says so |
 
 ## For a desk and other machines
 
