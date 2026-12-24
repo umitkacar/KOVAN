@@ -240,7 +240,7 @@ The **17 December 2026** snapshot covers 19 desktop capabilities. It counts docu
 <details>
 <summary>Mobile, the two-computer trial, the illustrated comparison and the full scorecard</summary>
 
-**KOVAN and Ruflo both score 19/20 with mobile included.** KOVAN manages terminal sessions across multiple machines in one list. Ruflo offers a paired phone client. We could verify Ruflo’s federation peer controls, but could not confirm a combined multi-host terminal manager. [See the 20 checks](docs/comparison.md#ruflo--19).
+**With mobile included KOVAN meets all 20 checks, as Orca and T3 Code do; Ruflo and cmux meet 19.** An equal score is no lead: the others have an app in a store or a beta, and [ours](https://github.com/umitkacar/kovan-z-app) is built from its source. KOVAN manages terminal sessions across multiple machines in one list. Ruflo offers a paired phone client. We could verify Ruflo’s federation peer controls, but could not confirm a combined multi-host terminal manager. [See the 20 checks](docs/comparison.md#ruflo--19).
 
 The desktop view excludes mobile interaction for every project. The full comparison adds mobile support as a twentieth check. The historical snapshot remains separate. In a Linux trial on two computers with three identically numbered panes, **5 of 5** test markers reached only the intended pane. A remote application endpoint was temporarily unavailable while SSH stayed connected.
 
@@ -250,7 +250,7 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19, T3 Code 20 and Ruflo 19 ([20-check comparison](docs/comparison.md)).
 
-![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux, T3 Code and Ruflo. Full and desktop scores in order: KOVAN 19 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19, Ruflo 19 and 18.](docs/img/comparison-scorecard.png)
+![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux, T3 Code and Ruflo. Full and desktop scores in order: KOVAN 20 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19, Ruflo 19 and 18.](docs/img/comparison-scorecard.png)
 
 </details>
 

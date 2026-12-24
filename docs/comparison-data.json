@@ -35,7 +35,7 @@
       "Automation": "AB",
       "Remote": "AB",
       "Continuity": "AB",
-      "Interfaces": "A"
+      "Interfaces": "AB"
     },
     "tmux": {
       "Terminal": "AB",
@@ -111,7 +111,7 @@
     }
   },
   "totals": {
-    "KOVAN 0.9": 19,
+    "KOVAN 0.9": 20,
     "tmux": 9,
     "Herdr": 17,
     "Orca": 20,
@@ -174,7 +174,7 @@
     "Orca": "https://github.com/stablyai/orca/tree/0dd082039d4cfe3f0daa69ac236a1fe890c05e61",
     "cmux": "https://github.com/manaflow-ai/cmux/tree/11a8b26ee1eabcaa9f9c0e628cc40e70cfc9c8ac",
     "T3 Code": "https://github.com/pingdotgg/t3code/tree/b99374db6e923f5a3bc1672561295aa01d4d36e3",
-    "KOVAN 0.9": "docs/comparison.md#kovan-09--19",
+    "KOVAN 0.9": "docs/comparison.md#kovan-09--20",
     "Ruflo": "https://github.com/ruvnet/ruflo/tree/9c032d260830b225d9c75e995d664b1a8cdfe625"
   },
   "desktop_view": {

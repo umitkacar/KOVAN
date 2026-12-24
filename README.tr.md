@@ -228,7 +228,7 @@ Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları 
 <details>
 <summary>Mobil ve iki bilgisayarlı deneme</summary>
 
-**Mobil de sayıldığında KOVAN ve Ruflo 19/20 alır.** KOVAN birden çok makinedeki terminal oturumlarını tek listede yönetir. Ruflo'nun eşleştirilen bir telefon istemcisi vardır. Ruflo'nun federasyon denetimlerini doğrulayabildik; birden çok makineyi tek yerde toplayan bir terminal yöneticisini doğrulayamadık. [20 ölçüt](docs/comparison.md#ruflo--19)
+**Mobil de sayıldığında KOVAN, Orca ve T3 Code gibi 20 ölçütün hepsini karşılar; Ruflo ve cmux 19'unu.** Eşit puan önde olmak demek değildir: ötekilerin mağazada ya da denemede bir uygulaması var, [bizimki](https://github.com/umitkacar/kovan-z-app) kaynağından derleniyor. KOVAN birden çok makinedeki terminal oturumlarını tek listede yönetir. Ruflo'nun eşleştirilen bir telefon istemcisi vardır. Ruflo'nun federasyon denetimlerini doğrulayabildik; birden çok makineyi tek yerde toplayan bir terminal yöneticisini doğrulayamadık. [20 ölçüt](docs/comparison.md#ruflo--19)
 
 Masaüstü görünümü hiçbir proje için mobil kullanımı saymaz; tam karşılaştırma mobil desteği yirminci ölçüt olarak ekler. İki bilgisayarla yapılan bir Linux denemesinde, aynı numarayı taşıyan üç panelde **5 deneme işaretinin 5'i** de yalnız hedeflenen panele ulaştı.
 
