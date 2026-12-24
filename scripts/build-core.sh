@@ -26,7 +26,8 @@ fi
 (
     cd "$build"
     if [[ $(uname -s) == Darwin ]]; then
-        event=$(brew --prefix libevent)
+        # A release names a libevent that was built for the macOS it promises (scripts/build-libevent.sh).
+        event=${KOVAN_LIBEVENT:-$(brew --prefix libevent)}
         export LIBEVENT_CORE_LIBS="$event/lib/libevent_core.a"
         export LIBEVENT_CORE_CFLAGS="-I$event/include"
         export LIBTINFOW_LIBS="-lncurses" LIBTINFOW_CFLAGS="-D_DARWIN_C_SOURCE"
@@ -56,5 +57,9 @@ chmod 755 "$dest/core/tmux"
 cmp "$build/tmux" "$dest/core/tmux"
 if [[ $(uname -s) == Darwin ]]; then
     otool -L "$dest/core/tmux" | awk 'NR>1 && $1 !~ /^\/(usr\/lib|System\/Library)\// {print "Unbundled dependency", $1; exit 1}'
+fi
+# Whoever builds for the own computer names no macOS, and then there is nothing to promise.
+if [[ $(uname -s) == Darwin && -n ${MACOSX_DEPLOYMENT_TARGET:-} ]]; then
+    bash "$base/scripts/check-macos-target.sh" "$dest/core/tmux"
 fi
 "$dest/core/tmux" -V

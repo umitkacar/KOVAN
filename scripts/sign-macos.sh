@@ -6,7 +6,8 @@
 # once with: xcrun notarytool store-credentials NOTARY_PROFILE. No credential is read, printed or stored by this script.
 # Output: a fresh build directory whose dist/ holds the signed archive, the signed, notarized and stapled DMG and their
 # .sha256 files. Copy those four files to the assembly host. The DMG goes to Apple's notary service; no release asset
-# is published from here.
+# is published from here. The libevent of the release is built from its pinned source: LIBEVENT_ARCHIVE names the file, or it is
+# downloaded. Its SHA-256 stands in scripts/build-libevent.sh.
 set -euo pipefail
 [[ $(uname -s) == Darwin ]] || { echo 'Run this on the Mac that holds the Developer ID identity.' >&2; exit 2; }
 identity=${1:?pass the Developer ID Application identity}
@@ -31,7 +32,18 @@ if [[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/nu
 name="kovan-$version-Darwin-$arch"
 echo "Release commit $commit, version $version, build directory $out"
 
+# One oldest macOS for both programs and for the libevent in them, and nobody has to remember it.
+MACOSX_DEPLOYMENT_TARGET=$(cat scripts/macos-target)
+export MACOSX_DEPLOYMENT_TARGET
+libevent=${LIBEVENT_ARCHIVE:-}
+if [[ -z $libevent ]]; then
+    libevent="$out/libevent.tar.gz"
+    curl -fsSL --proto '=https' -o "$libevent" "$(sed -n 's/^# \(https:.*libevent.*\.tar\.gz\)$/\1/p' scripts/build-libevent.sh)"
+fi
+bash scripts/build-libevent.sh "$libevent" "$out/libevent"
+export KOVAN_LIBEVENT="$out/libevent"
 make rust
+bash scripts/check-macos-target.sh "$out/release/kovan" "$out/core/tmux"
 for exe in "$out/release/kovan" "$out/core/tmux"; do
     codesign --force --options runtime --timestamp --sign "$identity" "$exe"
     codesign --verify --strict --verbose=2 "$exe"
