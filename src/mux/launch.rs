@@ -114,7 +114,7 @@ impl Outcome {
     }
 }
 
-/// Whether the agent's own hook says that she took a prompt. The pane is new, so it can only be
+/// Whether the agent's own hook says that it took a prompt. The pane is new, so it can only be
 /// ours. Without hooks there is no record, and that says nothing.
 fn taken(record: &str) -> bool {
     Record::parse(record.trim_end()).is_some_and(|record| {
@@ -126,7 +126,7 @@ fn taken(record: &str) -> bool {
 }
 
 /// Looks at the new pane, as `kovan wait` does, and never types into it. An agent who rests has
-/// begun only when a record says that she took the task: she rests before she reads it, too. A
+/// begun only when a record says that it took the task: it rests before it reads the task, too. A
 /// shell is there as soon as its program runs, since no agent stands in it.
 fn outcome(mux: &Mux, pane: &str, agent: &str, limit: Duration) -> io::Result<(Outcome, String)> {
     const SIGNS: [&str; 6] = [
@@ -163,7 +163,7 @@ fn outcome(mux: &Mux, pane: &str, agent: &str, limit: Duration) -> io::Result<(O
     }
 }
 
-/// What she asks, as data: read from her screen and cleaned, never a line to run.
+/// What it asks, as data: read from its screen and cleaned, never a line to run.
 fn asks(mux: &Mux, pane: &str, agent: &str) -> Option<Box<Question>> {
     let styled: &[&str] = if agent == "claude" { &["-e"] } else { &[] };
     let screen = mux
@@ -463,7 +463,7 @@ fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked) -> io::Result<u8> {
     let mut last = String::new();
     let mut question = None;
     if how == Outcome::Ended {
-        // tmux writes a line of its own below her last one, and what stood on top can scroll away.
+        // tmux writes a line of its own below the agent's last one, and what stood on top can scroll away.
         let screen = mux
             .query(&["-N", "capture-pane", "-p", "-S", "-", "-t", new.pane])
             .unwrap_or_default();
@@ -637,7 +637,7 @@ mod tests {
         for signal in ["working", "executing", "done", "interrupted", "failed"] {
             assert!(taken(&record(signal)), "{signal}");
         }
-        // At her start her hook says that she rests; that is no prompt yet.
+        // At the start of an agent its hook says that it rests; that is no prompt yet.
         for signal in ["idle", "ended", "unknown", "approved"] {
             assert!(!taken(&record(signal)), "{signal}");
         }

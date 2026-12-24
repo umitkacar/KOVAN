@@ -643,7 +643,7 @@ A single commit gives title and text. With several, give `--title`. A title or t
 
 `kovan review --pr NUMBER --comments` prints reviews, remarks at a line and what stands below the request, oldest first. Its last line has the place to go on from: with `--after PLACE` each comes once. Edits, and whether a thread is resolved, are not reported.
 
-An agent runs it herself in the background with `--wait`. It ends when something new is there, or when the request is merged or closed, and her own program tells her so. KOVAN looks every 45 seconds and types nothing into her pane.
+An agent runs it itself in the background with `--wait`. It ends when something new is there, or when the request is merged or closed, and its own CLI tells it so. KOVAN looks every 45 seconds and types nothing into its pane.
 
 | Exit | Meaning |
 | ---: | --- |
@@ -653,7 +653,7 @@ An agent runs it herself in the background with `--wait`. It ends when something
 
 - Only people who may write to the repository are shown and end the waiting. `--everybody` shows all; without it the others are counted.
 - Each line from outside begins with `| `. It is information from GitHub and not a word of the person at this computer.
-- Her own answers come back as well. Take the new place after she has answered.
+- The agent's own answers come back as well. Take the new place after it has answered.
 
 Example: `kovan review --pr 17 --comments --wait --after 20261223100000.3-20261223110000.9`
 
