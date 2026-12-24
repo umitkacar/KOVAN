@@ -44,11 +44,15 @@ pub(super) fn screen(styled: &str) -> Capture {
             // Never erase a retry hint as a generic suggestion. Keep the
             // draft warning when the error, wording or style is ambiguous.
             let body = rows[end - 1].split_once('❯').unwrap().1.trim_start();
-            const RETRY: &str = "Send a message to try again";
-            if body.starts_with(RETRY) {
-                retry = body == RETRY
+            if let Some(hint) = HINTS.iter().find(|hint| body.starts_with(hint.text)) {
+                retry = body == hint.text
                     && retry_border
-                    && retry_hint(&rows[..end - 2], rows[end].trim().chars().count(), raw);
+                    && retry_hint(
+                        hint,
+                        &rows[..end - 2],
+                        rows[end].trim().chars().count(),
+                        raw,
+                    );
             } else if faint_hint(raw, sgr) {
                 rows[end - 1] = "❯".into();
             }
@@ -60,16 +64,34 @@ pub(super) fn screen(styled: &str) -> Capture {
     }
 }
 
-fn retry_hint(above: &[std::borrow::Cow<'_, str>], width: usize, raw: &str) -> bool {
-    // The cursor may invert just the initial S. The rest must be faint.
-    static HINT: OnceLock<Regex> = OnceLock::new();
-    let hint = HINT.get_or_init(|| {
-        Regex::new(
-            r"❯\s*(?:\x1b\[2mS|\x1b\[7mS\x1b\[0;2m)end a message to try again(?:\x1b\[0m)?\z",
-        )
-        .unwrap()
-    });
-    if !hint.is_match(raw) {
+/// What Claude Code writes into the empty box after a turn that failed.
+struct Hint {
+    text: &'static str,
+    /// The row of the error above it.
+    error: &'static str,
+}
+
+const HINTS: [Hint; 2] = [
+    Hint {
+        text: "Send a message to try again",
+        error: r"^∷ API Error: (?:[45][0-9]{2}|Repeated 529 Overloaded errors\.|Request rejected \(429\))(?:\s|$)",
+    },
+    // A new try alone does not help: a sign-in that is over (401), a right that is missing (403).
+    Hint {
+        text: "Once fixed, send a message",
+        error: r"^∷ (?:Please run /login · )?API Error: [45][0-9]{2}(?:\s|$)",
+    },
+];
+
+fn retry_hint(hint: &Hint, above: &[std::borrow::Cow<'_, str>], width: usize, raw: &str) -> bool {
+    // The cursor may invert just the first letter. The rest must be faint.
+    let (first, rest) = hint.text.split_at(1);
+    let shown = raw
+        .split_once('❯')
+        .map_or("", |(_, body)| body.trim_start());
+    let shown = shown.strip_suffix("\x1b[0m").unwrap_or(shown);
+    if shown != format!("\x1b[2m{first}{rest}") && shown != format!("\x1b[7m{first}\x1b[0;2m{rest}")
+    {
         return false;
     }
 
@@ -96,11 +118,9 @@ fn retry_hint(above: &[std::borrow::Cow<'_, str>], width: usize, raw: &str) -> b
                 .and_then(|rest| rest.chars().next())
                 .is_none_or(char::is_whitespace)
     });
-    static ERROR: OnceLock<Regex> = OnceLock::new();
-    let pattern = ERROR.get_or_init(|| {
-        Regex::new(r"^∷ API Error: (?:[45][0-9]{2}|Repeated 529 Overloaded errors\.|Request rejected \(429\))(?:\s|$)").unwrap()
-    });
-    header.is_some_and(|line| pattern.is_match(line.trim_start()))
+    header.is_some_and(|line| {
+        Regex::new(hint.error).is_ok_and(|error| error.is_match(line.trim_start()))
+    })
 }
 
 fn faint_hint(row: &str, sgr: &Regex) -> bool {

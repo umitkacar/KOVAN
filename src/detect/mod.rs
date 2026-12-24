@@ -2711,6 +2711,38 @@ fn claude_retry_with_clipped_notice_or_punctuation_at_96_columns() {
 }
 
 #[test]
+fn claude_says_what_has_to_be_fixed_before_a_new_try() {
+    // Claude Code 2.1.356 in a pane of 53 columns.
+    let hint = "\x1b[39m❯\u{a0}\x1b[7mO\x1b[0;2mnce fixed, send a message\x1b[0m";
+    let rule = "\x1b[38;5;244m─────────────────────────────────────────────────────";
+    let frame = |error: &str, body: &str| {
+        format!("\x1b[38;5;211m∷\x1b[39m \x1b[3m\x1b[38;5;211m{error}\x1b[0m\n\n                                 \x1b[38;5;248m◐ medium · /effort\x1b[39m\n{rule}\n{body}\n{rule}\n\x1b[39m  \x1b[38;5;220m⏵⏵ auto mode on")
+    };
+    for error in [
+        "Please run /login · API Error: 401 made on \x1b[0m\n  \x1b[3m\x1b[38;5;211mpurpose",
+        "API Error: 403 made on purpose",
+    ] {
+        assert_eq!(
+            classify("claude", &frame(error, hint), ""),
+            ("unknown".into(), "last_turn_failed".into()),
+            "{error}"
+        );
+        // Typed by a person, or with more behind it: a draft, and never a failed turn.
+        for typed in [
+            "❯ Once fixed, send a message",
+            "❯ \x1b[7mO\x1b[0;2mnce fixed, send a message to all\x1b[0m",
+        ] {
+            assert_ne!(
+                classify("claude", &frame(error, typed), "").1,
+                "last_turn_failed"
+            );
+        }
+    }
+    let answer = frame("API Error: 403 made on purpose", hint).replace('∷', "●");
+    assert_ne!(classify("claude", &answer, "").1, "last_turn_failed");
+}
+
+#[test]
 fn claude_retry_hint_needs_the_error_box_and_style() {
     let hint = "\x1b[2mSend a message to try again\x1b[0m";
     let frame = |above: &str, body: &str| format!("{above}\n──────────\n❯ {body}\n──────────");
