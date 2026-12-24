@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A dialog that KOVAN does not know is never idle.** Claude Code 2.1.356 asks by itself how full a talk may get, and its last row says "esc to close". KOVAN went by the title of the window, which stays that of an agent at rest: somebody was asked and nobody was told. Such a question reads NEEDS YOU now, whatever it calls its Esc key, and `kovan question` prints it. For Claude Code, as for Codex before, a title alone no longer means idle: without an empty prompt on the screen the state is unknown.
+- **`kovan launch` from a pane.** An agent or a script that sits in tmux itself got the whole help for an answer, although `--yes --wait` is made for it. It starts now, and without the two you read in one sentence what is missing.
 
 ## 0.9.0-alpha.6 · distribution candidate
 

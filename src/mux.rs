@@ -1412,9 +1412,8 @@ pub fn run() -> io::Result<()> {
         [] if mux.anchor.is_some() => mux.open()?,
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
-        ["launch", agent, dir, task, flags @ ..]
-            if mux.socket.is_empty() && mux.anchor.is_none() =>
-        {
+        // Also inside tmux: `launch` starts on KOVAN's own server and says itself when it needs a terminal outside.
+        ["launch", agent, dir, task, flags @ ..] if mux.socket.is_empty() => {
             let status = launch::run(agent, dir, task, flags)?;
             if status != 0 {
                 std::process::exit(i32::from(status));
