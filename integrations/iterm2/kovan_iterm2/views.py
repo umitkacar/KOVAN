@@ -263,6 +263,11 @@ def _document(title: str, body: str) -> str:
     )
 
 
+def _refresh() -> str:
+    """No page reloads by itself, so every page has this link (docs/iterm2.md, "Keys that work differently here")."""
+    return f'<nav aria-label="Navigation">{_link("Refresh", "r", {})}</nav>'
+
+
 def _native_controls(native_url: str | None, *, close_key: str = "q") -> str:
     """Two native iTerm2 actions as plain POST forms: return keyboard focus to the terminal (KOVAN's Tab, which an
     HTML view cannot bind) and close the Toolbelt (KOVAN's q). No inputs: the server runs a fixed action."""
@@ -767,7 +772,7 @@ def render_desk(snapshot: Any) -> str:
     inputs = _object(desk.get("inputs", {}), "desk.inputs")
     kinds = _object(desk.get("kinds", {}), "desk.kinds")
     start = desk.get("start")
-    sections = []
+    sections = [_refresh()]
     for status in inventory.machines:
         writable = inputs.get(status.machine) is True
         kind = "External" if kinds.get(status.machine) == "ssh" else "Host"
@@ -902,6 +907,7 @@ def render_inbox(inbox: Any) -> str:
     ]
 
     fragments = [
+        _refresh(),
         '<div class="counts">',
         *(
             f"<span>{_html(key)}: {_html(count)}</span>"
@@ -995,7 +1001,7 @@ def render_flow(history: Any, *, native_url: str | None = None) -> str:
         for index, value in enumerate(records)
     )
 
-    return _document("FLOW", (content or _empty("No handoffs.")) + _native_controls(native_url))
+    return _document("FLOW", _refresh() + (content or _empty("No handoffs.")) + _native_controls(native_url))
 
 
 def render_project(snapshot: dict[str, Any], at: str = "", *, native_url: str | None = None) -> str:

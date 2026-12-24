@@ -636,6 +636,33 @@ class ViewServerTests(unittest.TestCase):
         self.assertEqual(status, 303)
         self.assertEqual(self.focused, ["%31"])
 
+    def test_every_page_can_be_read_again(self) -> None:
+        """No page reloads by itself: Inbox, Flow and Desk stood still at what they said when they were opened."""
+        from kovan_iterm2 import server as module
+        empty = {
+            "sidebar": [], "board": [], "home": [], "flow": [],
+            "inbox": {"complete": True, "items": [], "errors": [], "working": 0, "idle": 0, "unknown": 0},
+            "desk": {"inventory": {"version": 1, "complete": True, "machines": []}},
+        }
+        self.assertEqual(set(empty), {view.name for view in module.REGISTRY if not view.optional})
+        for name, snapshot in empty.items():
+            with self.subTest(view=name):
+                self.assertRegex(module._render(name, snapshot, "/t/focus", ""), r'<a accesskey="r" href="[^"]*">Refresh</a>')
+
+    def test_an_inbox_that_is_not_complete_is_shown_with_its_reasons(self) -> None:
+        """`kovan inbox --json` prints the report and then exits 1."""
+        import sys as _sys
+        from kovan_iterm2.server import KovanSource
+        report = ('{"complete": false, "items": [], "errors": ["Session lookup failed."], "working": 0, "idle": 0, '
+                  '"unknown": 0}')
+        kovan = [_sys.executable, "-c", f"import sys; print({report!r}); sys.exit(1)"]
+        server = ViewServer(KovanSource(kovan, None), lambda pane_id: True)
+        self.addCleanup(server.stop)
+        server.start()
+        status, _, body = self._request(server.url("inbox"))
+        self.assertEqual(status, 200)
+        self.assertIn(b"Session lookup failed.", body)
+
     def test_source_exception_returns_fixed_502(self) -> None:
         secret = "private-source-exception-3a71"
 

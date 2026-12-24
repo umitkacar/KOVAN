@@ -75,7 +75,8 @@ class KovanSource:
         if name in ("sidebar", "board"):
             arguments = ["list"]
         elif name == "inbox":
-            arguments = ["inbox", "--json"]
+            # `inbox` exits 1 behind a report that is not complete. The page says so itself, with the reasons.
+            return self._json(["inbox", "--json"], ok=(0, 1))
         elif name == "flow":
             arguments = ["history", "--json"]
         elif name == "home":
