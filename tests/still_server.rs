@@ -180,6 +180,7 @@ impl Drop for Desk {
             ("default", "lively"),
             ("kovan", "quiet"),
             ("kovan", "second"),
+            ("kovan", "stays"),
         ] {
             self.ask(server, &["kill-session", "-t", &format!("={session}")]);
         }
@@ -385,4 +386,43 @@ fn a_rail_sees_that_its_window_has_grown_when_a_key_comes_with_it() {
     desk.tmux("screen", &grow);
     thread::sleep(Duration::from_secs(3));
     desk.until("desk", "rail as high as its window", fills(34));
+}
+
+/// Without a name the desk takes the session that was used last. Another one may begin while it opens.
+#[test]
+fn a_desk_opens_while_another_session_begins() {
+    let Some(desk) = Desk::start() else {
+        return;
+    };
+    // One session stays on each server, so that neither ends between two rounds.
+    desk.tmux("screen", &["new-session", "-d", "-s", "beside", "/bin/cat"]);
+    desk.tmux("kovan", &["new-session", "-d", "-s", "stays", "/bin/cat"]);
+    // The moment between two questions is short, so it is met more than once.
+    for round in 0..5 {
+        let quiet = ["new-session", "-d", "-s", "quiet", "-n", "stands-still"];
+        desk.tmux("kovan", &[&quiet[..], &["/bin/cat"]].concat());
+        desk.run("desk", &["-L", "kovan", "desk"]);
+        let mut start = desk.command(KOVAN);
+        start.args(["-L", "kovan", "start", "--detach", "second"]);
+        assert!(start.output().unwrap().status.success());
+        let end = Instant::now() + Duration::from_secs(20);
+        let there = ["has-session", "-t", "=desk"];
+        loop {
+            let stands = desk.ask("screen", &there).status.success();
+            assert!(stands, "the desk ended while it opened, round {round}");
+            if desk.shown("desk").contains("stands-still") {
+                break;
+            }
+            assert!(Instant::now() < end, "{}", desk.shown("desk"));
+            thread::sleep(Duration::from_millis(50));
+        }
+        desk.press("desk", &["q"]);
+        while desk.ask("screen", &there).status.success() {
+            assert!(Instant::now() < end, "q does not end the desk");
+            thread::sleep(Duration::from_millis(50));
+        }
+        for session in ["=quiet", "=second"] {
+            desk.tmux("kovan", &["kill-session", "-t", session]);
+        }
+    }
 }

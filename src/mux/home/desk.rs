@@ -208,7 +208,12 @@ pub(in crate::mux) fn open(mux: Mux, groups: Option<&str>, mode: Mode) -> io::Re
         .find(|p| p.active && !p.dead)
         .or_else(|| entries.iter().find(|p| !p.dead))
         .ok_or_else(|| closed(Msg::DeskNoPane))?;
-    launch(&target, selected.session, selected.id, groups, mode)
+    // Without a name tmux means the session that was used last. That can be another one by the next question.
+    let chosen = Mux {
+        anchor: Some(format!("{}:", selected.session)),
+        ..target.clone()
+    };
+    launch(&chosen, selected.session, selected.id, groups, mode)
 }
 
 pub(super) fn launch(
