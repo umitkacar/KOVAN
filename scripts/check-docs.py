@@ -183,7 +183,19 @@ def check_tour():
     print(f"PASS video and image signatures, 8 English and 8 Turkish captions and {len(record['tools'])} tour scores")
 
 
+def check_paste():
+    """zsh, the shell of a Mac, takes a # in a typed line for a word, so `kovan demo   # a sample` starts nothing there."""
+    count = 0
+    for path in [ROOT / "README.md", ROOT / "README.tr.md", *DOCS.rglob("*.md")]:
+        for block in re.findall(r"^ *```(?:sh|bash|console|zsh)\n(.*?)^ *```", text(path), re.S | re.M):
+            for line in block.splitlines():
+                require(not re.search(r"(^|\s)#", line), f"{path}: cannot be pasted on a Mac: {line}")
+            count += 1
+    print(f"PASS {count} shell blocks can be pasted as they stand")
+
+
 if __name__ == "__main__":
     check_links()
+    check_paste()
     check_comparison()
     check_tour()

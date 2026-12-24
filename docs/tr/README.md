@@ -7,9 +7,12 @@ KOVAN, tmux üzerinde çalışan kodlama ajanlarını (Claude, Codex ve diğerle
 ## Dil
 
 ```sh
-export KOVAN_LANGUAGE=tr   # Türkçe arayüz
-export KOVAN_LANGUAGE=en   # İngilizce arayüz
+export KOVAN_LANGUAGE=tr
+export KOVAN_LANGUAGE=en
 ```
+
+- `export KOVAN_LANGUAGE=tr`: Türkçe arayüz
+- `export KOVAN_LANGUAGE=en`: İngilizce arayüz
 
 Ayar yoksa sistem dili kullanılır: `LC_ALL`, `LC_MESSAGES` veya `LANG` Türkçeyse (`tr_TR.UTF-8` gibi) arayüz Türkçe açılır.
 
@@ -19,8 +22,10 @@ Home ekranı ile `inbox` ve `wait` metin çıktılarında `blocked` için **SİZ
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
+
+Ubuntu'da `~/.zshrc` yerine `~/.bashrc` yazın.
 
 Yeni bir terminal açın:
 

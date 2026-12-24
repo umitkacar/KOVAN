@@ -22,8 +22,10 @@ KOVAN records and routes **task metadata**. It never types a prompt into an agen
 Start a workspace and open a few agent windows:
 
 ```sh
-kovan start studio      # in a regular terminal; Ctrl-b c for more windows
+kovan start studio
 ```
+
+- `kovan start studio`: in a regular terminal; Ctrl-b c for more windows
 
 Run the recipes below from a **second terminal**, so you never type into an agent by mistake. A small shell helper keeps the server and session fixed:
 
@@ -45,8 +47,10 @@ A worker is a named pane with one skill. Enroll each agent pane once:
 ```sh
 flow enroll reader review %2
 flow enroll builder build %3
-flow status                 # JSON: workers, eligibility, jobs
+flow status
 ```
+
+- `flow status`: JSON: workers, eligibility, jobs
 
 A worker receives work only while all of these hold: it is enabled, it has the requested skill, it is not the task's origin, its pane has no task title and no other active Flow task, and its screen shows a recognized **empty Claude or Codex prompt**. A shell, a demo pane, a draft in the composer or copy mode does not qualify. When an [activity feed](cli.md#activity-and-the-read-only-desk) is configured, the feed must also be fresh and report zero background jobs for that window. KOVAN checks the pane again before assignment, acceptance and start.
 
@@ -59,9 +63,12 @@ flow submit docs1 author review "Check the install guide"
 `docs1` is your request ID, `author` is the origin name and `review` the required skill. If no worker qualifies, the task stays **waiting**. Nothing schedules it until you ask:
 
 ```sh
-flow tick                   # place waiting work once
-flow watch author 600       # keep placing and print new alerts for 10 minutes
+flow tick
+flow watch author 600
 ```
+
+- `flow tick`: place waiting work once
+- `flow watch author 600`: keep placing and print new alerts for 10 minutes
 
 Re-running the same `submit` with the same ID and arguments is safe and returns the recorded task. The same ID with different content is refused.
 
@@ -70,24 +77,36 @@ Re-running the same `submit` with the same ID and arguments is safe and returns 
 The worker side records each real event, in order. Use the attempt number from `flow show ID` (it starts at 1).
 
 ```sh
-flow mail reader                       # unread events for reader
-flow seen docs1 reader 1               # the offer was read
-flow accept docs1 reader 1             # or: flow decline docs1 reader 1
-flow started docs1 reader 1            # work actually began
-flow read docs1 reader 3               # mark reader's events up to seq 3 as read
+flow mail reader
+flow seen docs1 reader 1
+flow accept docs1 reader 1
+flow started docs1 reader 1
+flow read docs1 reader 3
 ```
+
+- `flow mail reader`: unread events for reader
+- `flow seen docs1 reader 1`: the offer was read
+- `flow accept docs1 reader 1`: takes it; `flow decline docs1 reader 1` does not
+- `flow started docs1 reader 1`: work actually began
+- `flow read docs1 reader 3`: mark reader's events up to seq 3 as read
 
 Acceptance and start are assertions by the caller. Recording an offer does not start a model. Then give the agent its instructions yourself, in its pane.
 
 ## Track and answer
 
 ```sh
-flow heartbeat docs1 reader 1                      # at least every 5 minutes while running
-flow ask docs1 reader 1 "Which platform?"          # worker asks; task waits for input
-flow answer docs1 author 1 "Linux desktop"         # origin answers; task runs again
-flow desk                                          # live read-only view, Tab / Enter / Esc / q
-flow show docs1                                    # full thread as JSON
+flow heartbeat docs1 reader 1
+flow ask docs1 reader 1 "Which platform?"
+flow answer docs1 author 1 "Linux desktop"
+flow desk
+flow show docs1
 ```
+
+- `flow heartbeat docs1 reader 1`: at least every 5 minutes while running
+- `flow ask docs1 reader 1 "Which platform?"`: worker asks; task waits for input
+- `flow answer docs1 author 1 "Linux desktop"`: origin answers; task runs again
+- `flow desk`: live read-only view, Tab / Enter / Esc / q
+- `flow show docs1`: full thread as JSON
 
 After five minutes without a heartbeat in accepted or running, the next `tick` or `watch` emits one **stalled** event. Nothing is retried automatically.
 
@@ -115,17 +134,22 @@ esac
 Valid states are `working`, `blocked`, `idle`, `done`, `down` and `unknown`. The default budget is 30 seconds. An ordinary shell reads `unknown`, so waiting on it for `idle` usually times out. Only ask for `unknown` explicitly, and never treat that match as permission to dispatch. For the whole session at once, read the inbox instead:
 
 ```sh
-studio inbox                 # blocked, done and pending handoffs
+studio inbox
 kovan -L kovan inbox --all --json
-kovan -L kovan inbox --all --stale   # only handoffs pending four hours or more
+kovan -L kovan inbox --all --stale
 ```
+
+- `studio inbox`: blocked, done and pending handoffs
+- `kovan -L kovan inbox --all --stale`: only handoffs pending four hours or more
 
 An integration running inside its own pane can make its state explicit. Reports expire after 30 seconds:
 
 ```sh
-kovan report codex working   # run inside that pane
+kovan report codex working
 kovan report clear
 ```
+
+- `kovan report codex working`: run inside that pane
 
 ## Hand off a task
 
@@ -133,16 +157,24 @@ kovan report clear
 studio task %1 "Verify checkout rounding"
 studio lane %1 review
 studio handoff %1 %2 --note "Compare cart and receipt totals" --stage verify --json
-studio inbox                 # PENDING row with the handoff ID
+studio inbox
 ```
+
+- `studio inbox`: shows a PENDING row with the handoff ID
 
 The source keeps its task. The destination is unchanged until you accept. Stages are `discover`, `build` (default), `verify` and `decide`. The source needs a task title and the destination must have none.
 
+Look at what you are about to accept, then accept it. That writes the title on %2:
+
 ```sh
-studio history ID            # check what you are about to accept
-studio accept ID             # writes the title on %2
-# or
-studio cancel ID             # decline; no pane changes
+studio history ID
+studio accept ID
+```
+
+Or decline it. No pane changes:
+
+```sh
+studio cancel ID
 ```
 
 Acceptance writes only the title. Select the destination pane and give the agent its instructions yourself.
@@ -154,13 +186,19 @@ A request still pending after four hours shows its age and `review overdue` in t
 Look at the change itself:
 
 ```sh
-kovan review                         # tracked working-tree diff in the review viewer
-kovan review --staged                # staged changes
-kovan review --prs --repo OWNER/REPO # open pull requests through the GitHub CLI
+kovan review
+kovan review --staged
+kovan review --prs --repo OWNER/REPO
 kovan review --pr 42 --repo OWNER/REPO
-kovan review --open                  # read the pushed branch, then open a request after a typed yes
-kovan review --pr 42 --comments --wait   # for the agent: ends when somebody has written
+kovan review --open
+kovan review --pr 42 --comments --wait
 ```
+
+- `kovan review`: tracked working-tree diff in the review viewer
+- `kovan review --staged`: staged changes
+- `kovan review --prs --repo OWNER/REPO`: open pull requests through the GitHub CLI
+- `kovan review --open`: read the pushed branch, then open a request after a typed yes
+- `kovan review --pr 42 --comments --wait`: for the agent: ends when somebody has written
 
 Record the outcome. For Flow, the worker reports and a **third** name verifies:
 
@@ -174,9 +212,12 @@ Use `failed` or `partial` instead of `ok` when that is the truth. The evidence f
 For handoffs, move the card when you are satisfied:
 
 ```sh
-studio lane %2 done          # or: studio lane %2 auto
-studio task --clear %2       # free the pane for the next task
+studio lane %2 done
+studio task --clear %2
 ```
+
+- `studio lane %2 done`: moves the card; `studio lane %2 auto` lets KOVAN choose the lane again
+- `studio task --clear %2`: free the pane for the next task
 
 Lanes are your planning view. They do not change the agent's state.
 
@@ -187,11 +228,16 @@ Lanes are your planning view. They do not change the agent's state.
 Handoff history and the Flow ledger live in your user state directory, independent of tmux.
 
 ```sh
-kovan history                # every recorded handoff, even with no server running
-kovan start studio           # recreate the session
-studio list                  # find an empty pane, say %7
-studio restore ID %7         # new linked record; copies the saved title only
+kovan history
+kovan start studio
+studio list
+studio restore ID %7
 ```
+
+- `kovan history`: every recorded handoff, even with no server running
+- `kovan start studio`: recreate the session
+- `studio list`: find an empty pane, say %7
+- `studio restore ID %7`: new linked record; copies the saved title only
 
 A restored pane never inherits another agent's conversation. Reopen the project and resume your agent separately.
 

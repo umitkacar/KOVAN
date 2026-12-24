@@ -25,11 +25,14 @@ tmux dışındaki normal bir terminalde:
 ```sh
 git clone https://github.com/umitkacar/kovan-z.git
 cd kovan-z
-cargo fetch --locked      # ağı kullanan tek adım
-make                      # önce target/core/tmux, sonra target/release/kovan
+cargo fetch --locked
+make
 export PATH="$PWD/target/release:$PATH"
 kovan --version
 ```
+
+- `cargo fetch --locked`: ağı kullanan tek adım
+- `make`: önce target/core/tmux, sonra target/release/kovan
 
 Bir öneke kurmak için `make install` (varsayılan `~/.local`) kullanın. Sorun olursa: [Troubleshooting](../troubleshooting.md#build-and-install-problems).
 
@@ -61,10 +64,12 @@ Bir devir, bir panelin görevini başka bir panele önerir; hiçbir panele bir �
 ```sh
 kovan task %1 "Fix checkout rounding"
 kovan handoff %1 %2 --note "Compare the cart and receipt totals" --stage verify
-kovan inbox                 # devir kimliğiyle bekleyen satır
+kovan inbox
 kovan accept KİMLİK
 kovan board --print
 ```
+
+- `kovan inbox`: devir kimliğiyle bekleyen satır
 
 Kabul bir mesaj göndermez; hedef panele talimatı siz verirsiniz.
 
@@ -73,8 +78,11 @@ Kabul bir mesaj göndermez; hedef panele talimatı siz verirsiniz.
 Oturumdan çıkın (**Ctrl-b d**) ve tmux dışındaki normal bir terminalde çalıştırın:
 
 ```sh
-kovan -L kovan desk                 # istemci eklemeden izle
-kovan -L kovan desk --interactive   # kendi sunucunuz: sağda yazın
+kovan -L kovan desk
+kovan -L kovan desk --interactive
 ```
+
+- `kovan -L kovan desk`: istemci eklemeden izle
+- `kovan -L kovan desk --interactive`: kendi sunucunuz: sağda yazın
 
 **F9** raya, **F10** terminale geçer; rayda **q** masayı kapatır, oturumlar çalışmaya devam eder. Ayrıntı: [Masa](desk.md), [Klavye](keyboard.md).

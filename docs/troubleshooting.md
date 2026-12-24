@@ -7,9 +7,12 @@ Find your symptom or the exact error text below. KOVAN prints errors as `kovan: 
 Before you change anything in a running session, collect four facts: `kovan --version`, the server (`-L NAME` or `-S SOCKET`), the exact session name and the pane ID. From a second shell:
 
 ```sh
-kovan -L kovan -t studio list     # a managed session named studio
-kovan -L default -t work list     # a session on your ordinary tmux server
+kovan -L kovan -t studio list
+kovan -L default -t work list
 ```
+
+- `kovan -L kovan -t studio list`: a managed session named studio
+- `kovan -L default -t work list`: a session on your ordinary tmux server
 
 Keep that output private if it contains real project names.
 

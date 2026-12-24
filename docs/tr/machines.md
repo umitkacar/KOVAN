@@ -25,10 +25,13 @@ server = "desk-b"
 ```
 
 ```sh
-kovan machines machines.toml          # canlı envanter
+kovan machines machines.toml
 kovan machines machines.toml --json
-kovan desk --machines machines.toml   # en az 60 sütun
+kovan desk --machines machines.toml
 ```
+
+- `kovan machines machines.toml`: canlı envanter
+- `kovan desk --machines machines.toml`: en az 60 sütun
 
 **F9** raya geçer, **/** arar, **Enter** seçer, **F10** terminale döner, rayda **q** kapatır.
 

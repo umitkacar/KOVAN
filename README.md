@@ -79,13 +79,18 @@ existing command stays unchanged.
 It changes no shell settings. Say once where the command is, open a new terminal, and start:
 
 ```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
+On Ubuntu write `~/.bashrc` in place of `~/.zshrc`.
+
 ```sh
-kovan demo                     # a sample, without an account
-cd ~/my-project && kovan start # your own: type claude or codex in it
+kovan demo
+cd ~/my-project && kovan start
 ```
+
+- `kovan demo`: a sample, without an account
+- `cd ~/my-project && kovan start`: your own project; type `claude` or `codex` in it
 
 **Something in the way?** [Build and install problems](docs/troubleshooting.md#build-and-install-problems) · An agent that installs KOVAN for you finds its steps in [AGENTS.md](AGENTS.md#install-kovan).
 

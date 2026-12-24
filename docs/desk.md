@@ -51,8 +51,10 @@ Requirements:
 kovan desk
 kovan -L kovan desk --groups teams.toml
 kovan -S /path/to/socket desk
-kovan -L kovan desk --interactive --groups teams.toml   # options in this order
+kovan -L kovan desk --interactive --groups teams.toml
 ```
+
+Keep the options in this order.
 
 The interactive desk starts a temporary tmux server. Its source client requests `ignore-size`. A first or last client can still affect the window size. Closing the desk leaves the source session running.
 
@@ -183,8 +185,10 @@ session = "release"
 
 ```sh
 kovan -L kovan desk --groups teams.toml
-kovan -L kovan home --groups teams.toml --json   # check the grouping once, as JSON
+kovan -L kovan home --groups teams.toml --json
 ```
+
+- `kovan -L kovan home --groups teams.toml --json`: check the grouping once, as JSON
 
 Matching rules:
 

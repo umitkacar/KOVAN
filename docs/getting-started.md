@@ -39,12 +39,17 @@ Run these in a regular terminal outside tmux:
 ```sh
 git clone https://github.com/umitkacar/kovan-z.git
 cd kovan-z
-cargo fetch --locked      # the only step that uses the network
-make                      # builds target/core/tmux, then target/release/kovan
+cargo fetch --locked
+make
 export PATH="$PWD/target/release:$PATH"
-kovan --version           # kovan 0.9.0-alpha.8
-./target/core/tmux -V     # the bundled tmux core
+kovan --version
+./target/core/tmux -V
 ```
+
+- `cargo fetch --locked`: the only step that uses the network
+- `make`: builds target/core/tmux, then target/release/kovan
+- `kovan --version`: says `kovan 0.9.0-alpha.8`
+- `./target/core/tmux -V`: the bundled tmux core
 
 `make` builds offline from cached crates and the bundled tmux source. If you set `CARGO_TARGET_DIR`, replace `target` with that directory. When you copy a build elsewhere, keep this layout:
 
@@ -57,10 +62,13 @@ target/
 ### Install into a prefix (optional)
 
 ```sh
-make install                                   # installs into ~/.local
+make install
 export PATH="$HOME/.local/bin:$PATH"
-make install PREFIX="$HOME/.local/kovan-09"   # or a separate prefix per version
+make install PREFIX="$HOME/.local/kovan-09"
 ```
+
+- `make install`: installs into `~/.local`
+- `make install PREFIX="$HOME/.local/kovan-09"`: in its place, if you want a separate prefix for each version
 
 The installed layout is `PREFIX/bin/kovan` plus `PREFIX/lib/kovan/tmux`, with the license files and notices under `PREFIX/share/doc/kovan/VERSION/`. The installer first checks that the built `kovan --version` matches `Cargo.toml` and that every destination directory is a real directory, not a link. It accepts identical existing files and can complete one that an interrupted copy left behind. It refuses any other different file, so choose a fresh prefix for a new version. It never edits your shell startup files.
 
@@ -103,8 +111,10 @@ The short way: type `kovan` in a terminal and press **N**. It asks for the agent
 Or start your agent CLI in the shell, exactly as you normally would:
 
 ```sh
-claude        # or codex, gemini, opencode, ...
+claude
 ```
+
+- `claude`: or `codex`, `gemini`, `opencode` and others
 
 Within a few seconds the sidebar row changes from **SHELL** to the agent's state, for example **IDLE** or **WORKING**. KOVAN recognizes 22 agent CLIs from their process and screen. If yours sits behind a wrapper and stays **SHELL**, label the pane yourself before launching it:
 
@@ -116,9 +126,12 @@ tmux set-option -p @kovan-name reviewer
 Add a second agent window with **Ctrl-b c**, then run `kovan open` in it to give that window its own sidebar. Check what KOVAN sees from inside the session:
 
 ```sh
-kovan list            # JSON: id, name, window, agent, state, detail, active, task, lane
-kovan next            # focus the next BLOCKED pane, then a DONE one
+kovan list
+kovan next
 ```
+
+- `kovan list`: JSON: id, name, window, agent, state, detail, active, task, lane
+- `kovan next`: focus the next BLOCKED pane, then a DONE one
 
 ## 4. Make your first handoff
 
@@ -129,11 +142,16 @@ Use the pane IDs from `kovan list`. Below, `%1` is the source and `%2` is an idl
 ```sh
 kovan task %1 "Fix checkout rounding"
 kovan handoff %1 %2 --note "Compare the cart and receipt totals" --stage verify
-kovan inbox                 # shows a PENDING row with the handoff ID
-kovan accept ID             # replace ID with the printed handoff ID
-kovan board --print         # %2 now carries the task title
-kovan history ID            # the record survives a tmux restart
+kovan inbox
+kovan accept ID
+kovan board --print
+kovan history ID
 ```
+
+- `kovan inbox`: shows a PENDING row with the handoff ID
+- `kovan accept ID`: replace ID with the printed handoff ID
+- `kovan board --print`: %2 now carries the task title
+- `kovan history ID`: the record survives a tmux restart
 
 After acceptance, go to the destination pane and give the agent its instructions yourself. Acceptance does not send a message and does not certify that work is done. The full cycle, including waiting, review and recovery, is in [Workflows](workflows.md).
 
@@ -145,9 +163,12 @@ After acceptance, go to the destination pane and give the agent its instructions
 When you have several sessions, the desk keeps one navigation rail on the left and a live view of the selected pane on the right. Run it from a regular terminal outside tmux, at least 60 columns wide:
 
 ```sh
-kovan -L kovan desk                 # monitor without attaching
-kovan -L kovan desk --interactive   # your own server: type on the right
+kovan -L kovan desk
+kovan -L kovan desk --interactive
 ```
+
+- `kovan -L kovan desk`: monitor without attaching
+- `kovan -L kovan desk --interactive`: your own server: type on the right
 
 Press **F9** to focus the rail, select any pane and press **Enter**. Press **F10** to return to the terminal. Press **q** in the rail to close the desk. Your sessions keep running.
 

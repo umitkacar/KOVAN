@@ -7,9 +7,12 @@ Aşağıda gördüğünüz belirtiyi ya da hata iletisini bulun. KOVAN hataları
 Çalışan bir oturumda bir şeyi değiştirmeden önce dört bilgiyi toplayın: `kovan --version`, sunucu (`-L AD` ya da `-S SOKET`), oturumun tam adı ve panelin kimliği. İkinci bir kabukta:
 
 ```sh
-kovan -L kovan -t studio list     # studio adlı yönetilen bir oturum
-kovan -L default -t work list     # sıradan tmux sunucunuzdaki bir oturum
+kovan -L kovan -t studio list
+kovan -L default -t work list
 ```
+
+- `kovan -L kovan -t studio list`: studio adlı yönetilen bir oturum
+- `kovan -L default -t work list`: sıradan tmux sunucunuzdaki bir oturum
 
 Bu çıktıda gerçek proje adları varsa kendinize saklayın.
 

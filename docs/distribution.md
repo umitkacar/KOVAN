@@ -36,9 +36,11 @@ Use a fresh checkout on each target and the same revision. Prepare the [build de
 
 ```sh
 export KOVAN_BUILD_REVISION="$(git rev-parse HEAD)"
-export KOVAN_BUILD_ID="2026.12.19-1"   # optional: tells two builds of one revision apart in `kovan --version`
+export KOVAN_BUILD_ID="2026.12.19-1"
 cargo fetch --locked
 ```
+
+`KOVAN_BUILD_ID` is optional. It tells two builds of one revision apart in `kovan --version`.
 
 - Ubuntu builders need Python 3, jq, dpkg-dev and binutils. Run `make check-deb`. Set `KOVAN_LIBEVENT_NOTICE` if your system stores the matching libevent copyright file elsewhere.
 - On Apple Silicon run `make check-package dmg`. The image uses the verified archive contents. The build refuses to replace an existing image. Verify with `hdiutil verify`, mount read-only and test a fresh prefix before approval.
@@ -46,9 +48,11 @@ cargo fetch --locked
 
 ```sh
 make distribution
-bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution   # the release owner
+bash scripts/sign-release.sh ~/.ssh/kovan-release target/distribution
 bash tests/distribution.sh "$PWD/target/distribution"
 ```
+
+Signing is for the owner of the release.
 
 Use a fresh output folder for every assembly. The [assembler](../scripts/distribute.py) checks both native payload manifests, platform labels, notices, lockfiles, and outer checksums. It creates a self-contained npm tarball with both native pairs and no installation hooks, a Homebrew formula with archive hashes, a pinned shell installer, and a SHA-256 inventory. It never publishes or signs. With the public release key in `release-signers` the installer demands a signature; without one it says that the release is not signed. The test uses a local package with npm scripts and binary linking disabled, invokes its entry point, repeats the shell install, and refuses a corrupted archive. It requires Node 18+, npm and jq.
 

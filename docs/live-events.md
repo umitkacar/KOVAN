@@ -9,9 +9,12 @@ Both programs can run a command when something happens to them. `kovan hook` is 
 KOVAN writes no settings. Print them, read them, and add them yourself:
 
 ```sh
-kovan hook --print claude   # for a Claude Code settings file
-kovan hook --print codex    # for a Codex hooks.json
+kovan hook --print claude
+kovan hook --print codex
 ```
+
+- `kovan hook --print claude`: for a Claude Code settings file
+- `kovan hook --print codex`: for a Codex hooks.json
 
 Codex runs a new or changed hook only after you trusted it with `/hooks`.
 
