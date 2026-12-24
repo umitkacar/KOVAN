@@ -103,4 +103,4 @@ flowchart LR
 
 ## How this map stays true
 
-It is made from [`concepts.json`](concepts.json) and from the program: 38 commands, 14 settings, 14 pane options, 66 modules and 60 tests. `make check` fails when one of them has no concept, or when a page names one that does not exist. Names and the most important numbers are checked by the script; the sentences were read against the code by the people who built it. The whole graph is [`graph.json`](../graph.json), for a program to read.
+It is made from [`concepts.json`](concepts.json) and from the program: 38 commands, 14 settings, 14 pane options, 67 modules and 61 tests. `make check` fails when one of them has no concept, or when a page names one that does not exist. Names and the most important numbers are checked by the script; the sentences were read against the code by the people who built it. The whole graph is [`graph.json`](../graph.json), for a program to read.
