@@ -573,3 +573,55 @@ fn an_object_that_is_missing_is_not_fetched() {
         }
     }
 }
+
+/// Our iTerm2 front end starts ssh itself, and asks here which one.
+#[test]
+fn the_front_end_hears_which_ssh_it_is() {
+    let place = Place::new();
+    let repo = place.repository("repo");
+    let (own, outside) = (repo.join("bin"), place.dir("outside"));
+    fs::create_dir(&own).unwrap();
+    place.program(&own.join("ssh"), "exit 0");
+    place.program(&outside.join("ssh"), "exit 0");
+    let ask = |path: String| {
+        Command::new(env!("CARGO_BIN_EXE_kovan"))
+            .args(["internal-program", "ssh"])
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    };
+    let said = ask(format!("{}:{}", own.display(), outside.display()));
+    let (ssh, path) = (outside.join("ssh"), outside.as_os_str());
+    let whole = [ssh.as_os_str().as_bytes(), b"\0", path.as_bytes(), b"\0"].concat();
+    assert!(said.status.success());
+    assert_eq!(said.stdout, whole);
+    let said = ask(own.display().to_string());
+    assert!(!said.status.success() && said.stdout.is_empty());
+
+    // What KOVAN takes out of the surroundings of its ssh is named, and a file of settings in there is refused.
+    let with = |name: &str, value: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_kovan"))
+            .args(["internal-program", "ssh"])
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", outside.as_os_str())
+            .env(name, value)
+            .output()
+            .unwrap()
+    };
+    let said = with("SSH_ASKPASS", &own.join("ssh"));
+    assert_eq!(said.stdout, [&whole[..], b"SSH_ASKPASS\0"].concat());
+    let said = with("SSH_ASKPASS", &outside.join("ssh"));
+    assert_eq!(said.stdout, whole);
+    for (place, well) in [(&own, false), (&outside, true)] {
+        let file = place.join("ssh.conf");
+        fs::write(&file, "").unwrap();
+        let said = with("KOVAN_SSH_CONFIG", &file);
+        assert_eq!(
+            (said.status.success(), said.stdout.is_empty()),
+            (well, !well)
+        );
+    }
+}

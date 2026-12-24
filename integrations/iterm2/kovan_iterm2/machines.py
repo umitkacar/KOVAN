@@ -219,7 +219,34 @@ def connection_failure(stderr: bytes) -> str | None:
             "Network is unreachable": "unreachable", "Host is down": "unreachable"}.get(reason)
 
 
-def choose_route(m: Machine, run=subprocess.run) -> str:
+def kovans_ssh(kovan: Path | str):
+    """subprocess.run for the questions below, with the ssh and the PATH that KOVAN itself would take (src/tools.rs): one
+    from outside of the folder in which somebody stands. KOVAN is asked once, and only when there is something to run. It
+    names the variables that ssh must not get, too, and refuses a KOVAN_SSH_CONFIG that lies in that folder.
+    The window of a machine needs no such look: iTerm2 starts its ssh, with the PATH that iTerm2 has."""
+    known: list[str] = []
+
+    def run(argv: list[str], *, env: dict[str, str], **options):
+        if not known:
+            try:
+                done = subprocess.run([str(kovan), "internal-program", "ssh"], capture_output=True, env=env,
+                                      stdin=subprocess.DEVNULL, timeout=10)
+            except subprocess.TimeoutExpired:
+                raise LinkError("kovan did not answer within 10 seconds") from None
+            told = done.stdout.split(b"\0")
+            if done.returncode != 0 or len(told) < 3 or told[-1] or not told[0].startswith(b"/"):
+                said = done.stderr.decode("utf-8", "replace").strip().removeprefix("kovan: ")
+                if done.returncode == 0 or "internal-program" in said or "--help" in said:
+                    raise LinkError(f"{kovan} is too old for this front end: it does not say which ssh it takes")
+                raise LinkError(said or f"kovan exited {done.returncode}")
+            known.extend(os.fsdecode(part) for part in told[:-1])
+        program, path, *without = known
+        env = {name: value for name, value in env.items() if name not in without}
+        return subprocess.run([program, *argv[1:]], env={**env, "PATH": path}, **options)
+    return run
+
+
+def choose_route(m: Machine, run) -> str:
     """The first alias that answers a payload-free `true`; the next one only after a recognised dial error."""
     if m.ssh is None:
         raise LinkError(f"{m.name}: not an SSH machine")
@@ -266,7 +293,7 @@ def _probe(m: Machine, run, *test: str, command: str = "test", host: str | None 
     return _probe_code(m, run, *test, command=command, host=host) == 0
 
 
-def remote_core(m: Machine, run=subprocess.run, host: str | None = None) -> str:
+def remote_core(m: Machine, run, host: str | None = None) -> str:
     """The core next to the remote kovan: the same choice as core_path (a regular file beside wins, executable or not),
     then it must be an executable regular file. The remote kovan itself must be an executable regular file."""
     if m.program is None:
@@ -281,7 +308,7 @@ def remote_core(m: Machine, run=subprocess.run, host: str | None = None) -> str:
     return chosen
 
 
-def remote_managed(m: Machine, run=subprocess.run, host: str | None = None) -> bool:
+def remote_managed(m: Machine, run, host: str | None = None) -> bool:
     """KOVAN's activity feed on the remote side: its environment variable, or an activity.toml in the remote prefix."""
     config = str(PurePosixPath(m.program).parent.parent / "lib/kovan/activity.toml")
     # Only exit 1 means "absent". Any other answer (a missing printenv, a test error) cannot rule the feed out: managed,
@@ -291,9 +318,10 @@ def remote_managed(m: Machine, run=subprocess.run, host: str | None = None) -> b
 
 
 def machine_argv(m: Machine, kovan: Path | str, local_core: Path | str, session: str | None = None,
-                 run=subprocess.run, probe: bool = True) -> list[str]:
+                 run=None, probe: bool = True) -> list[str]:
     """The window command for one machine. Checks the entry again: callers may build a Machine directly."""
     check_entry(m)
+    run = run or kovans_ssh(kovan)
     if session is not None:
         session_name(session)
     target = m.target(session)
@@ -325,7 +353,8 @@ def window_title(m: Machine) -> str:
 
 
 def plan(machines: list[Machine], kovan: Path | str, local_core: Path | str, session: str | None = None,
-         run=subprocess.run, probe: bool = True) -> list[tuple[Machine, list[str]]]:
+         run=None, probe: bool = True) -> list[tuple[Machine, list[str]]]:
+    run = run or kovans_ssh(kovan)      # one question to KOVAN for all of them
     return [(m, machine_argv(m, kovan, local_core, session, run, probe)) for m in machines]
 
 

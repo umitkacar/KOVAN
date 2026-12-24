@@ -1487,6 +1487,10 @@ pub fn run() -> io::Result<()> {
         }
         ["desk", "--groups", path] => home::desk::open(mux, Some(path), home::desk::Mode::Monitor)?,
         ["internal-rail", source, file] => home::desk::rail(mux, source, file)?,
+        ["internal-program", "ssh"] => {
+            machines::ssh_config()?;
+            crate::tools::tell("ssh")?;
+        }
         ["home", "--groups", path] => home::grouped(mux, path, false)?,
         ["home", "--groups", path, "--json"] => home::grouped(mux, path, true)?,
         [] | ["start"] => mux.start("main", false, false)?,

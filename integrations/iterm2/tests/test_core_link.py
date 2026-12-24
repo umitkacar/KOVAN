@@ -105,6 +105,88 @@ class CoreLookup(unittest.TestCase):
                 self.assertIsNone(cl.pinned_kovan(pin))
         self.assertIsNone(cl.pinned_kovan(self.root / "absent"))
 
+    def test_a_kovan_of_the_folder_is_passed_over_on_path(self):
+        repo = self.root / "repo"
+        (repo / ".git").mkdir(parents=True)
+        (repo / ".git/HEAD").write_text("ref: refs/heads/main\n")
+        (self.root / ".git").mkdir()        # empty, as a sandbox leaves one behind: what lies below it belongs to nobody
+        below = repo / "below"
+        below.mkdir()
+        own, outside = executable(repo / "bin/kovan"), executable(self.root / "outside/kovan")
+        before, path = os.getcwd(), os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        self.addCleanup(os.chdir, before)
+        absent = self.root / "absent"
+        for here in (repo, below):
+            os.chdir(here)
+            for first in (own.parent, "", "bin", "../bin"):
+                with self.subTest(here=here.name, first=str(first)):
+                    os.environ["PATH"] = f"{first}:{outside.parent}"
+                    self.assertEqual(cl.kovan_executable(None, absent), outside)
+            os.environ["PATH"] = str(own.parent)
+            with self.subTest(here=here.name), self.assertRaises(cl.LinkError):
+                cl.kovan_executable(None, absent)
+        self.assertEqual(cl.kovan_executable(str(own), absent), own, "whoever names it gets it")
+        os.chdir(outside.parent.parent)
+        os.environ["PATH"] = str(self.root / "outside")
+        with self.assertRaises(cl.LinkError):       # the present folder is no repository, and counts all the same
+            cl.kovan_executable(None, absent)
+        os.chdir(before)
+        self.assertEqual(cl.kovan_executable(None, absent), outside)
+
+    def test_a_name_in_the_folder_is_passed_over_wherever_it_leads(self):
+        """As in tests/programs_outside.rs: a link in there can lead elsewhere after the next pull."""
+        repo, theirs = self.root / "repo", executable(self.root / "theirs/bin/kovan")
+        (repo / ".git").mkdir(parents=True)
+        (repo / ".git/HEAD").write_text("ref: refs/heads/main\n")
+        own, outside = executable(repo / "bin/kovan"), executable(self.root / "outside/kovan")
+        leads, behind, to_ours = repo / "leads", self.root / "behind", self.root / "to-ours"
+        for link, target in ((leads, "../theirs/bin"), (behind, leads), (to_ours, own.parent)):
+            link.symlink_to(target)
+        before, path = os.getcwd(), os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        self.addCleanup(os.chdir, before)
+        os.chdir(repo)
+        for first, found in ((leads, outside), (behind, outside), (to_ours, outside), (f"{repo}/../theirs/bin", theirs)):
+            with self.subTest(first=str(first)):
+                os.environ["PATH"] = f"{first}:{outside.parent}"
+                self.assertTrue(cl.kovan_executable(None, self.root / "absent").samefile(found))
+
+    def test_a_folder_of_path_that_nobody_may_read_is_no_error(self):
+        locked, outside = self.root / "locked", executable(self.root / "outside/kovan")
+        (locked / "bin").mkdir(parents=True)
+        path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        os.environ["PATH"] = f"{locked}/bin:{locked}:{outside.parent}"
+        self.assertEqual(cl.kovan_executable(None, self.root / "absent"), outside)
+
+    def test_a_home_with_two_names_does_not_count(self):
+        """The account can say another name than the real one, by which the present folder comes."""
+        home = self.root / "disk/ada"
+        kovan = executable(home / ".local/bin/kovan")
+        before, path = os.getcwd(), os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        self.addCleanup(os.chdir, before)
+        os.chdir(home)
+        os.environ["PATH"] = str(kovan.parent)
+        self.assertEqual(cl.kovan_on_path(home=self.root / "disk/../disk/ada"), str(kovan))
+        self.assertIsNone(cl.kovan_on_path(home=self.root / "disk/bob"), "that of somebody else does not help")
+
+    def test_a_present_folder_that_has_gone_keeps_its_neighbours_out(self):
+        project = self.root / "project"
+        own, outside = executable(project / "bin/kovan"), executable(self.root / "outside/kovan")
+        before, kept = os.getcwd(), {name: os.environ.get(name) for name in ("PATH", "PWD")}
+        self.addCleanup(os.environ.update, {name: value for name, value in kept.items() if value is not None})
+        self.addCleanup(os.chdir, before)
+        with tempfile.TemporaryDirectory(dir=project) as gone:
+            os.chdir(gone)
+        with self.assertRaises(FileNotFoundError):
+            os.getcwd()
+        os.environ.update(PWD=gone, PATH=f"{own.parent}:{outside.parent}")
+        self.assertEqual(cl.kovan_executable(None, self.root / "absent"), outside)
+
     def test_kovan_executable_needs_a_real_executable(self):
         with self.assertRaises(cl.LinkError):
             cl.kovan_executable(str(self.root / "absent"))

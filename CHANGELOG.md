@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The settings of ssh come from outside the repository, too.** `KOVAN_SSH_CONFIG` names a file outside, and `SSH_ASKPASS` a program outside. A link in the repository counts as inside, wherever it leads. [Where programs come from](SECURITY.md#where-programs-come-from)
+- **The iTerm2 front end takes the same ssh.** It asks KOVAN which one that is, so the rule stands in one place. A kovan that it finds by PATH lies outside of the present folder as well; the one recorded at the installation still comes first.
 - **`kovan review` shows a submodule by the commit that is recorded for it**, and starts no git in there. For the changes inside, run it in the submodule. It lets git fetch nothing: when an object is missing, it says so.
 - **A resting Codex in a narrow pane is idle.** When it has warnings of its own to show, Codex leaves out the hint for its shortcuts there, for example in a window of 80 columns beside the sidebar. KOVAN read such a pane as unknown, so nothing was said when Codex had finished.
 
