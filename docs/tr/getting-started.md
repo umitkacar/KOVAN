@@ -47,7 +47,7 @@ kovan demo
 kovan start studio
 ```
 
-`kovan` adlı kendi tmux sunucusunda, solda kenar çubuğu olan `studio` oturumu açılır. Kabukta ajanınızı her zamanki gibi başlatın (`claude`, `codex`, ...). Birkaç saniye içinde satır **SHELL**'den ajanın durumuna (**BEKLEMEDE**, **ÇALIŞIYOR**) geçer. Bir sarmalayıcı yüzünden **SHELL** kalırsa paneli kendiniz etiketleyin:
+`kovan` adlı kendi tmux sunucusunda, solda kenar çubuğu olan `studio` oturumu açılır. Kısa yol: terminalde `kovan` yazıp **N** tuşuna basın; ajanı, klasörü ve görevi sorar, başlatmadan önce önizleme gösterir. Ya da kabukta ajanınızı her zamanki gibi başlatın (`claude`, `codex`, ...). Birkaç saniye içinde satır **SHELL**'den ajanın durumuna (**BEKLEMEDE**, **ÇALIŞIYOR**) geçer. Bir sarmalayıcı yüzünden **SHELL** kalırsa paneli kendiniz etiketleyin:
 
 ```sh
 tmux set-option -p @kovan-agent codex

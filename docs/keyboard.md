@@ -34,6 +34,7 @@ Every key KOVAN handles, per screen, taken from the input handlers in the source
 | **1**–**9** | Show only that workspace, numbered as in the left column |
 | **Esc** | Clear the search, Needs You and the workspace filter |
 | **r** | Refresh now. Home also refreshes every three seconds |
+| **N** (large) | New agent. Three questions in the last row: which agent, which folder, which task. Then you read the preview of [`kovan launch`](workspace-recovery.md#preview-a-task), and **Enter** there starts it. **Esc** goes one question back |
 | **w** | Start or resume the `main` shell session |
 | **d** | Start the offline demo |
 | **s** | Type an SSH destination. See below |
@@ -41,9 +42,9 @@ Every key KOVAN handles, per screen, taken from the input handlers in the source
 | **?** | Show the key help. Any key closes it |
 | **q** | Quit Home |
 
-With the mouse: click a workspace in the left column to filter by it, and click **s**, **w**, **d** or **? Shortcuts** at the bottom of that column for the same actions.
+With the mouse: click a workspace in the left column to filter by it, and click **N**, **s**, **w**, **d** or **? Shortcuts** at the bottom of that column for the same actions.
 
-With no pane to list, the footer reads **r** Refresh, **?** Keys, **q** Quit, and the hints offer **w**, **s** and **d** (or **r** after a failed scan). When the window is smaller than 40 × 9, Home shows only "enlarge window or q" and accepts **q**, **-** and **=**.
+With no pane to list, the footer reads **r** Refresh, **?** Keys, **q** Quit, and the hints offer **N**, **w**, **s** and **d** (or **r** after a failed scan). When the window is smaller than 40 × 9, Home shows only "enlarge window or q" and accepts **q**, **-** and **=**.
 
 ### Preview
 

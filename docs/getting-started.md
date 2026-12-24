@@ -98,7 +98,9 @@ kovan start studio
 
 You get a session named `studio` with a sidebar on the left and a shell on the right. The status bar reminds you that **Ctrl-b d** detaches. If the sidebar is closed, it also names `kovan open`, the command that brings it back. Run `kovan start studio` again at any time to come back.
 
-Start your agent CLI in the shell, exactly as you normally would:
+The short way: type `kovan` in a terminal and press **N**. It asks for the agent, the folder and the task, and shows you a preview before anything starts.
+
+Or start your agent CLI in the shell, exactly as you normally would:
 
 ```sh
 claude        # or codex, gemini, opencode, ...
