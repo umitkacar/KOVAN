@@ -2,7 +2,7 @@
 
 # CLI reference
 
-This page covers every verb that `kovan --help` lists for 0.9.0-alpha.8, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
+This page covers every verb that `kovan --help` lists for 0.9.0-alpha.9, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
 
 Notation: brackets mark optional parts and `A | B` means one of the two. Uppercase words are placeholders. `%ID` is a tmux pane ID such as `%5`.
 
@@ -728,7 +728,7 @@ Example: `kovan settings worktrees forbidden`
 ## Version and help
 
 ```text
-kovan --version | -V      # prints "kovan 0.9.0-alpha.8", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+kovan --version | -V      # prints "kovan 0.9.0-alpha.9", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
                           # and " (COMMIT, build ID)" when KOVAN_BUILD_ID is also set, or " (build ID)" without
                           # a revision; ID = 1-64 of A-Z a-z 0-9 . _ + -, anything else is left out
 kovan --help | -h | help  # prints the overview to stdout, exit 0

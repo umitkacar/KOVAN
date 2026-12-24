@@ -66,7 +66,7 @@ bash Install.command
 
 The [installer](../Install.command) checks the bundled tmux sources, fetches locked Rust dependencies, builds the pair and installs it under `~/.local`. With a populated cache, use `CARGO_NET_OFFLINE=true bash Install.command`. If you want the short command in the current shell, run `export PATH="$HOME/.local/bin:$PATH"`. No shell files are edited.
 
-To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. The 0.9.0-alpha.8 checkout installer can continue an interrupted copy. Run the same installer again: it completes a file at its own target path when all bytes of that file equal the start of the file that belongs there. Every other different file is refused, an empty one too. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
+To keep another version intact, specify a fresh absolute prefix, for example `bash Install.command "$HOME/.local/kovan-09"`. The 0.9.0-alpha.9 checkout installer can continue an interrupted copy. Run the same installer again: it completes a file at its own target path when all bytes of that file equal the start of the file that belongs there. Every other different file is refused, an empty one too. Use `"$HOME/.local/kovan-09/bin/kovan" --version` to check which copy you are running.
 
 ## Check the signature
 
@@ -91,7 +91,7 @@ The `install.sh` of a release makes the same check before it installs anything. 
 Match the OS, processor and runtime libraries. The Mac package is for Apple Silicon with macOS 26 or newer. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
 
 ```sh
-name="kovan-0.9.0-alpha.8-$(uname -s)-$(uname -m)"
+name="kovan-0.9.0-alpha.9-$(uname -s)-$(uname -m)"
 shasum -a 256 -c "$name.tar.gz.sha256" &&
   tar -xzf "$name.tar.gz" &&
   bash "$name/Install.command"
@@ -108,7 +108,7 @@ On Linux, `sha256sum -c` also works. The archive installer verifies the platform
 For the amd64 alpha build on Ubuntu 24.04, run these commands in the package directory. Use the actual filenames for other builds.
 
 ```sh
-file=kovan_0.9.0-alpha.8-1_amd64.deb
+file=kovan_0.9.0-alpha.9-1_amd64.deb
 sha256sum -c "$file.sha256" &&
   sudo apt install "./$file"
 /usr/bin/kovan --version
