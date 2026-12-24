@@ -595,7 +595,7 @@ kovan review --help
 `kovan review --help` şunu yazar:
 
 ```text
-kovan review                     Unstaged changes to tracked files
+kovan review                     Unstaged changes, and the names of new files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
@@ -606,7 +606,7 @@ Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carri
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-İnceleme ekranı yalnızca okur. GitHub biçimleri `gh` CLI'yi çağırır. `--json` ile komut, terminalde bile [tek bir JSON belgesi](json-api.md#review---json) yazar. Çıktı bir boruya gidiyorsa `KOVAN · ...` başlıklı düz metin yazılır.
+İnceleme ekranı yalnızca okur. Git'in henüz tanımadığı **yeni dosyalar** değişikliklerin üstünde durur; yalnızca adları yazılır, içlerindekiler hiçbir zaman gösterilmez. En çok 200 ad ve geriye kaç tane kaldığı görünür. `.gitignore` ile dışarıda bırakılan dosyalar burada da yoktur. GitHub biçimleri `gh` CLI'yi çağırır. `--json` ile komut, terminalde bile [tek bir JSON belgesi](json-api.md#review---json) yazar. Çıktı bir boruya gidiyorsa `KOVAN · ...` başlıklı düz metin yazılır.
 
 Örnek: `kovan review --staged | less`
 

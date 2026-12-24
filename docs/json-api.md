@@ -456,6 +456,7 @@ GitHub command as the text view. An empty diff gives an empty `files` array.
 | --- | --- | --- |
 | `version` | integer | 1 |
 | `source` | object | `kind` is `unstaged`, `staged` or `pr`. `pr` is the PR number or null. `repo` is the explicit owner/repository or null. |
+| `new_files` | object or null | Only for `unstaged`: files that Git does not know yet and does not ignore. `names` holds 200 at most, `more` says how many are left out. `null`: they could not be listed, which is not "none". What stands in them is never given. |
 | `files` | array | Each file has `path`, `old_path` (previous name for a rename, otherwise null), `status` (`modified`, `added`, `deleted` or `renamed`), `binary` (boolean) and `hunks`. |
 | `hunks` | array | Each hunk has its unified diff `header` and ordered `lines`. Binary files and pure renames have no hunks. |
 | `lines` | array | Each line has `kind` (`context`, `add` or `del`) and `text` without the leading marker. Git’s missing-final-newline annotation is omitted. |

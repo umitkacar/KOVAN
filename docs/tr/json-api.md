@@ -437,6 +437,7 @@ Red ya da eksik veya uyuşmayan alındı, `transfer` komutunu JSON yazmadan 1 il
 | --- | --- | --- |
 | `version` | tam sayı | 1 |
 | `source` | nesne | `kind`; `unstaged`, `staged` ya da `pr`. `pr`, istek numarası ya da null. `repo`, açıkça verilen sahip/depo ya da null. |
+| `new_files` | nesne ya da null | Yalnız `unstaged` için: Git'in henüz tanımadığı ve yok saymadığı dosyalar. `names` en çok 200 ad taşır, `more` dışarıda kalanların sayısıdır. `null`, listelenemediklerini söyler; "hiç yok" demek değildir. İçlerindekiler hiçbir zaman verilmez. |
 | `files` | dizi | Her dosyada `path`, `old_path` (ad değiştiyse önceki ad, değilse null), `status` (`modified`, `added`, `deleted` ya da `renamed`), `binary` (doğru/yanlış) ve `hunks`. |
 | `hunks` | dizi | Her parçada birleşik fark `header` satırı ve sıralı `lines`. İkili dosyalarda ve yalnızca ad değişikliğinde parça yoktur. |
 | `lines` | dizi | Her satırda `kind` (`context`, `add` ya da `del`) ve baştaki işaret olmadan `text`. Git'in eksik son satır sonu notu çıkarılır. |

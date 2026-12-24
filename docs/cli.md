@@ -616,7 +616,7 @@ kovan review --help
 `kovan review --help` prints:
 
 ```text
-kovan review                     Unstaged changes to tracked files
+kovan review                     Unstaged changes, and the names of new files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
@@ -627,7 +627,7 @@ Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carri
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-The viewer only reads. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
+The viewer only reads. **New files** that Git does not know yet stand above the changes, by name and never by what is in them: 200 at most, and how many more there are. Files that `.gitignore` leaves out are left out here, too. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
 
 Example: `kovan review --staged | less`
 

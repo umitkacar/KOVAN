@@ -494,3 +494,72 @@ fn a_git_of_a_folder_around_or_of_another_worktree_does_not_run() {
     review(&project, &format!("{own}:/usr/bin:/bin"), &home, &[], &[]);
     assert!(ran.exists(), "a tool of the person was not taken");
 }
+
+/// An agent makes new files more than anything else, and a difference does not know them.
+#[test]
+fn new_files_are_named_and_never_opened() {
+    let root = env::temp_dir().join(format!(
+        "kovan-new-{}-{}",
+        std::process::id(),
+        common::next_id()
+    ));
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let _teardown = common::Root(root.clone());
+    let repo = root.join("repo");
+    let child = repo.join("deep/er");
+    fs::create_dir_all(&child).unwrap();
+    let kovan = env!("CARGO_BIN_EXE_kovan");
+    let git = |args: &[&str]| run(&root, &repo, "git", args);
+    let json = |args: &[&str]| -> serde_json::Value {
+        serde_json::from_str(&run(&root, &child, kovan, args)).unwrap()
+    };
+    git(&["init", "--quiet", "--template="]);
+    fs::write(repo.join("known"), "one\n").unwrap();
+    fs::write(repo.join(".gitignore"), "left-out\n").unwrap();
+    git(&["add", "known", ".gitignore"]);
+    assert_eq!(run(&root, &child, kovan, &["review"]), "KOVAN · Unstaged\nNo changes.\n");
+    assert_eq!(json(&["review", "--json"])["new_files"], serde_json::json!({"names":[],"more":0}));
+
+    // Nothing of the repository may run for this list either.
+    let ran = root.join("ran");
+    let spy = root.join("spy");
+    fs::write(&spy, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    run(&root, &root, "chmod", &["700", "spy"]);
+    git(&["config", "core.fsmonitor", spy.to_str().unwrap()]);
+
+    fs::write(repo.join("key.txt"), "THE-WORDS-IN-IT\n").unwrap();
+    fs::write(repo.join("left-out"), "x\n").unwrap();
+    fs::write(child.join("çöp kutusu"), "x\n").unwrap();
+    fs::write(repo.join("a\nb\x1b[31m"), "x\n").unwrap();
+    // Read from the folder of somebody who stands far below.
+    let text = run(&root, &child, kovan, &["review"]);
+    let rows: Vec<&str> = text.lines().collect();
+    assert_eq!(rows[..2], ["KOVAN · Unstaged", "New files, not in Git yet: 3"], "{text}");
+    assert_eq!(rows[rows.len() - 2..], ["", "No changes in files that Git knows."], "{text}");
+    for name in ["  key.txt", "  deep/er/çöp kutusu"] {
+        assert!(rows.contains(&name), "{name} in {text}");
+    }
+    assert_eq!(rows.len(), 7, "a line end in a name makes no row: {text:?}");
+    assert!(!text.contains("left-out") && !text.contains('\x1b'), "{text:?}");
+    assert!(!text.contains("THE-WORDS-IN-IT"), "{text}");
+    assert!(!ran.exists(), "the repository has started a program");
+
+    // The staged ones are known, and a request has no such list.
+    let staged = json(&["review", "--staged", "--json"]);
+    assert!(staged.get("new_files").is_none(), "{staged}");
+    assert!(!run(&root, &child, kovan, &["review", "--staged"]).contains("New files"));
+
+    // Below them the changes, as before; and with very many the rest is counted.
+    fs::write(repo.join("known"), "two\n").unwrap();
+    for n in 0..210 {
+        fs::write(repo.join(format!("many-{n:03}")), "").unwrap();
+    }
+    let text = run(&root, &child, kovan, &["review"]);
+    assert!(text.contains("New files, not in Git yet: 213\n"), "{text}");
+    assert!(text.contains("\n  and 13 more\n\ndiff --git a/known b/known\n"), "{text}");
+    assert!(!text.contains("No changes"), "{text}");
+    let document = json(&["review", "--json"]);
+    assert_eq!(document["new_files"]["names"].as_array().unwrap().len(), 200);
+    assert_eq!(document["new_files"]["more"], 13);
+    assert_eq!(document["files"][0]["path"], "known");
+}
