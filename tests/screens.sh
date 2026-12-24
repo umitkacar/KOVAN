@@ -23,6 +23,8 @@ tmux -S "$one" -f /dev/null new-session -d -s snap -n plain -x 100 -y 30 /bin/ca
 # A core of our own counts the requests, and closes a pane behind the list and before the screens.
 mkdir -p "$dir/app/bin" "$dir/app/lib/kovan"
 cp -p "$bin" "$dir/app/bin/kovan"
+# A core that stands in front of the real one is asked only when questions go by a program (src/mux/wire.rs).
+export KOVAN_ASK_BY_PROGRAM=1
 cat > "$dir/app/lib/kovan/tmux" <<CORE
 #!/bin/sh
 printf '%s\n' "\$*" >> '$dir/requests'

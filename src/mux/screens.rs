@@ -62,8 +62,17 @@ impl Mux {
         }
         let mark = format!("kovan-{:016x}", RandomState::new().hash_one(wanted.len()));
         let words = request(wanted, &mark);
+        let program = ["-N", "source-file", "-"];
+        let none = || Some(wanted.iter().map(|_| None).collect());
+        // It ends with an error when one of the panes has gone. The marks say what has come.
+        let read = |answer: &[u8]| between(&String::from_utf8_lossy(answer), wanted.len(), &mark);
+        match super::wire::ask(&self.socket, &program, Some(words.as_bytes()), timeout) {
+            Ok(Some(reply)) => return read(&reply.out),
+            Err(_) => return none(),
+            Ok(None) => {}
+        }
         let mut child = self
-            .client(&["-N", "source-file", "-"])
+            .client(&program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -79,11 +88,9 @@ impl Mux {
         if !matches!(child.wait_timeout(timeout), Ok(Some(_))) {
             let _ = child.kill();
             let _ = child.wait();
-            return Some(wanted.iter().map(|_| None).collect());
+            return none();
         }
-        // It ends with an error when one of the panes has gone. The marks say what has come.
-        let answer = reader.join().ok()?.ok()?;
-        between(&String::from_utf8_lossy(&answer), wanted.len(), &mark)
+        read(&reader.join().ok()?.ok()?)
     }
 }
 

@@ -76,6 +76,8 @@ tmux -S "$socket" rename-session -t '=open' closed2
 tmux -S "$socket" rename-session -t '=closed2' open
 
 # It also counts at the end of the pass: here the name changes just before the second look at the panes.
+# A core that stands in front of the real one is asked only when questions go by a program (src/mux/wire.rs).
+export KOVAN_ASK_BY_PROGRAM=1
 mv "$dir/end/lib/kovan/tmux" "$dir/end/lib/kovan/real"
 cat > "$dir/end/lib/kovan/tmux" <<EOF
 #!/bin/sh

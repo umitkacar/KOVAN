@@ -21,6 +21,7 @@ mod timeline;
 mod typed;
 mod wait;
 mod whole;
+mod wire;
 mod workspace;
 use crate::{
     detect,
@@ -481,6 +482,25 @@ fn failure_message(args: &[&str], stderr: &str) -> String {
     text
 }
 
+/// What tmux has printed, or why there is nothing.
+fn answered(args: &[&str], good: bool, data: &[u8], message: &str) -> io::Result<String> {
+    if good {
+        return Ok(String::from_utf8_lossy(data).into_owned());
+    }
+    let discover = args.starts_with(&["-N", "list-sessions"]) || launch::asks_sharing(args);
+    if discover
+        && (message.starts_with("no server running on ")
+            || (message.starts_with("error connecting to ")
+                && message.trim_end().ends_with("(No such file or directory)")))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "no active server",
+        ));
+    }
+    Err(io::Error::other(failure_message(args, message)))
+}
+
 /// Bidirectional overrides and zero-width characters can hide or reorder text.
 fn invisible_format(c: char) -> bool {
     matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
@@ -525,7 +545,7 @@ impl Mux {
         }
         Err(whole::unanswered())
     }
-    /// The answer as tmux wrote it, with its line ends.
+    /// The answer as tmux wrote it, with its line ends. Without a program for it where that can be done, see `wire`.
     fn query_once(&self, args: &[&str], timeout: Duration) -> io::Result<String> {
         let start = std::time::Instant::now();
         if timeout.is_zero() {
@@ -535,8 +555,11 @@ impl Mux {
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
+        if let Some(reply) = wire::ask(&self.socket, args, None, timeout.min(patience()))? {
+            let message = String::from_utf8_lossy(&reply.err);
+            return answered(args, reply.code == 0, &reply.out, &message);
+        }
         let mut command = self.client(args);
-        let discover = args.starts_with(&["-N", "list-sessions"]) || launch::asks_sharing(args);
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -574,20 +597,7 @@ impl Mux {
         let message = diagnostics
             .and_then(|reader| reader.join().ok())
             .unwrap_or_default();
-        if !status.success() {
-            if discover
-                && (message.starts_with("no server running on ")
-                    || (message.starts_with("error connecting to ")
-                        && message.trim_end().ends_with("(No such file or directory)")))
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    "no active server",
-                ));
-            }
-            return Err(io::Error::other(failure_message(args, &message)));
-        }
-        Ok(String::from_utf8_lossy(&data).into_owned())
+        answered(args, status.success(), &data, &message)
     }
 
     fn window(&self) -> io::Result<String> {

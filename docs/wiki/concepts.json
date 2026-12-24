@@ -16,8 +16,8 @@
   "concepts": [
     {"id": "server", "en": "Server and session", "tr": "Sunucu ve oturum", "group": "ground",
      "short": {"en": "The tmux server that owns your terminals. They live on when the window closes.", "tr": "Terminallerinizin sahibi olan tmux sunucusu. Pencere kapansa da onlar yaşar."},
-     "commands": ["start"], "settings": ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMUX_TMPDIR", "KOVAN_BUILD_ID", "KOVAN_BUILD_REVISION"], "options": ["@kovan-session", "@kovan-ending"],
-     "sources": ["src/main.rs", "src/mux.rs"], "tests": ["start.sh", "slow_server.sh", "plain_tmux.sh", "core-links.sh", "targeting.rs", "target_conflict.rs", "non_utf8_args.rs"],
+     "commands": ["start"], "settings": ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMUX_TMPDIR", "KOVAN_BUILD_ID", "KOVAN_BUILD_REVISION", "KOVAN_ASK_BY_PROGRAM"], "options": ["@kovan-session", "@kovan-ending"],
+     "sources": ["src/main.rs", "src/mux.rs", "src/mux/wire.rs"], "tests": ["start.sh", "slow_server.sh", "plain_tmux.sh", "core-links.sh", "targeting.rs", "target_conflict.rs", "non_utf8_args.rs", "wire.py"],
      "pages": ["getting-started.md", "architecture.md"], "near": []},
     {"id": "sidebar", "en": "Sidebar", "tr": "Kenar çubuğu", "group": "see",
      "short": {"en": "The list on the left of a window: every agent, its state, one key to go there.", "tr": "Pencerenin solundaki liste: her ajan, durumu ve ona götüren tek tuş."},
