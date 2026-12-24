@@ -68,6 +68,7 @@ Her tmux sorgusunun 3 saniyelik bir sınırı vardır. Bir şey oluşturan ya da
 | `transfer` | Bilgisayarlar arasında görev önerme | her zaman JSON |
 | `flow` | Kişisel görev kuyruğu | JSON (`desk`, `watch`, `serve` dışında) |
 | `review`, `browse`, `remote` | İsteğe bağlı git/GitHub, WebKit ve SSH yardımcıları | — |
+| `settings` | KOVAN'ın neler yapabileceği ve buna kimin karar verdiği | `--json` |
 | `--version`, `-V`, `--help`, `-h`, `help` | Sürüm ve yardım | — |
 | `COMMAND --help`, `COMMAND -h` | O komutun genel yardımdaki kullanım satırları, kod 0. `demo`, `inbox`, `flow`, `machines`, `review` ve `doctor` kendi yardımlarını yazar | — |
 
@@ -668,6 +669,38 @@ kovan check-up [--json] [--smoke]
 İki ad da aynı çevrimdışı denetimi yapar. Varsayılan rapor; birlikte gelen tmux sürümünü, kabuğun komutu bulup bulmadığını, etkileşimli terminali ve isteğe bağlı araçların olup olmadığını denetler. İnsan için yazılan rapor programların yollarını gösterir, JSON göstermez. Ayrı tek bir tmux oturumunu başlatmak, incelemek ve kapatmak için `--smoke` ekleyin. Hiçbir zaman kullanıcının bir oturumuna bağlanmaz. Ortamda, bir ajanın oturumuna benzeyen ve KOVAN'ın tanımadığı bir ad varsa `session` bildirimi adı söyler, değeri asla söylemez. [Neden? (İngilizce)](../../SECURITY.md#the-session-of-an-agent)
 
 JSON şeması 1; `version`, `os`, `arch`, `ready` ve bir `checks` dizisi içerir. Her öğede `id`, `status`, `message` ve `fix` bulunur. Yalnızca `fail` durumu `ready` alanını yanlış yapar ve 1 kodunu döndürür. Bilgi ve isteğe bağlı bildirimlerle kod 0 olur. PATH'te bulunan bir program yine de oturum açmanızı isteyebilir. [Dağıtım rehberi (İngilizce)](../distribution.md)
+
+## Ayarlar
+
+```text
+kovan settings [--json]
+kovan settings worktrees|links use|forbidden
+```
+
+İki anahtar vardır: `worktrees` ve `links`. **İkisi de `forbidden` (yasak) ile başlar.** Bir ajana kendi git worktree'sini verebilecek ileriki bir KOVAN içindirler. Bu sürüm ikisini de yapmaz; bu yüzden anahtarların henüz bir etkisi yoktur.
+
+Yalnız başına yazılan komut her anahtar için neyin geçerli olduğunu ve buna kimin karar verdiğini gösterir; hiçbir şey yazmaz. İkinci biçim bir anahtarı sizin için değiştirir. Bir terminal ister ve onu bir ajan başlattıysa reddeder. Dosyada tek bir sözcüğü değiştirir. Notlar, sıra ve KOVAN'ın tanımadığı anahtarlar olduğu gibi kalır.
+
+**Sizin dosyanız**, bilgisayarın hesabınız için kayıtlı tuttuğu ev klasöründeki `.config/kovan/settings.toml` dosyasıdır:
+
+```toml
+worktrees = "forbidden"
+links = "forbidden"
+```
+
+`HOME` ve `XDG_CONFIG_HOME` değişkenlerine bakılmaz; çünkü bir proje, içinde çalışan herkes için değişken belirleyebilir. Bir depodaki, görevdeki ya da ajan raporundaki hiçbir şey bir anahtarı değiştirmez.
+
+**Bilgisayarın sahibi**, root'a ait `/etc/kovan/settings.toml` dosyasına `forbidden` yazarak bir anahtarı kilitleyebilir. Orada `use` yazması hiçbir şeye izin vermez. KOVAN'ın tanımadığı bir anahtar ikisini de kilitler; çünkü yanlış yazılan söz bir kilit olsun diye yazılmıştı. `KOVAN_WORKTREES=forbidden` ve `KOVAN_LINKS=forbidden` aynı işi tek bir komut için yapar. Bu değişkenlerdeki başka her söz de yasaklar.
+
+**Kuşku varsa yasaktır ve nedeni söylenir:** TOML olmayan, başka bir hesaba ait olan, başkalarının yazabildiği, 64 KiB'tan büyük olan ya da bir bağlantı (link) olan dosya sayılmaz. `kovan` klasörü de bağlantı olamaz. `~/.config` klasörünün kendisini bir git deposunda tutuyorsanız dosyada ne yazacağına o depo karar verir.
+
+`worktrees` yasakken `links` anahtarının etkisi yoktur.
+
+Bu anahtarlar KOVAN'ı bağlar. Ajan ise sizin haklarınızla çalışır: dosyanızı kendisi yazabilir, bu komutu başka bir panelinize yazabilir ve `git worktree` komutunu kendisi çalıştırabilir. Root'un kilidi ilk ikisine karşı dayanır, üçüncüsüne karşı dayanmaz.
+
+`--json`; `version`, `path`, `owner_path`, `unknown` ve `switches` alanlarını yazar. Her anahtarda `name`, `state` (`use` ya da `forbidden`), `in_effect` (KOVAN'ın bunu şu anda yapıp yapamayacağı), `held_by` (`nobody`, `person`, `owner` ya da `variable`), `fault` ve `variable` bulunur. `fault` ya null'dır ya da dosyanın neden sayılmadığını söyler: `link`, `not_a_file`, `wrong_owner`, `others_can_write`, `too_large`, `not_toml`, `unknown_word`, `unknown_key`, `unreadable` ya da `no_home`.
+
+Örnek: `kovan settings worktrees forbidden`
 
 ## Sürüm ve yardım
 

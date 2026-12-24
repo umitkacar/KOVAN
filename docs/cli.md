@@ -77,6 +77,7 @@ Every tmux query has a deadline of 3 seconds. It is 10 in a command that makes s
 | `transfer` | Propose a task across machines | always JSON |
 | `flow` | Personal task queue | JSON (except `desk`, `watch`, `serve`) |
 | `review`, `browse`, `remote` | Optional git/GitHub, WebKit and SSH helpers | — |
+| `settings` | What KOVAN may do, and who decides it | `--json` |
 | `--version`, `-V`, `--help`, `-h`, `help` | Version and help | — |
 | `COMMAND --help`, `COMMAND -h` | That command's usage lines from the global help, exit 0. `demo`, `inbox`, `flow`, `machines`, `review` and `doctor` print their own help | — |
 
@@ -689,6 +690,38 @@ kovan check-up [--json] [--smoke]
 Both names run the same offline check. The default report checks the bundled tmux version, shell lookup, interactive terminal and availability of optional tools. The human report shows the executable paths. The JSON form omits them. Add `--smoke` to start, inspect and close one isolated tmux session. It never attaches to a user session. When the environment holds a name that sounds like the session of an agent and that KOVAN does not know, a notice `session` says the name and never the value. [Why](../SECURITY.md#the-session-of-an-agent)
 
 JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each item has `id`, `status`, `message` and `fix`. Only a `fail` status makes `ready` false and returns exit code 1. Informational and optional notices allow exit code 0. A detected program on PATH may still require authentication. [Distribution guide](distribution.md)
+
+## Settings
+
+```text
+kovan settings [--json]
+kovan settings worktrees|links use|forbidden
+```
+
+Two switches, `worktrees` and `links`. **Both start at `forbidden`.** They are the place for a later KOVAN that can give an agent a git worktree of its own. This version does neither, so they have no effect yet.
+
+Without an argument the command shows for each switch what counts and who decides it. It writes nothing. The second form changes one switch for you. It needs a terminal and refuses when an agent has started it. It changes one word in the file. Notes, order and keys that it does not know stay.
+
+**Your file** is `.config/kovan/settings.toml` in the home that the computer names for your account:
+
+```toml
+worktrees = "forbidden"
+links = "forbidden"
+```
+
+`HOME` and `XDG_CONFIG_HOME` are not asked, because a project can set variables for whoever works in it. Nothing in a repository, a task or a report of an agent changes a switch.
+
+**The owner of the computer** can lock a switch with `forbidden` in `/etc/kovan/settings.toml`, a file of root. The word `use` there allows nothing. A key that KOVAN does not know locks both, because a slip of the pen was meant as a lock. `KOVAN_WORKTREES=forbidden` and `KOVAN_LINKS=forbidden` do the same for one command. Any other word in them forbids too.
+
+**When in doubt it is forbidden, with the reason:** a file that is no TOML, belongs to another account, can be written by others, is larger than 64 KiB, or is a link. The folder `kovan` may not be a link either. If you keep `~/.config` itself in a git repository, that repository decides what stands in the file.
+
+`links` has no effect while `worktrees` is forbidden.
+
+These switches bind KOVAN. An agent runs with your rights: it can write your file itself, type this command into another pane of yours, and type `git worktree`. The lock of root holds against the first two and not against the third.
+
+`--json` prints `version`, `path`, `owner_path`, `unknown` and `switches`. Each switch has `name`, `state` (`use` or `forbidden`), `in_effect` (whether KOVAN may do it now), `held_by` (`nobody`, `person`, `owner` or `variable`), `fault` and `variable`. `fault` is null, or why a file does not count: `link`, `not_a_file`, `wrong_owner`, `others_can_write`, `too_large`, `not_toml`, `unknown_word`, `unknown_key`, `unreadable` or `no_home`.
+
+Example: `kovan settings worktrees forbidden`
 
 ## Version and help
 

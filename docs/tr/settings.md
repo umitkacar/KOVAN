@@ -2,7 +2,7 @@
 
 # Ayarlar
 
-KOVAN'ın gündelik ayarlar için bir dosyası yoktur. Aşağıdaki değişkenleri bir komut başlarken okur, kendi işaretlerini de tmux'ta tutar. [Belge haritası](wiki/README.md) bu sayfanın İngilizcesindeki adları programla karşılaştırır: orada eksik bir ayar testi düşürür. Ayarların açıklamalarını ise programı yazanlar okuyup denetledi.
+KOVAN'ın size ait tek bir küçük dosyası vardır; orada [neler yapabileceği](#kovan-neler-yapabilir) yazar. Geri kalan her şey için aşağıdaki değişkenleri bir komut başlarken okur, kendi işaretlerini de tmux'ta tutar. [Belge haritası](wiki/README.md) bu sayfanın İngilizcesindeki adları programla karşılaştırır: orada eksik bir ayar testi düşürür. Ayarların açıklamalarını ise programı yazanlar okuyup denetledi.
 
 ## Her gün için
 
@@ -12,6 +12,14 @@ KOVAN'ın gündelik ayarlar için bir dosyası yoktur. Aşağıdaki değişkenle
 | `KOVAN_CHECKPOINTS` | `off` | Bununla açılan kenar çubuğu [düzeni kendiliğinden kaydetmez](wiki/checkpoint.md). Elle kaydetme yine çalışır |
 | `KOVAN_HANDOFF_EXPIRE_HOURS` | `1` ile `8760` arası, yoksa 72 | Açık bir [devir](wiki/handoff.md) bu kadar saat sonra kabul edilemez. Geçmişte kalır |
 | `NO_COLOR` | boş olmayan herhangi bir değer | Bütün ekranları renksiz yapar |
+
+## KOVAN neler yapabilir?
+
+`kovan settings` iki anahtarı, `worktrees` ve `links`, ve her birine kimin karar verdiğini gösterir. İkisi de `forbidden` (yasak) ile başlar; bu sürüm henüz ikisini de yapmaz. `~/.config/kovan/settings.toml` dosyasında dururlar. Dosyanın nasıl okunduğunu ve bilgisayarın sahibinin bunları nasıl kilitlediğini [komutun sayfası](../cli.md#settings) anlatır.
+
+| Değişken | Değerler | Neyi değiştirir? |
+| --- | --- | --- |
+| `KOVAN_WORKTREES`, `KOVAN_LINKS` | `forbidden` | Bu değişkenle çalışan her şey için yasaklar. Hiçbir zaman izin veremez: başka her söz de yasaklar ve `kovan settings` bunu söyler |
 
 ## Masa ve başka bilgisayarlar için
 
