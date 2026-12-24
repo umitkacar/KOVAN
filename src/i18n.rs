@@ -188,6 +188,53 @@ catalog! {
     TodoLane => "TODO", "YAPILACAK";
     DoingLane => "DOING", "YAPILIYOR";
     ReviewLane => "REVIEW", "İNCELEME";
+    // kovan review: the screen. The keys stand in columns, the last one comes from the way it was opened.
+    ReviewStaged => "Staged", "Hazırlanmış değişiklikler";
+    ReviewUnstaged => "Unstaged", "Hazırlanmamış değişiklikler";
+    ReviewRaw => " · Warning: Git filters disabled, raw content may differ", " · Uyarı: Git süzgeçleri kapalı, ham içerik farklı olabilir";
+    ReviewNothing => "No changes.", "Değişiklik yok.";
+    ReviewPulls => "Open pull requests · {} shown · {}", "Açık birleştirme istekleri · {} tanesi listede · {}";
+    ReviewNoPulls => "No open pull requests.", "Açık birleştirme isteği yok.";
+    ReviewHere => "current repository", "bu depo";
+    ReviewNobody => "unknown", "bilinmiyor";
+    PullDraft => "DRAFT", "TASLAK";
+    PullOpen => "OPEN", "AÇIK";
+    PullClosed => "CLOSED", "KAPALI";
+    PullMerged => "MERGED", "BİRLEŞTİ";
+    ReviewKeys => "j/k, arrows    scroll\nPgUp/PgDn      page\nh/l, ←/→       pan\nn/p            next/previous file\ng/G            first/last line\n?              toggle keys", "j/k, oklar     kaydır\nPgUp/PgDn      sayfa sayfa\nh/l, ←/→       yana kaydır\nn/p            sonraki/önceki dosya\ng/G            ilk/son satır\n?              tuşları göster ya da gizle";
+    ReviewQuitKey => "q, Esc         quit", "q, Esc         çık";
+    ReviewGoOnKey => "q, Esc         go on to the question; Ctrl-C stops", "q, Esc         soruya geç; Ctrl-C vazgeçer";
+    ReviewBar => " j/k Scroll   h/l Pan   n/p File   ? Keys   q Quit", " j/k Kaydır   h/l Yana   n/p Dosya   ? Tuşlar   q Çık";
+    ReviewBarGoOn => " j/k Scroll   h/l Pan   n/p File   ? Keys   q Go on", " j/k Kaydır   h/l Yana   n/p Dosya   ? Tuşlar   q Devam";
+    // kovan review --open: all that the yes is for. The names of the rows fit 12 columns.
+    OpenNotYet => "NOT OPEN YET", "HENÜZ AÇILMADI";
+    OpenNew => "KOVAN · A new pull request. It is not open yet.", "KOVAN · Yeni bir birleştirme isteği (pull request). Henüz açılmadı.";
+    OpenRepository => "Repository", "Depo";
+    OpenPrivate => "private: only the people who were let in can read it", "özel: yalnız izin verilenler okuyabilir";
+    OpenInternal => "internal: everybody in the organization can read it", "kurum içi: kurumdaki herkes okuyabilir";
+    OpenPublic => "public: everybody can read it", "herkese açık: herkes okuyabilir";
+    OpenInto => "Into", "Hedef";
+    OpenCommit => "Commit", "Commit";
+    OpenCommits => "Commits", "Commit'ler";
+    OpenFiles => "Files", "Dosyalar";
+    OpenMore => "and {} more", "ve {} tane daha";
+    OpenTogether => "Together", "Toplam";
+    OpenDraft => "Draft", "Taslak";
+    OpenIsDraft => "yes", "evet";
+    OpenNoDraft => "no", "hayır";
+    OpenTitle => "Title", "Başlık";
+    OpenText => "Text", "Metin";
+    OpenNoText => "(none)", "(yok)";
+    OpenSeen => "You have looked at lines 1 to {} of {}.", "İlk {} satıra baktınız; hepsi {} satır.";
+    OpenUnseenOne => "{} file is in it whose lines you have not seen, because GitHub does not show them: {}", "Satırlarını görmediğiniz {} dosya var, çünkü GitHub onu göstermiyor: {}";
+    OpenUnseen => "{} files are in it whose lines you have not seen, because GitHub does not show them: {}", "Satırlarını görmediğiniz {} dosya var, çünkü GitHub onları göstermiyor: {}";
+    OpenLimit => "GitHub names {} files at most, so there may be more in it than you have seen.", "GitHub en çok {} dosya bildirir; içinde gördüğünüzden fazlası olabilir.";
+    OpenQuestion => "Open this pull request? Type {} and press Enter: ", "Bu birleştirme isteği açılsın mı? {} yazıp Enter'a basın: ";
+    // Between the words that are taken for a yes.
+    OpenOr => " or ", " ya da ";
+    OpenNothing => "nothing was opened", "hiçbir şey açılmadı";
+    OpenDone => "Open: {}  {}", "Açıldı: {}  {}";
+    OpenComments => "Comments for the agent that wrote it: kovan review --pr {} --comments --wait", "İsteği yazan ajana yorumları iletmek için: kovan review --pr {} --comments --wait";
     DoneLane => "DONE", "BİTTİ";
     TodoRail => "todo", "sırada";
     DoingRail => "doing", "süren";
@@ -662,5 +709,30 @@ mod tests {
         }
         assert!(en[0].contains("Machines") && tr[0].contains("Makineler"));
         assert!(tr.iter().any(|l| l.contains("Yalnız izleme")));
+    }
+
+    /// The list of screens comes out of the code. One that was written by hand had left out `kovan review`.
+    #[test]
+    fn whoever_opens_a_whole_screen_has_both_languages() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.display().to_string();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if name.ends_with(".rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // In two pieces, so that this file is not one of them.
+                    if text.contains(concat!("Enter", "AlternateScreen")) {
+                        assert!(text.contains("Lang"), "{name} speaks one language");
+                        found.push(name);
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        walk(&here.join("src"), &mut found);
+        assert!(found.len() >= 8, "{found:?}");
     }
 }

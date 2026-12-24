@@ -236,7 +236,7 @@ Masaüstü görünümü hiçbir proje için mobil kullanımı saymaz; tam karş�
 
 ## Dil
 
-KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LANGUAGE=en` İngilizceyi seçer. Ayar yoksa sırayla `LC_ALL`, `LC_MESSAGES` ve `LANG` değerlerine bakar: Türkçeyse (`tr_TR.UTF-8` gibi) Türkçe, değilse İngilizce açılır. Bazı ekranlarda henüz İngilizce sözcükler vardır.
+KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LANGUAGE=en` İngilizceyi seçer. Ayar yoksa sırayla `LC_ALL`, `LC_MESSAGES` ve `LANG` değerlerine bakar: Türkçeyse (`tr_TR.UTF-8` gibi) Türkçe, değilse İngilizce açılır. Ekranların hepsi iki dildedir; komutların yazdığı metinlerin çoğu henüz İngilizcedir.
 
 ## Belgeler
 

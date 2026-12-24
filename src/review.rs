@@ -4,6 +4,7 @@ mod comments;
 mod github;
 mod open;
 
+use crate::i18n::{fill, Lang, Msg};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
@@ -209,9 +210,16 @@ struct Pull {
 }
 
 impl Pull {
-    fn summary(&self) -> String {
-        let author = self.author.as_ref().map_or("unknown", |a| &a.login);
-        let state = if self.is_draft { "DRAFT" } else { &self.state };
+    fn summary(&self, lang: Lang) -> String {
+        let nobody = Msg::ReviewNobody.text(lang);
+        let author = self.author.as_ref().map_or(nobody, |a| &a.login);
+        let state = match self.state.as_str() {
+            _ if self.is_draft => Msg::PullDraft.text(lang),
+            "OPEN" => Msg::PullOpen.text(lang),
+            "CLOSED" => Msg::PullClosed.text(lang),
+            "MERGED" => Msg::PullMerged.text(lang),
+            other => other,
+        };
         format!(
             "#{}  {}  {}  ·  @{}  {} → {}  +{} -{}",
             self.number,
@@ -421,7 +429,7 @@ fn review_json(source: Source<'_>) -> io::Result<serde_json::Value> {
         } => ("pr", Some(n), repo),
         Source::Github { number: None, repo } => return list_json(pulls(repo)?),
     };
-    let view = Review::load(source)?;
+    let view = Review::load(source, Lang::En)?;
     view.patch_json(kind, pr, repo)
 }
 
@@ -432,7 +440,7 @@ impl Review {
         pr: Option<&str>,
         repo: Option<&str>,
     ) -> io::Result<serde_json::Value> {
-        if self.files.first() != Some(&0) && self.lines != ["No changes."] {
+        if self.files.first() != Some(&0) && !self.lines.is_empty() {
             return Err(io::Error::other("unsupported review diff format"));
         }
         let files = self
@@ -455,6 +463,8 @@ struct Review {
     heading: String,
     lines: Vec<String>,
     files: Vec<usize>,
+    /// What stands in place of the lines when there are none.
+    nothing: Msg,
 }
 
 impl Review {
@@ -471,17 +481,23 @@ impl Review {
             }
             lines.push(clean(line));
         }
-        if lines.is_empty() {
-            lines.push("No changes.".into());
-        }
         Ok(Self {
             heading,
             lines,
             files,
+            nothing: Msg::ReviewNothing,
         })
     }
 
-    fn load(source: Source<'_>) -> io::Result<Self> {
+    /// The lines, or the one that says that there are none.
+    fn shown(&self, lang: Lang) -> Vec<&str> {
+        match self.lines.as_slice() {
+            [] => vec![self.nothing.text(lang)],
+            lines => lines.iter().map(String::as_str).collect(),
+        }
+    }
+
+    fn load(source: Source<'_>, lang: Lang) -> io::Result<Self> {
         match source {
             Source::Local(staged) => {
                 let keys = capture(
@@ -507,9 +523,14 @@ impl Review {
                     cmd.arg("--cached");
                 }
                 let bytes = capture(cmd.arg("--"), "git diff failed; run inside a working tree")?;
-                let mut heading = String::from(if staged { "Staged" } else { "Unstaged" });
+                let kind = if staged {
+                    Msg::ReviewStaged
+                } else {
+                    Msg::ReviewUnstaged
+                };
+                let mut heading = kind.text(lang).to_owned();
                 if filtered {
-                    heading.push_str(" · Warning: Git filters disabled, raw content may differ");
+                    heading.push_str(Msg::ReviewRaw.text(lang));
                 }
                 Self::patch(heading, &bytes)
             }
@@ -521,23 +542,17 @@ impl Review {
                 let pr: Pull = serde_json::from_slice(&meta)
                     .map_err(|_| io::Error::other("unexpected GitHub PR metadata"))?;
                 let bytes = github(repo, &["pr", "diff", n, "--color", "never"])?;
-                Self::patch(pr.summary(), &bytes)
+                Self::patch(pr.summary(lang), &bytes)
             }
             Source::Github { number: None, repo } => {
                 let prs = pulls(repo)?;
-                let mut lines: Vec<_> = prs.iter().map(Pull::summary).collect();
-                if lines.is_empty() {
-                    lines.push("No open pull requests.".into());
-                }
-                let heading = format!(
-                    "Open pull requests · {} shown · {}",
-                    prs.len(),
-                    repo.unwrap_or("current repository")
-                );
+                let count = prs.len().to_string();
+                let place = repo.unwrap_or(Msg::ReviewHere.text(lang));
                 Ok(Self {
-                    heading,
-                    lines,
+                    heading: fill(Msg::ReviewPulls.text(lang), &[&count, place]),
+                    lines: prs.iter().map(|pr| pr.summary(lang)).collect(),
                     files: Vec::new(),
+                    nothing: Msg::ReviewNoPulls,
                 })
             }
         }
@@ -647,8 +662,71 @@ enum Leave {
     GoOn,
 }
 
+/// What the person looks at: the first line and column, or the page of the keys.
+#[derive(Clone, Copy)]
+struct Look {
+    top: usize,
+    offset: usize,
+    help: bool,
+}
+
+fn frame(
+    heading: &str,
+    lines: &[&str],
+    look: Look,
+    leave: Leave,
+    lang: Lang,
+    (cols, rows): (u16, u16),
+) -> io::Result<Vec<u8>> {
+    let width = usize::from(cols.saturating_sub(1));
+    let height = usize::from(rows.saturating_sub(2).max(1));
+    let mut frame = Vec::new();
+    queue!(frame, Clear(ClearType::All), MoveTo(0, 0))?;
+    if rows >= 3 {
+        let title = format!(" KOVAN   {}/{}   {heading}", look.top + 1, lines.len());
+        queue!(
+            frame,
+            Print(
+                clip(&title, 0, width)
+                    .black()
+                    .on(Color::AnsiValue(221))
+                    .bold()
+            )
+        )?;
+    }
+    let (last_key, bar) = match leave {
+        Leave::Quit => (Msg::ReviewQuitKey, Msg::ReviewBar),
+        Leave::GoOn => (Msg::ReviewGoOnKey, Msg::ReviewBarGoOn),
+    };
+    let keys: Vec<&str> = Msg::ReviewKeys
+        .text(lang)
+        .lines()
+        .chain([last_key.text(lang)])
+        .collect();
+    for i in 0..height {
+        let line = if look.help {
+            keys.get(i)
+        } else {
+            lines.get(look.top + i)
+        };
+        let Some(line) = line else { break };
+        let y = i as u16 + u16::from(rows >= 3);
+        let text = clip(line, if look.help { 0 } else { look.offset }, width);
+        queue!(frame, MoveTo(0, y), Print(text.with(color(line))))?;
+    }
+    if rows >= 2 {
+        queue!(
+            frame,
+            MoveTo(0, rows - 1),
+            Print(clip(bar.text(lang), 0, width).on_dark_grey())
+        )?;
+    }
+    Ok(frame)
+}
+
 /// How many lines were on the screen, counted from the first. None when the person has stopped with Ctrl-C.
-fn interactive(view: &Review, leave: Leave) -> io::Result<Option<usize>> {
+fn interactive(view: &Review, leave: Leave, lang: Lang) -> io::Result<Option<usize>> {
+    let lines = view.shown(lang);
     let mut out = io::stdout();
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -656,8 +734,7 @@ fn interactive(view: &Review, leave: Leave) -> io::Result<Option<usize>> {
     let (mut top, mut offset) = (0usize, 0usize);
     let mut help = false;
     let mut seen = 0;
-    let longest = view
-        .lines
+    let longest = lines
         .iter()
         .map(|s| clusters(s).iter().map(|g| columns(g)).sum::<usize>())
         .max()
@@ -666,59 +743,19 @@ fn interactive(view: &Review, leave: Leave) -> io::Result<Option<usize>> {
         let (cols, rows) = terminal::size()?;
         let width = usize::from(cols.saturating_sub(1));
         let height = usize::from(rows.saturating_sub(2).max(1));
-        let last = view.lines.len() - 1;
-        let mut frame = Vec::new();
-        queue!(frame, Clear(ClearType::All), MoveTo(0, 0))?;
-        if rows >= 3 {
-            let title = format!(" KOVAN   {}/{}   {}", top + 1, last + 1, view.heading);
-            queue!(
-                frame,
-                Print(
-                    clip(&title, 0, width)
-                        .black()
-                        .on(Color::AnsiValue(221))
-                        .bold()
-                )
-            )?;
-        }
-        let hints = [
-            "j/k, arrows    scroll",
-            "PgUp/PgDn      page",
-            "h/l, ←/→       pan",
-            "n/p            next/previous file",
-            "g/G            first/last line",
-            "?              toggle keys",
-            match leave {
-                Leave::Quit => "q, Esc         quit",
-                Leave::GoOn => "q, Esc         go on to the question; Ctrl-C stops",
-            },
-        ];
+        let last = lines.len() - 1;
         if !help {
             seen = seen.max((top + height).min(last + 1));
         }
-        for i in 0..height {
-            let line = if help {
-                hints.get(i).copied()
-            } else {
-                view.lines.get(top + i).map(String::as_str)
-            };
-            let Some(line) = line else { break };
-            let y = i as u16 + u16::from(rows >= 3);
-            let text = clip(line, if help { 0 } else { offset }, width);
-            queue!(frame, MoveTo(0, y), Print(text.with(color(line))))?;
-        }
-        if rows >= 2 {
-            let bar = match leave {
-                Leave::Quit => " j/k Scroll   h/l Pan   n/p File   ? Keys   q Quit",
-                Leave::GoOn => " j/k Scroll   h/l Pan   n/p File   ? Keys   q Go on",
-            };
-            queue!(
-                frame,
-                MoveTo(0, rows - 1),
-                Print(clip(bar, 0, width).on_dark_grey())
-            )?;
-        }
-        out.write_all(&frame)?;
+        let look = Look { top, offset, help };
+        out.write_all(&frame(
+            &view.heading,
+            &lines,
+            look,
+            leave,
+            lang,
+            (cols, rows),
+        )?)?;
         out.flush()?;
         let Event::Key(key) = event::read()? else {
             continue;
@@ -776,13 +813,16 @@ pub fn run(args: &[&str]) -> io::Result<()> {
         let result = review_json(parse(&flags)?)?;
         return writeln!(io::stdout().lock(), "{result}");
     }
-    let view = Review::load(parse(args)?)?;
-    if io::stdin().is_terminal() && io::stdout().is_terminal() {
-        return interactive(&view, Leave::Quit).map(|_| ());
+    // A person at a terminal gets the words of the language that is chosen; a program behind a pipe always the same ones.
+    let person = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let lang = if person { Lang::from_env() } else { Lang::En };
+    let view = Review::load(parse(args)?, lang)?;
+    if person {
+        return interactive(&view, Leave::Quit, lang).map(|_| ());
     }
     let mut out = io::stdout().lock();
     writeln!(out, "KOVAN · {}", view.heading)?;
-    for line in view.lines {
+    for line in view.shown(lang) {
         writeln!(out, "{line}")?;
     }
     Ok(())
@@ -791,6 +831,70 @@ pub fn run(args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::untranslated;
+
+    #[test]
+    fn the_screen_has_both_languages_and_the_same_keys() {
+        const NONE: [String; 0] = [];
+        let said = |leave, help, nothing: Msg, lang| {
+            let heading = [Msg::ReviewUnstaged, Msg::ReviewRaw].map(|msg| msg.text(lang));
+            let view = Review {
+                heading: heading.concat(),
+                lines: Vec::new(),
+                files: Vec::new(),
+                nothing,
+            };
+            let look = Look {
+                top: 0,
+                offset: 0,
+                help,
+            };
+            let lines = view.shown(lang);
+            let drawn = frame(&view.heading, &lines, look, leave, lang, (140, 24)).unwrap();
+            String::from_utf8(drawn).unwrap()
+        };
+        for leave in [Leave::Quit, Leave::GoOn] {
+            for (help, nothing) in [
+                (false, Msg::ReviewNothing),
+                (false, Msg::ReviewNoPulls),
+                (true, Msg::ReviewNothing),
+            ] {
+                let en = said(leave, help, nothing, Lang::En);
+                let tr = said(leave, help, nothing, Lang::Tr);
+                let names = ["PgUp", "PgDn", "Ctrl", "Git"];
+                assert_eq!(untranslated(&en, &tr, &names), NONE, "{en}\n{tr}");
+            }
+        }
+        let keys = |lang| Msg::ReviewKeys.text(lang).lines();
+        assert_eq!(keys(Lang::En).count(), keys(Lang::Tr).count());
+        for (en, tr) in keys(Lang::En).zip(keys(Lang::Tr)) {
+            let key = |line: &str| line.split_whitespace().next().map(str::to_owned);
+            assert_eq!(key(en), key(tr), "{en:?} / {tr:?}");
+        }
+    }
+
+    #[test]
+    fn the_state_of_a_request_has_both_languages() {
+        let mut pr: Pull = serde_json::from_value(serde_json::json!({
+            "number":4,"title":"fix","author":null,"isDraft":false,"state":"OPEN",
+            "headRefName":"test","baseRefName":"main","additions":2,"deletions":1
+        }))
+        .unwrap();
+        for (state, draft, en, tr) in [
+            ("OPEN", false, "OPEN", "AÇIK"),
+            ("CLOSED", false, "CLOSED", "KAPALI"),
+            ("MERGED", false, "MERGED", "BİRLEŞTİ"),
+            ("OPEN", true, "DRAFT", "TASLAK"),
+            // A state that GitHub has made up since is shown as it is.
+            ("QUEUED", false, "QUEUED", "QUEUED"),
+        ] {
+            pr.state = state.into();
+            pr.is_draft = draft;
+            let line = |lang| pr.summary(lang);
+            assert!(line(Lang::En).starts_with(&format!("#4  {en}  fix  ·  @unknown  ")));
+            assert!(line(Lang::Tr).starts_with(&format!("#4  {tr}  fix  ·  @bilinmiyor  ")));
+        }
+    }
 
     #[test]
     fn pr_patch_uses_viewer_lines_and_keeps_hunk_boundaries() {
@@ -921,7 +1025,7 @@ mod tests {
         }"#,
         )
         .unwrap();
-        let line = pr.summary();
+        let line = pr.summary(Lang::En);
         assert!(line.contains("#17  DRAFT"));
         assert!(line.contains("+42 -5"));
         assert!(!line.contains('\u{202e}'));
@@ -931,7 +1035,7 @@ mod tests {
             state: "OPEN\n\x1b[2J\u{202e}".into(),
             ..pr
         };
-        let line = open.summary();
+        let line = open.summary(Lang::En);
         assert!(line.contains("#17  OPEN"));
         assert!(!line.contains('\u{202e}'));
         assert!(!line.chars().any(char::is_control));
@@ -956,7 +1060,7 @@ mod tests {
         assert_eq!(file_step(&view.files, 3, false), 0);
         assert_eq!(file_step(&view.files, 3, true), 3);
         let empty = Review::patch(String::new(), b"").unwrap();
-        assert_eq!(empty.lines, ["No changes."]);
+        assert_eq!(empty.shown(Lang::En), ["No changes."]);
         assert_eq!(file_step(&empty.files, 0, false), 0);
     }
 
