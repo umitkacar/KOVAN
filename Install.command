@@ -31,6 +31,10 @@ if [[ -f PLATFORM ]]; then
     else
         shasum -a 256 -c SHA256SUMS >/dev/null
     fi
+    # A browser marks what it downloads, and macOS asks about each marked program at its first start. Until then nothing moves here.
+    if [[ $platform == Darwin-* ]] && /usr/bin/xattr -p com.apple.quarantine "$PWD/core/tmux" >/dev/null 2>&1; then
+        echo 'macOS may ask whether "tmux" and "kovan" may be opened, once for each. Choose Open: this installer waits for your answer.'
+    fi
     if [[ $platform == Darwin-* ]] && ! "$PWD/core/tmux" -V >/dev/null; then
         echo "The Mac core cannot start. Check the package architecture and macOS version." >&2
         exit 1
