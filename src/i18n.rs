@@ -287,7 +287,8 @@ catalog! {
     SettingsNotOnDisk => "the switch has changed and counts now, but the disk has not confirmed it: {}", "anahtar değişti ve şu anda geçerli, ama disk bunu onaylamadı: {}";
     SettingsNeedsWorktrees => "no effect while worktrees are forbidden", "worktrees yasakken etkisi yok";
     SettingsBusy => "another change is under way; try again", "başka bir değişiklik sürüyor; yeniden deneyin";
-    SettingsUsage => "use kovan settings [--json], or kovan settings worktrees|links use|forbidden", "kullanım: kovan settings [--json] ya da kovan settings worktrees|links use|forbidden";
+    SettingsScreenTerminal => "settings --screen requires a terminal; use settings --json for a program", "settings --screen bir terminal ister; programlar için settings --json kullanın";
+    SettingsUsage => "use kovan settings [--json|--screen], or kovan settings worktrees|links use|forbidden", "kullanım: kovan settings [--json|--screen] ya da kovan settings worktrees|links use|forbidden";
     TodoRail => "todo", "sırada";
     DoingRail => "doing", "süren";
     ReviewRail => "review", "incele";

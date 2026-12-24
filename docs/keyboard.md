@@ -14,7 +14,7 @@ Every key KOVAN handles, per screen, taken from the input handlers in the source
 | [Task board](#task-board) | `kovan board` |
 | [Flow desk](#flow-desk) | `kovan flow PROJECT desk` |
 | [Review viewer](#review-viewer) | `kovan review` |
-| [Settings](#settings) | **,** in Home |
+| [Settings](#settings) | **,** in Home, or `kovan settings --screen` |
 | [Demo examples](#demo-examples) | `kovan demo` |
 | [Managed session](#managed-session) | `kovan start` |
 
@@ -168,7 +168,7 @@ Opened with **,** in Home. The [command](cli.md#settings) does the same.
 | **↑ ↓** · **j k** · click a row | Select a switch |
 | **Enter** · click the selected row | Forbid it at once, or ask whether to allow it |
 | **y** | Answer the question with yes. Any other key leaves it forbidden |
-| **Esc** · **q** | Back to Home |
+| **Esc** · **q** | Back to Home. Opened with `--screen`, it ends |
 
 ## Demo examples
 

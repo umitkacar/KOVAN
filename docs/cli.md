@@ -694,7 +694,7 @@ JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each it
 ## Settings
 
 ```text
-kovan settings [--json]
+kovan settings [--json|--screen]
 kovan settings worktrees|links use|forbidden
 ```
 
@@ -721,7 +721,7 @@ These switches bind KOVAN. An agent runs with your rights: it can write your fil
 
 `--json` prints `version`, `path`, `owner_path`, `unknown` and `switches`. Each switch has `name`, `state` (`use` or `forbidden`), `in_effect` (whether KOVAN may do it now), `held_by` (`nobody`, `person`, `owner` or `variable`), `fault` and `variable`. `fault` is null, or why a file does not count: `link`, `not_a_file`, `wrong_owner`, `others_can_write`, `too_large`, `not_toml`, `unknown_word`, `unknown_key`, `unreadable` or `no_home`.
 
-**,** in [Home](keyboard.md#settings) shows the same two switches as a screen.
+**,** in [Home](keyboard.md#settings) shows the same two switches as a screen. `--screen` opens that screen alone, for a window that has a terminal for it. **q** or **Esc** ends it with exit 0. Without a terminal it is exit 1.
 
 Example: `kovan settings worktrees forbidden`
 

@@ -17,7 +17,7 @@ mkdir -p "$root/home" "$root/etc/kovan"
 export KOVAN_TEST_HOME="$root/home" KOVAN_TEST_ETC="$root/etc" LC_ALL=C.UTF-8 SHELL=/bin/sh TMUX_TMPDIR="$root" XDG_STATE_HOME="$root" XDG_RUNTIME_DIR="$root"
 file="$root/home/.config/kovan/settings.toml"
 sock="$root/s"
-trap 'if [[ -S $sock ]]; then for s in en tr; do tmux -S "$sock" kill-session -t "=$s" 2>/dev/null || true; done; fi' EXIT
+trap 'if [[ -S $sock ]]; then for s in en tr alone; do tmux -S "$sock" kill-session -t "=$s" 2>/dev/null || true; done; fi' EXIT
 if [[ $("$bin" settings --json | jq -r .path) != "$file" ]]; then echo "SKIP  a release build has no home for tests"; exit 0; fi
 
 at=en
@@ -177,3 +177,17 @@ press Escape
 sees 'Henüz yerel oturum yok'
 press q
 echo 'PASS  the same in Turkish in the smallest window'
+
+# The screen alone, for a window that has a terminal for it: no Home before it and none behind it.
+printf 'worktrees = "forbidden"\n' > "$file"
+at=alone
+tmux -S "$sock" new-session -d -s alone -x 80 -y 24 "env -u TMUX -u TMUX_PANE KOVAN_LANGUAGE=en '$bin' settings --screen; echo \"it ended with \$?\"; exec cat"
+sees '● Forbidden   ○ Use'
+press Enter
+sees 'held by the owner of this computer'
+if screen | grep -qF 'No local sessions yet'; then fail "Home stands behind it"; fi
+press Escape
+sees 'it ended with 0'
+if "$bin" settings --screen < /dev/null > /dev/null 2> "$root/why"; then fail "a screen without a terminal"; fi
+grep -qF 'requires a terminal' "$root/why" || fail "$(cat "$root/why")"
+echo 'PASS  the screen alone, and none without a terminal'
