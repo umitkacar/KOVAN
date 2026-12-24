@@ -47,7 +47,7 @@ Kancaların söylediğini yalnızca `kovan snapshot`, `kovan question` ve `kovan
 | --- | --- |
 | **Komutlar** | [`kovan hook`](../../cli.md#hook) · [`kovan timeline`](../../cli.md#timeline) |
 | **Panel seçenekleri** | [`@kovan-hook`](../../settings.md#pane-options) · [`@kovan-timeline`](../../settings.md#pane-options) |
-| **Daha derine** | [Live events of Claude Code and Codex](../../live-events.md) (İngilizce) |
+| **Daha derine** | [Claude Code ve Codex'in canlı olayları](../live-events.md) |
 | **Kodda** | [`src/mux/hook.rs`](../../../src/mux/hook.rs) · [`src/mux/timeline.rs`](../../../src/mux/timeline.rs) · [`src/observe/hook.rs`](../../../src/observe/hook.rs) · [`src/observe/history.rs`](../../../src/observe/history.rs) · [`src/observe/hook/orders.rs`](../../../src/observe/hook/orders.rs) |
 | **Kanıtlayan testler** | [`hook.sh`](../../../tests/hook.sh) · [`timeline.sh`](../../../tests/timeline.sh) · [`timeline.rs`](../../../tests/timeline.rs) · [`same_folder.sh`](../../../tests/same_folder.sh) |
 

@@ -36,7 +36,7 @@ kovan demo
 
 Satır satır anlatım: [Sıfırdan kurulum](from-zero.md).
 
-Türkçe sayfalar: [kurulum](install.md), [ilk oturum](getting-started.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md), [sorun giderme](troubleshooting.md).
+Türkçe sayfalar: [kurulum](install.md), [ilk oturum](getting-started.md), [KOVAN'ı denemenin üç yolu](examples.md), [terminal rehberi](terminal-guide.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md), [iş tarifleri](workflows.md), [Flow](flow.md), [görev başlatma ve kurtarma](workspace-recovery.md), [canlı olaylar](live-events.md), [ayarlar](settings.md), [sorun giderme](troubleshooting.md), [kavramlar](wiki/README.md).
 
 ## Panel önizlemesi
 
