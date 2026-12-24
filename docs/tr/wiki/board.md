@@ -50,8 +50,8 @@ Elle siz karar verirsiniz: `kovan -L kovan -t main lane %0 review`. Siz `auto` d
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan board`](../../cli.md#board) · [`kovan task`](../../cli.md#task) · [`kovan lane`](../../cli.md#lane) |
-| **Panel seçenekleri** | [`@kovan-task`](../../settings.md#pane-options) · [`@kovan-lane`](../../settings.md#pane-options) |
+| **Komutlar** | [`kovan board`](../cli.md#board) · [`kovan task`](../cli.md#task) · [`kovan lane`](../cli.md#lane) |
+| **Panel seçenekleri** | [`@kovan-task`](../settings.md#panel-seçenekleri) · [`@kovan-lane`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [İş tarifleri](../workflows.md) |
 | **Kodda** | [`src/board.rs`](../../../src/board.rs) · [`src/mux/tasks.rs`](../../../src/mux/tasks.rs) |
 | **Kanıtlayan testler** | [`workflow.sh`](../../../tests/workflow.sh) |

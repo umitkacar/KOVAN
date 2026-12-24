@@ -1,4 +1,4 @@
-[KOVAN](../README.md) / [Documentation](../README.md#documentation)
+[KOVAN](../README.md) / [Documentation](../README.md#documentation) · [Türkçe](tr/cli.md)
 
 # CLI reference
 

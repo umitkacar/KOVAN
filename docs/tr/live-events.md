@@ -1,4 +1,4 @@
-[Komut başvurusu (İngilizce)](../cli.md#hook) / [Ajan durumu](wiki/agent-state.md) / [English](../live-events.md)
+[Komut başvurusu](cli.md#hook) / [Ajan durumu](wiki/agent-state.md) / [English](../live-events.md)
 
 # Claude Code ve Codex'in canlı olayları
 

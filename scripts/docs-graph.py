@@ -159,6 +159,23 @@ def anchor(verb):
     return f"#{verb}" if verb in found else ""
 
 
+def ordered(path):
+    """The anchors of a page in the order in which they stand there, without the blocks of commands."""
+    names = re.findall(r"^#{1,6} (.+)$", re.sub(r"^ *```.*?^ *```", "", read(path), flags=re.S | re.M), re.M)
+    return [re.sub(r"[^\w\u0307 -]", "", re.sub(r"<!--.*?-->", "", n).strip().lower()).replace(" ", "-") for n in names]
+
+
+def place(name, mark, lang):
+    """A part of a guide, seen from the pages of the ideas. In Turkish it is the Turkish page where there is one: the same heading by its place."""
+    if lang == "tr" and (DOCS / "tr" / name).exists():
+        here, there = ordered(DOCS / name), ordered(DOCS / "tr" / name)
+        if not mark:
+            return f"../{name}"
+        if mark in here and len(here) == len(there):
+            return f"../{name}#{there[here.index(mark)]}"
+    return ("../" if lang == "en" else "../../") + name + (f"#{mark}" if mark else "")
+
+
 def link(concept, lang):
     return f"[{concept[lang]}]({concept['id']}.md)"
 
@@ -166,17 +183,16 @@ def link(concept, lang):
 def tail(concept, lang):
     """The end of a wiki page, out of the graph."""
     w = WORDS[lang]
-    up = "../" if lang == "en" else "../../"
-    root = up + "../"
+    root = "../../" if lang == "en" else "../../../"
     out = [BEGIN, ""]
     say = {v: r["en"] if lang == "en" else r["tr_line"] for v, r in SOURCE["relations"].items()}
     near = [(say[verb][0], BY_ID[o]) for verb, o in concept["near"]]
     near += [(say[verb][1], c) for c in CONCEPTS for verb, o in c["near"] if o == concept["id"]]
     near = [f"- {phrase}: {link(c, lang)}. {c['short'][lang]}" for phrase, c in near]
     out += [f"## {w['near']}", "", *near, ""]
-    rows = [(w["commands"], [f"[`kovan {v}`]({up}cli.md{anchor(v)})" for v in concept["commands"]]),
-            (w["settings"], [f"[`{s}`]({up}settings.md)" for s in concept["settings"]]),
-            (w["options"], [f"[`{s}`]({up}settings.md#pane-options)" for s in concept["options"]]),
+    rows = [(w["commands"], [f"[`kovan {v}`]({place('cli.md', anchor(v)[1:], lang)})" for v in concept["commands"]]),
+            (w["settings"], [f"[`{s}`]({place('settings.md', '', lang)})" for s in concept["settings"]]),
+            (w["options"], [f"[`{s}`]({place('settings.md', 'pane-options', lang)})" for s in concept["options"]]),
             (w["deeper"], [there_is(p, lang) for p in concept["pages"]]),
             (w["code"], [f"[`{s}`]({root}{s})" for s in concept["sources"]]),
             (w["tests"], [f"[`{t}`]({root}tests/{t})" for t in concept["tests"]])]
@@ -250,7 +266,7 @@ def map_page(lang):
                "**New here?** [Install](../install.md), then [From zero](../from-zero.md). **You know the command?** [CLI reference](../cli.md). **A message you do not understand?** [Troubleshooting](../troubleshooting.md).", ""],
         "tr": [f"# {w['map']}", "",
                f"{len(CONCEPTS)} kavramda KOVAN. Her birinin kısa bir sayfası var: nedir, nasıl görülür, neyi yapmaz ve kodda nerededir.", "",
-               "**Yeni misiniz?** [Kurun](../install.md), sonra [Sıfırdan kurulum](../from-zero.md). **Anlamadığınız bir ileti mi var?** [Sorun giderme](../troubleshooting.md). Komutların tam listesi İngilizcedir: [CLI reference](../../cli.md).", ""],
+               "**Yeni misiniz?** [Kurun](../install.md), sonra [Sıfırdan kurulum](../from-zero.md). **Anlamadığınız bir ileti mi var?** [Sorun giderme](../troubleshooting.md). **Komutu biliyor musunuz?** [Komut başvurusu](../cli.md).", ""],
     }[lang]
     out = [*head]
     for group, names in SOURCE["groups"].items():

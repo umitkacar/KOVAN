@@ -66,9 +66,9 @@ Bir işi başka bir ajana vermek için: [Devir](handoff.md).
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan save-workspace`](../../cli.md) · [`kovan recover-workspace`](../../cli.md) · [`kovan checkpoints`](../../cli.md) |
-| **Ayarlar** | [`KOVAN_CHECKPOINTS`](../../settings.md) |
-| **Panel seçenekleri** | [`@kovan-unsaved`](../../settings.md#pane-options) |
+| **Komutlar** | [`kovan save-workspace`](../cli.md) · [`kovan recover-workspace`](../cli.md) · [`kovan checkpoints`](../cli.md) |
+| **Ayarlar** | [`KOVAN_CHECKPOINTS`](../settings.md) |
+| **Panel seçenekleri** | [`@kovan-unsaved`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [Görev başlatma ve çalışma alanını kurtarma](../workspace-recovery.md) |
 | **Kodda** | [`src/mux/workspace.rs`](../../../src/mux/workspace.rs) · [`src/mux/workspace/agents.rs`](../../../src/mux/workspace/agents.rs) · [`src/mux/workspace/last.rs`](../../../src/mux/workspace/last.rs) · [`src/mux/workspace/made.rs`](../../../src/mux/workspace/made.rs) |
 | **Kanıtlayan testler** | [`last_layout.py`](../../../tests/last_layout.py) · [`auto_checkpoint.sh`](../../../tests/auto_checkpoint.sh) · [`workspace.sh`](../../../tests/workspace.sh) · [`checkpoints.rs`](../../../tests/checkpoints.rs) · [`cut_save.sh`](../../../tests/cut_save.sh) · [`resume_offer.sh`](../../../tests/resume_offer.sh) · [`unsaved.sh`](../../../tests/unsaved.sh) |

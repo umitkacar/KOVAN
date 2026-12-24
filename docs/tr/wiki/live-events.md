@@ -35,7 +35,7 @@ Kancaların söylediğini yalnızca `kovan snapshot`, `kovan question` ve `kovan
 - **Çökme bir şey bildirmez.** O zaman işlemin kendisine bakılır.
 - **Söz saklamaz.** Kayda zaman, tür ve sayı girer; istem ve komut girmez.
 
-İki programın her olayı ve KOVAN'ın ondan ne anladığı [uzun sayfada (İngilizce)](../../live-events.md).
+İki programın her olayı ve KOVAN'ın ondan ne anladığı [uzun sayfada](../live-events.md).
 
 <!-- made by scripts/docs-graph.py -->
 
@@ -45,8 +45,8 @@ Kancaların söylediğini yalnızca `kovan snapshot`, `kovan question` ve `kovan
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan hook`](../../cli.md#hook) · [`kovan timeline`](../../cli.md#timeline) |
-| **Panel seçenekleri** | [`@kovan-hook`](../../settings.md#pane-options) · [`@kovan-timeline`](../../settings.md#pane-options) |
+| **Komutlar** | [`kovan hook`](../cli.md#hook) · [`kovan timeline`](../cli.md#timeline) |
+| **Panel seçenekleri** | [`@kovan-hook`](../settings.md#panel-seçenekleri) · [`@kovan-timeline`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [Claude Code ve Codex'in canlı olayları](../live-events.md) |
 | **Kodda** | [`src/mux/hook.rs`](../../../src/mux/hook.rs) · [`src/mux/timeline.rs`](../../../src/mux/timeline.rs) · [`src/observe/hook.rs`](../../../src/observe/hook.rs) · [`src/observe/history.rs`](../../../src/observe/history.rs) · [`src/observe/hook/orders.rs`](../../../src/observe/hook/orders.rs) |
 | **Kanıtlayan testler** | [`hook.sh`](../../../tests/hook.sh) · [`timeline.sh`](../../../tests/timeline.sh) · [`timeline.rs`](../../../tests/timeline.rs) · [`same_folder.sh`](../../../tests/same_folder.sh) |

@@ -15,7 +15,7 @@ tmux dışında, sıradan bir terminal kullanın. Tanıtımı denemek için bir 
 
 Kaynaktan kurulum betiği bu depodadır. Aşağıdaki paket hedefleri yerel dosyalar üretir. İndirilebilir bir dosyaya güvenmeden önce [GitHub Releases](https://github.com/umitkacar/kovan-z/releases) sayfasında yayımlananlara bakın.
 
-[Hazır paketlerin durumu](../distribution.md) · [Sağlık denetimi](../cli.md#doctor-and-check-up)
+[Hazır paketlerin durumu](../distribution.md) · [Sağlık denetimi](cli.md#kurulum-denetimi)
 
 ## Bilgisayarı hazırlayın (bir kez)
 

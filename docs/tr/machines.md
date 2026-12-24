@@ -2,7 +2,7 @@
 
 # Makineler (SSH)
 
-Makine masası yerel ve SSH uç noktalarını tek bir listede izler. Her `[[machine]]` girdisi varsayılan olarak yalnız izler; `input = true` yalnız yazmak istediğiniz kişisel bir uç nokta içindir. İngilizce asıl sayfa: [Live machine desk](../machines.md).
+Makine masası yerel ve SSH uç noktalarını tek bir listede izler. Her `[[machine]]` girdisi varsayılan olarak yalnız izler; `input = true` yalnız yazmak istediğiniz kişisel bir uç nokta içindir. İngilizce asıl sayfa: [Live machine desk](machines.md).
 
 ## Yerelde deneme
 

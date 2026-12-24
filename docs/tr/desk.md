@@ -2,7 +2,7 @@
 
 # Masa
 
-Masa, bir tmux sunucusundaki tüm oturumları solda tek bir rayda, seçili paneli sağda canlı gösterir. İngilizce asıl sayfa: [The desk](../desk.md).
+Masa, bir tmux sunucusundaki tüm oturumları solda tek bir rayda, seçili paneli sağda canlı gösterir. İngilizce asıl sayfa: [The desk](desk.md).
 
 ## Hangi masa?
 

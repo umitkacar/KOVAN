@@ -47,7 +47,7 @@ kovan -L kovan -t main wait %0 --until blocked,done --timeout-ms 600000
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan inbox`](../../cli.md#inbox) · [`kovan wait`](../../cli.md#wait) · [`kovan fleet`](../../cli.md#fleet) |
+| **Komutlar** | [`kovan inbox`](../cli.md#inbox) · [`kovan wait`](../cli.md#wait) · [`kovan fleet`](../cli.md#fleet) |
 | **Daha derine** | [İş tarifleri](../workflows.md) · [JSON interfaces for automation](../../json-api.md) (İngilizce) |
 | **Kodda** | [`src/mux/inbox.rs`](../../../src/mux/inbox.rs) · [`src/mux/wait.rs`](../../../src/mux/wait.rs) · [`src/mux/fleet.rs`](../../../src/mux/fleet.rs) |
 | **Kanıtlayan testler** | [`fleet_inbox.rs`](../../../tests/fleet_inbox.rs) · [`workflow.sh`](../../../tests/workflow.sh) |

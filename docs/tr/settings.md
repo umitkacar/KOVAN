@@ -19,7 +19,7 @@ KOVAN'ın gündelik ayarlar için bir dosyası yoktur. Aşağıdaki değişkenle
 | --- | --- | --- |
 | `KOVAN_DESK_TITLE` | en çok 40 karakterlik metin | Bir [masanın](desk.md) pencere başlığının ilk bölümünü; penceresini başlığından arayan bir başlatıcı için |
 | `KOVAN_SSH_CONFIG` | tam yol | [Makineler dosyasındaki](machines.md) bilgisayarlar için KOVAN'ın `ssh -F` ile verdiği SSH ayar dosyasını. `kovan remote` bunu okumaz. Başkasının gönderdiği bir dosyayı asla kullanmayın. Bulunduğunuz klasördeki ya da deponun içindeki dosyayı KOVAN kabul etmez. Ev klasörünüz bir depoysa bu kural, doğrudan orada dururken de geçerlidir |
-| `KOVAN_ACTIVITY_FILE` | tam yol | Bir programınızın [arka plandaki işleri](../cli.md#the-activity-feed) bildirdiği dosyayı. Bu dosya verilince her sunucu yönetilen sayılır: `kovan desk --interactive` reddedilir ve dosyada adı geçmeyen, boşta duran bir ajan BELİRSİZ görünür. [Daha fazlası](troubleshooting.md) |
+| `KOVAN_ACTIVITY_FILE` | tam yol | Bir programınızın [arka plandaki işleri](cli.md#etkinlik-dosyası) bildirdiği dosyayı. Bu dosya verilince her sunucu yönetilen sayılır: `kovan desk --interactive` reddedilir ve dosyada adı geçmeyen, boşta duran bir ajan BELİRSİZ görünür. [Daha fazlası](troubleshooting.md) |
 
 ## Dosyalar nereye yazılır?
 
@@ -38,7 +38,7 @@ KOVAN'ın gündelik ayarlar için bir dosyası yoktur. Aşağıdaki değişkenle
 
 ## Programın yanındaki dosyalar
 
-`lib/kovan` içindeki üç dosya gündelik kullanım için değil, kurulumun sahibi içindir ve başlangıçta hiçbiri yoktur: `activity.toml` ([arka plandaki işler](../cli.md#the-activity-feed)), `operator.toml` ([yönetilen tek bir sunucu için klavye](../desk.md#local-operator-keyboard)) ve `machine-operator.toml` ([aynısı, iki bilgisayar arasında](../machines.md#an-operator-desk-across-two-hosts)).
+`lib/kovan` içindeki üç dosya gündelik kullanım için değil, kurulumun sahibi içindir ve başlangıçta hiçbiri yoktur: `activity.toml` ([arka plandaki işler](cli.md#etkinlik-dosyası)), `operator.toml` ([yönetilen tek bir sunucu için klavye](../desk.md#local-operator-keyboard)) ve `machine-operator.toml` ([aynısı, iki bilgisayar arasında](../machines.md#an-operator-desk-across-two-hosts)).
 
 ## Panel seçenekleri
 

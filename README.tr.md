@@ -128,9 +128,9 @@ kovan demo
 
 Kurulum, Rust istemcisini ve ona uyan tmux 3.8a çekirdeğini birlikte derler; kabuk ayarlarınızı değiştirmez. Her sürüm için yeni bir klasör seçin. Kopyalama yarıda kalırsa [yeniden deneme](docs/install.md#install-from-source) bölümüne bakın.
 
-[Arşiv ve Ubuntu paketi](docs/tr/install.md) · [Yayımlanan sürümler](https://github.com/umitkacar/kovan-z/releases) · [Derleme](docs/terminal-guide.md#build-both-components)
+[Arşiv ve Ubuntu paketi](docs/tr/install.md) · [Yayımlanan sürümler](https://github.com/umitkacar/kovan-z/releases) · [Derleme](docs/tr/terminal-guide.md#her-iki-bileşeni-derleyin)
 
-Çevrimdışı tanıtım için indirdiğiniz klasördeki `docs/index.html` dosyasını açın ya da [tek bir HTML dosyası olarak dışa aktarın](docs/examples.md#take-the-tour-offline).
+Çevrimdışı tanıtım için indirdiğiniz klasördeki `docs/index.html` dosyasını açın ya da [tek bir HTML dosyası olarak dışa aktarın](docs/tr/examples.md#gezintiyi-çevrimdışı-izleyin).
 
 </details>
 
@@ -148,7 +148,7 @@ Kurulum, Rust istemcisini ve ona uyan tmux 3.8a çekirdeğini birlikte derler; k
 | **BİTTİ** · Sürüm notları hazır | Paneli açıp sonuca bakın; farkı okumak için depoda `kovan review` çalıştırın. |
 | **BELİRSİZ** · Ekrandan kesin anlaşılmıyor | İş vermeden önce terminale bakın. Flow, durumu belirsiz ajanlara kendiliğinden iş vermez. |
 
-KOVAN, görünen terminali ve kısa ömürlü durum bildirimlerini okur. Durum, bakmanız gerektiğini söyleyen bir işarettir; işi yine bir inceleyen denetler. [Algılama nasıl çalışır](docs/terminal-guide.md#reading-the-badges) · [Durum sözcükleri](docs/tr/README.md#panelde-durum-kelimeleri)
+KOVAN, görünen terminali ve kısa ömürlü durum bildirimlerini okur. Durum, bakmanız gerektiğini söyleyen bir işarettir; işi yine bir inceleyen denetler. [Algılama nasıl çalışır](docs/tr/terminal-guide.md#durum-etiketleri) · [Durum sözcükleri](docs/tr/README.md#panelde-durum-kelimeleri)
 
 ## Ajanın durumunu çevrimdışı inceleyin (v2 önizlemesi)
 
@@ -171,7 +171,7 @@ kovan launch codex "$PWD" "Bozulmanın nedenini bul ve başarısız testi göste
 kovan launch claude "$PWD" "Değişiklikleri incele ve eksik testleri belirt"
 ```
 
-Gerçek ajanlar kredi harcayabilir ve var olan izinleriyle hareket eder. Görev metnine gizli bilgi yazmayın. [Başlatma ve sınırları](docs/workspace-recovery.md#preview-a-task)
+Gerçek ajanlar kredi harcayabilir ve var olan izinleriyle hareket eder. Görev metnine gizli bilgi yazmayın. [Başlatma ve sınırları](docs/tr/workspace-recovery.md#görevi-önce-görün)
 
 ## Bir görevi incelemeye kadar izleyin
 
@@ -187,7 +187,7 @@ Gerçek ajanlar kredi harcayabilir ve var olan izinleriyle hareket eder. Görev 
 | Bir projedeki ajanları ve görevleri izleyin | `kovan -L kovan flow studio desk` |
 | Tanıtımda ilgi bekleyen işlere bakın | `kovan -L kovan-demo -t demo inbox` |
 
-[İlk görev](docs/flow.md) · [Devir örnekleri](docs/examples.md) · [CLI ve JSON](docs/json-api.md) (İngilizce)
+[İlk görev](docs/tr/flow.md) · [Devir örnekleri](docs/tr/examples.md) · [CLI ve JSON](docs/json-api.md) (İngilizce)
 
 ## Makineler arasında geçin, yerinizi kaybetmeyin
 
@@ -201,7 +201,7 @@ kovan -L kovan -t studio save-workspace before-review
 kovan -L kovan recover-workspace before-review recovered
 ```
 
-Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları yeni kabuklara geri yükler. Claude Code ya da Codex çalışan panelleri, yeniden açmak için yazacağınız satırla birlikte gösterir; ajanı siz açarsınız. Çalışan işlemler, konuşmalar ve kaydedilmemiş değişiklikler kayıt noktasında yer almaz. [Kurtarma rehberi](docs/workspace-recovery.md)
+Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları yeni kabuklara geri yükler. Claude Code ya da Codex çalışan panelleri, yeniden açmak için yazacağınız satırla birlikte gösterir; ajanı siz açarsınız. Çalışan işlemler, konuşmalar ve kaydedilmemiş değişiklikler kayıt noktasında yer almaz. [Kurtarma rehberi](docs/tr/workspace-recovery.md)
 
 <details>
 <summary><b>Home, görev panosu ve terminal mimarisi</b></summary>
@@ -220,7 +220,7 @@ Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları 
 
 | Masaüstü çalışma alanı | Karşılanan | Ne deneyebilirsiniz |
 | --- | ---: | --- |
-| **KOVAN 0.9** | **19 / 19** | Listeyi kaybetmeden makine değiştirin. Bir [görevi](docs/flow.md) alındısından kayıtlı incelemesine kadar izleyin. |
+| **KOVAN 0.9** | **19 / 19** | Listeyi kaybetmeden makine değiştirin. Bir [görevi](docs/tr/flow.md) alındısından kayıtlı incelemesine kadar izleyin. |
 | Orca | 19 / 19 | Uzak çalışma alanlarında ajanları yönetin, değişiklikleri inceleyin. |
 | T3 Code | 19 / 19 | Konuşmaların içinde iş devredin, alt işlerin bitmesini bekleyin. |
 | cmux | 18 / 19 | Okunmamış bildirimler ve bağlı ajanlar arasında gezinin. |
@@ -249,9 +249,9 @@ KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LA
 
 | Türkçe | İngilizce |
 | --- | --- |
-| [Hızlı başlangıç](docs/tr/README.md) · [İlk oturum](docs/tr/getting-started.md) | [Kurulum](docs/tr/install.md) · [Örnekler](docs/examples.md) · [Sorun giderme](docs/tr/troubleshooting.md) |
-| [Klavye](docs/tr/keyboard.md) · [Masa](docs/tr/desk.md) | [Terminal rehberi](docs/terminal-guide.md) · [Flow](docs/flow.md) · [İş akışları](docs/workflows.md) |
-| [Makineler](docs/tr/machines.md) | [CLI](docs/cli.md) · [JSON](docs/json-api.md) · [Mimari](docs/architecture.md) · [Verilerin kullanımı](SECURITY.md) |
+| [Hızlı başlangıç](docs/tr/README.md) · [İlk oturum](docs/tr/getting-started.md) | [Kurulum](docs/tr/install.md) · [Örnekler](docs/tr/examples.md) · [Sorun giderme](docs/tr/troubleshooting.md) |
+| [Klavye](docs/tr/keyboard.md) · [Masa](docs/tr/desk.md) | [Terminal rehberi](docs/tr/terminal-guide.md) · [Flow](docs/tr/flow.md) · [İş akışları](docs/tr/workflows.md) |
+| [Makineler](docs/tr/machines.md) | [CLI](docs/tr/cli.md) · [JSON](docs/json-api.md) · [Mimari](docs/architecture.md) · [Verilerin kullanımı](SECURITY.md) |
 
 ## Kaynaklar
 

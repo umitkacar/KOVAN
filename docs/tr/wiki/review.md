@@ -41,7 +41,7 @@ Yeni bir şey yazılınca ya da istek birleştirilince veya kapatılınca biter.
 - **Alt modülün (submodule) içine bakmaz.** Onun için kayıtlı commit'i gösterir. İçindeki değişiklikler için `kovan review` komutunu alt modülün içinde çalıştırın.
 - **Yorum sizin sözünüz değildir.** Dışarıdan gelen her satır `| ` ile başlar; böylece ajan onu sizin talimatınız sanmaz.
 
-`kovan browse`, terminalin yanında bir sayfa açar; yalnızca Linux'ta. Tuşlar ve işaretler [terminal rehberinde (İngilizce)](../../terminal-guide.md#review-code-and-pull-requests).
+`kovan browse`, terminalin yanında bir sayfa açar; yalnızca Linux'ta. Tuşlar ve işaretler [terminal rehberinde](../terminal-guide.md#kodu-ve-pull-requestleri-inceleyin).
 
 <!-- made by scripts/docs-graph.py -->
 
@@ -52,7 +52,7 @@ Yeni bir şey yazılınca ya da istek birleştirilince veya kapatılınca biter.
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan review`](../../cli.md#review) · [`kovan browse`](../../cli.md#browse) |
+| **Komutlar** | [`kovan review`](../cli.md#review) · [`kovan browse`](../cli.md#browse) |
 | **Daha derine** | [Terminal rehberi](../terminal-guide.md) |
 | **Kodda** | [`src/review.rs`](../../../src/review.rs) · [`src/review/open.rs`](../../../src/review/open.rs) · [`src/review/comments.rs`](../../../src/review/comments.rs) · [`src/review/github.rs`](../../../src/review/github.rs) · [`src/tools.rs`](../../../src/tools.rs) · [`src/account.rs`](../../../src/account.rs) · [`src/browser.py`](../../../src/browser.py) |
 | **Kanıtlayan testler** | [`review.rs`](../../../tests/review.rs) · [`programs_outside.rs`](../../../tests/programs_outside.rs) · [`review_open.py`](../../../tests/review_open.py) |

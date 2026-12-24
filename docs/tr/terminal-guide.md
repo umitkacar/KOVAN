@@ -29,7 +29,7 @@ Kalıcı bir kullanıcı kurulumu için, Cargo ilk kez indirdikten sonra `make i
 *Örnek tamamen bilgisayarınızda çalışır. Üç konuşma da yerel örneklerdir.*
 
 1. Örnek bir panelde **Enter**'a basın. Örnek sırayla sizi bekliyor, çalışıyor, bitti ve beklemede durumlarına geçer. Gerçek bir ajan başlatılmaz.
-2. Kenar çubuğunu seçmek için **Tab**'a, yalnızca size ihtiyacı olanları görmek için **n**'ye basın.
+2. Kenar çubuğunu seçmek için **Tab**'a, yalnızca sizi bekleyenleri görmek için **n**'ye basın.
 3. **Esc**'e basın, **/api** yazın ve eşleşen panele geçmek için bir kez **Enter**'a basın. Kenar çubuğundayken **Tab** önceki terminale döner.
 4. Panoyu aynı üç örnekle denemek için ikinci bir kabukta `kovan -L kovan-demo -t demo board` çalıştırın.
 5. Örneği kapatmak için içindeyken **q**'ya basın. Kenar çubuğundaki **q** yalnızca kenar çubuğunu kapatır; yeniden açmak için bir örnekte **Tab**'a basın.
@@ -45,7 +45,7 @@ Kalıcı bir kullanıcı kurulumu için, Cargo ilk kez indirdikten sonra `make i
 
 Odağı ya da pencere boyutunu değiştirmeden kimin size ihtiyacı olduğunu görmek için `kovan desk` çalıştırın. Kendi sunucunuzda `kovan desk --interactive`, ekip listesini solda, canlı bir terminali sağda tutar. Her `[[machine]]` kaydı başlangıçta yalnızca izler. `input = true` ayarını yalnızca yazmak istediğiniz kişisel bir bilgisayar için yapın. Yönetilen bilgisayarlar etkileşimli bağlanmayı her zaman reddeder.
 
-- **F9** odağı raya taşır. Aramak için **/** yazın, geçmek için **Enter**'a basın. **F10** terminale döner.
+- **F9** odağı soldaki listeye (ray) taşır. Aramak için **/** yazın, geçmek için **Enter**'a basın. **F10** terminale döner.
 - **Ctrl-b d** sağdaki istemciyi ayırır. Görünümü kapatmak için rayda **q**'ya basın. tmux ön ekini değiştirdiyseniz **Ctrl-b** yerine kendi tuşunuzu kullanın.
 - Doğrudan girmek için `kovan -L default -t studio desk` çalıştırın. Kişisel bir gruplamayı kullanmak için `--groups teams.toml` ekleyin.
 - Ray, seçilen sunucunun oturumlarını listeler. Yeni açılan özel gösterim sunucusu yalnızca görünümün sahibidir. Paylaşılan bir oturuma bağlı öteki tmux istemcileri, o oturumda pencere seçiminin değiştiğini yine de görebilir.

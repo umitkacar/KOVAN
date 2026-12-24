@@ -44,7 +44,7 @@ Soruyu yazar; bir soru tanımıyorsa `null` yazar.
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan question`](../../cli.md#question) |
+| **Komutlar** | [`kovan question`](../cli.md#question) |
 | **Daha derine** | [JSON interfaces for automation](../../json-api.md) (İngilizce) |
 | **Kodda** | [`src/mux/question.rs`](../../../src/mux/question.rs) · [`src/detect/question.rs`](../../../src/detect/question.rs) · [`src/detect/question_tests.rs`](../../../src/detect/question_tests.rs) |
 | **Kanıtlayan testler** | [`question.sh`](../../../tests/question.sh) |

@@ -48,8 +48,8 @@ KOVAN_LANGUAGE=tr kovan
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan doctor`](../../cli.md) |
-| **Ayarlar** | [`KOVAN_LANGUAGE`](../../settings.md) · [`KOVAN_PREFIX`](../../settings.md) · [`KOVAN_ARCHIVE_DIR`](../../settings.md) |
+| **Komutlar** | [`kovan doctor`](../cli.md) |
+| **Ayarlar** | [`KOVAN_LANGUAGE`](../settings.md) · [`KOVAN_PREFIX`](../settings.md) · [`KOVAN_ARCHIVE_DIR`](../settings.md) |
 | **Daha derine** | [KOVAN'ı kurun](../install.md) · [Sorun giderme](../troubleshooting.md) · [Native distribution](../../distribution.md) (İngilizce) |
 | **Kodda** | [`src/doctor.rs`](../../../src/doctor.rs) · [`src/i18n.rs`](../../../src/i18n.rs) |
 | **Kanıtlayan testler** | [`doctor.sh`](../../../tests/doctor.sh) · [`doctor-path.sh`](../../../tests/doctor-path.sh) · [`install.sh`](../../../tests/install.sh) · [`smoke.sh`](../../../tests/smoke.sh) · [`subcommand_help.rs`](../../../tests/subcommand_help.rs) |
