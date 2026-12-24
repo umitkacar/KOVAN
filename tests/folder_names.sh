@@ -14,7 +14,7 @@ root=$(cd "$root" && pwd -P)
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color TMUX_TMPDIR="$root" XDG_STATE_HOME="$root/state" KV_CORE KV_TAKE="$root/take" KV_BEGAN="$root/began"
 # Each question goes through the core of this test, also where KOVAN could ask by itself.
 export KOVAN_ASK_BY_PROGRAM=1
-sessions="plain back shut"
+sessions="stays plain back shut"
 trap 'for s in $sessions; do "$KV_CORE" -L kovan kill-session -t "=$s" 2>/dev/null || true; done; chmod 0700 "$root/work/"* 2>/dev/null || true' EXIT
 fail() {
     printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2
@@ -40,6 +40,9 @@ launch() { # DIR
     code=0
     out=$(PATH="$root/bin:$PATH" "$kovan" launch claude "$1" 'Look around' --yes --shared --wait --json 2>"$root/err" </dev/null) || code=$?
 }
+
+# As for a person: the server begins in a folder that stays, and not in one of those that go or are closed here.
+(cd "$root" && "$kovan" start --detach stays >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
 
 n=0
 for odd in 'a #(touch ran)' 'b #[fg=red] #(touch ran)' 'c ##[x]' 'd #{pane_id}#S#' "e '; touch ran; '" 'f %H $(touch ran)' '#[g'; do
