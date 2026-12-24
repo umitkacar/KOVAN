@@ -42,7 +42,11 @@ probe() {
         fi
         [[ $diagnostic == *SHA256SUMS* ]] || fail "$diagnostic"
     else
-        TMPDIR="$parent" bash "$(dirname "$0")/$script.sh" "$@" >/dev/null
+        # Quiet when all is well. A script that fails shows its last screen, and that must not get lost.
+        if ! TMPDIR="$parent" bash "$(dirname "$0")/$script.sh" "$@" >"$base/said"; then
+            tail -n 60 "$base/said" >&2
+            fail "$script.sh failed, see above"
+        fi
     fi
 }
 
