@@ -128,9 +128,20 @@ fn cleanup_is_explicit_and_preserves_every_unrelated_entry() {
     );
     let expired = make(&dir, &format!("{old}.json"), age);
     let partial = make(&dir, &format!("{old}.4321.tmp"), 3700);
+    // The small file beside a checkpoint goes and stays by the same rules.
+    let beside = make(&dir, &format!("{old}.agents"), age);
+    // One whose checkpoint is gone, on a socket of its own: it is no layout that somebody could lose.
+    let orphan = make(
+        &dir,
+        &format!("{}.agents", old.replace("abcdef12", "99999999")),
+        age,
+    );
+    let beside_partial = make(&dir, &format!("{old}.agents.4321.tmp"), 3700);
     let keep = [
         make(&dir, &format!("{current}.json"), age),
         make(&dir, &format!("{current}.4321.tmp"), age),
+        make(&dir, &format!("{current}.agents"), age),
+        make(&dir, "workspace-v1-manual.agents", age),
         make(&dir, &format!("{old}-young.json"), 6 * 86400),
         make(&dir, &format!("{old}.4322.tmp"), 3590),
         make(&dir, &format!("{old}-later.json"), 0),
@@ -150,11 +161,11 @@ fn cleanup_is_explicit_and_preserves_every_unrelated_entry() {
     let run = |args: &[&str]| checked(command(&root.0).arg("checkpoints").args(args));
     let list = run(&[]);
     assert!(
-        list.contains("98 bytes") && list.contains("age") && list.contains("7 files"),
+        list.contains("154 bytes") && list.contains("age") && list.contains("11 files"),
         "{list}"
     );
     let preview = run(&["--clean"]);
-    assert!(preview.contains("Would remove 2"), "{preview}");
+    assert!(preview.contains("Would remove 5"), "{preview}");
     assert!(!preview.contains("last saved layout"), "{preview}");
     for report in [&list, &preview] {
         assert!(
@@ -171,7 +182,8 @@ fn cleanup_is_explicit_and_preserves_every_unrelated_entry() {
             .success());
     }
     assert!(expired.exists() && partial.exists());
-    assert!(run(&["--clean", "--apply"]).contains("Removed 2"));
+    assert!(run(&["--clean", "--apply"]).contains("Removed 5"));
+    assert!(!beside.exists() && !beside_partial.exists() && !orphan.exists());
     assert!(!expired.exists() && !partial.exists());
     for path in keep.iter().chain([&nested]) {
         assert_eq!(

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Requires bash, jq, tmux and a built Kovan binary. Run from the project root.
+# A server dies with agents in it. Recovery says who sat where and how to get each one back, starts nothing and types nothing.
+set -euo pipefail
+unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE KOVAN_CHECKPOINTS KOVAN_LANGUAGE
+bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
+base=${TMPDIR:-/tmp}
+if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
+root=$(mktemp -d "$base/kv-res.XXXXXX")
+root=$(cd "$root" && pwd -P)
+export HOME="$root" XDG_STATE_HOME="$root/state" SHELL=/bin/sh TERM=xterm-256color
+sock="$root/s"
+state="$root/state/kovan"
+trap 'if [[ -S $sock ]]; then for s in team fresh first second plain other; do tmux -S "$sock" kill-session -t "=$s" 2>/dev/null || true; done; fi' EXIT
+trap 'echo "resume offer: stopped at line $LINENO" >&2' ERR
+fail() {
+    echo "resume offer: $*" >&2
+    exit 1
+}
+# Programs with the names of the agents: whoever starts one leaves a trace.
+mkdir -p "$root/bin" "$root/api" "$root/in fra \$(touch x)" "$root/gone"
+for agent in claude codex; do
+    printf '#!/bin/sh\necho %s >> "%s/started"\nexec /bin/cat\n' "$agent" "$root" > "$root/bin/$agent"
+    chmod 0755 "$root/bin/$agent"
+done
+export PATH="$root/bin:$PATH"
+
+tmux -S "$sock" -f /dev/null new-session -d -s team -n api -x 160 -y 40 -c "$root/api" /bin/cat
+tmux -S "$sock" split-window -d -h -t '=team:0' -c "$root/api" /bin/cat
+tmux -S "$sock" new-window -d -t '=team:3' -n infra -c "$root/in fra \$(touch x)" /bin/cat
+tmux -S "$sock" new-window -d -t '=team:4' -n old -c "$root/gone" /bin/cat
+tmux -S "$sock" new-window -d -t '=team:5' -n shell -c "$root/api" /bin/cat
+"$bin" -S "$sock" -t team open
+saved=
+for _ in $(seq 100); do
+    # The folder comes with the first save.
+    saved=$(find "$state" -name 'workspace-v1-auto-*-team.json' 2>/dev/null | head -1) || true
+    [[ -z $saved ]] || break
+    sleep 0.1
+done
+[[ -n $saved ]] || fail 'no automatic checkpoint'
+[[ ! -e ${saved%.json}.agents ]] || fail 'a file for no agents'
+before=$(cksum < "$saved")
+
+# Agents come without a change of the layout.
+work=()
+while read -r pane; do work+=("$pane"); done < <(tmux -S "$sock" list-panes -s -t '=team:' -F '#{?@kovan-sidebar,,#{pane_id}}' | grep .)
+[[ ${#work[@]} == 5 ]] || fail "expected five work panes: ${work[*]}"
+for seat in 0:claude 1:claude 2:codex 3:claude; do
+    tmux -S "$sock" set-option -pt "${work[${seat%%:*}]}" @kovan-agent "${seat#*:}"
+done
+for _ in $(seq 400); do
+    [[ ! -s ${saved%.json}.agents ]] || break
+    sleep 0.1
+done
+[[ $(jq -c '[.agents[] | [.window, .pane, .agent]]' "${saved%.json}.agents") == '[[0,0,"claude"],[0,1,"claude"],[3,0,"codex"],[4,0,"claude"]]' ]] ||
+    fail "$(cat "${saved%.json}.agents" 2>/dev/null || echo 'no file beside the checkpoint')"
+[[ $(jq -c 'keys' "${saved%.json}.agents") == '["agents","layout"]' ]] || fail 'something more is in the file'
+[[ $(cksum < "$saved") == "$before" ]] || fail 'the checkpoint itself has changed'
+if grep -qE 'claude|codex|agent' "$saved"; then fail 'an older KOVAN could not read this checkpoint'; fi
+echo 'PASS  the agents are noted beside the checkpoint, which stays as it was'
+
+rmdir "$root/gone"
+kill -9 "$(tmux -S "$sock" display-message -p '#{pid}')"
+name=
+for _ in $(seq 50); do
+    name=$("$bin" -S "$sock" start --detach fresh 2>&1 | grep -o 'recover-workspace auto-[^ ]*-team ' | cut -d' ' -f2) || true
+    [[ -z $name ]] || break
+    sleep 0.1
+done
+[[ -n $name ]] || fail 'the new server names no checkpoint'
+"$bin" -S "$sock" recover-workspace "$name" first > "$root/said"
+ids=()
+while read -r pane; do ids+=("$pane"); done < <(tmux -S "$sock" list-panes -s -t '=first:' -F '#{?@kovan-sidebar,,#{pane_id}}' | grep .)
+sed -n '/^Agents that sat here/,$p' "$root/said" > "$root/offer"
+cat > "$root/expected" <<E
+Agents that sat here. None was started. To get one back, type its line in its pane:
+  ${ids[0]}  0:api  $root/api
+      claude --resume      more than one sat in this folder, choose from its list
+  ${ids[1]}  0:api  $root/api
+      claude --resume      more than one sat in this folder, choose from its list
+  ${ids[2]}  3:infra  $root/in fra \$(touch x)
+      codex resume --last  the last conversation in this folder
+  ${ids[3]}  4:old  $root/gone
+      claude sat here. Its folder is gone, and its conversations belong to that folder
+E
+diff -u "$root/expected" "$root/offer" || fail 'another offer'
+sleep 1
+[[ ! -e $root/started ]] || fail "an agent was started: $(cat "$root/started")"
+for pane in "${ids[@]}"; do
+    screen=$(tmux -S "$sock" capture-pane -p -t "$pane")
+    [[ $screen != *claude* && $screen != *codex* ]] || fail "something was typed in $pane: $screen"
+done
+echo 'PASS  each agent is named with its pane, folder and line, nothing is started and nothing is typed'
+
+# A folder was gone, so both files are kept. When it is back, the recovery is whole and both go.
+[[ -e $saved && -e ${saved%.json}.agents ]] || fail 'the files are gone although a folder was missing'
+mkdir "$root/gone"
+"$bin" -S "$sock" recover-workspace "$name" second > "$root/said"
+grep -qF 'claude --continue    the last conversation in this folder' "$root/said" || fail "$(cat "$root/said")"
+[[ ! -e $saved && ! -e ${saved%.json}.agents ]] || fail 'a used checkpoint was kept'
+
+# By hand: noted as well. Without the file, or with the one of another save, recovery is what it was before.
+tmux -S "$sock" set-option -pt '=second:3' @kovan-agent codex
+"$bin" -S "$sock" -t second save-workspace hand > /dev/null
+[[ $(jq -r '.agents[0].agent' "$state/workspace-v1-hand.agents") == codex ]] || fail 'a save by hand notes no agent'
+tmux -S "$sock" set-option -pt '=second:3' @kovan-task 'Another layout'
+"$bin" -S "$sock" -t second save-workspace later > /dev/null
+cp -p "$state/workspace-v1-hand.agents" "$state/workspace-v1-later.agents"
+"$bin" -S "$sock" recover-workspace later other > "$root/said"
+if grep -q 'Agents that sat here' "$root/said"; then fail 'the file of another save was believed'; fi
+mv "$state/workspace-v1-hand.agents" "$root/hand.agents"
+"$bin" -S "$sock" recover-workspace hand plain > "$root/said"
+grep -q '^Restored 4 windows in plain' "$root/said" || fail "$(cat "$root/said")"
+if grep -q 'Agents that sat here' "$root/said"; then fail 'an offer out of nothing'; fi
+[[ ! -e $root/started ]] || fail "an agent was started: $(cat "$root/started")"
+echo 'PASS  the file goes with its checkpoint, and without it a recovery is what it was before'

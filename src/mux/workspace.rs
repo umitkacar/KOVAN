@@ -1,4 +1,6 @@
 //! Private layout checkpoints. Restore directories and metadata, never commands or transcripts.
+mod agents;
+
 use super::{journal, session_name, valid_id, Mux};
 use rustix::fs::{self as unix, AtFlags, FileType, Mode, OFlags, Stat};
 use rustix::process::{geteuid, test_kill_process, Pid};
@@ -31,10 +33,12 @@ struct Automatic {
     start: u64,
     server: Pid,
     partial: bool,
+    /// A layout, and not the small file beside one.
+    layout: bool,
 }
 
-// Accept only the two leaf forms written by store, including the writer PID
-// before .tmp. The PID in the middle identifies the tmux server in both cases.
+// Accept only the leaf forms written by store and by agents::write, including the
+// writer PID before .tmp. The PID in the middle identifies the tmux server in each of them.
 fn automatic(file: &str) -> Option<Automatic> {
     fn pid(s: &str) -> Option<Pid> {
         let n: i32 = s.parse().ok()?;
@@ -46,10 +50,12 @@ fn automatic(file: &str) -> Option<Automatic> {
     let stem = file.strip_prefix("workspace-v1-")?;
     let (name, partial) = if let Some(name) = stem.strip_suffix(".json") {
         (name, false)
+    } else if let Some(name) = stem.strip_suffix(".agents") {
+        (name, false)
     } else {
         let (name, writer) = stem.strip_suffix(".tmp")?.rsplit_once('.')?;
         pid(writer)?;
-        (name, true)
+        (name.strip_suffix(".agents").unwrap_or(name), true)
     };
     session_name(name).ok()?;
     let mut fields = name.strip_prefix("auto-")?.splitn(4, '-');
@@ -72,6 +78,7 @@ fn automatic(file: &str) -> Option<Automatic> {
         start,
         server,
         partial,
+        layout: file.ends_with(".json"),
     })
 }
 
@@ -149,7 +156,7 @@ fn inspect(dir: &File, clean: bool, apply: bool) -> io::Result<Totals> {
         let selected = !clean || eligible(&auto, age);
         // A socket loses its last layout only if every complete save is
         // selected. Partial writes cannot restore a layout.
-        if clean && !apply && !auto.partial {
+        if clean && !apply && auto.layout {
             *losing_last.entry(auto.socket_hash).or_insert(true) &= selected;
         }
         if !selected {
@@ -354,8 +361,14 @@ fn validate(windows: &[Window]) -> io::Result<()> {
     Ok(())
 }
 
-/// The session's windows as a validated checkpoint document.
-fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
+/// The session's windows as a validated checkpoint document, and the agents that sit in them.
+struct Taken {
+    windows: usize,
+    data: Vec<u8>,
+    seats: Vec<agents::Seat>,
+}
+
+fn snapshot(mux: &Mux) -> io::Result<Taken> {
     let target = mux
         .anchor
         .as_deref()
@@ -368,13 +381,16 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
         "#{window_index}\x1f#{window_active}\x1f#{s/[\x01-\x1f\x7f]+/ /:window_name}\x1f#{window_layout}\x1f",
         "#{?@kovan-sidebar,1,0}\x1f#{?pane_current_path,#{s/[\x01-\x1f]+/\x7f/:pane_current_path},",
         "#{s/[\x01-\x1f]+/\x7f/:pane_start_path}}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-task}\x1f",
-        "#{s/[\x01-\x1f\x7f]+/ /:@kovan-lane}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-name}\x1f#{pane_active}"
+        "#{s/[\x01-\x1f\x7f]+/ /:@kovan-lane}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-name}\x1f#{pane_active}\x1f",
+        "#{s/[\x01-\x1f\x7f]+/ /:@kovan-agent}\x1f#{s/[\x01-\x1f\x7f]+/ /:pane_current_command}\x1f#{pane_pid}\x1f#{pane_dead}"
     );
     let mut windows: Vec<Window> = vec![];
+    let mut seats = vec![];
     let raw = mux.query(&["-N", "list-panes", "-s", "-t", target, "-F", format])?;
     for row in raw.lines() {
         let cols: Vec<_> = row.split('\x1f').collect();
-        let [idx, current, title, layout, side, dir, task, lane, label, active] = cols.as_slice()
+        let [idx, current, title, layout, side, dir, task, lane, label, active, tag, command, pid, dead] =
+            cols.as_slice()
         else {
             return Err(io::Error::other("unsupported pane metadata"));
         };
@@ -406,6 +422,14 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
             )?;
             w.sidebar = true;
         } else {
+            let agent = (*dead == "0").then(|| agents::kind(tag, command, pid));
+            if let Some(agent) = agent.flatten() {
+                seats.push(agents::Seat {
+                    window: index,
+                    pane: w.panes.len(),
+                    agent: agent.into(),
+                });
+            }
             w.panes.push(Pane {
                 dir: folder(dir),
                 task: kept(task),
@@ -421,7 +445,11 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
     validate(&windows)?;
     let data = serde_json::to_vec(&windows)?;
     require(data.len() <= 4 * 1024 * 1024, "checkpoint exceeds 4 MiB")?;
-    Ok((windows.len(), data))
+    Ok(Taken {
+        windows: windows.len(),
+        data,
+        seats,
+    })
 }
 
 pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
@@ -430,7 +458,7 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
         "names starting with auto- are kept for automatic checkpoints",
     )?;
     let file = path(mux, name)?;
-    let (count, data) = snapshot(mux)?;
+    let taken = snapshot(mux)?;
     // Publish only complete checkpoints. A concurrent save must still lose
     // with AlreadyExists rather than replacing the first writer's file.
     let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
@@ -440,7 +468,7 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
         .mode(0o600)
         .open(&tmp)?;
     let publish = || -> io::Result<()> {
-        output.write_all(&data)?;
+        output.write_all(&taken.data)?;
         output.sync_all()?;
         drop(output);
         use rustix::fs::{renameat_with, RenameFlags, CWD};
@@ -452,7 +480,10 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
         return Err(error);
     }
     File::open(file.parent().unwrap())?.sync_all()?;
-    println!("Saved {count} windows to {}", file.display());
+    println!("Saved {} windows to {}", taken.windows, file.display());
+    if let Err(e) = agents::write(&file, &taken.data, taken.seats) {
+        println!("Which agents sat there could not be noted: {e}");
+    }
     Ok(())
 }
 
@@ -607,7 +638,7 @@ impl Instance {
             }
         }
         for file in stale {
-            let _ = fs::remove_file(file);
+            let _ = agents::forget(&file);
         }
         Ok(names)
     }
@@ -821,12 +852,16 @@ impl AutoCheckpoint {
             return Ok(false);
         };
         let name = self.instance.name(&session);
-        let (_, data) = snapshot(&self.instance.server)?;
+        let taken = snapshot(&self.instance.server)?;
         let file = path(&self.instance.server, &name)?;
         let instance = &self.instance;
-        store(&mut self.saved, &file, name, data, |old| {
+        let layout = taken.data.clone();
+        let written = store(&mut self.saved, &file, name, taken.data, |old| {
             instance.claimed(old)
-        })
+        })?;
+        // An agent comes or goes without a change of the layout. The layout is safe here, so a failure is no missed save.
+        let _ = agents::write(&file, &layout, taken.seats);
+        Ok(written)
     }
 }
 
@@ -872,7 +907,7 @@ fn store(
     written?;
     if let Some((old, _)) = saved.take().filter(|(old, _)| old != &name) {
         if !claimed(old.as_str()) {
-            let _ = fs::remove_file(file.with_file_name(format!("workspace-v1-{old}.json")));
+            let _ = agents::forget(&file.with_file_name(format!("workspace-v1-{old}.json")));
         }
     }
     *saved = Some((name, data));
@@ -913,8 +948,15 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         meta.is_file() && meta.len() <= 4 * 1024 * 1024 && meta.permissions().mode() & 0o077 == 0,
         "expected private checkpoint",
     )?;
-    let mut windows: Vec<Window> = serde_json::from_reader(File::open(file)?)?;
+    let data = fs::read(&file)?;
+    let mut windows: Vec<Window> = serde_json::from_slice(&data)?;
     validate(&windows)?;
+    let seats = agents::read(&file, &data);
+    let folder = |p: &Pane| p.dir.clone();
+    let folders: Vec<Vec<_>> = windows
+        .iter()
+        .map(|w| w.panes.iter().map(folder).collect())
+        .collect();
     let gone = stand_in(&mut windows);
     let _lock = Mux::launch_lock()?;
     super::launch::check_server(mux)?;
@@ -955,7 +997,7 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         valid_id(sid, '$') && valid_id(first_id, '@'),
         "invalid session identity",
     )?;
-    restore_windows(mux, &windows, sid, first_id, &shell_dir).map_err(|e| {
+    let ids = restore_windows(mux, &windows, sid, first_id, &shell_dir).map_err(|e| {
         io::Error::other(format!(
             "Partial recovery in {session}. Inspect it before retrying. {e}"
         ))
@@ -983,9 +1025,27 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
              The checkpoint {name} is kept"
         ),
     )?;
+    let offers = agents::offers(&seats, |window, pane| {
+        let at = windows.iter().position(|w| w.index == window)?;
+        let folder = folders[at].get(pane)?.clone();
+        Some(agents::Place {
+            id: ids[at].get(pane)?.clone(),
+            window: format!("{window}:{}", windows[at].name),
+            gone: folder != windows[at].panes[pane].dir,
+            folder,
+        })
+    });
+    if !offers.is_empty() {
+        println!(
+            "Agents that sat here. None was started. To get one back, type its line in its pane:"
+        );
+        for offer in &offers {
+            println!("{offer}");
+        }
+    }
     if gone.is_empty() && name.starts_with("auto-") {
         // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
-        if fs::remove_file(path(mux, name)?).is_ok() {
+        if agents::forget(&file).is_ok() {
             println!("The automatic checkpoint {name} is retired.");
         }
     }
@@ -998,8 +1058,9 @@ fn restore_windows(
     sid: &str,
     first_id: &str,
     dir: &impl Fn(&Pane) -> String,
-) -> io::Result<()> {
+) -> io::Result<Vec<Vec<String>>> {
     let mut chosen = String::new();
+    let mut ids = vec![];
     for (n, w) in windows.iter().enumerate() {
         let dest = format!("{sid}:{}", w.index);
         let win = if n == 0 {
@@ -1032,6 +1093,7 @@ fn restore_windows(
         }
         let mut pane = mux.query(&["display-message", "-p", "-t", &win, "#{pane_id}"])?;
         let mut focus = None;
+        let mut own = vec![];
         for (i, p) in w.panes.iter().enumerate() {
             if i != 0 {
                 pane = mux.query(&[
@@ -1048,6 +1110,7 @@ fn restore_windows(
                 mux.query(&["select-layout", "-t", &win, "tiled"])?;
             }
             require(valid_id(&pane, '%'), "missing pane identity")?;
+            own.push(pane.clone());
             let addr = format!("{win}.{pane}");
             if p.active {
                 focus = Some(addr.clone());
@@ -1071,11 +1134,12 @@ fn restore_windows(
         if let Some(target) = focus {
             mux.query(&["select-pane", "-t", &target])?;
         }
+        ids.push(own);
     }
     mux.query(&["select-window", "-t", &chosen])?;
     mux.query(&["set-option", "-t", sid, "@kovan-session", "1"])?;
     mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
-    Ok(())
+    Ok(ids)
 }
 
 #[cfg(test)]

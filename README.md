@@ -208,7 +208,7 @@ kovan -L kovan -t studio save-workspace before-review
 kovan -L kovan recover-workspace before-review recovered
 ```
 
-A checkpoint restores the saved layout, folders, labels and manual lanes into new shells. Reopen agents yourself. Running processes, conversations and unsaved edits are outside the checkpoint. [Recovery guide](docs/workspace-recovery.md)
+A checkpoint restores the saved layout, folders, labels and manual lanes into new shells. It names the panes where Claude Code or Codex ran, with a line to reopen each one yourself. Running processes, conversations and unsaved edits are outside the checkpoint. [Recovery guide](docs/workspace-recovery.md)
 
 <details>
 <summary><b>See Home, the task board and the terminal architecture</b></summary>

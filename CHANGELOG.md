@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Who sat where, after a crash.** `recover-workspace` names each pane where Claude Code or Codex ran, with the line that gets the last conversation of that folder back. It starts nothing and types nothing. [The offer](docs/workspace-recovery.md#get-an-agent-back)
 - **A layout that is not saved says so.** When the automatic checkpoint fails (a full disk, more than 64 windows), the last row of the sidebar reads **Not saved**, and `kovan -L SERVER checkpoints` names the reason for each session. Before, it was silent.
 - **Your own shell after a recovery.** `recover-workspace` opened `/bin/sh` in every pane. It opens your shell now, as `kovan start` does.
 - **A busy computer no longer ends your view.** tmux gives an answer 100 ms, leaves the rest of it empty and says nothing. On a computer under a heavy load KOVAN took that for a pane that had gone, or ended a view with "unexpected answer about the pane", also in the middle of a paste. A mark at the end of each answer shows now whether it is whole, and a cut one is read again. When none is whole, KOVAN says so and does not guess. Only questions are repeated, never anything that types or opens.

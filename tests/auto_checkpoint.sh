@@ -10,6 +10,7 @@ bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 base=${TMPDIR:-/tmp}
 if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
 root=$(mktemp -d "$base/kv-auto.XXXXXX")
+root=$(cd "$root" && pwd -P)
 export HOME="$root" XDG_STATE_HOME="$root/state" SHELL=/bin/sh TERM=xterm-256color
 sock="$root/s"
 outer="$root/o"
