@@ -1,11 +1,9 @@
 # KOVAN changelog
 
-## Unreleased
-
-- **The list does not wait for the disk.** Every half minute the sidebar saves the layout, and while it did so its list stood still, for seconds on a busy disk. The save goes on beside the list now, and a new sidebar shows its agents before the first save is done. [Automatic checkpoint](docs/workspace-recovery.md#automatic-checkpoint)
-
 ## 0.9.0-alpha.9 · distribution candidate
 
+- **An agent begins in the folder that you name, or not at all.** Whatever the name of that folder is, and also when the folder goes in the moment of the start: then `--wait` answers `ended`. A folder that you cannot enter is refused before anything starts, and a recovered shell opens in the nearest one above and says so. [Launch](docs/workspace-recovery.md#preview-a-task)
+- **The list does not wait for the disk.** Every half minute the sidebar saves the layout, and while it did so its list stood still, for seconds on a busy disk. The save goes on beside the list now, and a new sidebar shows its agents before the first save is done. [Automatic checkpoint](docs/workspace-recovery.md#automatic-checkpoint)
 - **The same source gives the same tmux.** Which of two files a checkout had written last decided whether the parser of tmux was made anew. The one that is shipped is taken, always.
 - **One oldest macOS for the whole Mac release.** `kovan` was built for macOS 11 and the tmux beside it for macOS 26, the one of the computer that built it. Both are built for macOS 14 now, with libevent from its own source, and a release stops when a part of it needs more. Tried on macOS 26 only.
 - **Helpers are work, a shell is not.** A Claude Code agent with "2 background agents" in its last line waits for them, and KOVAN says WAITING. So it does with the hooks installed, also when a shell runs beside the helpers. With a shell or a task alone it says BACKGROUND, as before.

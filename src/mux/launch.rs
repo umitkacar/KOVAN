@@ -293,6 +293,11 @@ pub(super) fn takes(task: &str) -> bool {
     journal::printable(task, 120) && !task.ends_with(';') && !task.starts_with('-')
 }
 
+const NO_FOLDER: &str = "Choose an existing directory that you can enter, with a printable path";
+
+/// A program goes into its folder itself, or does not begin: a folder can go between the look and the start.
+const INTO: &str = r#"cd "$0" && exec "$@""#;
+
 pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Result<u8> {
     let asked = parse(flags)?;
     let task = title.trim();
@@ -304,8 +309,8 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
     let folder = Path::new(dir).canonicalize()?;
     let dir = folder
         .to_str()
-        .filter(|s| folder.is_dir() && journal::printable(s, 4096) && !s.ends_with(';'))
-        .ok_or_else(|| io::Error::other("Choose an existing directory with a printable path"))?;
+        .filter(|s| super::enterable(&folder) && journal::printable(s, 4096) && !s.ends_with(';'))
+        .ok_or_else(|| io::Error::other(NO_FOLDER))?;
     let exe = program(agent)?;
     if !journal::printable(&exe, 4096) {
         return Err(io::Error::other("Expected a printable executable path"));
@@ -363,12 +368,12 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
             return Ok(NOTHING);
         }
     }
-    if !folder.is_dir() {
+    if !super::enterable(&folder) {
         return Err(io::Error::other("Working directory disappeared"));
     }
     let name = format!("task-{}-{}", std::process::id(), super::lifecycle::now());
     let made = format!("={name}:");
-    let cwd = dir.replace('#', "##");
+    let cwd = super::literal(dir);
     let mut args = vec![
         "-f",
         "/dev/null",
@@ -384,6 +389,10 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
         "-F",
         "#{session_id} #{pane_id}",
         "--",
+        "/bin/sh",
+        "-c",
+        INTO,
+        dir,
         &exe,
     ];
     if agent == "shell" {
@@ -558,8 +567,8 @@ pub(super) fn pane(mux: &Mux, target: &str, agent: &str, dir: &str) -> io::Resul
     let folder = Path::new(dir).canonicalize()?;
     let dir = folder
         .to_str()
-        .filter(|s| folder.is_dir() && journal::printable(s, 4096) && !s.ends_with(';'))
-        .ok_or_else(|| io::Error::other("Choose an existing directory with a printable path"))?;
+        .filter(|s| super::enterable(&folder) && journal::printable(s, 4096) && !s.ends_with(';'))
+        .ok_or_else(|| io::Error::other(NO_FOLDER))?;
     let exe = program(agent)?;
     if !journal::printable(&exe, 4096) {
         return Err(io::Error::other("Expected a printable executable path"));
@@ -577,9 +586,8 @@ pub(super) fn pane(mux: &Mux, target: &str, agent: &str, dir: &str) -> io::Resul
 }
 
 fn pane_args(target: &str, exe: &str, dir: &str) -> Vec<String> {
-    // -c is a format, so '#' is doubled as in `run`. The program is its own argument: a single
-    // command string would be parsed by a shell.
-    let cwd = dir.replace('#', "##");
+    // Folder and program are arguments of their own: in a single command string a shell would read them.
+    let cwd = super::literal(dir);
     [
         "-N",
         "split-window",
@@ -593,7 +601,8 @@ fn pane_args(target: &str, exe: &str, dir: &str) -> Vec<String> {
         "--",
         "/bin/sh",
         "-c",
-        "exec \"$0\"",
+        INTO,
+        dir,
         exe,
     ]
     .into_iter()
@@ -624,7 +633,8 @@ mod tests {
                 "--",
                 "/bin/sh",
                 "-c",
-                "exec \"$0\"",
+                "cd \"$0\" && exec \"$@\"",
+                "/work/#37",
                 "/opt/my tools/codex",
             ]
         );

@@ -21,6 +21,8 @@ Claude ve Codex görevi ilk istek olarak alır. Kotanızdan harcayabilir ve var 
 
 Seçilen klasörde, onun içindeki ya da onu kapsayan bir klasörde, kişisel sunucuda çalışan bir Claude ya da Codex paneli varsa önizleme onu adıyla söyler ve uyarır: aynı klasördeki iki ajan birbirinin dosyalarının üzerine yazabilir. `kovan launch` ile başlatılan paneller `@kovan-agent` işaretini taşır; bu yüzden ajan hangi süreç adını gösterirse göstersin tanınırlar. Enter yine başlatır; q ve ardından Enter vazgeçer.
 
+Ajan, adını verdiğiniz klasörde başlar ya da hiç başlamaz: klasörün adı ne olursa olsun, klasör tam o anda ortadan kalksa bile.
+
 Oluşturma iletisi yeni bir panelin açıldığını doğrular. Oturum açma, güven ve izin soruları için terminale bakın. Panelin açılması, ajanın işe başladığını tek başına göstermez; bunu `--wait` gösterir. Oturuma bağlanılamazsa yeniden denemeden önce Home'a bakın. Komutu yeniden çalıştırmak ayrı bir oturum açar.
 
 ## Ajanın başlayıp başlamadığını bilin
@@ -152,7 +154,7 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Kurtarma önce bağlı olmayan bir oturum oluşturur. Yeni bir oturum adı seçin ve aynı hesabı kullanın. Klasörü gitmiş bir panel, üstünde hâlâ duran en yakın klasörde açılır; kurtarma bunların her birini adıyla söyler ve kaydı korur. Gerekiyorsa klasörleri yerine koyup başka bir adla yeniden kurtarın. Başka haklarla çalışan bir program, örneğin bir root kabuğu, klasörünü göstermez: KOVAN o panelin başladığı klasörü kaydeder. Kurtarma her panelde, `kovan start` gibi, kendi kabuğunuzu yeni olarak açar. Kabuğunuzun başlangıç dosyaları klasörü değiştiriyorsa bu burada da geçerlidir. Kabuğu bitiriyorlarsa paneli kapanır: kurtarma iki saniye sonra panelleri sayar, biri eksikse hatayla biter ve kaydı korur. [Ajanları](#bir-ajanı-geri-getirin) kendiniz yeniden açın. Çalışan süreçler, düzenleyicide kaydedilmemiş yazı, model konuşmaları ve ekran geçmişi bu dosyadan kurtarılamaz. Farklı boyutta bir terminalle bağlanmak düzeni yeniden boyutlandırabilir. Kurtarma yarıda kalırsa başka bir ad denemeden önce adı geçen oturuma bakın.
+Kurtarma önce bağlı olmayan bir oturum oluşturur. Yeni bir oturum adı seçin ve aynı hesabı kullanın. Klasörü gitmiş ya da içine giremediğiniz bir panel, üstünde hâlâ duran en yakın klasörde açılır; kurtarma bunların her birini adıyla söyler ve kaydı korur. Gerekiyorsa klasörleri yerine koyup başka bir adla yeniden kurtarın. Başka haklarla çalışan bir program, örneğin bir root kabuğu, klasörünü göstermez: KOVAN o panelin başladığı klasörü kaydeder. Kurtarma her panelde, `kovan start` gibi, kendi kabuğunuzu yeni olarak açar. Kabuğunuzun başlangıç dosyaları klasörü değiştiriyorsa bu burada da geçerlidir. Kabuğu bitiriyorlarsa paneli kapanır: kurtarma iki saniye sonra panelleri sayar, biri eksikse hatayla biter ve kaydı korur. [Ajanları](#bir-ajanı-geri-getirin) kendiniz yeniden açın. Çalışan süreçler, düzenleyicide kaydedilmemiş yazı, model konuşmaları ve ekran geçmişi bu dosyadan kurtarılamaz. Farklı boyutta bir terminalle bağlanmak düzeni yeniden boyutlandırabilir. Kurtarma yarıda kalırsa başka bir ad denemeden önce adı geçen oturuma bakın.
 
 ### Bir ajanı geri getirin
 
