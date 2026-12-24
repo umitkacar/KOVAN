@@ -31,6 +31,13 @@ class Words(unittest.TestCase):
         self.assertIn("Layout not saved · &lt;b&gt; · full &amp; closed", page)
         self.assertNotIn("Layout not saved", views.render_sidebar([], focus_url="/focus"))
 
+    def test_many_sessions_of_one_reason_are_one_line(self):
+        plain = [(f"s{i}", "no sidebar is open in it") for i in range(10)]
+        page = views.render_sidebar([], focus_url="/focus", unsaved=[*plain, ("studio", "disk full")])
+        self.assertEqual(page.count("Layout not saved"), 2)
+        self.assertIn("10 sessions · no sidebar is open in it", page)
+        self.assertIn("studio · disk full", page)
+
 
 def _tells(kovan) -> bool:
     if kovan is None:
