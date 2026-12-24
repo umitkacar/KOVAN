@@ -24,7 +24,7 @@ use std::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wait_timeout::ChildExt;
 
-const HELP: &str = "kovan review                     Unstaged changes to tracked files
+const HELP: &str = "kovan review                     Unstaged changes, and the names of new files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
@@ -456,9 +456,12 @@ impl Review {
             })
             .collect::<io::Result<Vec<_>>>()?;
         let pr = pr.map(|n| n.parse::<u32>().expect("validated PR number"));
-        Ok(
-            serde_json::json!({"version":1,"source":{"kind":kind,"pr":pr,"repo":repo},"files":files}),
-        )
+        let mut document =
+            serde_json::json!({"version":1,"source":{"kind":kind,"pr":pr,"repo":repo},"files":files});
+        if let Some(new) = &self.new {
+            document["new_files"] = new.json();
+        }
+        Ok(document)
     }
 }
 
@@ -468,6 +471,57 @@ struct Review {
     files: Vec<usize>,
     /// What stands in place of the lines when there are none.
     nothing: Msg,
+    /// Files that git does not know yet. A difference leaves them out, and they are what an agent makes most.
+    new: Option<NewFiles>,
+}
+
+/// Names alone: what stands in a new file can be a key.
+enum NewFiles {
+    Names(Vec<String>, usize),
+    Unknown,
+}
+
+impl NewFiles {
+    const SHOWN: usize = 200;
+
+    fn read(names: io::Result<Vec<u8>>) -> Self {
+        // Too many for one answer, or a git that cannot say: that is not "none".
+        let Ok(names) = names else {
+            return Self::Unknown;
+        };
+        let mut all = names.split(|&b| b == 0).filter(|name| !name.is_empty());
+        let shown = all.by_ref().take(Self::SHOWN);
+        let shown = shown.map(|name| clean(&String::from_utf8_lossy(name)));
+        let shown = shown.collect();
+        Self::Names(shown, all.count())
+    }
+
+    /// The rows above the difference. None when there is nothing to say.
+    fn rows(&self, lang: Lang) -> Vec<String> {
+        let mut rows = match self {
+            Self::Unknown => vec![Msg::ReviewNewUnknown.text(lang).to_owned()],
+            Self::Names(names, _) if names.is_empty() => return Vec::new(),
+            Self::Names(names, more) => {
+                let count = (names.len() + more).to_string();
+                let mut rows = vec![fill(Msg::ReviewNew.text(lang), &[&count])];
+                rows.extend(names.iter().map(|name| format!("  {name}")));
+                if *more > 0 {
+                    let more = more.to_string();
+                    rows.push(format!("  {}", fill(Msg::ReviewNewMore.text(lang), &[&more])));
+                }
+                rows
+            }
+        };
+        rows.push(String::new());
+        rows
+    }
+
+    fn json(&self) -> serde_json::Value {
+        match self {
+            Self::Unknown => serde_json::Value::Null,
+            Self::Names(names, more) => serde_json::json!({"names":names,"more":more}),
+        }
+    }
 }
 
 impl Review {
@@ -489,15 +543,20 @@ impl Review {
             lines,
             files,
             nothing: Msg::ReviewNothing,
+            new: None,
         })
     }
 
     /// The lines, or the one that says that there are none.
-    fn shown(&self, lang: Lang) -> Vec<&str> {
+    fn shown(&self, lang: Lang) -> Vec<String> {
+        let mut rows = self.new.as_ref().map_or(Vec::new(), |new| new.rows(lang));
         match self.lines.as_slice() {
-            [] => vec![self.nothing.text(lang)],
-            lines => lines.iter().map(String::as_str).collect(),
+            [] if rows.is_empty() => rows.push(self.nothing.text(lang).into()),
+            // "No changes" below a list of new files would take the list back.
+            [] => rows.push(Msg::ReviewNothingElse.text(lang).into()),
+            lines => rows.extend_from_slice(lines),
         }
+        rows
     }
 
     fn load(source: Source<'_>, lang: Lang) -> io::Result<Self> {
@@ -537,7 +596,15 @@ impl Review {
                 if filtered {
                     heading.push_str(Msg::ReviewRaw.text(lang));
                 }
-                Self::patch(heading, &bytes)
+                let mut view = Self::patch(heading, &bytes)?;
+                if !staged {
+                    let mut cmd = git()?;
+                    cmd.args(["ls-files", "--others", "--exclude-standard", "-z"]);
+                    // From the top, as the difference, wherever in the repository somebody stands.
+                    cmd.args(["--full-name", "--", ":/"]);
+                    view.new = Some(NewFiles::read(capture(&mut cmd, "")));
+                }
+                Ok(view)
             }
             Source::Github {
                 number: Some(n),
@@ -558,6 +625,7 @@ impl Review {
                     lines: prs.iter().map(|pr| pr.summary(lang)).collect(),
                     files: Vec::new(),
                     nothing: Msg::ReviewNoPulls,
+                    new: None,
                 })
             }
         }
@@ -732,6 +800,9 @@ fn frame(
 /// How many lines were on the screen, counted from the first. None when the person has stopped with Ctrl-C.
 fn interactive(view: &Review, leave: Leave, lang: Lang) -> io::Result<Option<usize>> {
     let lines = view.shown(lang);
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let above = lines.len().saturating_sub(view.lines.len());
+    let files: Vec<usize> = view.files.iter().map(|file| file + above).collect();
     let mut out = io::stdout();
     terminal::enable_raw_mode()?;
     let _screen = Screen;
@@ -782,7 +853,7 @@ fn interactive(view: &Review, leave: Leave, lang: Lang) -> io::Result<Option<usi
                 offset = (offset + 8).min(longest.saturating_sub(width))
             }
             KeyCode::Char('n') | KeyCode::Char('p') => {
-                top = file_step(&view.files, top, key.code == KeyCode::Char('n'));
+                top = file_step(&files, top, key.code == KeyCode::Char('n'));
                 offset = 0;
             }
             KeyCode::Home | KeyCode::Char('g') => top = 0,
@@ -848,6 +919,7 @@ mod tests {
                 lines: Vec::new(),
                 files: Vec::new(),
                 nothing,
+                new: None,
             };
             let look = Look {
                 top: 0,
@@ -855,6 +927,7 @@ mod tests {
                 help,
             };
             let lines = view.shown(lang);
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
             let drawn = frame(&view.heading, &lines, look, leave, lang, (140, 24)).unwrap();
             String::from_utf8(drawn).unwrap()
         };

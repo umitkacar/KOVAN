@@ -207,6 +207,10 @@ catalog! {
     ReviewUnstaged => "Unstaged", "Hazırlanmamış değişiklikler";
     ReviewRaw => " · Warning: Git filters disabled, raw content may differ", " · Uyarı: Git süzgeçleri kapalı, ham içerik farklı olabilir";
     ReviewNothing => "No changes.", "Değişiklik yok.";
+    ReviewNothingElse => "No changes in files that Git knows.", "Git'in tanıdığı dosyalarda değişiklik yok.";
+    ReviewNew => "New files, not in Git yet: {}", "Git'e henüz eklenmemiş yeni dosyalar: {}";
+    ReviewNewMore => "and {} more", "ve {} tane daha";
+    ReviewNewUnknown => "New files could not be listed. git status names them.", "Yeni dosyalar listelenemedi. git status onları gösterir.";
     ReviewPulls => "Open pull requests · {} shown · {}", "Açık birleştirme istekleri · {} tanesi listede · {}";
     ReviewNoPulls => "No open pull requests.", "Açık birleştirme isteği yok.";
     ReviewHere => "current repository", "bu depo";

@@ -24,6 +24,7 @@
 - **The settings have a screen.** **,** in Home opens it, in English and Turkish. It shows who decides about each switch. To forbid takes one key, to allow takes a yes. [Its keys](docs/keyboard.md#settings)
 - **A program can ask what was kept.** `kovan kept --json` names the sessions of the last server with their agents, and starts no server; `recover-workspace NAME SESSION --json` brings one back and names each pane by its pin. [For a program](docs/workspace-recovery.md#the-same-question-for-a-program)
 - **A second crash right after a recovery loses nothing.** The layout that came back was kept under a passing name for up to 30 seconds, so `kovan start` did not ask about it when the server ended again. It is kept under its own name at once now, and the older checkpoint goes only after that.
+- **`kovan review` names new files.** An agent had made ten files, and the page said "No changes.", because Git did not know them yet. Their names stand above the changes now, 200 at most, and never what is in them. [Review](docs/cli.md#review)
 
 ## 0.9.0-alpha.8 · distribution candidate
 
