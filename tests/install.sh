@@ -58,3 +58,23 @@ bash scripts/install.sh "$bin" "$root/older" >/dev/null
 cmp NOTICE "$root/older/share/doc/kovan/$version/NOTICE"
 [[ $(cat "$root/older/share/doc/kovan/previous/NOTICE") == keep ]] || fail
 echo 'PASS  user install, core, versioned notices, spaces, repeat install and conflict preservation'
+# Beside another installation: the grant files that stay there are named, once, and nothing is copied.
+# The root is used again by the next run, so the files of the last one step aside first.
+for old in "$root/.local/lib/kovan" "$root/beside/lib/kovan"; do
+    for file in operator.toml machine-operator.toml; do
+        if [[ -f $old/$file ]]; then mv "$old/$file" "$old/last-$file"; fi
+    done
+done
+refresh_pair "$bin" "$root/.local"
+bash scripts/install.sh "$bin" "$root/.local" >"$root/first.txt"
+if grep -q 'Not taken along' "$root/first.txt"; then fail "nothing was left behind"; fi
+touch "$root/.local/lib/kovan/operator.toml" "$root/.local/lib/kovan/machine-operator.toml"
+beside() { PATH="$root/.local/bin:$PATH" bash scripts/install.sh "$bin" "$root/beside" >"$root/beside.txt"; }
+refresh_pair "$bin" "$root/beside"
+beside
+[[ $(grep -c '^Not taken along from .*/\.local/lib/kovan: operator\.toml machine-operator\.toml$' "$root/beside.txt") -eq 1 ]] || fail "$(cat "$root/beside.txt")"
+[[ ! -e "$root/beside/lib/kovan/operator.toml" && ! -e "$root/beside/lib/kovan/machine-operator.toml" ]] || fail "copied a grant"
+touch "$root/beside/lib/kovan/operator.toml"
+beside
+grep -q '/lib/kovan: machine-operator\.toml$' "$root/beside.txt" || fail "$(cat "$root/beside.txt")"
+echo 'PASS  names the grant files that stay with another installation'

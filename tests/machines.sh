@@ -330,6 +330,14 @@ for prefix in "$root/without-grant" "$root/endpoint"; do
 done
 [[ ! -e $root/without-grant/lib/kovan/machine-operator.toml ]] || fail "unexpected grant"
 reject "$root/without-grant/bin/kovan" -S "$east" operator-inventory
+# In the list the file is named and no folder. A view may be opened from elsewhere, so it hears neither.
+printf '[[machine]]\nname="own"\nsocket="%s"\ninput=true\noperator=true\n' "$east" > "$root/no-grant.toml"
+chmod 600 "$root/no-grant.toml"
+"$root/without-grant/bin/kovan" machines "$root/no-grant.toml" --json > "$root/no-grant.json" 2> "$root/no-grant.log" || true
+jq -e '.machines[0] | .online==false and .error=="no machine-operator.toml in lib/kovan of this installation"' "$root/no-grant.json" >/dev/null || fail "$(cat "$root/no-grant.json")"
+any=$("$root/without-grant/bin/kovan" -S "$east" machine-inventory | jq -r '.panes[0].pin|[.server,.started,.session,.window,.pane,.pid]|join(".")')
+reject "$root/without-grant/bin/kovan" -S "$east" machine-join "$any" --operator
+if grep -q 'grant file\|machine-operator\|without-grant' "$root/rejected.log"; then fail "a view names the file: $(cat "$root/rejected.log")"; fi
 bin="$root/endpoint/bin/kovan"
 grant="$root/endpoint/lib/kovan/machine-operator.toml"
 printf 'socket="%s"\nkeyboard=true\nsessions=["studio"]\n[[group]]\nname="Team"\nsession="studio"\n' "$east" > "$grant"

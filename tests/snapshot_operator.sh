@@ -38,6 +38,7 @@ allow() {
     chmod 600 "$grant"
 }
 refuse "no grant"
+grep -qF "no grant file at $grant; each installation has its own" "$dir/err" || fail "which file: $(cat "$dir/err")"
 allow "$socket" true open
 chmod 644 "$grant"
 refuse "a grant that others can read"
