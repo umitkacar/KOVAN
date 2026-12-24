@@ -136,7 +136,8 @@ fn operator_allowed(source: &str, mux: &Mux) -> io::Result<bool> {
         return Ok(false);
     };
     let file = prefix.join("lib/kovan/operator.toml");
-    let meta = std::fs::symlink_metadata(&file)?;
+    let meta =
+        std::fs::symlink_metadata(&file).map_err(|e| crate::mux::machines::name_grant(e, &file))?;
     if !meta.is_file()
         || meta.uid() != rustix::process::geteuid().as_raw()
         || meta.mode() & 0o077 != 0

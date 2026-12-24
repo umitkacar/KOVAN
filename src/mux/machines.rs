@@ -20,7 +20,7 @@ use std::{
     env, fs,
     io::{self, Read, Write},
     os::unix::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -190,6 +190,18 @@ struct Team {
     windows: Vec<String>,
 }
 
+/// Which grant file is not there, for whoever runs KOVAN on this computer. A view that is opened from
+/// another one does not come here: its screen stands at the other end, and the path is none of its business.
+pub(in crate::mux) fn name_grant(e: io::Error, file: &Path) -> io::Error {
+    if e.kind() != io::ErrorKind::NotFound {
+        return e;
+    }
+    io::Error::other(format!(
+        "no grant file at {}; each installation has its own",
+        clean(&file.to_string_lossy())
+    ))
+}
+
 impl Operator {
     /// Input authorization (`machine-join --operator`): requires `keyboard = true`.
     fn load() -> io::Result<Self> {
@@ -197,17 +209,30 @@ impl Operator {
     }
     /// Inventory only: a `keyboard = false` grant may still name sessions and teams.
     pub(super) fn load_labels() -> io::Result<Self> {
-        Self::read()?.checked(false)
+        let file = Self::file()?;
+        Self::read()
+            .map_err(|e| name_grant(e, &file))?
+            .checked(false)
     }
-    fn read() -> io::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
+    /// An endpoint of this computer is this very program, so its grant file is ours. The words go into a
+    /// list that may be passed on, so they name the file and not the folder.
+    fn missing_here() -> Option<io::Error> {
+        let gone = fs::symlink_metadata(Self::file().ok()?).err()?;
+        (gone.kind() == io::ErrorKind::NotFound)
+            .then(|| io::Error::other("no machine-operator.toml in lib/kovan of this installation"))
+    }
+    fn file() -> io::Result<PathBuf> {
         let exe = env::current_exe()?;
         let prefix = exe
             .parent()
             .filter(|d| d.ends_with("bin"))
             .and_then(Path::parent)
             .ok_or_else(|| io::Error::other("Install the operator endpoint first"))?;
-        let file = prefix.join("lib/kovan/machine-operator.toml");
+        Ok(prefix.join("lib/kovan/machine-operator.toml"))
+    }
+    fn read() -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let file = Self::file()?;
         let m = fs::symlink_metadata(&file)?;
         if !m.is_file()
             || m.mode() & 0o077 != 0
@@ -733,7 +758,11 @@ impl Machine {
             let start = routes.state.lock().unwrap().start(Instant::now());
             return self.try_routes(routes, start, verb, |_, bytes| self.decode_inventory(bytes));
         }
-        self.decode_inventory(&exchange(self.command(verb, None, false)?, None)?)
+        let data = exchange(self.command(verb, None, false)?, None).map_err(|e| {
+            let missing = self.operator.then(Operator::missing_here).flatten();
+            missing.unwrap_or(e)
+        })?;
+        self.decode_inventory(&data)
     }
 
     fn decode_inventory(&self, data: &[u8]) -> io::Result<Vec<Row>> {
