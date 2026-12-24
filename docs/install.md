@@ -19,7 +19,7 @@ The source installer is available in this repository. The package targets below 
 
 ## Install from source
 
-After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.6 at 48aa1fc7](https://github.com/umitkacar/kovan-z/commit/48aa1fc762b06373b681f962b0cb08e5be2f6cfd), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.7 at 3cba0a38](https://github.com/umitkacar/kovan-z/commit/3cba0a3854c40c03a680347aa9da87cf6bf170bf), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh

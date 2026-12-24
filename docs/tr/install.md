@@ -38,7 +38,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # sorduğunda E
 
 ## Tek komutla kurun
 
-Kurulum betiği [0.9.0-alpha.6 sürümünü, 48aa1fc7](https://github.com/umitkacar/kovan-z/commit/48aa1fc762b06373b681f962b0cb08e5be2f6cfd) indirir, arşivin SHA-256 değerini denetler ve `~/.local` altına kurar. Derleme araçları gerekir. Betik depodan indirilip çalıştırıldığı için isterseniz önce [kendisini](../../install.sh) okuyun. Kabuk ayarlarınızı değiştirmez ve ilgisiz bir kurulumun üstüne yazmaz.
+Kurulum betiği [0.9.0-alpha.7 sürümünü, 3cba0a38](https://github.com/umitkacar/kovan-z/commit/3cba0a3854c40c03a680347aa9da87cf6bf170bf) indirir, arşivin SHA-256 değerini denetler ve `~/.local` altına kurar. Derleme araçları gerekir. Betik depodan indirilip çalıştırıldığı için isterseniz önce [kendisini](../../install.sh) okuyun. Kabuk ayarlarınızı değiştirmez ve ilgisiz bir kurulumun üstüne yazmaz.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
