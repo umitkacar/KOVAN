@@ -223,3 +223,274 @@ fn review_json_separates_index_and_worktree_changes() {
         "worktree"
     );
 }
+
+/// Whatever stands first in PATH, git and gh come from outside of the repository.
+#[test]
+fn git_and_gh_come_from_outside_the_repository() {
+    use std::os::unix::fs::PermissionsExt;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let name = format!(
+        "kovan-own-git-{}-{:x}-{}",
+        std::process::id(),
+        stamp.as_nanos(),
+        common::next_id()
+    );
+    let root = env::temp_dir().join(name);
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let _teardown = common::Root(root.clone());
+    let (repo, outside) = (root.join("repo"), root.join("outside"));
+    let below = repo.join("below");
+    for dir in [
+        &repo,
+        &outside,
+        &below,
+        &repo.join("bin"),
+        &below.join("bin"),
+    ] {
+        fs::create_dir(dir).unwrap();
+    }
+    let git = |args: &[&str]| run(&root, &repo, "git", args);
+    git(&["init", "--quiet", "--template="]);
+    fs::write(repo.join("file"), "before\n").unwrap();
+    git(&["add", "file"]);
+    fs::write(repo.join("file"), "after\n").unwrap();
+
+    let mark = root.join("it-ran");
+    let program = |path: &Path, text: String| {
+        fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    for dir in [repo.join("bin"), below.join("bin")] {
+        for name in ["git", "gh"] {
+            let text = format!(
+                "echo {name} >> '{}'; exec /usr/bin/git \"$@\"",
+                mark.display()
+            );
+            program(&dir.join(name), text);
+        }
+    }
+    let review = |path: &str, args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_kovan"))
+            .arg("review")
+            .args(args)
+            .current_dir(&below)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", &root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        assert!(
+            !mark.exists(),
+            "{path} {args:?}: a program of the repository ran"
+        );
+        (
+            result.status.success(),
+            text(&result.stdout) + &text(&result.stderr),
+        )
+    };
+    let own = repo.join("bin").display().to_string();
+    // By its whole path, by a relative one and by an empty one, which mean the present folder.
+    for first in [own.as_str(), "../bin", "bin", ""] {
+        let (well, said) = review(&format!("{first}:/usr/bin:/bin"), &[]);
+        assert!(well && said.contains("+after"), "{first}: {said}");
+    }
+    // None but its own: that is said, and it does not run.
+    let (well, said) = review(&own, &[]);
+    assert!(
+        !well && said.contains("KOVAN runs no git from a folder of PATH that leads into"),
+        "{said}"
+    );
+
+    // gh calls git by PATH, too.
+    let seen = root.join("path-of-gh");
+    program(
+        &outside.join("gh"),
+        format!("echo \"$PATH\" > '{}'; exit 1", seen.display()),
+    );
+    let path = format!("{own}:{}:/usr/bin:/bin", outside.display());
+    let (well, _) = review(&path, &["--pr", "1"]);
+    let seen = fs::read_to_string(seen).unwrap();
+    assert!(
+        !well && !seen.contains(&own) && seen.contains("/usr/bin"),
+        "{seen}"
+    );
+}
+
+/// What belongs together can lie in more than one folder. In each case the program lies in one of them and somebody stands in another.
+#[test]
+fn a_git_of_a_folder_around_or_of_another_worktree_does_not_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let name = format!(
+        "kovan-git-around-{}-{:x}-{}",
+        std::process::id(),
+        stamp.as_nanos(),
+        common::next_id()
+    );
+    let root = env::temp_dir().join(name);
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let _teardown = common::Root(root.clone());
+    let git = |at: &Path, args: &[&str]| run(&root, at, "git", args);
+    let repository = |name: &str| {
+        let at = root.join(name);
+        fs::create_dir_all(&at).unwrap();
+        git(&at, &["init", "--quiet", "-b", "main", "--template="]);
+        fs::write(at.join("file"), "before\n").unwrap();
+        git(&at, &["add", "file"]);
+        let who = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"];
+        git(
+            &at,
+            &[&who[..], &["commit", "--quiet", "-m", "one"]].concat(),
+        );
+        at
+    };
+    let bin = |at: &Path, ran: &Path| {
+        let bin = at.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["git", "gh"] {
+            let text = format!(
+                "#!/bin/sh\necho {name} >> '{}'; exec /usr/bin/git \"$@\"\n",
+                ran.display()
+            );
+            fs::write(bin.join(name), text).unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        bin.display().to_string()
+    };
+    let review = |at: &Path, path: &str, home: &Path, more: &[(&str, &Path)], args: &[&str]| {
+        fs::write(at.join("file"), "after\n").unwrap();
+        let mut kovan = Command::new(env!("CARGO_BIN_EXE_kovan"));
+        kovan.arg("review").args(args).current_dir(at).env_clear();
+        kovan
+            .env("PATH", path)
+            .env("HOME", home)
+            .env("KOVAN_TEST_HOME", home)
+            .envs(more.iter().copied())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null());
+        let result = kovan.output().unwrap();
+        String::from_utf8_lossy(&result.stdout).into_owned()
+    };
+
+    // git goes past a .git that is none.
+    let past = repository("past");
+    let below = past.join("below");
+    fs::create_dir_all(below.join(".git")).unwrap();
+    git(&past, &["add", "--all"]);
+    // A clone inside of a repository.
+    let outer = repository("outer");
+    let inner = repository("outer/vendor/tool");
+    // A repository and a worktree of it that lies elsewhere.
+    let main = repository("main");
+    let linked = root.join("linked");
+    git(&main, &["worktree", "add", "--quiet", "../linked"]);
+    // A store without a worktree of its own, and all of its worktrees beside it.
+    let project = root.join("project");
+    fs::create_dir(&project).unwrap();
+    git(
+        &project,
+        &["clone", "--quiet", "--bare", "../main", ".bare"],
+    );
+    fs::write(project.join(".git"), "gitdir: ./.bare\n").unwrap();
+    git(&project, &["worktree", "add", "--quiet", "one", "main"]);
+    git(&project, &["worktree", "add", "--quiet", "two", "linked"]);
+    // The same store, and a worktree that lies elsewhere.
+    let far = root.join("far");
+    git(
+        &project,
+        &["worktree", "add", "--quiet", "-b", "far", "../far"],
+    );
+    // A submodule and the repository around it.
+    let around = repository("around");
+    let part = around.join("part");
+    git(
+        &around,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            "../main",
+            "part",
+        ],
+    );
+
+    let two = project.join("two");
+    let one = project.join("one");
+    let cases = [
+        ("past a .git that is none", &below, &past),
+        ("around a clone", &inner, &outer),
+        ("a worktree from the main one", &main, &linked),
+        ("the main one from a worktree", &linked, &main),
+        ("a worktree beside, of a bare store", &one, &two),
+        ("a worktree elsewhere, of a bare store", &one, &far),
+        ("the folder of a bare store", &far, &one),
+        ("around a submodule", &part, &around),
+    ];
+    let mut wrong = vec![];
+    for (name, at, owner) in cases {
+        let ran = root.join(name.replace(' ', "-"));
+        let own = bin(owner, &ran);
+        let said = review(at, &format!("{own}:/usr/bin:/bin"), &root, &[], &[]);
+        assert!(said.contains("+after") || at == &below, "{name}: {said}");
+        // macOS has a second name for each folder of the person.
+        let long = format!("/System/Volumes/Data{own}");
+        if Path::new(&long).exists() {
+            review(at, &format!("{long}:/usr/bin:/bin"), &root, &[], &[]);
+        }
+        if ran.exists() {
+            wrong.push(name);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "a program of the same work ran: {wrong:?}"
+    );
+
+    // A folder that is no repository, for a pull request of another one.
+    let plain = root.join("plain");
+    fs::create_dir(&plain).unwrap();
+    let ran = root.join("ran-in-plain");
+    let own = bin(&plain, &ran);
+    let asked = ["--pr", "1", "--repo", "a/b"];
+    review(&plain, &format!("{own}:/usr/bin:/bin"), &root, &[], &asked);
+    assert!(!ran.exists(), "a gh of the present folder ran");
+
+    // What gh gets: no folder that is still to come, and no helpers of git out of the work.
+    let tools = root.join("tools");
+    fs::create_dir(&tools).unwrap();
+    let seen = root.join("surroundings-of-gh");
+    let text = format!("#!/bin/sh\nenv > '{}'\nexit 1\n", seen.display());
+    fs::write(tools.join("gh"), text).unwrap();
+    fs::set_permissions(tools.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let still = main.join("still/to/come");
+    let path = format!("{}:{}:/usr/bin:/bin", still.display(), tools.display());
+    review(
+        &main,
+        &path,
+        &root,
+        &[("GIT_EXEC_PATH", &main.join("libexec"))],
+        &["--pr", "1"],
+    );
+    let seen = fs::read_to_string(seen).unwrap();
+    assert!(
+        !seen.contains("to/come") && !seen.contains("GIT_EXEC_PATH"),
+        "{seen}"
+    );
+
+    // A home that is a repository: the person's own tools are taken in a project below it, and not in the home itself.
+    let home = repository("home");
+    let project = repository("home/work/app");
+    let ran = root.join("ran-at-home");
+    let own = bin(&home, &ran);
+    review(&home, &format!("{own}:/usr/bin:/bin"), &home, &[], &[]);
+    assert!(!ran.exists(), "it ran in the home itself");
+    review(&project, &format!("{own}:/usr/bin:/bin"), &home, &[], &[]);
+    assert!(ran.exists(), "a tool of the person was not taken");
+}

@@ -139,12 +139,12 @@ fn output(
     Ok((status.success(), bytes))
 }
 
-fn git() -> Command {
-    let mut cmd = Command::new("git");
+fn git() -> io::Result<Command> {
+    let mut cmd = crate::tools::command("git")?;
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["--no-pager", "-c", "core.fsmonitor=false"]);
-    cmd
+    Ok(cmd)
 }
 
 // Git's --no-ext-diff and --no-textconv do not disable clean/process filters.
@@ -174,7 +174,7 @@ fn disable_filters(cmd: &mut Command, keys: &[u8]) -> io::Result<bool> {
 }
 
 fn github(repo: Option<&str>, args: &[&str]) -> io::Result<Vec<u8>> {
-    let mut cmd = Command::new("gh");
+    let mut cmd = crate::tools::command("gh")?;
     cmd.env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PAGER", "cat")
@@ -501,10 +501,10 @@ impl Review {
         match source {
             Source::Local(staged) => {
                 let keys = capture(
-                    git().args(["config", "--null", "--name-only", "--list"]),
+                    git()?.args(["config", "--null", "--name-only", "--list"]),
                     "could not read Git filter names",
                 )?;
-                let mut cmd = git();
+                let mut cmd = git()?;
                 let filtered = disable_filters(&mut cmd, &keys)?;
                 cmd.args([
                     "-c",
@@ -995,7 +995,7 @@ mod tests {
 
     #[test]
     fn local_review_disables_monitor_and_all_configured_filter_drivers() {
-        let mut cmd = git();
+        let mut cmd = git().unwrap();
         assert!(!disable_filters(&mut cmd, b"core.fsmonitor\0").unwrap());
         assert!(disable_filters(
             &mut cmd,
@@ -1010,7 +1010,7 @@ mod tests {
                 assert_eq!(args.iter().filter(|arg| **arg == key).count(), 1);
             }
         }
-        assert!(disable_filters(&mut git(), b"filter.ambiguous=name.clean\0").is_err());
+        assert!(disable_filters(&mut git().unwrap(), b"filter.ambiguous=name.clean\0").is_err());
     }
 
     #[test]

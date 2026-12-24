@@ -7,6 +7,7 @@
 - **A dialog that KOVAN does not know is never idle.** Claude Code 2.1.356 asks by itself how full a talk may get, and its last row says "esc to close". KOVAN went by the title of the window, which stays that of an agent at rest: somebody was asked and nobody was told. Such a question reads NEEDS YOU now, whatever it calls its Esc key, and `kovan question` prints it. For Claude Code, as for Codex before, a title alone no longer means idle: without an empty prompt on the screen the state is unknown.
 - **`kovan launch` from a pane.** An agent or a script that sits in tmux itself got the whole help for an answer, although `--yes --wait` is made for it. It starts now, and without the two you read in one sentence what is missing.
 - **After a crash, one command.** `kovan start` offers the layout that was kept, and Enter brings it back under its own name. Before, it opened an empty session and named the kept layout when you left. [After a crash](docs/workspace-recovery.md#after-a-crash)
+- **`kovan review` takes git and gh from outside the repository.** Programs of these names that lie inside the repository at which you look are passed over, and KOVAN says so when there is no other.
 
 ## 0.9.0-alpha.6 · distribution candidate
 

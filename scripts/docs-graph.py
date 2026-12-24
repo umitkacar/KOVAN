@@ -23,7 +23,7 @@ BY_ID = {c["id"]: c for c in CONCEPTS}
 REPOSITORY = "https://github.com/umitkacar/kovan-z"
 BEGIN, END = "<!-- made by scripts/docs-graph.py -->", "<!-- end -->"
 # What a system sets for every program, what only a test of ours reads, and KOVAN_OBSERVER, which is asked for and never arrives.
-FOREIGN = {"HOME", "PATH", "TMUX", "TMUX_PANE", "DISPLAY", "GNOME_TERMINAL_SERVICE", "SSH_CONNECTION", "XDG_SESSION_TYPE", "KOVAN_ORDER_LENGTH", "KOVAN_OBSERVER"}
+FOREIGN = {"HOME", "PATH", "GIT_EXEC_PATH", "TMUX", "TMUX_PANE", "DISPLAY", "GNOME_TERMINAL_SERVICE", "SSH_CONNECTION", "XDG_SESSION_TYPE", "KOVAN_ORDER_LENGTH", "KOVAN_OBSERVER"}
 HIDDEN_COMMANDS = {"help", "check-up", "classify-title"}
 WORDS = {
     "en": {"near": "Near it", "commands": "Commands", "settings": "Settings", "code": "In the code", "deeper": "Go deeper", "tests": "Proved by",

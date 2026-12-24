@@ -53,8 +53,8 @@ It ends when something new was written, or when the request is merged or closed.
 | --- | --- |
 | **Commands** | [`kovan review`](../cli.md#review) · [`kovan browse`](../cli.md#browse) |
 | **Go deeper** | [Terminal guide](../terminal-guide.md) |
-| **In the code** | [`src/review.rs`](../../src/review.rs) · [`src/review/open.rs`](../../src/review/open.rs) · [`src/review/comments.rs`](../../src/review/comments.rs) · [`src/review/github.rs`](../../src/review/github.rs) · [`src/browser.py`](../../src/browser.py) |
-| **Proved by** | [`review.rs`](../../tests/review.rs) · [`review_open.py`](../../tests/review_open.py) |
+| **In the code** | [`src/review.rs`](../../src/review.rs) · [`src/review/open.rs`](../../src/review/open.rs) · [`src/review/comments.rs`](../../src/review/comments.rs) · [`src/review/github.rs`](../../src/review/github.rs) · [`src/tools.rs`](../../src/tools.rs) · [`src/account.rs`](../../src/account.rs) · [`src/browser.py`](../../src/browser.py) |
+| **Proved by** | [`review.rs`](../../tests/review.rs) · [`programs_outside.rs`](../../tests/programs_outside.rs) · [`review_open.py`](../../tests/review_open.py) |
 
 [Map of KOVAN](README.md)
 
