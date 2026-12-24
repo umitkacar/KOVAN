@@ -45,7 +45,8 @@ saved=
 for _ in $(seq 100); do
     # The folder comes with the first save.
     saved=$(find "$state" -name 'workspace-v1-auto-*-team.json' 2>/dev/null | head -1) || true
-    [[ -z $saved ]] || break
+    # The file beside it is written right after it.
+    [[ -z $saved || ! -e ${saved%.json}.agents ]] || break
     sleep 0.1
 done
 [[ -n $saved ]] || fail 'no automatic checkpoint'
