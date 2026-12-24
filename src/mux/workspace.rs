@@ -359,8 +359,15 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
         .as_deref()
         .filter(|t| t.starts_with('$'))
         .ok_or_else(|| io::Error::other("use -t SESSION"))?;
-    let format = concat!("#{window_index}\x1f#{window_active}\x1f#{window_name}\x1f#{window_layout}\x1f",
-        "#{?@kovan-sidebar,1,0}\x1f#{pane_current_path}\x1f#{@kovan-task}\x1f#{@kovan-lane}\x1f#{@kovan-name}\x1f#{pane_active}");
+    // A task or a folder can hold a line break or our own separator. tmux takes them out, so that one odd pane never spoils the
+    // rows of all. In a folder a DEL stands for them: `folder` then takes the one above and not another one of a similar name.
+    // tmux knows no present folder of a program with other rights, only the one in which the pane began.
+    let format = concat!(
+        "#{window_index}\x1f#{window_active}\x1f#{s/[\x01-\x1f\x7f]+/ /:window_name}\x1f#{window_layout}\x1f",
+        "#{?@kovan-sidebar,1,0}\x1f#{?pane_current_path,#{s/[\x01-\x1f]+/\x7f/:pane_current_path},",
+        "#{s/[\x01-\x1f]+/\x7f/:pane_start_path}}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-task}\x1f",
+        "#{s/[\x01-\x1f\x7f]+/ /:@kovan-lane}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-name}\x1f#{pane_active}"
+    );
     let raw = mux.query(&["-N", "list-panes", "-s", "-t", target, "-F", format])?;
     let mut windows: Vec<Window> = vec![];
     for row in raw.lines() {
