@@ -130,6 +130,8 @@ The one command and `Install.command` never replace a program that is there. The
    "$bin/kovan" --version
    ```
 
+   The last line has to show the new version. If it shows the older one, nothing was changed, and a message above it says why.
+
 2. A sidebar or desk that is open is still the older program. Press **q** in it and open it again, for a sidebar with `kovan open`.
 3. To go back, start `~/.local/kovan-before/bin/kovan`, or move its two files back in the same way. That folder holds one version, the last one that you put aside. When you no longer want it, delete `~/.local/kovan-before/`, and `~/.local/kovan-REVISION/` too.
 
