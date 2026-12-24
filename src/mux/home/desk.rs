@@ -403,7 +403,8 @@ struct Connection {
     pid: String,
 }
 impl Connection {
-    fn check(&self) -> io::Result<(String, String)> {
+    /// Whether the terminal beside the rail is the one that this desk opened. It asks the desk's own server alone.
+    fn terminal(&self) -> io::Result<()> {
         let state =
             self.outside
                 .query(&["list-panes", "-F", "#{pane_id} #{pane_tty} #{pane_pid}"])?;
@@ -413,6 +414,10 @@ impl Connection {
         {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        Ok(())
+    }
+    fn check(&self) -> io::Result<(String, String)> {
+        self.terminal()?;
         let clients = self.inside.query(&[
             "-N",
             "list-clients",
@@ -481,9 +486,15 @@ impl Connection {
         let created = super::super::launch::pane(&self.inside, &dest, agent, folder.trim())?;
         self.activate(&created)
     }
-    fn snapshot(&self, groups: &Groups) -> io::Result<Vec<Item>> {
-        let (sid, pane) = self.check()?;
-        snapshot(&self.inside, groups, &sid, &pane)
+    /// `shown` is the pane that the terminal showed when its server last answered.
+    fn snapshot(&self, groups: &Groups, shown: &mut (String, String)) -> io::Result<Vec<Item>> {
+        match self.check() {
+            Ok(active) => *shown = active,
+            // The server stands still or is slow. The reading behind this keeps its rows and calls them stale.
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
+            Err(e) => return Err(e),
+        }
+        snapshot(&self.inside, groups, &shown.0, &shown.1)
     }
 }
 
@@ -614,6 +625,7 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
     // A title the server refused is tried again only after a pause, not on
     // every tick; a different title is tried at once (#139 review D4).
     let mut refused: Option<(String, std::time::Instant)> = None;
+    let mut active = Default::default();
     let result = rail::run_with_agents(
         move || {
             let pane = worker
@@ -645,7 +657,7 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
                     }
                 }
             }
-            let items = worker.snapshot(&config)?;
+            let items = worker.snapshot(&config, &mut active)?;
             // The title names the pane on the right, whoever switched it (#32).
             let current = title(&prefix, &items);
             if title_due(
@@ -672,7 +684,8 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         agents,
         |key, agent| conn.start(key, agent),
     );
-    if conn.check().is_ok() {
+    // Not a word to the other server: one that stands still would keep this desk open.
+    if conn.terminal().is_ok() {
         let _ = conn.outside.query(&["detach-client", "-s", "=desk"]);
     }
     result

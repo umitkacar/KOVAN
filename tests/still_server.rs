@@ -1,5 +1,6 @@
 //! Home and a tmux server that stands still: its rows stay and read STALE, they are fresh when it goes on,
 //! and they leave the list when it has ended. The server beside it is not touched by any of that.
+//! The rail of an interactive desk keeps its rows, too, and `q` ends that desk.
 #![cfg(unix)]
 
 mod common;
@@ -31,7 +32,8 @@ struct Desk {
 impl Desk {
     fn start() -> Option<Self> {
         let mut base = env::temp_dir();
-        if !base.is_absolute() || base.as_os_str().len() > 45 {
+        // The path of a socket may have 103 bytes on macOS, and the server of a desk has a name of 40.
+        if !base.is_absolute() || base.as_os_str().len() > 20 {
             base = PathBuf::from("/tmp");
         }
         let stamp = SystemTime::now()
@@ -94,10 +96,17 @@ impl Desk {
 
     /// Opens Home in a terminal of its own.
     fn open(&self, screen: &str) {
+        self.run(screen, &[]);
+    }
+
+    fn run(&self, screen: &str, args: &[&str]) {
         let size = ["-x", "100", "-y", "24"];
         let clean = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", KOVAN];
         let start = ["new-session", "-d", "-s", screen];
-        self.tmux("screen", &[&start[..], &size[..], &clean[..]].concat());
+        self.tmux(
+            "screen",
+            &[&start[..], &size[..], &clean[..], args].concat(),
+        );
     }
 
     fn press(&self, screen: &str, keys: &[&str]) {
@@ -153,6 +162,8 @@ impl Drop for Desk {
         for (server, session) in [
             ("screen", "early"),
             ("screen", "late"),
+            ("screen", "desk"),
+            ("screen", "beside"),
             ("default", "lively"),
             ("kovan", "quiet"),
         ] {
@@ -251,4 +262,50 @@ fn a_server_that_stands_still_keeps_its_rows_until_it_answers_or_ends() {
     desk.eventually("list without the ended server", || {
         desk.row("stands-still").is_none() && desk.fresh("goes-on")
     });
+}
+
+#[test]
+fn a_desk_beside_a_server_that_stands_still_keeps_its_rows_and_ends_with_q() {
+    let Some(mut desk) = Desk::start() else {
+        return;
+    };
+    let quiet = ["new-session", "-d", "-s", "quiet", "-n", "stands-still"];
+    desk.tmux("kovan", &[&quiet[..], &["/bin/cat"]].concat());
+    // A session that stays: the server of the screens does not end with the desk.
+    desk.tmux("screen", &["new-session", "-d", "-s", "beside", "/bin/cat"]);
+    desk.run("desk", &["-L", "kovan", "desk", "--interactive"]);
+    // The rail is on the left. The same name stands in the status line of the terminal on the right.
+    let row = |shown: &str, state: &str| {
+        shown
+            .lines()
+            .filter_map(|line| line.split_once('│'))
+            .any(|(rail, _)| rail.contains("stands-still") && rail.contains(state))
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !row(&desk.shown("desk"), "SHELL") {
+        assert!(Instant::now() < end, "{}", desk.shown("desk"));
+        thread::sleep(Duration::from_millis(100));
+    }
+    desk.press("desk", &["F9"]);
+
+    let pid = ["display-message", "-p", "-t", "=quiet:", "#{pid}"];
+    let pid = desk.tmux("kovan", &pid);
+    desk.signal("-STOP", &pid);
+    desk.stopped = Some(pid.clone());
+    desk.eventually_in("desk", "row that reads STALE", |shown| {
+        assert!(row(shown, ""), "the row has left the rail:\n{shown}");
+        row(shown, "STALE")
+    });
+    desk.signal("-CONT", &pid);
+    desk.eventually_in("desk", "fresh row", |shown| row(shown, "SHELL"));
+
+    // Whoever wants to leave gets out, although the server says nothing.
+    desk.signal("-STOP", &pid);
+    desk.press("desk", &["q"]);
+    let end = Instant::now() + Duration::from_secs(20);
+    let there = ["has-session", "-t", "=desk"];
+    while desk.ask("screen", &there).status.success() {
+        assert!(Instant::now() < end, "q does not end the desk");
+        thread::sleep(Duration::from_millis(100));
+    }
 }
