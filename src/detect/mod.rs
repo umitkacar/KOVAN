@@ -164,6 +164,15 @@ pub(crate) fn side_placeholder(row: &str) -> bool {
         .is_some_and(|left| left.ends_with(' ') && left.trim_end() == "› Ask Codex to do anything")
 }
 
+// What the last row under an empty prompt says. In a narrow pane Codex leaves "? for shortcuts" out first. "← for agents" it draws
+// for an empty prompt alone, and what follows is another hint behind " · ", or a notice at the right end with one space or more.
+fn resting_hint(row: &str) -> bool {
+    row.contains("? for shortcuts")
+        || row
+            .strip_prefix("← for agents")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' ') && !rest.starts_with(" ·"))
+}
+
 // One word of the hidden-shortcuts footer: a model name, a project or a path, never prose.
 fn footer_word(word: &str) -> bool {
     !word.is_empty()
@@ -605,8 +614,7 @@ fn refine(
                 // untouched placeholder, a model marker and the shortcuts line.
                 if (2..=5).contains(&pos)
                     && (tail[pos] == "› Ask Codex to do anything" || side)
-                    && (footer.contains("? for shortcuts")
-                        || (side && footer == "← for agents · ^/ for side"))
+                    && (resting_hint(footer) || (side && footer == "← for agents · ^/ for side"))
                     && tail[1..pos].iter().any(|line| {
                         line.contains('·')
                             && line.split_whitespace().any(|word| {
@@ -633,7 +641,7 @@ fn refine(
                         .is_some_and(|(name, context)| {
                             !name.trim().is_empty() && !context.trim().is_empty()
                         })
-                    && tail[0].contains("? for shortcuts")
+                    && resting_hint(footer)
                     && !codex_turn_above(screen, pos + 1)
                     && !tail[..pos]
                         .iter()
@@ -1711,6 +1719,32 @@ mod tests {
             format!("{frame}\nunknown"),
         ] {
             assert_ne!(classify("codex", &invalid, "").0, "idle", "{invalid}");
+        }
+    }
+
+    /// Frames of a resting Codex 0.179 with five warnings of its own, in panes of 53 and 30 columns: a window of 80 with the sidebar
+    /// is the first of them.
+    #[test]
+    fn a_resting_codex_in_a_narrow_pane_without_the_shortcuts_hint() {
+        let title = "garden | codex | /home/ada/projects/garden | Ready | 0.179.0 | Standard";
+        let wide = "• Done\n\n  Worked for 4s • 6:53 AM\n\n─────────────────────────────────────────────────────\n› Ask Codex to do anything\n─────────────────────────────────────────────────────\n  GPT-6.3-Astra high · /home/ada/projects/garden/beds/\n  north-side-of-the-house · Water the beds ·\n  GPT-6.3-Astra · high\n  ← for agents              ⚠ 5 warnings · f2 to view";
+        let small = "• Done\n\n  Worked for 4s • 6:53 AM\n\n──────────────────────────────\n› Ask Codex to do anything\n──────────────────────────────\n  GPT-6.3-Astra high · /home/\n  ada/projects/garden/beds/\n  north-side-of-the-house · GP…\n  ← for agents       ⚠ 5 · f2";
+        for frame in [wide, small] {
+            let hint = frame.lines().last().unwrap();
+            for row in [hint, "  ← for agents", "  ← for agents ⚠ 5 · f2"] {
+                let frame = frame.replace(hint, row);
+                assert_eq!(classify("codex", &frame, title).0, "idle", "{frame}");
+            }
+            for changed in [
+                frame.replace("• Done", "• Working (1m 4s • esc to interrupt)"),
+                frame.replace(hint, "  esc to interrupt · ← for agents   ⚠ 5 · f2"),
+                frame.replace(hint, "  ← for agents · esc to interrupt"),
+                frame.replace(hint, "  ← for agents · something"),
+                frame.replace(hint, "  ⚠ 5 warnings · f2 to view"),
+                frame.replace("Ask Codex to do anything", "Water the be"),
+            ] {
+                assert_ne!(classify("codex", &changed, title).0, "idle", "{changed}");
+            }
         }
     }
 
