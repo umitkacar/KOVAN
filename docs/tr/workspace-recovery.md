@@ -176,4 +176,4 @@ Kayıt biçimi, KOVAN'la gelen tmux 3.8a düzenine göredir. En çok 64 pencere,
 
 Tek bir devir için `kovan restore ID %PANEL` kullanın. Ayrı ortamda yapılan kabul denemeleri için [çalışma alanı testine](../../tests/workspace.sh) ve [başlatma testine](../../tests/launch.sh) bakın.
 
-<!-- en: 9f5e160423bf -->
+<!-- en: fc7de241133e -->

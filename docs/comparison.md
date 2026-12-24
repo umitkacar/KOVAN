@@ -127,7 +127,7 @@ Repository head [b99374d](https://github.com/pingdotgg/t3code/blob/b99374db6e923
 - Its handoff is an explicit, recorded, acceptable and cancellable transfer, with a journal that survives the tmux server ([flow](flow.md)).
 - It is scriptable end to end from a shell: JSON listing, timed waits, inbox, handoff and history.
 
-These are design differences, not measured leads. One matched trial has been run so far, [bringing a layout back after a kill](#measured-side-by-side): both tools restored everything and Herdr was faster. **KOVAN does not lead any product in this table**.
+These are design differences, not measured leads. Three things have been [timed side by side with Herdr](#measured-side-by-side): coming back after a kill, finding the agent that asks, and going to another computer. KOVAN is ahead in none of them. **KOVAN does not lead any product in this table**.
 
 **Where KOVAN trails**
 
@@ -140,6 +140,12 @@ These are design differences, not measured leads. One matched trial has been run
 
 ### Measured side by side
 
+**KOVAN claims no lead in any of the three.** The first trial is whole. Of the other two, two batches of the three that we promised are in. The third cannot change that word, since a lead has to be there in every batch.
+
+All of it: Herdr 0.9.5 as released, Ubuntu 24.04 in throwaway guests, stand-ins in place of real agents, keys sent by a program. The stand-ins write no title into their terminal, as real agents do. Not measured: Orca and the other products, macOS, a line with a delay, a link that is lost.
+
+#### Coming back after a kill
+
 The server is killed while 12 windows with 30 panes are open. The clock runs from the first command to a shell that answers in the restored layout. Each tool was killed 90 times.
 
 | | Whole layout back | Median | 95 of 100 within | Commands |
@@ -148,6 +154,35 @@ The server is killed while 12 windows with 30 panes are open. The clock runs fro
 | KOVAN, 24 December, before 0.9.0-alpha.6 | 90 of 90 | 2.58 s | 2.71 s | 3 |
 
 Herdr was ahead in time and in commands. Its time may even be too high: the program that watched left three questions of Herdr about the terminal unanswered, which a real terminal answers at once. Measured in an Ubuntu 24.04 guest. A program sent the commands, so the time that a person needs to type them is not in it. Newer KOVAN versions offer the last layout [with one question](workspace-recovery.md#after-a-crash); that way has not been measured yet.
+
+#### Finding the agent that asks
+
+Twenty agents are open and one of them asks for a decision, a hundred times. The clock runs until the screen shows which one it is. The table shows the first batch.
+
+| | Median | 95 of 100 within | Not shown within 4 s |
+|---|---:|---:|---:|
+| Herdr 0.9.5, list sorted by attention | 0.16 s | 0.31 s | 0 |
+| KOVAN 0.9.0-alpha.8 | 0.17 s | 0.33 s | 0 |
+| Herdr 0.9.5, as it comes | 0.26 s | over 4 s | 40 |
+
+Too close for a lead either way, when Herdr's list is sorted by attention. As it comes, its list had room for 11 of the 20 agents at this window size; that something asked, it showed within 0.30 s in 95 of 100. KOVAN met the bar that we had [set for it](competition.md#how-to-measure-a-lead), half a second for 95 of 100. The second batch said the same: 0.34 s for KOVAN and 0.31 s for Herdr sorted by attention, for 95 of 100. As it comes, Herdr did not show 55 of 100.
+
+Against KOVAN: its list stood still once for 1.8 seconds, in a warm-up question, and showed an agent as asking that had its answer already; the question behind it took 0.64 s, over our bar. A trial with a slowed disk showed the same standstill while the layout was being saved; 0.9.0-alpha.9 no longer waits for that. And KOVAN called the ten quiet Codex stand-ins UNKNOWN where Herdr says idle. The screens of this trial come from KOVAN's own repository, which favours KOVAN.
+
+#### Going to another computer
+
+From a pane on this computer to one on another and back, a hundred switches in each batch. The clock runs from the first key to an answer from the pane. Each field: the median, and the time within which 95 of 100 were done.
+
+| | There, first batch | There, second batch | Back, first batch | Back, second batch |
+|---|---:|---:|---:|---:|
+| Herdr 0.9.5, click | 0.03 s, 0.05 s | 0.04 s, 1.15 s | 0.03 s, 0.06 s | 0.04 s, 1.19 s |
+| Herdr 0.9.5, keys | 0.18 s, 0.19 s | 0.19 s, 0.94 s | 0.18 s, 0.19 s | 0.19 s, 0.67 s |
+| KOVAN 0.9.0-alpha.8, click | 0.40 s, 0.44 s | 0.44 s, 0.53 s | 0.04 s, 0.04 s | 0.04 s, 0.05 s |
+| KOVAN 0.9.0-alpha.8, keys | 0.52 s, 0.92 s | 0.50 s, 0.57 s | 0.14 s, 0.15 s | 0.13 s, 0.14 s |
+
+Herdr is quicker as a rule on the way there. In the second batch it had slow spells and at times made one wait for a second or more; we do not know why. KOVAN is steadier, slower on the way there and a little quicker on the way back by keys.
+
+KOVAN met its own bar, one second for 95 of 100, by keys only just on the way there. It loses its time there, where it opens a new SSH connection for each switch; keeping one open is not built yet. Neither lost anything: in the 832 switches of both batches nothing went to a wrong computer and no half-typed line changed.
 
 ## Roadmap to lead
 
@@ -159,7 +194,7 @@ All twenty checks are met, and that only ties Orca and T3 Code. To lead, KOVAN n
 4. **Prebuilt packages.** Built: since 0.9.0-alpha.6 a release has signed archives for Linux (x86-64) and macOS (Apple Silicon), a disk image and an Ubuntu package, each with the bundled tmux, and a signed list of checksums. What is left: one package manager that fetches KOVAN by its name. The formula for Homebrew is attached to each release; its tap is not there yet.
 5. **Multi-machine management.** Move from inventory and switching to running and supervising delegated work on another machine from the same rail, with macOS hosts, host restart and a dropped link tested. Those three were tried on 23 December: a Mac as the target, a link that is cut, and eight real restarts of a host under one open rail. What somebody types after a cut and before another terminal is chosen is lost. What is left: supervising delegated work from the rail.
 6. **Pull request creation and comments.** Built as [`kovan review --open`](cli.md#open-a-pull-request) and [`--comments`](cli.md#comments-for-the-agent-that-opened-it), and used once on a real repository: the request was opened, and a review woke the agent that waited for it.
-7. **Measured lead.** Run the matched trials for attention latency, machine switching and recovery against at least one full-coverage peer, and publish counts, medians, p95 and failures.
+7. **Measured lead.** Attention, machine switching and recovery have been [timed against Herdr](#measured-side-by-side), and KOVAN leads in none. What is left: a connection to another computer that stays open, the one-question recovery on the clock, and the same trials against a full-coverage peer.
 
 ## Verification boundaries
 
