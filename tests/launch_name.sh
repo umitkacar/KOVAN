@@ -67,3 +67,16 @@ grep -qF 'There is a session shop already' "$root/err" || fail "$(cat "$root/err
 [[ $(core list-panes -s -t '=shop:' -F '#{window_name} #{pane_dead}') == 'guest 0' ]] ||
     fail "the window that somebody has opened: $(core list-panes -s -t '=shop:' -F '#{window_name} #{pane_dead}' 2>&1)"
 echo 'PASS  a window that somebody opens there in the same moment stays'
+
+# The program ends at once. KOVAN takes its pane away, and in that moment somebody opens a window in the session.
+core kill-session -t '=shop'
+printf '#!/bin/sh\necho no login\nexit 3\n' > "$root/bin/claude"
+begin 1
+[[ $(jq -r .outcome <<<"$out") == ended ]] || fail "$out"
+core has-session -t '=shop' 2>/dev/null && fail 'a session without a program stays behind'
+: > "$KV_GUEST"
+begin 1
+[[ $(jq -r .outcome <<<"$out") == ended && ! -e $KV_GUEST ]] || fail "$out"
+[[ $(core list-windows -t '=shop' -F '#{window_name}') == guest ]] || fail "$(core list-windows -t '=shop' 2>&1)"
+[[ $(core list-panes -t '=shop:guest' -F '#{?@kovan-sidebar,,#{pane_start_command} #{pane_dead}}' | grep .) == '/bin/cat 0' ]] || fail 'the guest has ended'
+echo 'PASS  a program that ends at once takes its own pane along, and nobody else has to go'

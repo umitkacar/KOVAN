@@ -25,7 +25,7 @@ An agent begins in the folder that you name, or not at all: whatever the name of
 
 The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work; `--wait` can. If attachment fails, check Home before retrying. Running the command again creates a separate session.
 
-The task can stay away. The agent opens then and waits for you. `--session` gives the new session a name of 1 to 48 letters, digits, `-` and `_`; without it KOVAN makes one from numbers. A name that a session has already is refused, unless only KOVAN's own sidebar is left in that session.
+The task can stay away. The agent opens then and waits for you. `--session` gives the new session a name of 1 to 48 letters, digits, `-` and `_`; without it KOVAN makes one from numbers. A name that a session has already is refused, unless only KOVAN's own sidebar is left in that session. When the program ends at once, `--wait` takes its pane away; a window that you have opened in that session meanwhile stays.
 
 ```sh
 kovan launch claude "$PWD" --session shop

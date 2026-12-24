@@ -25,7 +25,7 @@ Ajan, adını verdiğiniz klasörde başlar ya da hiç başlamaz: klasörün ad�
 
 Oluşturma iletisi yeni bir panelin açıldığını doğrular. Oturum açma, güven ve izin soruları için terminale bakın. Panelin açılması, ajanın işe başladığını tek başına göstermez; bunu `--wait` gösterir. Oturuma bağlanılamazsa yeniden denemeden önce Home'a bakın. Komutu yeniden çalıştırmak ayrı bir oturum açar.
 
-Görevi yazmayabilirsiniz. O zaman ajan açılır ve sizi bekler. `--session`, yeni oturuma harf, rakam, `-` ve `_` işaretlerinden 1 ile 48 karakter arasında bir ad verir; bu seçenek yoksa KOVAN adı sayılardan oluşturur. Bir oturumun taşıdığı ad reddedilir; ancak o oturumda yalnız KOVAN'ın kendi kenar çubuğu kaldıysa ad yeniden kullanılır.
+Görevi yazmayabilirsiniz. O zaman ajan açılır ve sizi bekler. `--session`, yeni oturuma harf, rakam, `-` ve `_` işaretlerinden 1 ile 48 karakter arasında bir ad verir; bu seçenek yoksa KOVAN adı sayılardan oluşturur. Bir oturumun taşıdığı ad reddedilir; ancak o oturumda yalnız KOVAN'ın kendi kenar çubuğu kaldıysa ad yeniden kullanılır. Program hemen biterse `--wait` onun panelini kaldırır; bu sırada o oturumda açtığınız bir pencere kalır.
 
 ```sh
 kovan launch claude "$PWD" --session magaza

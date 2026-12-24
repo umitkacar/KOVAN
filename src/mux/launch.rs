@@ -509,7 +509,6 @@ pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
     if asked.wait {
         let new = New {
             name: &name,
-            sid,
             pane,
             agent,
         };
@@ -546,13 +545,38 @@ fn dead(mux: &Mux, pane: &str) -> bool {
 
 struct New<'a> {
     name: &'a str,
-    sid: &'a str,
     pane: &'a str,
     agent: &'a str,
 }
 
+/// The pane of a program that has ended, and the sidebar beside it when nobody else is in that window. All in one command: a window
+/// or a pane that somebody has opened there meanwhile stays, and a session without a window goes by itself.
+fn clear_away(mux: &Mux, pane: &str) -> io::Result<()> {
+    let sidebars = "#{?@kovan-sidebar,#{pane_id},}";
+    let cleared = mux
+        .query(&["-N", "list-panes", "-t", pane, "-F", sidebars])
+        .and_then(|beside| {
+            let ends: Vec<_> = beside
+                .lines()
+                .filter(|id| valid_id(id, '%'))
+                .map(|id| (id, format!("kill-pane -t {id}")))
+                .collect();
+            let mut all = vec!["-N", "kill-pane", "-t", pane];
+            for (id, end) in &ends {
+                let alone = "#{&&:#{@kovan-sidebar},#{==:#{window_panes},1}}";
+                all.extend([";", "if-shell", "-F", "-t", id, alone, end]);
+            }
+            mux.query(&all)
+        });
+    match cleared {
+        // Somebody has closed it already.
+        Err(e) if !e.to_string().contains("can't find") => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Says how the start came out. The agent goes on whatever is said; only a program that has
-/// ended already is cleared away, with the session that was made for it.
+/// ended already is cleared away.
 fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked<'_>) -> io::Result<u8> {
     let start = Instant::now();
     let (how, state) = outcome(mux, new.pane, new.agent, asked)?;
@@ -569,7 +593,7 @@ fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked<'_>) -> io::Result<u8> {
             .rfind(|line| !line.is_empty() && !line.starts_with("Pane is dead"))
             .map(|line| clean(line).chars().take(200).collect())
             .unwrap_or_default();
-        mux.query(&["-N", "kill-session", "-t", new.sid])?;
+        clear_away(mux, new.pane)?;
     } else {
         mux.query(&[
             "-N",
@@ -584,9 +608,7 @@ fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked<'_>) -> io::Result<u8> {
             question = asks(mux, new.pane, new.agent);
         }
     }
-    let New {
-        name, pane, agent, ..
-    } = new;
+    let New { name, pane, agent } = new;
     let task = asked.task;
     if asked.json {
         println!(
