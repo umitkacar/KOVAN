@@ -1,5 +1,8 @@
 //! Private layout checkpoints. Restore directories and metadata, never commands or transcripts.
 mod agents;
+mod last;
+mod made;
+pub(super) use last::Answer;
 
 use super::{journal, session_name, valid_id, Mux};
 use rustix::fs::{self as unix, AtFlags, FileType, Mode, OFlags, Stat};
@@ -533,7 +536,7 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
     }
     File::open(file.parent().unwrap())?.sync_all()?;
     println!("Saved {} windows to {}", taken.windows, file.display());
-    if let Err(e) = agents::write(&file, &taken.data, taken.seats) {
+    if let Err(e) = agents::write(&file, &taken.data, taken.seats, None) {
         println!("Which agents sat there could not be noted: {e}");
     }
     Ok(())
@@ -912,7 +915,7 @@ impl AutoCheckpoint {
             instance.claimed(old)
         })?;
         // An agent comes or goes without a change of the layout. The layout is safe here, so a failure is no missed save.
-        let _ = agents::write(&file, &layout, taken.seats);
+        let _ = agents::write(&file, &layout, taken.seats, made::here());
         Ok(written)
     }
 }
@@ -993,6 +996,30 @@ fn open_panes(mux: &Mux, sid: &str) -> usize {
 }
 
 pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
+    let _lock = Mux::launch_lock()?;
+    let back = rebuild(mux, name, session, session, true)?;
+    if back.whole && name.starts_with("auto-") {
+        // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
+        if agents::forget(&back.file).is_ok() {
+            println!("The automatic checkpoint {name} is retired.");
+        }
+    }
+    Ok(())
+}
+
+/// A layout that stands again.
+struct Back {
+    sid: String,
+    /// The checkpoint that it came from.
+    file: PathBuf,
+    /// Each pane is in its own folder.
+    whole: bool,
+    /// Something was said that a person needs: a folder that is gone, an agent that sat there.
+    to_read: bool,
+}
+
+/// Builds the checkpoint `name` as `session`; `shown` is the name that the person knows it by. The caller holds the launch lock.
+fn rebuild(mux: &Mux, name: &str, session: &str, shown: &str, own: bool) -> io::Result<Back> {
     session_name(session)?;
     let file = path(mux, name)?;
     let meta = fs::symlink_metadata(&file)?;
@@ -1010,7 +1037,6 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         .map(|w| w.panes.iter().map(folder).collect())
         .collect();
     let gone = stand_in(&mut windows);
-    let _lock = Mux::launch_lock()?;
     super::launch::check_server(mux)?;
     let first = &windows[0];
     let layout: serde_json::Value = serde_json::from_str(&first.layout)?;
@@ -1023,25 +1049,28 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
     };
     // No command: tmux opens the shell of the person, as it does for `kovan start`.
     let shell_dir = |p: &Pane| p.dir.replace('#', "##");
-    let initial = mux.query(&[
-        "-f",
-        "/dev/null",
+    // A server that this starts reads the settings of the person, unless it is KOVAN's own.
+    let settings: &[&str] = if own { &["-f", "/dev/null"] } else { &[] };
+    let (width, height) = (size("w"), size("h"));
+    let (called, folder) = (first.name.replace('#', "##"), shell_dir(&first.panes[0]));
+    let begin = [
         "new-session",
         "-d",
         "-s",
         session,
         "-n",
-        &first.name.replace('#', "##"),
+        &called,
         "-c",
-        &shell_dir(&first.panes[0]),
+        &folder,
         "-x",
-        &size("w"),
+        &width,
         "-y",
-        &size("h"),
+        &height,
         "-P",
         "-F",
         "#{session_id} #{window_id}",
-    ])?;
+    ];
+    let initial = mux.query(&[settings, &begin].concat())?;
     let (sid, first_id) = initial
         .split_once(' ')
         .ok_or_else(|| io::Error::other("missing session identity"))?;
@@ -1055,7 +1084,7 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
         ))
     })?;
     println!(
-        "Restored {} windows in {session}. Shells only. Reopen agents manually.",
+        "Restored {} windows in {shown}. Shells only. Reopen agents manually.",
         windows.len()
     );
     if !gone.is_empty() {
@@ -1095,13 +1124,12 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
             println!("{offer}");
         }
     }
-    if gone.is_empty() && name.starts_with("auto-") {
-        // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
-        if agents::forget(&file).is_ok() {
-            println!("The automatic checkpoint {name} is retired.");
-        }
-    }
-    Ok(())
+    Ok(Back {
+        sid: sid.to_owned(),
+        whole: gone.is_empty(),
+        to_read: !gone.is_empty() || !offers.is_empty(),
+        file,
+    })
 }
 
 fn restore_windows(

@@ -317,6 +317,13 @@ catalog! {
         "Başlatmak için Enter'a basın, vazgeçmek için q yazıp Enter'a basın. ";
     LaunchCancelled => "Cancelled.", "Vazgeçildi.";
     LaunchCreated => "Created {} {}. Work start is unconfirmed.", "{} {} açıldı. İşe başladığı henüz doğrulanmadı.";
+    LastKept => "\nThe last \"{}\" is not running any more. Its layout was kept: {} windows, {} panes, saved {}.\nLater changes are not in it. Shells only: no program and no agent is started.\n\n  Enter  bring it back\n  n      begin empty\n\n> ",
+        "\nSon \"{}\" artık çalışmıyor. Düzeni saklandı: {} pencere, {} panel, kayıt {}.\nSonraki değişiklikler içinde yok. Yalnız kabuklar açılır; hiçbir program ya da ajan başlatılmaz.\n\n  Enter  geri getir\n  n      boş başla\n\n> ";
+    LastTaken => "Somebody has opened \"{}\" meanwhile. Nothing was brought back, and the kept layout is still there.",
+        "Bu arada biri \"{}\" oturumunu açtı. Hiçbir şey geri getirilmedi; saklanan düzen yerinde duruyor.";
+    LastOpen => "\nEnter opens it. ", "\nAçmak için Enter'a basın. ";
+    LastStands => "\"{}\" stands and nobody is in it. The next kovan start opens it.",
+        "\"{}\" hazır, içinde kimse yok. Sonraki kovan start onu açar.";
     LaunchTaken => "Nothing was started: {}\nAdd --shared to start all the same.",
         "Hiçbir şey başlatılmadı: {}\nYine de başlatmak için --shared ekleyin.";
     LaunchShellBegun => "{}: the shell is there. Open: {}", "{}: kabuk hazır. Açmak için: {}";

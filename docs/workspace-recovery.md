@@ -53,7 +53,7 @@ kovan -L kovan start --detach studio
 kovan -L kovan -t studio save-workspace before-review
 ```
 
-KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A second small file beside it, `workspace-v1-NAME.agents`, says in which panes Claude Code or Codex ran and whether another one of its kind sat in the same folder. It holds nothing of a command line, a session number or a conversation. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout.
+KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A second small file beside it, `workspace-v1-NAME.agents`, says in which panes Claude Code or Codex ran and whether another one of its kind sat in the same folder. It holds nothing of a command line, a session number or a conversation. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout. Beside an automatic save it also says on which computer and in which of its runs it was made, as two hashes: a [layout is offered](#after-a-crash) only where its server is known to have ended.
 
 ## Automatic checkpoint
 
@@ -68,7 +68,7 @@ retention for the current socket.
 
 While a session has a sidebar, its first sidebar (the one in the lowest-numbered window that has one) keeps an automatic checkpoint of that session in the same private directory. It checks at most every 30 seconds and replaces the file atomically when the layout, a directory, a task label or a lane changed, so a server crash loses at most the last 30 seconds of changes while checkpoints succeed. A folder that was removed is saved with its path, a line break in a task or label becomes a space, a window name or task that recovery could not take is shortened, and a lane that KOVAN does not know is left out; none of them stops the save of the others. A checkpoint that cannot be taken at all (for example a full disk, more than 64 windows, or a server so busy that its answer is not whole) is tried again 30 seconds later; the last good one stays. The last row of every sidebar of the session then reads **Not saved**: at once while there is no checkpoint yet, otherwise after the second failure in a row. A renamed session moves to a file under its new name; the file under the old name is removed unless another session of the server has taken that name. A checkpoint file that disappears while its session lives is written again at the next check.
 
-Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what an earlier one saved. When `kovan start` creates the first session of a new server on a socket whose earlier servers left checkpoints, it prints the command for each, with its age, once on standard error: at once with `--detach`, otherwise when the attached client returns, because the attached screen would cover it:
+Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH identifies the socket path, START and PID the server), so a new server never overwrites what an earlier one saved. When `kovan start` creates the first session of a new server on a socket whose earlier servers left checkpoints, it first [offers](#after-a-crash) the layout of that very session, and it prints the command for each other one, with its age, once on standard error: at once with `--detach`, otherwise when the attached client returns, because the attached screen would cover it:
 
 ```sh
 kovan -S SOCKET recover-workspace auto-1a2b3c4d-1766000000-4242-main recovered
@@ -126,7 +126,29 @@ recorded server start is also kept. Cleanup treats a name in the exact
 `auto-HASH-START-PID-SESSION` format as automatic, even if someone manually
 chose that name in an older version. See [checkpoint privacy](../SECURITY.md#checkpoint-privacy).
 
+## After a crash
+
+Type what you always type. When the server of the session has gone and its layout was kept, `kovan start` asks before it opens anything:
+
+```text
+The last "main" is not running any more. Its layout was kept: 3 windows, 7 panes, saved 2 min ago.
+Later changes are not in it. Shells only: no program and no agent is started.
+
+  Enter  bring it back
+  n      begin empty
+```
+
+- **Enter** rebuilds the layout under its own name and opens it. When a folder is gone or an agent sat there, KOVAN shows the lines first and waits for one more Enter, since the session covers the screen. Ctrl-C there leaves the layout standing and does not open it.
+- **n** opens an empty session as before. The kept layout stays, and its command is printed when you leave.
+- **Ctrl-C** starts nothing. The next `kovan start` asks again.
+
+While the question stands no session is open, so nobody else waits for your answer and Ctrl-C ends nobody's work. If somebody has begun a session of that name meanwhile, you come into theirs and nothing is brought back.
+
+It cannot tell a crash from an end that you wanted: whoever closes the last shell is asked, too. It asks only for the session that you start, only for the last server of this socket, and only when that server is proven to have ended: its process is gone, or this computer has started again since. In all other cases it asks nothing and names the command as before: when the number of the process is in use, when the layout was kept on another computer that shares your home folder, or when an older KOVAN kept it. Computers that were copied from one image and still have the same machine number look like one computer here: give each its own. In a pipe and with `--detach` nothing is asked. If a step fails, the name is free, the kept layout is as it was, and what was built until then stands in a session `recovered-NUMBER`.
+
 ## Recover after losing a server
+
+By hand, or under another name:
 
 ```sh
 kovan -L kovan recover-workspace before-review recovered

@@ -135,6 +135,13 @@ if "$bin" -S "$sock" -t studio save-workspace auto-manual 2>/dev/null; then fail
 tmux -S "$sock" kill-server
 export AC_BIN="$bin" AC_SOCK="$sock" AC_ERR="$root/attach.err"
 tmux -S "$outer" -f /dev/null new-session -d -x 120 -y 30 'exec "$AC_BIN" -S "$AC_SOCK" start studio 2>"$AC_ERR"'
+# The kept layout of studio is offered first (tests/last_layout.py). This is about what comes after a no.
+for _ in $(seq 100); do
+    if [[ $(tmux -S "$outer" capture-pane -p 2>/dev/null) == *"Its layout was kept"* ]]; then break; fi
+    sleep 0.1
+done
+sleep 0.5   # a key counts when the question has stood there for a moment
+tmux -S "$outer" send-keys n
 client=
 for _ in $(seq 100); do
     client=$(tmux -S "$sock" list-clients -t '=studio' -F '#{client_name}' 2>/dev/null || true)
