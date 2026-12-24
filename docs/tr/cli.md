@@ -2,7 +2,7 @@
 
 # Komut başvurusu
 
-Bu sayfa, 0.9.0-alpha.8 sürümünde `kovan --help` ile listelenen her komutu, alt komutların yardım ekranlarını (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) ve KOVAN'ın kendisi için başlattığı iç komutları anlatır. JSON alanlarının tek tek açıklaması [json-api.md (İngilizce)](../json-api.md), süreçlerin birbirine nasıl bağlandığı [architecture.md (İngilizce)](../architecture.md) sayfasındadır.
+Bu sayfa, 0.9.0-alpha.8 sürümünde `kovan --help` ile listelenen her komutu, alt komutların yardım ekranlarını (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) ve KOVAN'ın kendisi için başlattığı iç komutları anlatır. JSON alanlarının tek tek açıklaması [json-api.md](json-api.md), süreçlerin birbirine nasıl bağlandığı [architecture.md (İngilizce)](../architecture.md) sayfasındadır.
 
 Yazım: köşeli ayraç isteğe bağlı bölümü, `A | B` ikisinden birini gösterir. Büyük harfli sözcüklerin yerine kendi değerinizi yazarsınız. `%ID`, `%5` gibi bir tmux panel kimliğidir. Kutulardaki yardım metinleri ve hata iletileri, programın İngilizce yazdığı biçimdedir.
 
@@ -217,7 +217,7 @@ Etkin panelden sonra gelen ve `blocked` durumunda olan ilk panele geçer. Yoksa 
 kovan [-L NAME | -S SOCKET] [-t SESSION] list
 ```
 
-Tek bir oturumun kenar çubuğu dışındaki panellerini tek bir JSON dizisi olarak yazar (`--json` seçeneği yoktur). Her öğede `id`, `name`, `window`, `agent`, `kind`, `state`, `detail`, `active`, `task`, `lane` ve etkinlik alanları `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source`, `state_reason` bulunur. Bkz. [json-api.md (İngilizce)](../json-api.md#list) ve [etkinlik ve yalnızca okunan masa](#etkinlik-ve-yalnızca-okunan-masa).
+Tek bir oturumun kenar çubuğu dışındaki panellerini tek bir JSON dizisi olarak yazar (`--json` seçeneği yoktur). Her öğede `id`, `name`, `window`, `agent`, `kind`, `state`, `detail`, `active`, `task`, `lane` ve etkinlik alanları `pane_state`, `codename`, `job_count`, `activity_status`, `activity_observed_at`, `state_source`, `state_reason` bulunur. Bkz. [json-api.md](json-api.md#list) ve [etkinlik ve yalnızca okunan masa](#etkinlik-ve-yalnızca-okunan-masa).
 
 ```sh
 $ kovan -L kovan -t studio list
@@ -232,7 +232,7 @@ kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator
 
 Varsa isteğe bağlı `host` alanı, bağlantılar ve sunucu yeniden başlatmaları arasında bilgisayarları ayırmaya yardım eder. Yönetici görüntüleri de, izin tek oturumla sınırlı olsa bile aynı ipucunu içerir. Alan yoksa bu okuma için bilgisayar bilinmiyordur; bilgisayarın değiştiği anlamına gelmez. Kopyalanmış bilgisayarlar KOVAN'a özgü ipucunu paylaşabilir ve uzak bir uç yalan söyleyebilir. SSH anahtarlarını denetlemeyi sürdürün.
 
-Canlı terminallerin yanında ajan durumlarını çizen bir istemci için, sunucunun tamamını anlatan sürümlü tek bir JSON nesnesi yazar. Her panel tam kimliğini (sunucu, oturum, pencere, panel ve ajanın süreci), nedeniyle birlikte durumunu, okunma zamanını ve kanıtın yaşını taşır; hepsi tek geçişten gelir. Hiçbir şeyi değiştirmez. `--names`, içinde her metin bulunabilen oturum, pencere ve panel etiketlerini ekler; görev başlığı, bildirim metni, komut ya da ekran satırı hiçbir zaman yer almaz. Çıktı her zaman JSON'dur, `--json` de kabul edilir. `-t SESSION` almaz. Başarısızlıkta JSON yazmadan 1 ile biter. [Alanlar (İngilizce)](../json-api.md#snapshot)
+Canlı terminallerin yanında ajan durumlarını çizen bir istemci için, sunucunun tamamını anlatan sürümlü tek bir JSON nesnesi yazar. Her panel tam kimliğini (sunucu, oturum, pencere, panel ve ajanın süreci), nedeniyle birlikte durumunu, okunma zamanını ve kanıtın yaşını taşır; hepsi tek geçişten gelir. Hiçbir şeyi değiştirmez. `--names`, içinde her metin bulunabilen oturum, pencere ve panel etiketlerini ekler; görev başlığı, bildirim metni, komut ya da ekran satırı hiçbir zaman yer almaz. Çıktı her zaman JSON'dur, `--json` de kabul edilir. `-t SESSION` almaz. Başarısızlıkta JSON yazmadan 1 ile biter. [Alanlar](json-api.md#snapshot)
 
 Bağlı bir terminalin o anki panelini, yerel tmux istemcisinin PID'siyle bulmak için `--clients` kullanın. İstemciye uyan satır yoksa bir sonraki eşleşmeye kadar durum göstermeyin. Bu seçenek adları açmaz ve girdiye izin vermez.
 
@@ -244,7 +244,7 @@ Bir insanın görebileceklerini sınırlayan bir [yönetici izni](../machines.md
 kovan [-L NAME | -S SOCKET] timeline PIN
 ```
 
-Bir ajanın başladığından beri yaptıklarını; durumu, başlangıcı ve bitişi olan bölümler halinde yazar. Ajanın [kancalarını](live-events.md#açın) ister. Onlar yoksa bütün süre tek bir `unknown` bölümüdür. `PIN`, [`snapshot`](#snapshot) çıktısındaki `pin` alanından gelir: `SERVER.STARTED.SESSION.WINDOW.PANE.PID`. [Alanlar (İngilizce)](../json-api.md#timeline)
+Bir ajanın başladığından beri yaptıklarını; durumu, başlangıcı ve bitişi olan bölümler halinde yazar. Ajanın [kancalarını](live-events.md#açın) ister. Onlar yoksa bütün süre tek bir `unknown` bölümüdür. `PIN`, [`snapshot`](#snapshot) çıktısındaki `pin` alanından gelir: `SERVER.STARTED.SESSION.WINDOW.PANE.PID`. [Alanlar](json-api.md#timeline)
 
 ### `question`
 
@@ -252,7 +252,7 @@ Bir ajanın başladığından beri yaptıklarını; durumu, başlangıcı ve bit
 kovan [-L NAME | -S SOCKET] question PIN
 ```
 
-Claude Code ya da Codex'in şu anda gösterdiği soruyu yazar: bir izin, bir seçim ya da başlangıçtaki bir soru; komutu ve seçenekleriyle birlikte. Kanca istemez, yalnızca okur ve yanıt verme yolu yoktur. `PIN`, [`timeline`](#timeline) için olanın aynısıdır. Kopyalama kipi, kaydırılmış bir ajan, okunamayan bir ekran ve bilinen ajanı olmayan bir panel, JSON yazmadan 1 ile biter; çünkü orada bekleyen bir soru olabilir. [Alanlar ve sınırlar (İngilizce)](../json-api.md#question)
+Claude Code ya da Codex'in şu anda gösterdiği soruyu yazar: bir izin, bir seçim ya da başlangıçtaki bir soru; komutu ve seçenekleriyle birlikte. Kanca istemez, yalnızca okur ve yanıt verme yolu yoktur. `PIN`, [`timeline`](#timeline) için olanın aynısıdır. Kopyalama kipi, kaydırılmış bir ajan, okunamayan bir ekran ve bilinen ajanı olmayan bir panel, JSON yazmadan 1 ile biter; çünkü orada bekleyen bir soru olabilir. [Alanlar ve sınırlar](json-api.md#question)
 
 ### `preview`
 
@@ -260,7 +260,7 @@ Claude Code ya da Codex'in şu anda gösterdiği soruyu yazar: bir izin, bir se�
 kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]
 ```
 
-[list](#list) çıktısından bir panel kimliği kullanın. Varsayılan olarak en çok 40 mantıksal satır okunur; `--lines` ile 1–500 arasında bir sayı verebilirsiniz. Önizleme ekran geçmişini ve hassas terminal çıktısını içerebilir. Odağı ve kopyalama kipini değiştirmez, tuş göndermez. Bulunamayan panel, kenar çubuğu ya da seçilen oturumun dışındaki panel, JSON yazmadan 1 ile biter. Bkz. [JSON alanları (İngilizce)](../json-api.md#preview).
+[list](#list) çıktısından bir panel kimliği kullanın. Varsayılan olarak en çok 40 mantıksal satır okunur; `--lines` ile 1–500 arasında bir sayı verebilirsiniz. Önizleme ekran geçmişini ve hassas terminal çıktısını içerebilir. Odağı ve kopyalama kipini değiştirmez, tuş göndermez. Bulunamayan panel, kenar çubuğu ya da seçilen oturumun dışındaki panel, JSON yazmadan 1 ile biter. Bkz. [JSON alanları](json-api.md#preview).
 
 ### `classify`
 
@@ -276,7 +276,7 @@ $ printf 'Allow command?\n' | kovan classify --agent codex
 {"detail":"live_strong_blocker","state":"blocked"}
 ```
 
-`--question` ile o ekrandaki [soruyu](../json-api.md#question) ya da `null` yazar. Bilinmeyen ajan ve konuşmanın eski bir bölümünü gösteren ekran 1 ile biter. Claude Code için ekran, `tmux capture-pane -e` çıktısındaki biçim bilgilerini içerebilir.
+`--question` ile o ekrandaki [soruyu](json-api.md#question) ya da `null` yazar. Bilinmeyen ajan ve konuşmanın eski bir bölümünü gösteren ekran 1 ile biter. Claude Code için ekran, `tmux capture-pane -e` çıktısındaki biçim bilgilerini içerebilir.
 
 ### `report`
 
@@ -487,7 +487,7 @@ kovan machines --help
 
 Ayarlanmış her uca aynı anda sorar (her isteğin 7 saniyelik sınırı vardır) ve her birindeki bütün oturumların panellerini yazar. Bir bilgisayara ulaşılamadıysa yazdıktan sonra 1 ile biter. Metin biçimi önce `NAME · online|unavailable`, ardından `NAME/PIN SESSION LABEL STATE` satırlarını yazar. İlk sütun, `transfer` komutunun kullandığı hedeftir.
 
-`--config --json` dosyayı aynı biçimde okuyup denetler, kayıtlarını yazar ve kimseye bağlanmaz. Kendisi bağlanan bir istemcinin dosya için ikinci bir ayrıştırıcıya ihtiyacı kalmaz. [Alanlar (İngilizce)](../json-api.md#machines-file---config---json)
+`--config --json` dosyayı aynı biçimde okuyup denetler, kayıtlarını yazar ve kimseye bağlanmaz. Kendisi bağlanan bir istemcinin dosya için ikinci bir ayrıştırıcıya ihtiyacı kalmaz. [Alanlar](json-api.md#machines-file---config---json)
 
 `FILE`; 64 KiB'den küçük, sıradan bir TOML dosyasıdır ve 1–16 `[[machine]]` tablosu içerir:
 
@@ -605,7 +605,7 @@ Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carri
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-İnceleme ekranı yalnızca okur. GitHub biçimleri `gh` CLI'yi çağırır. `--json` ile komut, terminalde bile [tek bir JSON belgesi](../json-api.md#review---json) yazar. Çıktı bir boruya gidiyorsa `KOVAN · ...` başlıklı düz metin yazılır.
+İnceleme ekranı yalnızca okur. GitHub biçimleri `gh` CLI'yi çağırır. `--json` ile komut, terminalde bile [tek bir JSON belgesi](json-api.md#review---json) yazar. Çıktı bir boruya gidiyorsa `KOVAN · ...` başlıklı düz metin yazılır.
 
 Örnek: `kovan review --staged | less`
 

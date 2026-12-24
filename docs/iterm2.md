@@ -1,4 +1,4 @@
-[Master guide](MASTER-GUIDE.md) / [CLI](cli.md) / [Keyboard](keyboard.md) / [Desk](desk.md) / [Machines](machines.md)
+[Master guide](MASTER-GUIDE.md) / [CLI](cli.md) / [Keyboard](keyboard.md) / [Desk](desk.md) / [Machines](machines.md) · [Türkçe](tr/iterm2.md)
 
 # iTerm2 front end · preview (not released)
 

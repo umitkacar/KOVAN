@@ -2,7 +2,7 @@
 
 # Claude Code ve Codex'in canlı olayları
 
-İki program da kendilerine bir şey olduğunda bir komut çalıştırabilir. `kovan hook` böyle bir komuttur; olayı ajanın panelinde küçük bir kayda dönüştürür. [`kovan snapshot`](../json-api.md#snapshot) bu kaydı ekranla birleştirir. Öteki komutlar hâlâ yalnızca ekranı okur. Kanca yoksa hiçbir yerde hiçbir şey değişmez.
+İki program da kendilerine bir şey olduğunda bir komut çalıştırabilir. `kovan hook` böyle bir komuttur; olayı ajanın panelinde küçük bir kayda dönüştürür. [`kovan snapshot`](json-api.md#snapshot) bu kaydı ekranla birleştirir. Öteki komutlar hâlâ yalnızca ekranı okur. Kanca yoksa hiçbir yerde hiçbir şey değişmez.
 
 ## Açın
 
@@ -86,7 +86,7 @@ Bunu kimin bitirebileceği ilk bilgiden anlaşılır: aracı süreci, soruyu ins
 
 ## Ajan şimdiye kadar ne yaptı?
 
-`kovan timeline PIN`, "bu ajan son bir saatte ne yaptı?" sorusunu yanıtlar. Kaydı yazan kanca, durum değişikliklerini de yanındaki `@kovan-timeline` içinde tutar: harfler ve zamanlar, metin yok. `PIN`, panelin `snapshot` çıktısındaki kimliğidir ve `SERVER.STARTED.SESSION.WINDOW.PANE.PID` biçimindedir. [Alanlar (İngilizce)](../json-api.md#timeline)
+`kovan timeline PIN`, "bu ajan son bir saatte ne yaptı?" sorusunu yanıtlar. Kaydı yazan kanca, durum değişikliklerini de yanındaki `@kovan-timeline` içinde tutar: harfler ve zamanlar, metin yok. `PIN`, panelin `snapshot` çıktısındaki kimliğidir ve `SERVER.STARTED.SESSION.WINDOW.PANE.PID` biçimindedir. [Alanlar](json-api.md#timeline)
 
 - Bölümler, ajan sürecinin ömrünü boşluksuz kaplar. Kimsenin bildirmediği zaman, `cause` alanıyla birlikte bir `unknown` bölümüdür: `not_recorded` (ilk olaydan önce), `forgotten` (256'dan çok değişiklik), `machine_slept`.
 - **Bu, kancaların söylediğidir, ekranın değil.** `snapshot` şimdiki an için başka bir şey söyleyebilir: o, ekranı ve süreçleri de görür.

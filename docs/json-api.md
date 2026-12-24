@@ -1,4 +1,4 @@
-[KOVAN](../README.md) / [Documentation](../README.md#documentation) / [CLI](cli.md)
+[KOVAN](../README.md) / [Documentation](../README.md#documentation) / [CLI](cli.md) · [Türkçe](tr/json-api.md)
 
 # JSON interfaces for automation
 
