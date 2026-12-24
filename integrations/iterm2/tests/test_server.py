@@ -676,8 +676,9 @@ class ViewServerTests(unittest.TestCase):
         status, headers, body = self._request(server.url("sidebar"))
 
         self.assertEqual(status, 502)
-        self.assertEqual(headers.get_content_type(), "text/plain")
-        self.assertEqual(body, b"Unable to load view.\n")
+        self.assertEqual(headers.get_content_type(), "text/html")
+        self.assertIn(b"Unable to load view.", body)
+        self.assertIn(b'<a accesskey="r" href="?">Refresh</a>', body, "the way on when KOVAN has started")
         self.assertNotIn(secret.encode("ascii"), body)
         self.assertNotIn(b"RuntimeError", body)
         self.assertNotIn(b"Traceback", body)
@@ -688,7 +689,7 @@ class ViewServerTests(unittest.TestCase):
         status, _, body = self._request(self.sidebar_url)
 
         self.assertEqual(status, 502)
-        self.assertEqual(body, b"Unable to load view.\n")
+        self.assertIn(b"Unable to load view.", body)
         self.assertNotIn(b"invalid-snapshot-secret", body)
 
     def test_focus_exception_returns_fixed_502(self) -> None:
@@ -716,8 +717,9 @@ class ViewServerTests(unittest.TestCase):
         )
 
         self.assertEqual(status, 502)
-        self.assertEqual(headers.get_content_type(), "text/plain")
-        self.assertEqual(body, b"Unable to focus pane.\n")
+        self.assertEqual(headers.get_content_type(), "text/html")
+        self.assertIn(b"Unable to focus pane.", body)
+        self.assertIn(f'href="/{token}/view/sidebar">Back</a>'.encode(), body)
         self.assertNotIn(secret.encode("ascii"), body)
         self.assertNotIn(b"RuntimeError", body)
         self.assertNotIn(b"Traceback", body)

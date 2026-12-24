@@ -40,10 +40,10 @@ _CSP = (
     "base-uri 'none'"
 )
 
-_SOURCE_ERROR = b"Unable to load view.\n"
-_FOCUS_ERROR = b"Unable to focus pane.\n"
-_NOT_SHOWN = b"Pane is not shown in iTerm2.\n"
-_NATIVE_ERROR = b"Unable to run the iTerm2 action.\n"
+_SOURCE_ERROR = "Unable to load view. Without a KOVAN session there is nothing to show: start one with `kovan-iterm2 start`."
+_FOCUS_ERROR = "Unable to focus pane."
+_NOT_SHOWN = "Pane is not shown in iTerm2. Open its session with `kovan-iterm2 open -t SESSION`."
+_NATIVE_ERROR = "Unable to run the iTerm2 action."
 NATIVE_ACTIONS = frozenset({"close", "back"})
 
 
@@ -349,6 +349,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
         if body and self.command != "HEAD":
             self.wfile.write(body)
 
+    def _problem(self, status: int, text: str, href: str, label: str) -> None:
+        """What did not work, and the way on: a Toolbelt view has no address bar and no Back button."""
+        self._reply(status, views.render_message(text, href, label).encode("utf-8"), html=True)
+
     def _route(self) -> tuple[str, str] | None:
         """Check the exact capability segment before dispatching a route."""
         # BaseHTTPRequestHandler normalizes leading double slashes.
@@ -543,7 +547,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             )
             body = document.encode("utf-8")
         except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
-            self._reply(502, _SOURCE_ERROR)
+            self._problem(502, _SOURCE_ERROR, "?" + query, "Refresh")
             return
 
         self._reply(200, body, html=True)
@@ -568,12 +572,12 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             shown = self.server.owner._focus(pane_id)
         except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
-            self._reply(502, _FOCUS_ERROR)
+            self._problem(502, _FOCUS_ERROR, self._return_path(), "Back")
             return
 
         if shown is False:
             # No tab of this core shows the pane (closed window, other server): say so, do not pretend.
-            self._reply(404, _NOT_SHOWN)
+            self._problem(404, _NOT_SHOWN, self._return_path(), "Back")
             return
 
         self._reply(303, location=self._return_path())
@@ -590,10 +594,10 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             done = owner._native(action)
         except Exception:  # noqa: BLE001 - do not expose callback errors over HTTP
-            self._reply(502, _NATIVE_ERROR)
+            self._problem(502, _NATIVE_ERROR, self._return_path(), "Back")
             return
         if done is False:
-            self._reply(404, _NATIVE_ERROR)
+            self._problem(404, _NATIVE_ERROR, self._return_path(), "Back")
             return
         self._reply(303, location=self._return_path())
 
