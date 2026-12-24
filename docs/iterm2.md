@@ -114,6 +114,7 @@ The Toolbelt views are pages without any script, and the only thing they may ask
 | **Enter** on a card focuses its pane and closes the board | It focuses the pane; the board stays open beside it |
 | **h** and **l** in the review pan the lines | Scroll sideways |
 | A notification of the terminal brings its own window to the front | A click on the notification may show the window behind it: the one that attached to tmux. The Inbox page opens the pane that waits |
+| **N** on Home and **n** in the desk: a new agent | [`kovan launch`](workspace-recovery.md#preview-a-task) in a terminal, with the same preview before it starts |
 | **p** on Home: the preview | It stays on the terminal Home screen |
 | **F9** and **F10** in the desk, and **Ctrl-b ←**: between the rail and the terminal | A click on the page or in the pane. The front end binds no key of its own for it |
 | **Enter**, **Tab** and **q** in the demo | They work in the demo's own terminal, not in a view |
