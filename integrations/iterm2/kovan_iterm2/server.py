@@ -47,6 +47,10 @@ _NATIVE_ERROR = b"Unable to run the iTerm2 action.\n"
 NATIVE_ACTIONS = frozenset({"close", "back"})
 
 
+# A session's name has no colon in tmux. The time of the last save stands behind the reason.
+_NOT_SAVED = re.compile(r"(?P<session>[^:]+): NOT SAVED: (?P<why>.*?)(?:, last change written [^,]+)?")
+
+
 class KovanSource:
     """Read parsed JSON snapshots from a fixed KOVAN command prefix."""
 
@@ -121,6 +125,13 @@ class KovanSource:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,47}", session) or not _PANE_ID.fullmatch(pane_id):
             raise ValueError("Invalid preview target")
         return self._json(["-t", session, "preview", pane_id, "--json", "--lines", "40"])
+
+    def unsaved(self) -> list[tuple[str, str]]:
+        """`kovan -S SOCKET checkpoints`: the sessions whose layout is not saved, and why. Whoever has switched the saves off knows
+        it, so that one is left out, as in KOVAN's own sidebar."""
+        result = subprocess.run([*self._prefix, "checkpoints"], stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=True)
+        found = (_NOT_SAVED.fullmatch(line) for line in result.stdout.decode("utf-8").splitlines())
+        return [(row["session"], row["why"]) for row in found if row and "KOVAN_CHECKPOINTS=off" not in row["why"]]
 
     def _json(self, arguments: list[str], ok: tuple[int, ...] = (0,)) -> Any:
         result = subprocess.run(
@@ -200,7 +211,8 @@ class _Context:
 
 
 def _sidebar(snapshot: Any, c: _Context) -> str:
-    return views.render_sidebar(snapshot, focus_url=c.focus_url,
+    panes, unsaved = (snapshot["panes"], snapshot["unsaved"]) if isinstance(snapshot, dict) else (snapshot, ())
+    return views.render_sidebar(panes, focus_url=c.focus_url, unsaved=unsaved,
                                 attention_only=c.parameters.get("attention", [""])[0] == "1",
                                 query=c.parameters.get("q", [""])[0], navigation=c.navigation,
                                 native_url=c.native_url)
@@ -519,6 +531,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
                     snapshot = owner._remember_home(snapshot)
                 if name == "home" and owner._preview_source is not None:
                     snapshot = owner._with_preview(snapshot, query)
+                if name == "sidebar" and owner._unsaved_source is not None:
+                    snapshot = owner._with_unsaved(snapshot)
             document = _render(
                 name,
                 snapshot,
@@ -593,6 +607,7 @@ class ViewServer:
         *,
         flow_source: Callable[[str], Any] | None = None,
         preview_source: Callable[[str, str], Any] | None = None,
+        unsaved_source: Callable[[], list[tuple[str, str]]] | None = None,
         review_source: Callable[[], Any] | None = None,
         fleet_source: Callable[[], Any] | None = None,
         lifetime_of: Callable[[str], Any] | None = None,
@@ -606,6 +621,7 @@ class ViewServer:
         self._source = source
         self._flow_source = flow_source
         self._preview_source = preview_source
+        self._unsaved_source = unsaved_source
         self._review_source = review_source
         self._optional_sources = {"review": review_source, "fleet": fleet_source}
         self._focus = focus
@@ -710,6 +726,14 @@ class ViewServer:
         except Exception:  # noqa: BLE001 - a pane that closed or left the session must not break Home
             preview = None
         return {"home": groups, "preview": preview}
+
+    def _with_unsaved(self, panes: Any) -> Any:
+        """The panes, and what is not saved. An older KOVAN has no answer to that: then the view is as it was."""
+        try:
+            unsaved = self._unsaved_source()
+        except Exception:  # noqa: BLE001 - a second reading must not take the panes away
+            unsaved = []
+        return {"panes": panes, "unsaved": unsaved}
 
     def available_views(self) -> tuple[View, ...]:
         """The registry minus the optional views whose source this server was not given."""
