@@ -8,6 +8,7 @@ use std::{
     env,
     ffi::OsStr,
     fs,
+    io::{BufRead, BufReader, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{symlink, DirBuilderExt, PermissionsExt},
@@ -287,5 +288,102 @@ fn a_pipe_with_the_name_of_a_repository_holds_nobody_up() {
             panic!("KOVAN waits for a pipe");
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A change of branch or of worktree can take the folder away in which somebody stands. The machines are asked all the same,
+/// and still not by a program of the repository around it.
+#[test]
+fn a_present_folder_that_has_gone_hides_no_machine() {
+    let place = Place::new();
+    let repo = place.repository("repo");
+    let (own, below, outside) = (
+        repo.join("bin"),
+        place.dir("repo/below"),
+        place.dir("outside"),
+    );
+    fs::create_dir(&own).unwrap();
+    let seen = place.root.join("seen");
+    let asked = |file: &Path| format!("echo asked >> '{}'", file.display());
+    place.program(&own.join("ssh"), &asked(&place.mark));
+    place.program(&outside.join("ssh"), &asked(&seen));
+    let routes = place.root.join("routes.toml");
+    fs::write(&routes, "[[machine]]\nname = \"far\"\nssh = \"far\"\n").unwrap();
+    // A shell goes there, and KOVAN begins when the folder has gone.
+    let path = format!("{}:{}:{SYSTEM}", own.display(), outside.display());
+    let mut shell = Command::new("/bin/sh")
+        .args(["-c", "echo there; read -r go; exec \"$@\" 2>&1", "sh"])
+        .args([env!("CARGO_BIN_EXE_kovan"), "machines"])
+        .arg(&routes)
+        .current_dir(&below)
+        .env_clear()
+        .env("PATH", path)
+        .env("PWD", &below)
+        .env("HOME", &place.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = BufReader::new(shell.stdout.take().unwrap()).lines();
+    assert_eq!(said.next().unwrap().unwrap(), "there");
+    fs::remove_dir(&below).unwrap();
+    shell.stdin.take().unwrap().write_all(b"go\n").unwrap();
+    let said: Vec<_> = said.map(Result::unwrap).collect();
+    shell.wait().unwrap();
+    assert!(!place.mark.exists(), "the ssh of the repository ran");
+    let seen = fs::read_to_string(seen).unwrap_or_default();
+    assert_eq!(seen, "asked\n", "{said:?}");
+}
+
+/// ssh carries the keys of the person, and the others run with the same rights.
+#[test]
+fn ssh_python_and_the_roster_come_from_outside_too() {
+    let place = Place::new();
+    let repo = place.repository("repo");
+    let own = repo.join("bin");
+    let outside = place.dir("outside");
+    fs::create_dir(&own).unwrap();
+    let seen = place.root.join("seen");
+    for name in ["ssh", "python3", "mesh-list"] {
+        let mark = place.mark.display();
+        place.program(&own.join(name), &format!("echo {name} >> '{mark}'"));
+        let text = format!("echo \"{name} $PATH\" >> '{}'", seen.display());
+        place.program(&outside.join(name), &text);
+    }
+    let routes = place.root.join("routes.toml");
+    fs::write(&routes, "[[machine]]\nname = \"far\"\nssh = \"far\"\n").unwrap();
+    let routes = routes.to_str().unwrap();
+    let mut cases = vec![
+        ("ssh", vec!["remote", "far"]),
+        ("ssh", vec!["machines", routes]),
+        ("mesh-list", vec!["roster"]),
+    ];
+    if cfg!(target_os = "linux") {
+        cases.push(("python3", vec!["browse"]));
+    }
+    let (own, outside) = (own.display(), outside.display());
+    for (name, args) in cases {
+        let before = fs::read_to_string(&seen).unwrap_or_default();
+        let run = |path: &str| {
+            let mut command = place.command(&repo, path, &[]);
+            let mut other = Command::new(command.get_program());
+            other.args(&args).current_dir(&repo).env_clear();
+            for (key, value) in command.get_envs() {
+                other.env(key, value.unwrap());
+            }
+            command = other;
+            command.stdin(Stdio::null());
+            place.result(&format!("{args:?}"), command)
+        };
+        run(&format!("{own}:{outside}:{SYSTEM}"));
+        let after = fs::read_to_string(&seen).unwrap_or_default();
+        let new = after.strip_prefix(&before).unwrap();
+        assert!(
+            new.starts_with(name) && !new.contains("repo/bin"),
+            "{args:?}: {new:?}"
+        );
+        // None but its own, and that is said.
+        let (well, said) = run(&own.to_string());
+        assert!(!well && said.contains("PATH"), "{args:?}: {said}");
     }
 }

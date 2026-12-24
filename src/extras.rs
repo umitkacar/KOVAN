@@ -1,5 +1,5 @@
 //! Optional integrations. No host discovery and no automatic connections.
-use std::{io, process::Command};
+use std::io;
 
 pub(crate) fn host_name(host: &str) -> bool {
     if host.len() > 254 {
@@ -28,7 +28,7 @@ pub fn remote(host: &str, name: &str, preview: bool) -> io::Result<()> {
         println!("ssh {}", args.join(" "));
         return Ok(());
     }
-    let status = Command::new("ssh").args(args).status()?;
+    let status = crate::tools::command("ssh")?.args(args).status()?;
     if !status.success() {
         return Err(io::Error::other(
             "remote session failed; check the host alias and remote KOVAN installation",
@@ -43,7 +43,7 @@ pub fn browse(url: Option<&str>) -> io::Result<()> {
             "the optional WebKit companion is available on Linux",
         ));
     }
-    let status = Command::new("python3")
+    let status = crate::tools::command("python3")?
         .args(["-I", "-B", "-c", include_str!("browser.py")])
         .args(url)
         .status()?;

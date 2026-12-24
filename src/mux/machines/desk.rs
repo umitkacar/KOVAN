@@ -552,6 +552,11 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                         "-u",
                         "TMUX_PANE",
                     ];
+                    // The server of the desk has a PATH of its own, and what ssh starts would look there.
+                    let path = cmd.get_envs().find(|(name, _)| *name == "PATH");
+                    let path =
+                        path.and_then(|(_, value)| Some(format!("PATH={}", value?.to_str()?)));
+                    args.extend(path.as_deref());
                     for a in std::iter::once(cmd.get_program()).chain(cmd.get_args()) {
                         args.push(
                             a.to_str()

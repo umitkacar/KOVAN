@@ -1,9 +1,10 @@
-//! Programs that KOVAN finds by PATH for work in somebody's folder: git and gh.
+//! Programs that KOVAN finds by PATH: git, gh, ssh, python3 and mesh-list.
 //!
 //! They come from outside of what one looks at, and what KOVAN starts gets the same PATH.
 use std::{
+    collections::BTreeMap,
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs, io,
     os::unix::{
         ffi::OsStrExt,
@@ -11,13 +12,44 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
+    sync::{Mutex, PoisonError},
 };
 
-/// `name` out of PATH, for work in the present folder.
-pub(crate) fn command(name: &str) -> io::Result<Command> {
+/// What was found for a name.
+struct Found {
+    program: PathBuf,
+    path: OsString,
+    /// Whether git may take helpers of its own from where GIT_EXEC_PATH says.
+    helpers: bool,
+}
+
+/// `name` out of PATH, for work in the present folder. It is looked up once: a desk asks for ssh as long as it stands open, and
+/// the folder in which it was begun can have gone by then, or lie on a computer that does not answer any more.
+pub(crate) fn command(name: &'static str) -> io::Result<Command> {
+    static KNOWN: Mutex<BTreeMap<&str, Found>> = Mutex::new(BTreeMap::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if !known
+        .get(name)
+        .is_some_and(|found| executable(&found.program))
+    {
+        known.insert(name, look_up(name)?);
+    }
+    let found = &known[name];
+    let mut command = Command::new(&found.program);
+    command.env("PATH", &found.path);
+    if !found.helpers {
+        command.env_remove("GIT_EXEC_PATH");
+    }
+    Ok(command)
+}
+
+fn look_up(name: &str) -> io::Result<Found> {
     // Without a PATH the system itself would look there.
     let path = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-    let mut own = Own::around(&env::current_dir()?);
+    // A shell can stand in a folder that has gone. It still says which one that was.
+    let here = env::current_dir().or_else(|gone| env::var_os("PWD").map(PathBuf::from).ok_or(gone));
+    let here = here.map_err(|e| io::Error::new(e.kind(), format!("the present folder: {e}")))?;
+    let mut own = Own::around(&here);
     // git goes by these two as well, when the person has set them.
     for place in ["GIT_DIR", "GIT_WORK_TREE"]
         .into_iter()
@@ -26,11 +58,12 @@ pub(crate) fn command(name: &str) -> io::Result<Command> {
         own.0.extend(Own::around(Path::new(&place)).0);
     }
     let folders: Vec<_> = env::split_paths(&path)
-        .filter(|dir| own.lets(dir))
+        .filter(|dir| own.lets(dir, name))
         .collect();
     let mut programs = folders.iter().map(|dir| dir.join(name));
     let Some(program) = programs.find(|program| executable(program)) else {
-        return Err(io::Error::other(
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
             if env::split_paths(&path).any(|dir| executable(&dir.join(name))) {
                 format!("KOVAN runs no {name} from a folder of PATH that leads into this repository or the folder here; put another one into PATH")
             } else {
@@ -38,13 +71,11 @@ pub(crate) fn command(name: &str) -> io::Result<Command> {
             },
         ));
     };
-    let mut command = Command::new(program);
-    command.env("PATH", env::join_paths(&folders).map_err(io::Error::other)?);
-    // git takes helpers of its own from there.
-    if env::var_os("GIT_EXEC_PATH").is_some_and(|dir| !own.lets(Path::new(&dir))) {
-        command.env_remove("GIT_EXEC_PATH");
-    }
-    Ok(command)
+    Ok(Found {
+        program,
+        path: env::join_paths(&folders).map_err(io::Error::other)?,
+        helpers: env::var_os("GIT_EXEC_PATH").is_none_or(|dir| own.lets(Path::new(&dir), name)),
+    })
 }
 
 /// The folders whose programs belong to the work at one place. By device and number, since macOS has two names for one folder.
@@ -55,7 +86,7 @@ impl Own {
     /// `.git` that is none, for example an empty folder that a sandbox has left behind: a file, or a folder with a HEAD, can
     /// be one. The home, and what is above it, counts only when the nearest repository is there: half of PATH can lie below it.
     fn around(place: &Path) -> Self {
-        let place = fs::canonicalize(place).unwrap_or_default();
+        let place = nearest(place).unwrap_or_default();
         let mut own = vec![];
         for dir in place.ancestors() {
             let git = dir.join(".git");
@@ -86,25 +117,30 @@ impl Own {
         Self(own)
     }
 
-    /// Whether a program may come from `dir`. An empty or relative name means the present folder. A git or gh in it that is a
-    /// link into the work counts like the folder.
-    fn lets(&self, dir: &Path) -> bool {
+    /// Whether the program `name` may come from `dir`. An empty or relative one means the present folder. When it, or a git or
+    /// gh beside it, is a link into the work, the folder counts as one of the work: what KOVAN starts looks there, too.
+    fn lets(&self, dir: &Path, name: &str) -> bool {
         dir.is_absolute()
             && !self.holds(dir)
-            && !["git", "gh"].iter().any(|name| self.holds(&dir.join(name)))
+            && !["git", "gh", name]
+                .iter()
+                .any(|name| self.holds(&dir.join(name)))
     }
 
-    /// What is not there yet counts by the folder in which it would be.
     fn holds(&self, place: &Path) -> bool {
-        let real = place
-            .ancestors()
-            .find_map(|part| fs::canonicalize(part).ok());
-        real.is_some_and(|real| {
+        nearest(place).is_some_and(|real| {
             real.ancestors()
                 .filter_map(number)
                 .any(|one| self.0.contains(&one))
         })
     }
+}
+
+/// `place` by its real name. What is not there yet, or not any more, counts by the folder in which it would be.
+fn nearest(place: &Path) -> Option<PathBuf> {
+    place
+        .ancestors()
+        .find_map(|part| fs::canonicalize(part).ok())
 }
 
 fn number(place: &Path) -> Option<(u64, u64)> {
@@ -140,11 +176,12 @@ fn trees(store: &Path) -> Option<Vec<PathBuf>> {
     )
 }
 
-/// The name of a folder need not be UTF-8, and it can end with a space. git writes one before it and one line end behind it.
+/// The name of a folder need not be UTF-8, and it can end with a space. git writes one before it, and takes off every line end
+/// behind it.
 fn path(line: &[u8]) -> &Path {
     let line = line.strip_prefix(b" ").unwrap_or(line);
-    let line = line.strip_suffix(b"\n").unwrap_or(line);
-    Path::new(OsStr::from_bytes(line.strip_suffix(b"\r").unwrap_or(line)))
+    let end = line.iter().rposition(|byte| !b"\r\n".contains(byte));
+    Path::new(OsStr::from_bytes(&line[..end.map_or(0, |last| last + 1)]))
 }
 
 /// What a small file says. An archive can bring a pipe or something endless under such a name.
@@ -184,14 +221,29 @@ mod tests {
     }
 
     #[test]
+    fn a_name_loses_its_line_ends_and_nothing_else() {
+        for (line, name) in [
+            (" /a/b\n", "/a/b"),
+            (" ../a b \r\n\r\n", "../a b "),
+            ("a\n\n", "a"),
+            ("\n", ""),
+            ("", ""),
+        ] {
+            assert_eq!(path(line.as_bytes()), Path::new(name), "{line:?}");
+        }
+    }
+
+    #[test]
     fn a_place_that_is_not_there_yet_counts_by_the_folder_around_it() {
         let here = env::current_dir().unwrap();
         let own = Own::around(&here);
-        assert!(own.holds(&here.join("not/there/yet")) && !own.lets(&here.join("not/there")));
         assert!(
-            own.lets(Path::new("/usr/bin"))
-                && !own.lets(Path::new("bin"))
-                && !own.lets(Path::new(""))
+            own.holds(&here.join("not/there/yet")) && !own.lets(&here.join("not/there"), "git")
+        );
+        assert!(
+            own.lets(Path::new("/usr/bin"), "git")
+                && !own.lets(Path::new("bin"), "git")
+                && !own.lets(Path::new(""), "git")
         );
     }
 }

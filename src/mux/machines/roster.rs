@@ -4,7 +4,6 @@ use crate::rail::Item;
 use serde::{Deserialize, Serialize};
 use std::{
     io,
-    process::Command,
     sync::{Arc, Mutex},
     thread,
     time::Duration,
@@ -31,7 +30,7 @@ impl Seat {
 }
 
 fn read() -> io::Result<Vec<Seat>> {
-    let mut command = Command::new("mesh-list");
+    let mut command = crate::tools::command("mesh-list")?;
     command
         .arg("--json")
         .env_remove("TMUX")
