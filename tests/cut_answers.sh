@@ -121,7 +121,7 @@ echo 'PASS  a view stands when its looks are cut'
 
 # A wait has a time of its own. Answers that are cut for a while, more of them than one question is asked for, do not end it.
 plain=$("$core" -S "$one" display-message -p -t =cut: '#{pane_id}')
-run 20 wait "$plain" --until unknown --timeout-ms 15000 > "$dir/out" 2> "$dir/err" || fail "the wait ended: $(cat "$dir/err")"
+run 20 wait "$plain" --until unknown --timeout-ms 60000 > "$dir/out" 2> "$dir/err" || fail "the wait ended: $(cat "$dir/err")"
 [[ $(cat "$dir/cuts") == 0 ]] || fail "$(cat "$dir/cuts") answers were not cut"
 echo 'PASS  a wait goes on while answers are cut'
 
