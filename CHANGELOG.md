@@ -1,6 +1,6 @@
 # KOVAN changelog
 
-## Unreleased
+## 0.9.0-alpha.7 · distribution candidate
 
 - **A new agent begins with a session of its own.** Claude Code and Codex give names of their session to the programs that they start. KOVAN takes these out of its own environment, and out of a tmux server right before it opens a pane there. Your settings stay. `kovan doctor` says a name of that kind that it does not know yet. [What is taken away](SECURITY.md#the-session-of-an-agent)
 - **A map of KOVAN.** Sixteen ideas in English and Turkish, one short page each, joined with their commands, settings, source files and tests. `make check-docs` holds it against the program. A [page of all settings](docs/settings.md), and `llms.txt` for agents that read. [The map](docs/wiki/README.md)
