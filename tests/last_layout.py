@@ -57,6 +57,7 @@ class Terminal:
         if not self.pid:
             os.chdir(ROOT)
             os.execve(KOVAN, [KOVAN, *map(str, args)], {**ENV, **more})
+        os.set_inheritable(self.fd, False)   # else a later terminal holds this one open, and its program cannot end
         ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
         self.seen, self.code = "", None
         views.append(self)
