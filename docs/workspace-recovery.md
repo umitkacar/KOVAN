@@ -23,6 +23,12 @@ If a live Claude or Codex pane on the personal server is open in the chosen fold
 
 The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work; `--wait` can. If attachment fails, check Home before retrying. Running the command again creates a separate session.
 
+The task can stay away. The agent opens then and waits for you. `--session` gives the new session a name of 1 to 48 letters, digits, `-` and `_`; without it KOVAN makes one from numbers. A name that a session has already is refused, unless only KOVAN's own sidebar is left in that session.
+
+```sh
+kovan launch claude "$PWD" --session shop
+```
+
 ## Know whether the agent has begun
 
 ```sh
@@ -40,9 +46,9 @@ kovan launch claude "$PWD" "Summarize the changes in this directory" --yes --wai
 | 124 | `not_known` | None of this was seen in time. The agent may still begin: look at the pane |
 | 4 | nothing was started | You said no at the preview, or `--yes` found another agent in the same folder, inside it or above it |
 
-An agent that rests is not called begun, since it rests before it has read the task, too. An agent that is very quick can therefore end as `not_known` when no hook is set up.
+An agent that rests is not called begun, since it rests before it has read the task, too. One without a task has begun as soon as it rests. An agent that is very quick can therefore end as `not_known` when no hook is set up.
 
-`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json` standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. The preview goes to standard error.
+`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json` standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. `task` is `null` without a task. The preview goes to standard error.
 
 ## Checkpoint a workspace
 

@@ -54,8 +54,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Local workspaces, previews and SSH
   kovan demo [--detach]                Three offline interactive examples
-  kovan launch AGENT DIR TASK          Preview and press Enter to start Claude, Codex or a shell
-  kovan launch AGENT DIR TASK [--yes [--shared]] --wait [--timeout-ms N] [--json]  The same, and say whether the agent has begun
+  kovan launch AGENT DIR [TASK] [--session NAME]  Preview and press Enter to start Claude, Codex or a shell
+  kovan launch AGENT DIR [TASK] [--session NAME] [--yes [--shared]] --wait [--timeout-ms N] [--json]  The same, and say whether the agent has begun
   kovan report AGENT STATE             Publish a pane-local status for 30 seconds
   kovan report clear                   Clear the current pane's report
   kovan hook claude|codex              Record what the agent's own hook says (stdin, called by the agent)
@@ -117,8 +117,8 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Yerel çalışma alanları, önizlemeler ve SSH
   kovan demo [--detach]                Üç çevrimdışı etkileşimli örnek
-  kovan launch AGENT DIR TASK          Önizle; Claude, Codex veya kabuğu Enter ile başlat
-  kovan launch AGENT DIR TASK [--yes [--shared]] --wait [--timeout-ms N] [--json]  Aynısı; ajanın başlayıp başlamadığını da söyler
+  kovan launch AGENT DIR [TASK] [--session NAME]  Önizle; Claude, Codex veya kabuğu Enter ile başlat
+  kovan launch AGENT DIR [TASK] [--session NAME] [--yes [--shared]] --wait [--timeout-ms N] [--json]  Aynısı; ajanın başlayıp başlamadığını da söyler
   kovan report AGENT STATE             Panele özel bir durumu 30 saniye yayınla
   kovan report clear                   Bu panelin bildirimini temizle
   kovan hook claude|codex              Ajanın kendi kancasının söylediğini kaydet (stdin, ajan çağırır)
@@ -1602,8 +1602,8 @@ pub fn run() -> io::Result<()> {
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
         // Also inside tmux: `launch` starts on KOVAN's own server and says itself when it needs a terminal outside.
-        ["launch", agent, dir, task, flags @ ..] if mux.socket.is_empty() => {
-            let status = launch::run(agent, dir, task, flags)?;
+        ["launch", agent, dir, rest @ ..] if mux.socket.is_empty() => {
+            let status = launch::run(agent, dir, rest)?;
             if status != 0 {
                 std::process::exit(i32::from(status));
             }

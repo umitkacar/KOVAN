@@ -13,6 +13,12 @@ kovan launch claude "$PWD" "Read the README and tell me what is missing"
 
 **Enter** starts it, **q** and Enter does not. `kovan` alone opens Home, where you choose sessions with the keys. `kovan demo` shows three agents that are none, without a network.
 
+The task can stay away: the agent opens and waits for you. `--session` gives its session a name.
+
+```sh
+kovan launch claude "$PWD" --session shop
+```
+
 ## From a script
 
 ```sh
@@ -54,7 +60,7 @@ They can overwrite each other's files. When one sits there already, in the folde
 | **Commands** | [`kovan home`](../cli.md#home) · [`kovan launch`](../cli.md) · [`kovan demo`](../cli.md#demo) |
 | **Go deeper** | [From zero](../from-zero.md) · [Getting started](../getting-started.md) · [Three ways to try KOVAN](../examples.md) · [Start a task and recover a workspace](../workspace-recovery.md) |
 | **In the code** | [`src/mux/home.rs`](../../src/mux/home.rs) · [`src/mux/home/fresh.rs`](../../src/mux/home/fresh.rs) · [`src/mux/launch.rs`](../../src/mux/launch.rs) · [`src/of_a_session.rs`](../../src/of_a_session.rs) · [`src/sample.rs`](../../src/sample.rs) |
-| **Proved by** | [`launch.sh`](../../tests/launch.sh) · [`launch_wait.sh`](../../tests/launch_wait.sh) · [`launch_shared.sh`](../../tests/launch_shared.sh) · [`of_a_session.sh`](../../tests/of_a_session.sh) · [`groups.rs`](../../tests/groups.rs) · [`demo.py`](../../tests/demo.py) |
+| **Proved by** | [`launch.sh`](../../tests/launch.sh) · [`launch_wait.sh`](../../tests/launch_wait.sh) · [`launch_name.sh`](../../tests/launch_name.sh) · [`launch_shared.sh`](../../tests/launch_shared.sh) · [`of_a_session.sh`](../../tests/of_a_session.sh) · [`groups.rs`](../../tests/groups.rs) · [`demo.py`](../../tests/demo.py) |
 
 [Map of KOVAN](README.md)
 

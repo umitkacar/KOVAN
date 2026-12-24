@@ -171,7 +171,7 @@ Example: `kovan desk --machines machines.toml --mesh`
 
 ### `start`
 
-For a prepared prompt use `kovan launch AGENT DIR TASK` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. With `--wait` it also says [whether the agent has begun](workspace-recovery.md#know-whether-the-agent-has-begun). To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
+To start an agent use `kovan launch AGENT DIR [TASK] [--session NAME]` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. With `--wait` it also says [whether the agent has begun](workspace-recovery.md#know-whether-the-agent-has-begun). To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
 
 ```text
 kovan [-L NAME | -S SOCKET] start [--detach] [NAME]

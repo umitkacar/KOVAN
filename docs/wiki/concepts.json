@@ -63,7 +63,7 @@
     {"id": "launch", "en": "Launch", "tr": "Başlatma", "group": "act",
      "short": {"en": "A new agent in a folder with a task. You see everything before anything starts.", "tr": "Bir klasörde, bir görevle yeni ajan. Bir şey başlamadan önce hepsini görürsünüz."},
      "commands": ["home", "launch", "demo"], "settings": [], "options": [],
-     "sources": ["src/mux/home.rs", "src/mux/home/fresh.rs", "src/mux/launch.rs", "src/of_a_session.rs", "src/sample.rs"], "tests": ["launch.sh", "launch_wait.sh", "launch_shared.sh", "of_a_session.sh", "groups.rs", "demo.py"],
+     "sources": ["src/mux/home.rs", "src/mux/home/fresh.rs", "src/mux/launch.rs", "src/of_a_session.rs", "src/sample.rs"], "tests": ["launch.sh", "launch_wait.sh", "launch_name.sh", "launch_shared.sh", "of_a_session.sh", "groups.rs", "demo.py"],
      "pages": ["from-zero.md", "getting-started.md", "examples.md", "workspace-recovery.md"], "near": [["opens", "server"], ["waits for", "agent-state"]]},
     {"id": "board", "en": "Task board", "tr": "Görev panosu", "group": "work",
      "short": {"en": "A title and a lane for each pane, apart from what its agent does right now.", "tr": "Her panele bir başlık ve bir sütun; ajanın şu anda ne yaptığından ayrı."},

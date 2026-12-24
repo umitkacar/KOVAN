@@ -23,6 +23,12 @@ Seçilen klasörde, onun içindeki ya da onu kapsayan bir klasörde, kişisel su
 
 Oluşturma iletisi yeni bir panelin açıldığını doğrular. Oturum açma, güven ve izin soruları için terminale bakın. Panelin açılması, ajanın işe başladığını tek başına göstermez; bunu `--wait` gösterir. Oturuma bağlanılamazsa yeniden denemeden önce Home'a bakın. Komutu yeniden çalıştırmak ayrı bir oturum açar.
 
+Görevi yazmayabilirsiniz. O zaman ajan açılır ve sizi bekler. `--session`, yeni oturuma harf, rakam, `-` ve `_` işaretlerinden 1 ile 48 karakter arasında bir ad verir; bu seçenek yoksa KOVAN adı sayılardan oluşturur. Bir oturumun taşıdığı ad reddedilir; ancak o oturumda yalnız KOVAN'ın kendi kenar çubuğu kaldıysa ad yeniden kullanılır.
+
+```sh
+kovan launch claude "$PWD" --session magaza
+```
+
 ## Ajanın başlayıp başlamadığını bilin
 
 ```sh
@@ -40,9 +46,9 @@ kovan launch claude "$PWD" "Bu klasördeki değişiklikleri özetle" --yes --wai
 | 124 | `not_known` | Süre içinde bunların hiçbiri görülmedi. Ajan yine de başlayabilir: panele bakın |
 | 4 | hiçbir şey başlatılmadı | Önizlemede vazgeçtiniz ya da `--yes`, aynı klasörde, içinde veya üstünde başka bir ajan buldu |
 
-Boşta duran bir ajan başlamış sayılmaz, çünkü görevi okumadan önce de boşta durur. Bu yüzden çok hızlı bir ajan, kancası kurulu değilse `not_known` ile bitebilir.
+Boşta duran bir ajan başlamış sayılmaz, çünkü görevi okumadan önce de boşta durur. Görevi olmayan bir ajan ise boşta durduğunda başlamıştır. Bu yüzden çok hızlı bir ajan, kancası kurulu değilse `not_known` ile bitebilir.
 
-`--yes`, betikler için önizlemenin sorusunu atlar. O zaman uyarısını kimse okumaz; bu nedenle klasördeki başka bir ajan başlatmayı durdurur. `--shared` buna rağmen başlatır. KOVAN, bir ajanın kendi sorularını atlamasını sağlayan bir seçeneği asla eklemez. `--json` ile standart çıktıda tek bir nesne bulunur: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` ve `elapsed_ms`. Önizleme standart hataya yazılır.
+`--yes`, betikler için önizlemenin sorusunu atlar. O zaman uyarısını kimse okumaz; bu nedenle klasördeki başka bir ajan başlatmayı durdurur. `--shared` buna rağmen başlatır. KOVAN, bir ajanın kendi sorularını atlamasını sağlayan bir seçeneği asla eklemez. `--json` ile standart çıktıda tek bir nesne bulunur: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` ve `elapsed_ms`. Görev yoksa `task` değeri `null` olur. Önizleme standart hataya yazılır.
 
 ## Çalışma alanını kaydedin
 
