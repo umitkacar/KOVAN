@@ -285,12 +285,14 @@ KOVAN uluslararası İngilizce ve Türkçe konuşur. `KOVAN_LANGUAGE=tr` ile Tü
 
 ## Documentation
 
+**[The map of KOVAN](docs/wiki/README.md):** sixteen ideas, a short page for each, joined with their commands, settings, source files and tests. The map is checked against the program, so it cannot quietly grow old.
+
 | Start here | Go deeper |
 | --- | --- |
 | [Install](docs/install.md) · [First session](docs/getting-started.md) | [Examples](docs/examples.md) · [Troubleshooting](docs/troubleshooting.md) |
 | [Terminal guide](docs/terminal-guide.md) · [Keyboard](docs/keyboard.md) | [Desk](docs/desk.md) · [SSH and machines](docs/machines.md) |
 | [Flow](docs/flow.md) · [Workflows](docs/workflows.md) | [Launch and recovery](docs/workspace-recovery.md) · [Review changes](docs/terminal-guide.md#review-code-and-pull-requests) |
-| [CLI reference](docs/cli.md) · [JSON](docs/json-api.md) | [Architecture](docs/architecture.md) · [Data handling](SECURITY.md) |
+| [CLI reference](docs/cli.md) · [Settings](docs/settings.md) · [JSON](docs/json-api.md) | [Architecture](docs/architecture.md) · [Data handling](SECURITY.md) |
 | [Quality review](docs/quality-audit.md) · [Testing](docs/testing.md) | [Master guide](docs/MASTER-GUIDE.md) · [Roadmap](docs/ROADMAP.md) · [Backlog](docs/BACKLOG.md) |
 
 ## Sources and credits

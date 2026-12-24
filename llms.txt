@@ -1,0 +1,69 @@
+# KOVAN
+
+> A terminal for coding agents: it shows which agent works, which one waits for you and why, across tmux windows and computers. Local, open source, for macOS and Linux.
+
+KOVAN reads terminals and never types into them for you. Read AGENTS.md before you install it for a person.
+
+## Start
+
+- [Install it for a person](https://github.com/umitkacar/kovan-z/blob/main/AGENTS.md): the steps, which of them the person does, and what to check
+- [Every command and flag](https://github.com/umitkacar/kovan-z/blob/main/docs/cli.md)
+- [Settings and pane options](https://github.com/umitkacar/kovan-z/blob/main/docs/settings.md)
+- [JSON for automation](https://github.com/umitkacar/kovan-z/blob/main/docs/json-api.md)
+
+## Concepts
+
+- [Server and session](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/server.md): The tmux server that owns your terminals. They live on when the window closes.
+- [Sidebar](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/sidebar.md): The list on the left of a window: every agent, its state, one key to go there.
+- [Agent state](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/agent-state.md): Works, needs you, done, on standby, down or unknown, always with the reason for it.
+- [Live events](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/live-events.md): What Claude Code and Codex say about themselves through their own hooks.
+- [The question of an agent](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/question.md): What an agent that needs you asks, word for word, with its choices. KOVAN never answers it.
+- [Snapshot](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/snapshot.md): All panes of a server in one reading, as JSON: who it is, its state, why, and when it was read.
+- [Attention](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/attention.md): Who needs you now, in one list, and a command that waits until it is so.
+- [Desk](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/desk.md): All agents on the left and one live terminal on the right, without moving a pane.
+- [Machines](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/machines.md): Agents on other computers over SSH, only on the computers that you have named.
+- [Launch](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/launch.md): A new agent in a folder with a task. You see everything before anything starts.
+- [Task board](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/board.md): A title and a lane for each pane, apart from what its agent does right now.
+- [Handoff](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/handoff.md): Work goes from one pane to another with a note, and counts only when it is accepted.
+- [Flow](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/flow.md): A queue of tasks for many agents: given, seen, accepted, started, asked, handed in.
+- [Checkpoint and recovery](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/checkpoint.md): The layout, saved by itself, and brought back after a server is lost. Shells only.
+- [Review](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/review.md): Read a change in the terminal, open the pull request, bring the comments to the agent.
+- [Check-up and language](https://github.com/umitkacar/kovan-z/blob/main/docs/wiki/check-up.md): Is this installation whole, and in which language does it speak?
+
+## Pages
+
+- [Agent coordination backlog](https://github.com/umitkacar/kovan-z/blob/main/docs/BACKLOG.md)
+- [KOVAN master guide](https://github.com/umitkacar/kovan-z/blob/main/docs/MASTER-GUIDE.md)
+- [Roadmap](https://github.com/umitkacar/kovan-z/blob/main/docs/ROADMAP.md)
+- [KOVAN Agent State Engine v2](https://github.com/umitkacar/kovan-z/blob/main/docs/agent-state-v2.md)
+- [Architecture](https://github.com/umitkacar/kovan-z/blob/main/docs/architecture.md)
+- [Which workspace fits your workflow?](https://github.com/umitkacar/kovan-z/blob/main/docs/comparison-archive.md)
+- [Which workspace fits your workflow?](https://github.com/umitkacar/kovan-z/blob/main/docs/comparison.md)
+- [Desktop comparison](https://github.com/umitkacar/kovan-z/blob/main/docs/competition.md)
+- [The desk](https://github.com/umitkacar/kovan-z/blob/main/docs/desk.md)
+- [Native distribution](https://github.com/umitkacar/kovan-z/blob/main/docs/distribution.md)
+- [Three ways to try KOVAN](https://github.com/umitkacar/kovan-z/blob/main/docs/examples.md)
+- [Follow a task from request to review](https://github.com/umitkacar/kovan-z/blob/main/docs/flow.md)
+- [From zero](https://github.com/umitkacar/kovan-z/blob/main/docs/from-zero.md)
+- [Getting started](https://github.com/umitkacar/kovan-z/blob/main/docs/getting-started.md)
+- [Install KOVAN](https://github.com/umitkacar/kovan-z/blob/main/docs/install.md)
+- [iTerm2 front end](https://github.com/umitkacar/kovan-z/blob/main/docs/iterm2.md)
+- [Keyboard reference](https://github.com/umitkacar/kovan-z/blob/main/docs/keyboard.md)
+- [Live events of Claude Code and Codex](https://github.com/umitkacar/kovan-z/blob/main/docs/live-events.md)
+- [Live machine desk](https://github.com/umitkacar/kovan-z/blob/main/docs/machines.md)
+- [Three-endpoint network test](https://github.com/umitkacar/kovan-z/blob/main/docs/network-test.md)
+- [Desktop quality review](https://github.com/umitkacar/kovan-z/blob/main/docs/quality-audit.md)
+- [Terminal guide](https://github.com/umitkacar/kovan-z/blob/main/docs/terminal-guide.md)
+- [Verify a candidate](https://github.com/umitkacar/kovan-z/blob/main/docs/testing.md)
+- [Troubleshooting](https://github.com/umitkacar/kovan-z/blob/main/docs/troubleshooting.md)
+- [Workflows](https://github.com/umitkacar/kovan-z/blob/main/docs/workflows.md)
+- [Start a task and recover a workspace](https://github.com/umitkacar/kovan-z/blob/main/docs/workspace-recovery.md)
+
+## Türkçe
+
+- [KOVAN haritası](https://github.com/umitkacar/kovan-z/blob/main/docs/tr/wiki/README.md)
+- [Hızlı başlangıç](https://github.com/umitkacar/kovan-z/blob/main/docs/tr/README.md)
+
+## Data
+
+- [Knowledge graph](https://github.com/umitkacar/kovan-z/blob/main/docs/graph.json): concepts, commands, settings, modules, tests, and what joins them

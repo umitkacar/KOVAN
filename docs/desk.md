@@ -110,9 +110,9 @@ Every rail row ends with a state. Sidebar and Home use the same states, with the
 | State | Meaning | What to do |
 | --- | --- | --- |
 | **WORKING** | The agent reported activity, or its screen matches an activity rule | Leave it alone |
-| **IDLE** | A ready signal matched: the agent is waiting for a new prompt | Give it work |
+| **STANDBY** | A ready signal matched: the agent is waiting for a new prompt | Give it work |
 | **DONE** | The agent reported completion, or the screen shows an explicit completion marker | Review the result |
-| **BLOCKED** | A prompt, approval or question is waiting for input | Open it and answer |
+| **NEEDS YOU** | A prompt, approval or question is waiting for input | Open it and answer |
 | **UNKNOWN** | A recognized agent, but its state could not be established: copy mode, an unreadable screen or no matching rule | Open it and look |
 | **SHELL** | No known agent was identified in the pane | Nothing, or [label the pane](#label-a-pane) if an agent runs behind a wrapper |
 | **DOWN** | tmux kept the pane after its process exited | Restart or close it |

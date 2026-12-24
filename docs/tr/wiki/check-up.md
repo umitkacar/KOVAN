@@ -1,0 +1,59 @@
+# Kontrol ve dil
+
+**KOVAN'ın ihtiyacı olan her şey yerinde mi?** Tek komut bakar ve bir şey eksikse ne yapacağınızı söyler.
+
+## Deneyin
+
+```sh
+kovan doctor
+kovan doctor --smoke
+```
+
+İlki kuruluma bakar: ona ait tmux, kabuğunuzdaki `kovan` sözünün bu kurulum olup olmadığı, terminal ve yalnızca bazı komutların kullandığı araçlar. İkincisi ayrıca kendine ait bir oturum başlatır, okur ve kapatır. Sizin oturumlarınıza dokunmaz.
+
+| Sözcük | Anlamı |
+| --- | --- |
+| `pass` | Yerinde |
+| `info`, `optional` | Bilmeniz iyi olur. KOVAN onsuz da çalışır |
+| `fail` | Gerekli. Altındaki satır ne yapılacağını söyler |
+
+Bir betik için: `kovan doctor --json` içinde `"ready": true` vardır; bir şey eksikse çıkış kodu 1 olur.
+
+## Türkçe ve İngilizce
+
+Sisteminizin dili Türkçeyse KOVAN Türkçe, değilse İngilizce konuşur. Seçmek için:
+
+```sh
+KOVAN_LANGUAGE=tr kovan
+```
+
+`kovan doctor` şimdilik yalnızca İngilizce yanıtlar. JSON, durumların adları ve başka programlara giden her şey iki dilde de aynıdır. Biri dili değiştirince betikleriniz bozulmaz.
+
+## Bende hangisi var?
+
+`kovan --version` sürümü yazar; yayımlanmış bir sürümde hangi commit'ten derlendiğini de. Yeni sürüm eskisinin yanına kurulur ve açık oturumlar sürer. [Güncelleme](../install.md)
+
+## Neyi yapmaz?
+
+- **Onarmaz.** Yapılacak adımı söyler, adımı siz atarsınız.
+- **Ağa bir şey sormaz,** hiçbir şey göndermez.
+- **Ajanlarınızı denemez.** Claude Code ya da Codex'te oturum açık mı, bunu yalnızca onlar bilir.
+- **Her sorunu bulmaz.** Ekrandaki bir ileti için [Sorun giderme](../troubleshooting.md) sayfası var.
+
+<!-- made by scripts/docs-graph.py -->
+
+## İlgili sayfalar
+
+- Okuduğu: [Sunucu ve oturum](server.md). Terminallerinizin sahibi olan tmux sunucusu. Pencere kapansa da onlar yaşar.
+
+| | |
+| --- | --- |
+| **Komutlar** | [`kovan doctor`](../../cli.md) |
+| **Ayarlar** | [`KOVAN_LANGUAGE`](../../settings.md) · [`KOVAN_PREFIX`](../../settings.md) · [`KOVAN_ARCHIVE_DIR`](../../settings.md) |
+| **Daha derine** | [KOVAN'ı kurun](../install.md) · [Sorun giderme](../troubleshooting.md) · [Native distribution](../../distribution.md) (İngilizce) |
+| **Kodda** | [`src/doctor.rs`](../../../src/doctor.rs) · [`src/i18n.rs`](../../../src/i18n.rs) |
+| **Kanıtlayan testler** | [`doctor.sh`](../../../tests/doctor.sh) · [`doctor-path.sh`](../../../tests/doctor-path.sh) · [`install.sh`](../../../tests/install.sh) · [`smoke.sh`](../../../tests/smoke.sh) · [`subcommand_help.rs`](../../../tests/subcommand_help.rs) |
+
+[KOVAN haritası](README.md)
+
+<!-- end -->

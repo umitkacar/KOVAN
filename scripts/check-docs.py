@@ -19,7 +19,7 @@ def text(path):
 
 def headings(path):
     names = re.findall(r"^#{1,6} (.+)$", text(path), re.M)
-    return {re.sub(r"[^\w -]", "", n.lower()).replace(" ", "-") for n in names}
+    return {re.sub(r"[^\w\u0307 -]", "", n.lower()).replace(" ", "-") for n in names}
 
 
 def check_links():
@@ -28,7 +28,7 @@ def check_links():
     require(text(ROOT / "README.md").count("**Platform status**") == 1,
             "Keep one authoritative platform status in README")
     count = 0
-    for path in [ROOT / "README.md", *DOCS.glob("*.md"), *DOCS.glob("*.html")]:
+    for path in [ROOT / "README.md", ROOT / "README.tr.md", *DOCS.rglob("*.md"), *DOCS.glob("*.html")]:
         source = text(path)
         require(source.count("```") % 2 == 0, f"Unclosed block in {path}")
         links = re.findall(r"\]\(([^)\s]+)\)", source)

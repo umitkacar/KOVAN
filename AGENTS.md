@@ -66,7 +66,7 @@ pushes, pull request merges and verification on `main`.
   information, agent trailers, credentials, transcripts and internal services
   out of public history and examples.
 - Run `make check` with the pinned tmux archive and cached Cargo dependencies.
-  Run `python3 -IB scripts/check-docs.py` for documentation changes. Record any
+  Run `make check-docs` for documentation changes. A new command, setting, module or test needs a place in `docs/wiki/concepts.json`. Record any
   checks that could not run and the reason.
 - Exercise input only on isolated test servers. Default observation must leave
   existing clients, window sizes and input routing alone. Input requires explicit
