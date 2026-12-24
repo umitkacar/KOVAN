@@ -12,6 +12,10 @@
 - **One word for one thing.** A plain shell is SHELL on the task board, too, where it read UNKNOWN, and one pane is no longer "1 panes".
 - **Start an agent from the first screen.** `kovan` offered a shell, SSH and a demo, and no agent. **N** asks which agent, in which folder and with which task, and then shows the preview that `kovan launch` has. Nothing starts before Enter there. [Home](docs/keyboard.md#home)
 - **A launched agent sits in KOVAN, too.** The session that `kovan launch` and **N** make had the bare green row of tmux. It has the last row and the colours of `kovan start`.
+- **iTerm2: a click on a pane works, and so do the notifications.** The panels that start with iTerm2 did not know the window that `kovan-iterm2 start` opens. They find every session of their server now. [iTerm2](docs/iterm2.md)
+- **iTerm2: one thing no longer silences the rest.** A failed turn, a draft in a composer or a half-made handoff ended all notifications, and what waited before a window was attached was never announced. A draft is not announced: it is your own typing.
+- **iTerm2: no page is a dead end.** Inbox, Flow and Desk have **Refresh**, a page that could not be loaded has a way on, and the panels come back when `kovan-iterm2 desk` ends. `kovan-iterm2 open` a second time shows the workspace.
+- **iTerm2: `kovan-iterm2 --kovan PATH doctor` looks at that KOVAN**, and an option that a command cannot use is refused. A KOVAN that is slow gives a sentence and no traceback.
 
 ## 0.9.0-alpha.7 · distribution candidate
 
