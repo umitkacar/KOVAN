@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **The list does not wait for the disk.** Every half minute the sidebar saves the layout, and while it did so its list stood still, for seconds on a busy disk. The save goes on beside the list now, and a new sidebar shows its agents before the first save is done. [Automatic checkpoint](docs/workspace-recovery.md#automatic-checkpoint)
+- **After a crash you wait for your shells and not for the clock.** KOVAN waited two seconds to see whether each shell stays open, before it let go of the checkpoint. It sees now when the shells have reached their prompts, and goes on 0.2 seconds later: 12 windows with 30 panes stood after 0.5 seconds instead of 2.3, on one computer with bash; zsh and fish are seen in the same way. A shell that does not edit its line, such as dash, still gets the two seconds, and so does a startup file that asks for a key.
 
 ## 0.9.0-alpha.9 · distribution candidate
 

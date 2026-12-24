@@ -32,8 +32,10 @@ const AUTO_KEEP_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const PARTIAL_KEEP_AGE: Duration = Duration::from_secs(3600);
 /// The names of checkpoints, each with its age.
 type Checkpoints = Vec<(String, Duration)>;
-/// How long a recovery waits before it counts what stayed open.
+/// How long a recovery waits at most before it counts what stayed open, and how long all shells have to be at their prompts
+/// when it counts before that. A startup file can put the terminal into the same mode for a moment, to ask it something.
 const SETTLE: Duration = Duration::from_secs(2);
+const AT_REST: Duration = Duration::from_millis(200);
 
 pub(super) fn disabled() -> bool {
     std::env::var_os("KOVAN_CHECKPOINTS").as_deref() == Some(std::ffi::OsStr::new("off"))
@@ -1071,6 +1073,38 @@ fn stand_in(windows: &mut [Window]) -> Vec<String> {
     gone
 }
 
+/// Waits until all shells have sat at their prompts for a moment, at most SETTLE. Whether it was the first.
+fn settle(mut at_prompts: impl FnMut() -> bool) -> bool {
+    let begun = Instant::now();
+    let mut since = None;
+    while let Some(left) = SETTLE.checked_sub(begun.elapsed()) {
+        since = at_prompts().then(|| since.unwrap_or_else(Instant::now));
+        if since.is_some_and(|since| since.elapsed() >= AT_REST) {
+            return true;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(20)));
+    }
+    false
+}
+
+/// Whether a shell is at its prompt there. One that edits its line takes the terminal out of line mode and its echo away behind its
+/// startup files, and not before. A startup file that asks for one key can do both, too, but it leaves Enter alone, and a program in
+/// raw mode does not leave the output alone: bash and fish read Enter as it is at the prompt, and zsh changes both ends of a line.
+/// One that edits no line, as dash, never looks like that, and neither does a terminal whose shell has gone. It is opened for each
+/// look alone: as long as somebody holds it, tmux does not see that its shell has ended.
+fn at_prompt(tty: &Path) -> bool {
+    use rustix::termios::{tcgetattr, InputModes, LocalModes, OutputModes};
+    let flags = OFlags::RDONLY | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    unix::open(tty, flags, Mode::empty())
+        .and_then(tcgetattr)
+        .is_ok_and(|modes| {
+            let (keys, ends) = (modes.local_modes, modes.input_modes);
+            !keys.intersects(LocalModes::ICANON | LocalModes::ECHO)
+                && modes.output_modes.contains(OutputModes::OPOST)
+                && (!ends.contains(InputModes::ICRNL) || ends.contains(InputModes::INLCR))
+        })
+}
+
 /// How many work panes of a session are open. An answer that tmux could not give counts as none.
 fn open_panes(mux: &Mux, sid: &str) -> usize {
     let format = "#{pane_dead}#{@kovan-sidebar}";
@@ -1191,9 +1225,18 @@ fn rebuild(
         }
         println!("The checkpoint {name} is kept, for another try when they are back.");
     }
-    // The startup files of a shell can end it. What is left a moment later decides whether the layout came back.
+    // The startup files of a shell can end it. What is left behind them decides whether the layout came back.
     io::stdout().flush()?;
-    std::thread::sleep(SETTLE);
+    // KOVAN's own sidebar is no shell and never sits at a prompt.
+    let format = "#{?@kovan-sidebar,,#{pane_tty}}";
+    let ttys = mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", format]);
+    let ttys = ttys.unwrap_or_default();
+    let ttys: Vec<&Path> = ttys
+        .lines()
+        .filter(|tty| !tty.is_empty())
+        .map(Path::new)
+        .collect();
+    settle(|| !ttys.is_empty() && ttys.iter().all(|tty| at_prompt(tty)));
     let all: usize = windows.iter().map(|w| w.panes.len()).sum();
     let open = open_panes(mux, sid).max(open_panes(mux, sid));
     require(
@@ -1506,6 +1549,23 @@ mod tests {
         assert!(!at("x-work").exists() && at("x-main").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
+    #[test]
+    fn shells_at_their_prompts_end_the_wait_and_others_get_all_of_it() {
+        let mut turn = false;
+        let now_and_then = move || {
+            turn = !turn;
+            turn
+        };
+        std::thread::scope(|scope| {
+            let rest = scope.spawn(|| settle(|| true));
+            let busy = scope.spawn(|| settle(|| false));
+            let asks = scope.spawn(|| settle(now_and_then));
+            assert!(rest.join().unwrap());
+            assert!(!busy.join().unwrap());
+            assert!(!asks.join().unwrap());
+        });
+    }
+
     #[test]
     fn a_layout_that_is_not_saved_is_said_soon_and_one_missed_save_is_not() {
         for (missed, saved, say) in [
