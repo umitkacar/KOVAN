@@ -24,8 +24,12 @@ const READS: [&str; 6] = [
     "show-options",
 ];
 
+/// The same kind as a question that ran into its time: whoever can ask later, or keeps what it knew, does so.
 pub(super) fn unanswered() -> io::Error {
-    io::Error::other("tmux did not answer to its end; this computer is very busy")
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "tmux did not answer to its end; this computer is very busy",
+    )
 }
 
 /// A question with the mark.

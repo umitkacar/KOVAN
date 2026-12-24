@@ -116,11 +116,18 @@ VIEW
 "$core" -S "$one" kill-session -t =busy
 echo 'PASS  a view stands when its looks are cut'
 
+# A wait has a time of its own. Answers that are cut for a while, more of them than one question is asked for, do not end it.
+plain=$("$core" -S "$one" display-message -p -t =cut: '#{pane_id}')
+run 20 wait "$plain" --until unknown --timeout-ms 15000 > "$dir/out" 2> "$dir/err" || fail "the wait ended: $(cat "$dir/err")"
+[[ $(cat "$dir/cuts") == 0 ]] || fail "$(cat "$dir/cuts") answers were not cut"
+echo 'PASS  a wait goes on while answers are cut'
+
 # A mark is ours alone: nobody sees it.
 if grep -q '~whole~' "$dir/whole" "$dir/again"; then fail "the mark is in an answer"; fi
 
 # An answer that never comes to its end is no answer: it is refused in plain words, after eight questions and no more.
 if run 99 -t cut list > "$dir/out" 2> "$dir/err"; then fail "a cut list was believed at last: $(cat "$dir/out")"; fi
-grep -q 'tmux did not answer to its end' "$dir/err" || fail "said: $(cat "$dir/err")"
+# On a very busy computer the time is over before the eighth question.
+grep -Eq 'tmux did not answer to its end|tmux client timed out' "$dir/err" || fail "said: $(cat "$dir/err")"
 (( $(asked) <= 8 * usual )) || fail "asked $(asked) times, $usual without a cut"
 echo 'PASS  it gives up after some tries, and says so'
