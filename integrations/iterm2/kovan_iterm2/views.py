@@ -263,6 +263,13 @@ def _document(title: str, body: str) -> str:
     )
 
 
+def render_message(text: str, href: str, label: str) -> str:
+    """A page for what did not work, with one way on. `href` is a query or a local absolute path of this server."""
+    target = _html(href) if href.startswith("?") else _focus_action(href)
+    return _document("NOT NOW", f'<p>{_html(text)}</p><nav aria-label="Navigation"><a accesskey="r" href="{target}">'
+                                f'{_html(label)}</a></nav>')
+
+
 def _refresh() -> str:
     """No page reloads by itself, so every page has this link (docs/iterm2.md, "Keys that work differently here")."""
     return f'<nav aria-label="Navigation">{_link("Refresh", "r", {})}</nav>'
