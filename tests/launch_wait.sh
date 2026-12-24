@@ -93,6 +93,17 @@ text=$("$bin" launch shell "$root/work" 'Look around' --yes --wait </dev/null 2>
 text=$(KOVAN_LANGUAGE=tr "$bin" launch shell "$root/work" 'Look around' --yes --wait </dev/null 2>/dev/null)
 [[ $text == *'kabuk hazır. Açmak için: kovan start task-'* ]] || fail "in Turkish: $text"
 
+# An agent or a script that sits in a pane of tmux itself: it starts there, too, and a person gets a sentence and not the whole help.
+export TMUX="$root/no-server,1,0" TMUX_PANE=%0
+agent 'state working'
+launch 0
+is '.outcome=="begun" and .agent=="claude"'
+code=0
+"$bin" launch shell "$root/work" 'Look around' </dev/null >"$root/out" 2>"$root/err" || code=$?
+[[ $code == 1 && $(wc -l <"$root/err") -eq 1 ]] || fail "exit $code: $(head -3 "$root/err")"
+grep -qF 'add --yes --wait' "$root/err" || fail "inside tmux: $(cat "$root/err")"
+unset TMUX TMUX_PANE
+
 # A person who says no at the preview: nothing starts, and it is not the code of a beginning.
 before=$(sessions)
 printf '#!/bin/sh\n"%s" launch shell "%s/work" "Look around" --wait\necho $? >"%s/code"\n' "$bin" "$root" "$root" >"$root/person"
