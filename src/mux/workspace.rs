@@ -1061,7 +1061,7 @@ fn stand_in(windows: &mut [Window]) -> Vec<String> {
     for w in windows {
         for p in &mut w.panes {
             let mut above = Path::new(&p.dir).ancestors().filter_map(Path::to_str);
-            let there = above.find(|d| usable(d) && Path::new(d).is_dir());
+            let there = above.find(|d| usable(d) && super::enterable(Path::new(d)));
             let there = there.unwrap_or("/").to_owned();
             if there != p.dir {
                 let line = format!("{}:{}  {} -> {there}", w.index, w.name, p.dir);
@@ -1177,11 +1177,11 @@ fn rebuild(
             .to_string()
     };
     // No command: tmux opens the shell of the person, as it does for `kovan start`.
-    let shell_dir = |p: &Pane| p.dir.replace('#', "##");
+    let shell_dir = |p: &Pane| super::literal(&p.dir);
     // A server that this starts reads the settings of the person, unless it is KOVAN's own.
     let settings: &[&str] = if own { &["-f", "/dev/null"] } else { &[] };
     let (width, height) = (size("w"), size("h"));
-    let (called, folder) = (first.name.replace('#', "##"), shell_dir(&first.panes[0]));
+    let (called, folder) = (super::literal(&first.name), shell_dir(&first.panes[0]));
     let begin = [
         "new-session",
         "-d",
@@ -1306,7 +1306,7 @@ fn restore_windows(
                 "-t",
                 &dest,
                 "-n",
-                &w.name.replace('#', "##"),
+                &super::literal(&w.name),
                 "-c",
                 &dir(&w.panes[0]),
                 "-P",

@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- **The list does not wait for the disk.** Every half minute the sidebar saves the layout, and while it did so its list stood still, for seconds on a busy disk. The save goes on beside the list now, and a new sidebar shows its agents before the first save is done. [Automatic checkpoint](docs/workspace-recovery.md#automatic-checkpoint)
 - **After a crash you wait for your shells and not for the clock.** KOVAN waited two seconds to see whether each shell stays open, before it let go of the checkpoint. It sees now when the shells have reached their prompts, and goes on 0.2 seconds later: 12 windows with 30 panes stood after 0.5 seconds instead of 2.3, on one computer with bash; zsh and fish are seen in the same way. A shell that does not edit its line, such as dash, still gets the two seconds, and so does a startup file that asks for a key.
 - **An agent needs no first task, and its session gets the name that you give.** `kovan launch claude "$PWD" --session shop` opens Claude Code in the session `shop`, and it waits for you. Without a name it is `task-` with a number, as before. The agent gets the PATH of the terminal in which you type, also when the server was begun elsewhere. [Launch](docs/wiki/launch.md)
 - **A key takes a quarter of the time.** In a view that shows one agent alone, each key started four tmux clients, and to start a program takes longer than the answer: 16 ms from the key to its letter on the computer where we measured, and 4 now. KOVAN asks the server by itself now. The rules for a key are the same, and one that may have gone out is never sent again. `KOVAN_ASK_BY_PROGRAM=1` brings the old way back. [How KOVAN asks tmux](docs/architecture.md)
@@ -10,6 +9,8 @@
 
 ## 0.9.0-alpha.9 · distribution candidate
 
+- **An agent begins in the folder that you name, or not at all.** Whatever the name of that folder is, and also when the folder goes in the moment of the start: then `--wait` answers `ended`. A folder that you cannot enter is refused before anything starts, and a recovered shell opens in the nearest one above and says so. [Launch](docs/workspace-recovery.md#preview-a-task)
+- **The list does not wait for the disk.** Every half minute the sidebar saves the layout, and while it did so its list stood still, for seconds on a busy disk. The save goes on beside the list now, and a new sidebar shows its agents before the first save is done. [Automatic checkpoint](docs/workspace-recovery.md#automatic-checkpoint)
 - **The same source gives the same tmux.** Which of two files a checkout had written last decided whether the parser of tmux was made anew. The one that is shipped is taken, always.
 - **One oldest macOS for the whole Mac release.** `kovan` was built for macOS 11 and the tmux beside it for macOS 26, the one of the computer that built it. Both are built for macOS 14 now, with libevent from its own source, and a release stops when a part of it needs more. Tried on macOS 26 only.
 - **Helpers are work, a shell is not.** A Claude Code agent with "2 background agents" in its last line waits for them, and KOVAN says WAITING. So it does with the hooks installed, also when a shell runs beside the helpers. With a shell or a task alone it says BACKGROUND, as before.

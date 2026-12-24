@@ -396,6 +396,30 @@ fn closed_hint() -> &'static str {
     crate::i18n::Msg::SidebarClosed.text(crate::i18n::Lang::from_env())
 }
 
+/// A word of the disk or of a person, for a place where tmux reads a format: every '#' twice, and those in front of a '[' as they are,
+/// since tmux leaves them as they are, too.
+fn literal(word: &str) -> String {
+    let mut out = String::with_capacity(word.len() + 8);
+    let mut rest = word;
+    while let Some(at) = rest.find('#') {
+        let behind = rest[at..].trim_start_matches('#');
+        let marks = rest.len() - at - behind.len();
+        out.push_str(&rest[..at]);
+        out.push_str(&"#".repeat(if behind.starts_with('[') {
+            marks
+        } else {
+            2 * marks
+        }));
+        rest = behind;
+    }
+    out + rest
+}
+
+/// Whether a program can begin there: a folder, and one that this user can go into.
+fn enterable(dir: &std::path::Path) -> bool {
+    dir.join(".").is_dir()
+}
+
 /// What tmux does when somebody opens a window in a session of KOVAN: that window gets a sidebar as the first one has. Not one that
 /// is opened behind the one in front, since a program does that, and not where the person has switched it off.
 fn window_sidebar() -> io::Result<String> {
@@ -405,7 +429,7 @@ fn window_sidebar() -> io::Result<String> {
         .filter(|exe| journal::printable(exe, 4096))
         .ok_or_else(|| io::Error::other("invalid path"))?;
     // For the shell first, then for the format of run-shell, which would read '#' as its own.
-    let exe = format!("'{}'", exe.replace('\'', "'\\''")).replace('#', "##");
+    let exe = literal(&format!("'{}'", exe.replace('\'', "'\\''")));
     let language = crate::i18n::Lang::from_env().code();
     // The pane that was made, and not the window in front: with three windows in a row that is another one by now.
     let open = format!(
@@ -1863,6 +1887,22 @@ mod tests {
             cond.contains("* sidebar $1:@2,") && cond.contains("* sidebar ?$1:@2?,"),
             "{cond}"
         );
+    }
+    #[test]
+    fn a_word_in_a_format_stays_that_word() {
+        // On the right what tmux reads back as the left one, tried with folders of these names.
+        for (word, format) in [
+            ("/a/plain", "/a/plain"),
+            ("/a/#(touch x)", "/a/##(touch x)"),
+            ("/a/#{x}#S", "/a/##{x}##S"),
+            ("/a/##(x)", "/a/####(x)"),
+            ("/a/#[fg=red]", "/a/#[fg=red]"),
+            ("/a/##[x]", "/a/##[x]"),
+            ("/a/#[#(touch x)]#", "/a/#[##(touch x)]##"),
+            ("/a/ğ#ü", "/a/ğ##ü"),
+        ] {
+            assert_eq!(super::literal(word), format);
+        }
     }
     #[test]
     fn help_lists_the_same_commands_in_both_languages() {

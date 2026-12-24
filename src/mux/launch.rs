@@ -351,6 +351,11 @@ fn endings(sidebars: &[String]) -> Vec<String> {
     sidebars.iter().flat_map(one).collect()
 }
 
+const NO_FOLDER: &str = "Choose an existing directory that you can enter, with a printable path";
+
+/// A program goes into its folder itself, or does not begin: a folder can go between the look and the start.
+const INTO: &str = r#"cd "$0" && exec "$@""#;
+
 pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
     let asked = parse(words)?;
     if let Some(name) = asked.session {
@@ -364,8 +369,8 @@ pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
     let folder = Path::new(dir).canonicalize()?;
     let dir = folder
         .to_str()
-        .filter(|s| folder.is_dir() && journal::printable(s, 4096) && !s.ends_with(';'))
-        .ok_or_else(|| io::Error::other("Choose an existing directory with a printable path"))?;
+        .filter(|s| super::enterable(&folder) && journal::printable(s, 4096) && !s.ends_with(';'))
+        .ok_or_else(|| io::Error::other(NO_FOLDER))?;
     let exe = program(agent)?;
     if !journal::printable(&exe, 4096) {
         return Err(io::Error::other("Expected a printable executable path"));
@@ -428,7 +433,7 @@ pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
             return Ok(NOTHING);
         }
     }
-    if !folder.is_dir() {
+    if !super::enterable(&folder) {
         return Err(io::Error::other("Working directory disappeared"));
     }
     let name = match asked.session {
@@ -436,7 +441,7 @@ pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
         None => format!("task-{}-{}", std::process::id(), super::lifecycle::now()),
     };
     let made = format!("={name}:");
-    let cwd = dir.replace('#', "##");
+    let cwd = super::literal(dir);
     // The server has the PATH of whoever began it. A program that is a script looks for its own interpreter there, so the pane
     // gets the PATH on which the program was found.
     let path = env::var("PATH").map(|path| format!("PATH={path}")).ok();
@@ -456,7 +461,7 @@ pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
     if let Some(path) = &path {
         args.extend(["-e", path]);
     }
-    args.extend(["--", &exe]);
+    args.extend(["--", "/bin/sh", "-c", INTO, dir, &exe]);
     match asked.task {
         _ if agent == "shell" => args.push("-i"),
         Some(task) => args.extend(["--", task]),
@@ -642,8 +647,8 @@ pub(super) fn pane(mux: &Mux, target: &str, agent: &str, dir: &str) -> io::Resul
     let folder = Path::new(dir).canonicalize()?;
     let dir = folder
         .to_str()
-        .filter(|s| folder.is_dir() && journal::printable(s, 4096) && !s.ends_with(';'))
-        .ok_or_else(|| io::Error::other("Choose an existing directory with a printable path"))?;
+        .filter(|s| super::enterable(&folder) && journal::printable(s, 4096) && !s.ends_with(';'))
+        .ok_or_else(|| io::Error::other(NO_FOLDER))?;
     let exe = program(agent)?;
     if !journal::printable(&exe, 4096) {
         return Err(io::Error::other("Expected a printable executable path"));
@@ -661,9 +666,8 @@ pub(super) fn pane(mux: &Mux, target: &str, agent: &str, dir: &str) -> io::Resul
 }
 
 fn pane_args(target: &str, exe: &str, dir: &str) -> Vec<String> {
-    // -c is a format, so '#' is doubled as in `run`. The program is its own argument: a single
-    // command string would be parsed by a shell.
-    let cwd = dir.replace('#', "##");
+    // Folder and program are arguments of their own: in a single command string a shell would read them.
+    let cwd = super::literal(dir);
     [
         "-N",
         "split-window",
@@ -677,7 +681,8 @@ fn pane_args(target: &str, exe: &str, dir: &str) -> Vec<String> {
         "--",
         "/bin/sh",
         "-c",
-        "exec \"$0\"",
+        INTO,
+        dir,
         exe,
     ]
     .into_iter()
@@ -730,7 +735,8 @@ mod tests {
                 "--",
                 "/bin/sh",
                 "-c",
-                "exec \"$0\"",
+                "cd \"$0\" && exec \"$@\"",
+                "/work/#37",
                 "/opt/my tools/codex",
             ]
         );
