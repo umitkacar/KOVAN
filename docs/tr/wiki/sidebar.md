@@ -17,13 +17,13 @@ kovan open
 | **/** | arar |
 | **n** | yalnızca sizi bekleyenleri gösterir |
 | **?** | bütün tuşlar |
-| **q** | yalnızca kenar çubuğunu kapatır |
+| **q** ya da **Esc** | yalnızca kenar çubuğunu kapatır. Arama açıksa Esc önce aramayı bitirir |
 
 Kenar çubuğu olmadan `kovan next`, önce sizi bekleyen sonraki panele, yoksa bitmiş olana gider.
 
 ## Bir satır ne söyler?
 
-Panelin adını, durumunu ve varsa görevini. **YENİ**, siz başka yerdeyken biten işi gösterir. [Düzen kaydedilemiyorsa](checkpoint.md) bunu son satır söyler.
+Panelin adını ve durumunu, tek sözcük ve bir renkle. **OKUNMADI** (dar bir kenar çubuğunda **YENİ**), siz başka yerdeyken biten işi gösterir. Ajanların üstünde oturumun pencereleri vardır; tıklayınca oraya gidersiniz. [Düzen kaydedilemiyorsa](checkpoint.md) bunu son satır söyler.
 
 ## Adlar
 

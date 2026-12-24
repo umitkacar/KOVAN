@@ -28,6 +28,7 @@ kovan -L kovan desk --interactive
 | **F10** | terminale geçer |
 | **/** | arar |
 | **Enter** | seçilen paneli sağda gösterir |
+| listede **n**, `--interactive` ile | seçilen panelin yanında Claude Code ya da Codex başlatır |
 | listede **q** | masayı kapatır. Ajanlar çalışmayı sürdürür |
 
 ## Kenar çubuğu mu, masa mı?
@@ -55,7 +56,7 @@ Gruplar, başlıklar ve operatör yetkileri [uzun sayfada (İngilizce)](../../de
 | | |
 | --- | --- |
 | **Komutlar** | [`kovan desk`](../../cli.md#desk) |
-| **Ayarlar** | [`KOVAN_DESK_TITLE`](../../settings.md) · [`KOVAN_OBSERVER`](../../settings.md) |
+| **Ayarlar** | [`KOVAN_DESK_TITLE`](../../settings.md) |
 | **Panel seçenekleri** | [`@kovan-title`](../../settings.md#pane-options) |
 | **Daha derine** | [Masa](../desk.md) |
 | **Kodda** | [`src/mux/home/desk.rs`](../../../src/mux/home/desk.rs) · [`src/mux/paint.rs`](../../../src/mux/paint.rs) · [`src/mux/past.rs`](../../../src/mux/past.rs) · [`src/mux/typed.rs`](../../../src/mux/typed.rs) |

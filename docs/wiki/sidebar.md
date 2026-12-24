@@ -17,13 +17,13 @@ kovan open
 | **/** | search |
 | **n** | only what needs you |
 | **?** | all keys |
-| **q** | close the sidebar, nothing else |
+| **q** or **Esc** | close the sidebar, nothing else. While you search, Esc ends the search first |
 
 Without the sidebar, `kovan next` goes to the next pane that needs you, then to one that is done.
 
 ## What a row says
 
-The name of the pane, a point with its state, and its task when it has one. **UNREAD** marks work that ended while you were elsewhere. The last row speaks up when the [layout is not saved](checkpoint.md).
+The name of the pane and its state, in one word and a colour. **UNREAD** marks work that ended while you were elsewhere. Above the agents stand the windows of the session: a click goes there. The last row speaks up when the [layout is not saved](checkpoint.md).
 
 ## Names
 
