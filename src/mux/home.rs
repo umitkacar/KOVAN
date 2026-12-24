@@ -456,7 +456,18 @@ struct Home {
     note: String,
     active_only: bool,
     scan_failed: bool,
+    /// No reading has come in yet: an empty list says nothing about the sessions.
+    reading: bool,
+    /// The STALE row that somebody wanted to open: Home says what is known and names the way.
+    still: Option<RowKey>,
+    /// That row, while the next key or click is handled.
+    asked: Option<RowKey>,
     lang: Lang,
+}
+/// One pane on one server: its socket, session ID and pane ID.
+type RowKey = (String, String, String);
+fn row_key(s: &Space, p: &Pane) -> RowKey {
+    (s.socket.clone(), s.sid.clone(), p.id.clone())
 }
 impl Home {
     fn filtered(&self) -> Vec<(usize, usize)> {
@@ -508,10 +519,18 @@ impl Home {
         Some((&self.data[i], &self.data[i].panes[j]))
     }
     /// Open the selected pane: the one action behind Enter and `o`, in the
-    /// list and in the search line alike.
-    fn open_current(&self) -> Option<Open> {
+    /// list and in the search line alike. For a STALE row it says first that
+    /// the screen may stay blank until tmux gives up. The server can also be
+    /// only slow, so the next Enter on the same row tries all the same.
+    fn open_current(&mut self) -> Option<Open> {
         let (s, p) = self.current()?;
-        Some(Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone()))
+        let open = Open::Attach(s.mux.clone(), s.sid.clone(), p.id.clone());
+        let key = row_key(s, p);
+        if s.stale && self.asked.as_ref() != Some(&key) {
+            self.still = Some(key);
+            return None;
+        }
+        Some(open)
     }
     /// True when Enter in the search line opens a pane: a search was typed
     /// and the selection is on a match. Blanks alone are not a search: a
@@ -598,6 +617,11 @@ impl Home {
             self.preview = false;
         }
         self.selected = prior.unwrap_or(0);
+        let still = self.current().filter(|(s, _)| s.stale);
+        let still = still.map(|(s, p)| row_key(s, p));
+        if self.still != still {
+            self.still = None;
+        }
     }
     fn choose(&mut self, index: usize) {
         self.group = index
@@ -791,7 +815,9 @@ impl Home {
                 }
             }
         } else if rows.is_empty() {
-            let hints = if self.scan_failed {
+            let hints = if self.reading {
+                Msg::Loading
+            } else if self.scan_failed {
                 Msg::HomeFailed
             } else if self.data.is_empty() {
                 Msg::HomeEmpty
@@ -802,7 +828,7 @@ impl Home {
                 c.put(
                     (x + 3, 2 + i),
                     width - 5,
-                    line,
+                    line.trim_start(),
                     if i == 0 { HONEY } else { TEXT },
                     NIGHT,
                     i == 0,
@@ -904,7 +930,9 @@ impl Home {
         }
         .text(lang);
         let fill = |key: Msg, values: &[&str]| crate::i18n::fill(key.text(lang), values);
-        let footer = if let Some(host) = &self.ssh {
+        let footer = if self.still.is_some() {
+            format!("  {}", Msg::HomeAnyway.text(lang))
+        } else if let Some(host) = &self.ssh {
             fill(Msg::HomeSshLine, &[host])
         } else if self.preview && !self.editing {
             fill(Msg::HomePreviewKeys, &[open_action])
@@ -1010,6 +1038,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
     execute!(out, EnterAlternateScreen, EnableMouseCapture, Hide)?;
     let mut home = Home {
         lang: Lang::from_env(),
+        reading: true,
         ..Home::default()
     };
     let (tx, rx) = mpsc::sync_channel(1);
@@ -1031,6 +1060,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
     let mut message = failure;
     loop {
         if let Ok(result) = rx.try_recv() {
+            home.reading = false;
             match result {
                 Ok((snapshot, whole)) => {
                     home.scan_failed = false;
@@ -1071,18 +1101,19 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
         let last = home.filtered().len().saturating_sub(1);
         let mut rail_action = None;
         let input = event::read()?;
-        if !message.is_empty()
-            && matches!(
-                input,
-                Event::Key(_)
-                    | Event::Mouse(event::MouseEvent {
-                        kind: MouseEventKind::Down(_),
-                        ..
-                    })
-            )
-        {
-            home.note.clear();
-            message = "";
+        if matches!(
+            input,
+            Event::Key(_)
+                | Event::Mouse(event::MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+        ) {
+            home.asked = home.still.take();
+            if !message.is_empty() {
+                home.note.clear();
+                message = "";
+            }
         }
         if width < 40 || height < 9 {
             if let Event::Key(k) = input {
@@ -1314,7 +1345,14 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
                 }
             }
         };
-        failure = outcome.err().map(|e| e.to_string()).unwrap_or_default();
+        failure = match outcome {
+            Ok(()) => String::new(),
+            // The server stood still after its last reading.
+            Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+                Msg::HomeStill.text(Lang::from_env()).into()
+            }
+            Err(e) => e.to_string(),
+        };
     }
 }
 
@@ -1795,6 +1833,85 @@ mod tests {
                 cells(&row_name("%1", 1, "東京東京東京", "ışık", room)) <= room,
                 "{room}"
             );
+        }
+    }
+
+    #[test]
+    fn a_stale_row_opens_at_the_second_enter_and_home_says_so_until_it_is_fresh() {
+        // What the picker does with each key and each click before it handles it.
+        let input = |view: &mut Home| view.asked = view.still.take();
+        for lang in [Lang::En, Lang::Tr] {
+            let sentence = Msg::HomeAnyway.text(lang);
+            // Beside the list of workspaces in a window of 80 columns.
+            assert!(cells(sentence) + 2 <= 80 - Home::rail(80), "{sentence}");
+            let spaces = |stale| {
+                let mut slow = space("default", "$2", "slow");
+                slow.stale = stale;
+                vec![space("kovan", "$1", "quick"), slow]
+            };
+            let mut view = Home {
+                lang,
+                ..Home::default()
+            };
+            view.replace(spaces(true));
+            assert_eq!(opened(view.open_current()).as_deref(), Some("$1 %1"));
+            assert!(!drawn(&mut view).contains(sentence));
+            view.selected = 1;
+            // From the list, from the preview and from a search: it says so and stays where it is.
+            for (preview, query) in [(false, ""), (true, ""), (false, "slow")] {
+                view.preview = preview;
+                view.query = query.into();
+                view.selected = usize::from(query.is_empty());
+                (view.still, view.asked) = (None, None);
+                input(&mut view);
+                assert!(view.open_current().is_none());
+                assert!(drawn(&mut view).contains(sentence), "{preview} {query}");
+                // Another scan without an answer changes nothing.
+                view.replace(spaces(true));
+                assert!(view.still.is_some() && view.preview == preview);
+                // Another key takes the sentence away, and the next Enter is a first one again.
+                input(&mut view);
+                assert!(!drawn(&mut view).contains(sentence));
+                input(&mut view);
+                assert!(view.open_current().is_none());
+                // Enter once more on the same row tries.
+                input(&mut view);
+                assert_eq!(opened(view.open_current()).as_deref(), Some("$2 %1"));
+                assert!(view.still.is_none());
+            }
+            // Another STALE row asks for itself.
+            let mut both = spaces(true);
+            both[0].stale = true;
+            view.query.clear();
+            view.replace(both);
+            view.selected = 0;
+            input(&mut view);
+            assert!(view.open_current().is_none());
+            input(&mut view);
+            view.selected = 1;
+            assert!(view.open_current().is_none());
+            assert!(drawn(&mut view).contains(sentence));
+            view.replace(spaces(false));
+            assert!(!drawn(&mut view).contains(sentence));
+            input(&mut view);
+            assert_eq!(opened(view.open_current()).as_deref(), Some("$2 %1"));
+        }
+    }
+
+    #[test]
+    fn home_does_not_call_the_list_empty_before_it_was_read() {
+        for lang in [Lang::En, Lang::Tr] {
+            let mut view = Home {
+                lang,
+                reading: true,
+                ..Home::default()
+            };
+            let none = Msg::HomeEmpty.text(lang).lines().next().unwrap();
+            let screen = drawn(&mut view);
+            assert!(screen.contains(Msg::Loading.text(lang).trim()));
+            assert!(!screen.contains(none));
+            view.reading = false;
+            assert!(drawn(&mut view).contains(none));
         }
     }
 

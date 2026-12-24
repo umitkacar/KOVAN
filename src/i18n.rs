@@ -225,7 +225,7 @@ catalog! {
     OpenTitle => "Title", "Başlık";
     OpenText => "Text", "Metin";
     OpenNoText => "(none)", "(yok)";
-    OpenSeen => "You have looked at lines 1 to {} of {}.", "İlk {} satıra baktınız; hepsi {} satır.";
+    OpenSeen => "You have looked at lines 1 to {} of {}.", "İlk {} satıra baktınız; toplam {} satır var.";
     OpenUnseenOne => "{} file is in it whose lines you have not seen, because GitHub does not show them: {}", "Satırlarını görmediğiniz {} dosya var, çünkü GitHub onu göstermiyor: {}";
     OpenUnseen => "{} files are in it whose lines you have not seen, because GitHub does not show them: {}", "Satırlarını görmediğiniz {} dosya var, çünkü GitHub onları göstermiyor: {}";
     OpenLimit => "GitHub names {} files at most, so there may be more in it than you have seen.", "GitHub en çok {} dosya bildirir; içinde gördüğünüzden fazlası olabilir.";
@@ -287,6 +287,9 @@ catalog! {
     HomeShortKeys => " Enter {}  / Find  ? Keys  q Quit", " Enter {}  / Ara  ? Tuşlar  q Çık";
     HomeFullKeys => " Enter {}  p Preview  / Find  ? Keys  q Quit", " Enter {}  p Önizle  / Ara  ? Tuşlar  q Çık";
     HomeUnread => "A workspace could not be read. r retries.", "Bir çalışma alanı okunamadı. r yeniden dener.";
+    HomeStill => "This server does not answer now. r retries.", "Bu sunucu şu an yanıt vermiyor. r yeniden dener.";
+    // It has to fit beside the list of workspaces in 80 columns.
+    HomeAnyway => "Server does not answer. Enter: try anyway   r: read again", "Sunucu yanıt vermiyor. Enter: yine de dene   r: yenile";
     HomeInsideTmux => "Use a regular terminal to attach. You are already inside tmux.",
         "Bağlanmak için normal bir terminal açın. Şu an tmux içindesiniz.";
     HomeMoved => "Pane moved or closed. Select it again.", "Panel taşınmış ya da kapanmış. Yeniden seçin.";
