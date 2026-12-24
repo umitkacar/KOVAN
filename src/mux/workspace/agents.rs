@@ -2,6 +2,7 @@
 //! Two words can come out of the file, `claude` and `codex`. No session number, no command line and no text of a conversation
 //! goes in. The file names the bytes of the layout that it belongs to. When it is missing, unreadable or of another save, a
 //! recovery is what it is without it: a comfort never costs a layout.
+use super::made::Made;
 use crate::detect;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -29,6 +30,9 @@ pub(super) struct Seat {
 struct Sheet {
     layout: String,
     agents: Vec<Seat>,
+    /// Where an automatic save was made. A KOVAN of before does not write it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    made: Option<Made>,
 }
 
 /// Where a recovered pane is now, and the folder that it had when it was saved.
@@ -68,10 +72,15 @@ fn mark(layout: &[u8]) -> String {
     format!("{:x}", Sha256::digest(layout))
 }
 
-/// Keep the file beside `checkpoint` equal to `seats`. Without an agent there is no file.
-pub(super) fn write(checkpoint: &Path, layout: &[u8], seats: Vec<Seat>) -> io::Result<()> {
+/// Keep the file beside `checkpoint` equal to `seats` and `made`. With neither of them there is no file.
+pub(super) fn write(
+    checkpoint: &Path,
+    layout: &[u8],
+    seats: Vec<Seat>,
+    made: Option<Made>,
+) -> io::Result<()> {
     let place = beside(checkpoint);
-    if seats.is_empty() {
+    if seats.is_empty() && made.is_none() {
         return match fs::remove_file(&place) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -80,6 +89,7 @@ pub(super) fn write(checkpoint: &Path, layout: &[u8], seats: Vec<Seat>) -> io::R
     let data = serde_json::to_vec(&Sheet {
         layout: mark(layout),
         agents: seats,
+        made,
     })?;
     if fs::symlink_metadata(&place).is_ok_and(|meta| meta.is_file())
         && fs::read(&place).is_ok_and(|bytes| bytes == data)
@@ -105,18 +115,26 @@ pub(super) fn write(checkpoint: &Path, layout: &[u8], seats: Vec<Seat>) -> io::R
 
 /// The agents that belong to exactly this layout, or none.
 pub(super) fn read(checkpoint: &Path, layout: &[u8]) -> Vec<Seat> {
+    sheet(checkpoint, layout).map_or(vec![], |sheet| sheet.agents)
+}
+
+/// Where exactly this layout was kept, when it says so.
+pub(super) fn made(checkpoint: &Path, layout: &[u8]) -> Option<Made> {
+    sheet(checkpoint, layout)?.made
+}
+
+fn sheet(checkpoint: &Path, layout: &[u8]) -> Option<Sheet> {
     let place = beside(checkpoint);
     let private = fs::symlink_metadata(&place).is_ok_and(|meta| {
         meta.is_file() && meta.len() <= LIMIT && meta.permissions().mode() & 0o077 == 0
     });
     if !private {
-        return vec![];
+        return None;
     }
     fs::read(&place)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Sheet>(&bytes).ok())
         .filter(|sheet| sheet.layout == mark(layout))
-        .map_or(vec![], |sheet| sheet.agents)
 }
 
 const LAST: &str = "the last conversation in this folder";
@@ -267,7 +285,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let checkpoint = dir.join("workspace-v1-a.json");
         fs::write(&checkpoint, b"one").unwrap();
-        write(&checkpoint, b"one", vec![seat(2, 1, "codex")]).unwrap();
+        write(&checkpoint, b"one", vec![seat(2, 1, "codex")], None).unwrap();
         let place = beside(&checkpoint);
         assert_eq!(
             fs::metadata(&place).unwrap().permissions().mode() & 0o777,
@@ -281,10 +299,17 @@ mod tests {
         fs::write(&place, b"{\"layout\":").unwrap();
         assert!(read(&checkpoint, b"one").is_empty());
         // The last agent has left: no file, and that is no error the second time either.
-        write(&checkpoint, b"one", vec![]).unwrap();
-        write(&checkpoint, b"one", vec![]).unwrap();
+        write(&checkpoint, b"one", vec![], None).unwrap();
+        write(&checkpoint, b"one", vec![], None).unwrap();
         assert!(!place.exists());
-        write(&checkpoint, b"one", vec![seat(0, 0, "claude")]).unwrap();
+        // An automatic save says where it was made, also without an agent. One of an older KOVAN does not.
+        write(&checkpoint, b"one", vec![], super::super::made::here()).unwrap();
+        assert_eq!(made(&checkpoint, b"one"), super::super::made::here());
+        assert!(made(&checkpoint, b"two").is_none() && read(&checkpoint, b"one").is_empty());
+        let old = format!("{{\"layout\":\"{}\",\"agents\":[]}}", mark(b"one"));
+        fs::write(&place, old).unwrap();
+        assert!(made(&checkpoint, b"one").is_none());
+        write(&checkpoint, b"one", vec![seat(0, 0, "claude")], None).unwrap();
         forget(&checkpoint).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(&dir).unwrap();

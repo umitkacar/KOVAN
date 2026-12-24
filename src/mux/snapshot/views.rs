@@ -49,14 +49,14 @@ fn hex(s: &str) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn boot() -> io::Result<String> {
+pub(in crate::mux) fn boot() -> io::Result<String> {
     let value = fs::read("/proc/sys/kernel/random/boot_id")?;
     Ok(digest(&value))
 }
 
 /// macOS gives each start of the computer a UUID, too.
 #[cfg(target_os = "macos")]
-fn boot() -> io::Result<String> {
+pub(in crate::mux) fn boot() -> io::Result<String> {
     let mut value = [0u8; 64];
     let mut size = value.len();
     // SAFETY: the name ends with a zero, the buffer is writable for the call and its size is passed; nothing is set.

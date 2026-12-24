@@ -1021,7 +1021,12 @@ impl Mux {
         Ok(())
     }
 
-    fn start(mut self, name: &str, detach: bool, demo: bool) -> io::Result<()> {
+    fn start(self, name: &str, detach: bool, demo: bool) -> io::Result<()> {
+        self.start_after(name, detach, demo, false)
+    }
+
+    /// `asked`: the person has answered about a kept layout. The others are still to be named.
+    fn start_after(mut self, name: &str, detach: bool, demo: bool, asked: bool) -> io::Result<()> {
         use std::io::IsTerminal;
         session_name(name)?;
         if env::var_os("TMUX").is_some() && self.socket.is_empty() {
@@ -1034,7 +1039,8 @@ impl Mux {
                 "start requires a terminal; use start --detach for headless use",
             ));
         }
-        let managed = self.socket.is_empty();
+        let given = self.socket.clone();
+        let managed = given.is_empty();
         if managed {
             self.socket = vec![
                 "-L".into(),
@@ -1147,7 +1153,9 @@ impl Mux {
         // this socket left, on stderr and once: at once when detached, otherwise when the
         // client returns, because the attached screen would cover an earlier copy.
         let mut earlier = None;
-        if !resumed && !demo {
+        if asked {
+            earlier = workspace::Instance::of(&self, &sid);
+        } else if !resumed && !demo {
             let first_session = self
                 .query(&["list-sessions", "-F", "#{session_id}"])
                 .is_ok_and(|ids| ids.lines().count() == 1);
@@ -1163,6 +1171,27 @@ impl Mux {
         if detach {
             for line in &hint {
                 eprintln!("{line}");
+            }
+        }
+        if let Some(server) = earlier.as_ref().filter(|_| !asked && !detach) {
+            if let Some(kept) = server.kept(name) {
+                // The session is made again after the answer. Somebody may think about it for an hour: nobody waits for that.
+                server.step_back(&sid)?;
+                drop(lock);
+                self.anchor = None;
+                match kept.ask()? {
+                    workspace::Answer::Leave => {
+                        return Err(io::Error::other("nothing was started"));
+                    }
+                    workspace::Answer::Empty => {}
+                    workspace::Answer::Back => {
+                        if !kept.bring_back(&self, managed)? {
+                            return Ok(());
+                        }
+                    }
+                }
+                self.socket = given;
+                return self.start_after(name, detach, demo, true);
             }
         }
         if resumed {
