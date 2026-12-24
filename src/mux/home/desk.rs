@@ -684,8 +684,10 @@ pub(crate) fn rail(mux: Mux, source: &str, file: &str) -> io::Result<()> {
         agents,
         |key, agent| conn.start(key, agent),
     );
-    // Not a word to the other server: one that stands still would keep this desk open.
-    if conn.terminal().is_ok() {
+    // Not a word to the other server: one that stands still would keep this desk open. The desk's own server may be
+    // late. Only when another terminal has come beside the rail does the window belong to somebody else.
+    let replaced = |e: io::Error| e.kind() == io::ErrorKind::Interrupted;
+    if !conn.terminal().is_err_and(replaced) {
         let _ = conn.outside.query(&["detach-client", "-s", "=desk"]);
     }
     result

@@ -359,6 +359,9 @@ catalog! {
     // Errors.
     ReadError => "Read", "Okuma";
     OpenError => "Open", "Açma";
+    // The rail of a desk can have 21 columns. It reads again by itself; an opening wants Enter, in an open search, too.
+    ReadLate => "No answer. Retrying.", "Yanıt yok. Deneniyor.";
+    OpenLate => "No answer. Try Enter.", "Yanıt yok. Enter: aç";
     NewError => "New", "Yeni";
     WorkspaceUnavailable => "Workspace unavailable", "Çalışma alanı kullanılamıyor";
     WorkerStopped => "Snapshot worker stopped", "Anlık görüntü işçisi durdu";

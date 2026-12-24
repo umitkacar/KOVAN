@@ -176,6 +176,16 @@ struct Rail {
     picker: Option<(String, usize)>, // Pane key the picker was opened on, highlighted agent
 }
 
+/// What the rail says when a reading or an opening has failed. A server that did not answer in time may only be
+/// slow: then it says `late`, which names what helps.
+fn failure(lang: Lang, what: Msg, late: Msg, error: &io::Error) -> String {
+    if error.kind() == io::ErrorKind::TimedOut {
+        late.text(lang).into()
+    } else {
+        format!("{}: {error}", what.text(lang))
+    }
+}
+
 enum Action {
     Redraw,
     Open,
@@ -273,7 +283,7 @@ impl Rail {
                 items
             }
             Err(e) => {
-                self.read_error = Some(format!("{}: {e}", Msg::ReadError.text(self.lang)));
+                self.read_error = Some(failure(self.lang, Msg::ReadError, Msg::ReadLate, &e));
                 Vec::new()
             }
         };
@@ -973,8 +983,8 @@ pub(crate) fn run_with_agents(
                             let _ = wake.try_send(());
                         }
                         Err(e) => {
-                            let what = Msg::OpenError.text(rail.lang);
-                            rail.error = Some(format!("{what}: {e}"));
+                            rail.error =
+                                Some(failure(rail.lang, Msg::OpenError, Msg::OpenLate, &e));
                         }
                     }
                 }
@@ -1108,6 +1118,35 @@ mod tests {
         frame.clear();
         r.draw(&mut frame, Layout::new(38, 10, false)).unwrap();
         assert!(String::from_utf8_lossy(&frame).contains("121×34 in 121×43"));
+    }
+
+    #[test]
+    fn a_server_without_an_answer_is_named_whole_in_the_narrowest_rail() {
+        for (lang, reading, opening) in [
+            (Lang::En, "No answer. Retrying.", "No answer. Try Enter."),
+            (Lang::Tr, "Yanıt yok. Deneniyor.", "Yanıt yok. Enter: aç"),
+        ] {
+            let mut r = Rail {
+                lang,
+                ..Default::default()
+            };
+            let shown = |r: &mut Rail| {
+                let mut frame = vec![];
+                r.draw(&mut frame, Layout::new(21, 10, false)).unwrap();
+                String::from_utf8(frame).unwrap()
+            };
+            let late = || io::Error::new(io::ErrorKind::TimedOut, "tmux client timed out");
+            r.replace(Err(late()));
+            assert!(shown(&mut r).contains(reading));
+            r.replace(Ok(vec![item("A", "one", true)]));
+            assert!(!shown(&mut r).contains(reading));
+            r.error = Some(failure(lang, Msg::OpenError, Msg::OpenLate, &late()));
+            assert!(shown(&mut r).contains(opening));
+            // Every other failure keeps its own words.
+            let gone = io::Error::other("Pane unavailable");
+            let other = failure(lang, Msg::OpenError, Msg::OpenLate, &gone);
+            assert!(other.ends_with(": Pane unavailable"), "{other}");
+        }
     }
 
     #[test]

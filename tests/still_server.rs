@@ -166,6 +166,7 @@ impl Drop for Desk {
             ("screen", "beside"),
             ("default", "lively"),
             ("kovan", "quiet"),
+            ("kovan", "second"),
         ] {
             self.ask(server, &["kill-session", "-t", &format!("={session}")]);
         }
@@ -271,9 +272,12 @@ fn a_desk_beside_a_server_that_stands_still_keeps_its_rows_and_ends_with_q() {
     };
     let quiet = ["new-session", "-d", "-s", "quiet", "-n", "stands-still"];
     desk.tmux("kovan", &[&quiet[..], &["/bin/cat"]].concat());
+    let second = ["new-session", "-d", "-s", "second", "-n", "beside-it"];
+    desk.tmux("kovan", &[&second[..], &["/bin/cat"]].concat());
     // A session that stays: the server of the screens does not end with the desk.
     desk.tmux("screen", &["new-session", "-d", "-s", "beside", "/bin/cat"]);
-    desk.run("desk", &["-L", "kovan", "desk", "--interactive"]);
+    let args = ["-L", "kovan", "-t", "quiet", "desk", "--interactive"];
+    desk.run("desk", &args);
     // The rail is on the left. The same name stands in the status line of the terminal on the right.
     let row = |shown: &str, state: &str| {
         shown
@@ -296,7 +300,23 @@ fn a_desk_beside_a_server_that_stands_still_keeps_its_rows_and_ends_with_q() {
         assert!(row(shown, ""), "the row has left the rail:\n{shown}");
         row(shown, "STALE")
     });
+    // A pane that is chosen by the search does not open now. The rail names the key that helps, and it does help.
+    let wait_for = |words: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !desk.shown("desk").contains(words) {
+            assert!(Instant::now() < end, "no {words}:\n{}", desk.shown("desk"));
+            thread::sleep(Duration::from_millis(100));
+        }
+    };
+    desk.press("desk", &["/"]);
+    desk.press("desk", &["-l", "beside-it"]);
+    desk.press("desk", &["Enter"]);
+    wait_for("No answer. Try Enter.");
+    assert!(!desk.shown("desk").contains("[second]"));
     desk.signal("-CONT", &pid);
+    desk.press("desk", &["Enter"]);
+    wait_for("[second]");
+    desk.press("desk", &["F9"]);
     desk.eventually_in("desk", "fresh row", |shown| row(shown, "SHELL"));
 
     // Whoever wants to leave gets out, although the server says nothing.
