@@ -86,3 +86,17 @@ copy_file "$bin" "$prefix/bin/kovan" 755
 "$prefix/bin/kovan" --version
 printf 'Licenses and notices in %s\n' "$doc"
 printf 'Installed %s/bin/kovan\nAdd %s/bin to PATH if needed.\n' "$prefix" "$prefix"
+# A grant belongs to one installation. Whoever installs beside another one reads which files stay behind there.
+here=$(cd "$prefix" && pwd -P)
+seen=
+for other in "$(command -v kovan || true)" "${HOME:-}/.local/bin/kovan"; do
+    [[ $other == /*/bin/kovan && -x $other ]] || continue
+    other=$(cd "${other%/bin/kovan}" && pwd -P) || continue
+    [[ $other != "$here" && $other != "$seen" ]] || continue
+    seen=$other stay=
+    for file in operator.toml machine-operator.toml activity.toml; do
+        if [[ -e $other/lib/kovan/$file && ! -e $prefix/lib/kovan/$file ]]; then stay+=" $file"; fi
+    done
+    [[ -z $stay ]] || printf 'Not taken along from %s/lib/kovan:%s\nThe new program does not read them there. Copy what it needs to %s/lib/kovan with cp -p.\n' \
+        "$other" "$stay" "$prefix"
+done
