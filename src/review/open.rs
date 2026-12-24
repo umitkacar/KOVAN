@@ -7,7 +7,7 @@ use super::{
     github::{self, encoded, Repo, DIFF, JSON},
     interactive, output, Leave, Review,
 };
-use crate::i18n::Lang;
+use crate::i18n::{fill, Lang, Msg};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
@@ -132,7 +132,7 @@ fn unseen(view: &Review, files: &[Value]) -> Vec<String> {
 struct Plan {
     host: String,
     repo: String,
-    readers: &'static str,
+    readers: Msg,
     base: String,
     branch: String,
     commit: String,
@@ -144,25 +144,27 @@ struct Plan {
     text: String,
 }
 
-fn list(out: &mut String, name: &str, lines: &[String], count: usize) {
+fn list(out: &mut String, name: &str, lines: &[String], count: usize, lang: Lang) {
     for (n, line) in lines.iter().take(NAMED).enumerate() {
         let name = if n == 0 { name } else { "" };
         let _ = writeln!(out, "  {name:<12} {line}");
     }
     if count > NAMED.min(lines.len()) {
+        let more = (count - NAMED.min(lines.len())).to_string();
         let _ = writeln!(
             out,
-            "  {:<12} and {} more",
+            "  {:<12} {}",
             "",
-            count - NAMED.min(lines.len())
+            fill(Msg::OpenMore.text(lang), &[&more])
         );
     }
 }
 
 impl Plan {
     /// Everything that the yes is for.
-    fn shown(&self, seen: usize, view: &Review) -> String {
-        let mut out = String::from("\nKOVAN · A new pull request. It is not open yet.\n\n");
+    fn shown(&self, seen: usize, view: &Review, lang: Lang) -> String {
+        let word = |key: Msg| key.text(lang);
+        let mut out = format!("\n{}\n\n", word(Msg::OpenNew));
         let sum = |key: &str| {
             self.files
                 .iter()
@@ -171,19 +173,19 @@ impl Plan {
         };
         for (name, value) in [
             (
-                "Repository",
-                format!("{}/{}, {}", self.host, self.repo, self.readers),
+                Msg::OpenRepository,
+                format!("{}/{}, {}", self.host, self.repo, word(self.readers)),
             ),
             (
-                "Into",
+                Msg::OpenInto,
                 format!("{}  <-  {}", clean(&self.base), clean(&self.branch)),
             ),
-            ("Commit", self.commit.clone()),
+            (Msg::OpenCommit, self.commit.clone()),
         ] {
-            let _ = writeln!(out, "  {name:<12} {value}");
+            let _ = writeln!(out, "  {:<12} {value}", word(name));
         }
         let count = usize::try_from(self.count).unwrap_or(usize::MAX);
-        list(&mut out, "Commits", &self.commits, count);
+        list(&mut out, word(Msg::OpenCommits), &self.commits, count, lang);
         let files: Vec<String> = self
             .files
             .iter()
@@ -196,51 +198,51 @@ impl Plan {
                 )
             })
             .collect();
-        list(&mut out, "Files", &files, files.len());
+        list(&mut out, word(Msg::OpenFiles), &files, files.len(), lang);
         let _ = writeln!(
             out,
             "  {:<12} +{} -{}",
-            "Together",
+            word(Msg::OpenTogether),
             sum("additions"),
             sum("deletions")
         );
-        let _ = writeln!(
-            out,
-            "  {:<12} {}",
-            "Draft",
-            if self.draft { "yes" } else { "no" }
-        );
-        let _ = writeln!(out, "  {:<12} {}", "Title", self.title);
+        let draft = if self.draft {
+            Msg::OpenIsDraft
+        } else {
+            Msg::OpenNoDraft
+        };
+        let _ = writeln!(out, "  {:<12} {}", word(Msg::OpenDraft), word(draft));
+        let _ = writeln!(out, "  {:<12} {}", word(Msg::OpenTitle), self.title);
+        let text = word(Msg::OpenText);
         if self.text.is_empty() {
-            let _ = writeln!(out, "  {:<12} (none)", "Text");
+            let _ = writeln!(out, "  {text:<12} {}", word(Msg::OpenNoText));
         }
         for (n, line) in self.text.lines().enumerate() {
-            let _ = writeln!(out, "  {:<12} | {line}", if n == 0 { "Text" } else { "" });
+            let _ = writeln!(out, "  {:<12} | {line}", if n == 0 { text } else { "" });
         }
         out.push('\n');
         if seen < view.lines.len() {
-            let _ = writeln!(
-                out,
-                "You have looked at lines 1 to {seen} of {}.",
-                view.lines.len()
-            );
+            let numbers = [seen.to_string(), view.lines.len().to_string()];
+            let line = fill(word(Msg::OpenSeen), &numbers.each_ref().map(String::as_str));
+            let _ = writeln!(out, "{line}");
         }
         let hidden = unseen(view, &self.files);
         if !hidden.is_empty() {
-            let _ = writeln!(
-                out,
-                "{} {} in it whose lines you have not seen, because GitHub does not show them: {}{}",
-                hidden.len(),
-                if hidden.len() == 1 { "file is" } else { "files are" },
-                hidden[..hidden.len().min(5)].join(", "),
-                if hidden.len() > 5 { ", ..." } else { "" }
-            );
+            let key = if hidden.len() == 1 {
+                Msg::OpenUnseenOne
+            } else {
+                Msg::OpenUnseen
+            };
+            let mut names = hidden[..hidden.len().min(5)].join(", ");
+            if hidden.len() > 5 {
+                names.push_str(", ...");
+            }
+            let line = fill(word(key), &[&hidden.len().to_string(), &names]);
+            let _ = writeln!(out, "{line}");
         }
         if self.files.len() >= FILES {
-            let _ = writeln!(
-                out,
-                "GitHub names {FILES} files at most, so there may be more in it than you have seen."
-            );
+            let line = fill(word(Msg::OpenLimit), &[&FILES.to_string()]);
+            let _ = writeln!(out, "{line}");
         }
         out
     }
@@ -372,9 +374,9 @@ fn plan(wish: &Wish<'_>) -> io::Result<(Plan, Repo)> {
         .unwrap_or_default();
     let plan = Plan {
         readers: match about["visibility"].as_str() {
-            Some("PRIVATE") => "private: only the people who were let in can read it",
-            Some("INTERNAL") => "internal: everybody in the organization can read it",
-            _ => "public: everybody can read it",
+            Some("PRIVATE") => Msg::OpenPrivate,
+            Some("INTERNAL") => Msg::OpenInternal,
+            _ => Msg::OpenPublic,
         },
         title: match wish.title {
             Some(text) => title(text)?,
@@ -405,16 +407,14 @@ fn plan(wish: &Wish<'_>) -> io::Result<(Plan, Repo)> {
     Ok((plan, repo))
 }
 
-fn yes() -> io::Result<bool> {
+fn yes(lang: Lang) -> io::Result<bool> {
     use rustix::termios::{tcflush, QueueSelector};
-    let words: &[&str] = match Lang::from_env() {
-        Lang::Tr => &["yes", "evet"],
+    let words: &[&str] = match lang {
+        Lang::Tr => &["evet", "yes"],
         Lang::En => &["yes"],
     };
-    print!(
-        "Open this pull request? Type {} and press Enter: ",
-        words.join(" or ")
-    );
+    let named = words.join(Msg::OpenOr.text(lang));
+    print!("{}", fill(Msg::OpenQuestion.text(lang), &[&named]));
     io::stdout().flush()?;
     // Whatever was typed before the question stood there is no answer to it.
     tcflush(io::stdin(), QueueSelector::IFlush)?;
@@ -430,22 +430,24 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
             "a pull request is opened by a person at a terminal",
         ));
     }
-    let nothing = || io::Error::other("nothing was opened");
+    let lang = Lang::from_env();
+    let nothing = || io::Error::other(Msg::OpenNothing.text(lang));
     let (plan, repo) = plan(&wish)?;
     let range = format!("compare/{}...{}", encoded(&plan.base), plan.commit);
     let diff = repo.get(&range, DIFF)?.good("the difference")?;
     let heading = format!(
-        "NOT OPEN YET   {}   {} <- {}",
+        "{}   {}   {} <- {}",
+        Msg::OpenNotYet.text(lang),
         plan.repo,
         clean(&plan.base),
         clean(&plan.branch)
     );
     let view = Review::patch(heading, &diff.body)?;
-    let Some(seen) = interactive(&view, Leave::GoOn)? else {
+    let Some(seen) = interactive(&view, Leave::GoOn, lang)? else {
         return Err(nothing());
     };
-    print!("{}", plan.shown(seen, &view));
-    if !yes()? {
+    print!("{}", plan.shown(seen, &view, lang));
+    if !yes(lang)? {
         return Err(nothing());
     }
     // The yes was for this commit.
@@ -466,13 +468,57 @@ pub(super) fn run(args: &[&str]) -> io::Result<()> {
         &opened["number"],
         clean(opened["html_url"].as_str().unwrap_or_default()),
     );
-    println!("Open: {number}  {url}");
+    let number = number.to_string();
+    println!("{}", fill(Msg::OpenDone.text(lang), &[&number, &url]));
     if opened["head"]["sha"] != json!(plan.commit) {
         return Err(io::Error::other(format!(
             "somebody pushed in that moment. The request holds a commit that nobody has read here: {}",
             clean(opened["head"]["sha"].as_str().unwrap_or("unknown"))
         )));
     }
-    println!("Comments for the agent that wrote it: kovan review --pr {number} --comments --wait");
+    println!("{}", fill(Msg::OpenComments.text(lang), &[&number]));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::untranslated;
+
+    #[test]
+    fn everything_above_the_question_has_both_languages() {
+        let plan = |readers, draft, text: &str, files: usize| Plan {
+            host: "github.com".into(),
+            repo: "ada/garden".into(),
+            readers,
+            base: "main".into(),
+            branch: "work".into(),
+            commit: "a1b2".into(),
+            commits: vec!["Water".into()],
+            count: 40,
+            files: (0..files)
+                .map(|n| json!({"filename": format!("f{n}"), "additions": 2, "deletions": 1}))
+                .collect(),
+            draft,
+            title: "Water".into(),
+            text: text.into(),
+        };
+        let view = Review::patch(String::new(), b"+one\n+two\n").unwrap();
+        let names = [
+            "github", "com", "ada", "garden", "main", "work", "Water", "pull", "request",
+        ];
+        for plan in [
+            plan(Msg::OpenPublic, true, "", 1),
+            plan(Msg::OpenPrivate, false, "Water", 2),
+            plan(Msg::OpenInternal, false, "", FILES),
+        ] {
+            let en = plan.shown(1, &view, Lang::En);
+            let tr = plan.shown(1, &view, Lang::Tr);
+            let mut left = untranslated(&en, &tr, &names);
+            // Two names that are the same in both.
+            left.retain(|word| word != "Commit" && word != "GitHub");
+            assert_eq!(left, [""; 0], "{en}\n{tr}");
+            assert_eq!(en.lines().count(), tr.lines().count());
+        }
+    }
 }

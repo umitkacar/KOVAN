@@ -167,9 +167,18 @@ def opening():
         if code != 1 or posts() or "nothing was opened" not in shown:
             fail(name, code, posts(), shown)
     scene()
-    code, shown = terminal("--open", "--draft", keys=[(VIEW, "q"), (QUESTION, "evet\r")], env={"KOVAN_LANGUAGE": "tr"})
+    turkish = {"env": {"KOVAN_LANGUAGE": "tr"}}
+    code, shown = terminal("--open", "--draft", keys=[("Devam", "q"), ("Enter'a basın: ", "evet\r")], **turkish)
     if code != 0 or [one["sent"]["draft"] for one in posts()] != [True]:
         fail(code, shown)
+    for word in ("HENÜZ AÇILMADI", "herkese açık: herkes okuyabilir", "Taslak       evet", "evet ya da yes yazıp",
+                 "Açıldı: 17  https://github.com/ada/garden/pull/17"):
+        if word not in shown:
+            fail(word, "is not on the Turkish screen:", shown)
+    scene()
+    code, shown = terminal("--open", keys=[("Devam", "q"), ("Enter'a basın: ", "hayır\r")], **turkish)
+    if code != 1 or posts() or "hiçbir şey açılmadı" not in shown:
+        fail(code, posts(), shown)
 
     # Somebody pushes while the person reads, or in the very moment of the opening.
     other = "f" * 40
