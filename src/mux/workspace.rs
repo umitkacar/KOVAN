@@ -614,9 +614,8 @@ impl Instance {
         let taken = snapshot(&self.server)?;
         let name = self.name(session);
         let file = path(&self.server, &name)?;
-        let layout = taken.data.clone();
-        store(&mut None, &file, name, taken.data, |_| true)?;
-        agents::write(&file, &layout, taken.seats, made::here(), Some(session))
+        agents::write(&file, &taken.data, taken.seats, made::here(), Some(session))?;
+        store(&mut None, &file, name, taken.data, |_| true).map(drop)
     }
 
     pub(super) fn socket(&self) -> &str {
@@ -995,13 +994,17 @@ impl AutoCheckpoint {
         let taken = snapshot(&self.instance.server)?;
         let file = path(&self.instance.server, &name)?;
         let instance = &self.instance;
-        let layout = taken.data.clone();
-        let written = store(&mut self.saved, &file, name, taken.data, |old| {
+        // First who sat there, then the layout: a server can end between the two. A failure here is no missed save.
+        let _ = agents::write(
+            &file,
+            &taken.data,
+            taken.seats,
+            made::here(),
+            Some(&session),
+        );
+        store(&mut self.saved, &file, name, taken.data, |old| {
             instance.claimed(old)
-        })?;
-        // An agent comes or goes without a change of the layout. The layout is safe here, so a failure is no missed save.
-        let _ = agents::write(&file, &layout, taken.seats, made::here(), Some(&session));
-        Ok(written)
+        })
     }
 }
 
