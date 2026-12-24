@@ -311,7 +311,7 @@ kovan hook claude|codex
 kovan hook --print claude|codex
 ```
 
-The first form is called by a hook of the agent, inside its pane. It reads one hook document (JSON, at most 4 MiB) from stdin and updates one record on the pane, `@kovan-hook`. The record holds numbers and fixed words: no prompt, answer, tool name, path or provider ID. An agent waits for its hooks, so the command prints nothing, ends after 200 ms at the latest and exits 0 for each document, also for one it does not know. It records nothing when the agent process of the pane is not one of its own ancestors. Linux only for now. <!-- src/mux/hook.rs -->
+The first form is called by a hook of the agent, inside its pane. It reads one hook document (JSON, at most 4 MiB) from stdin and updates one record on the pane, `@kovan-hook`. The record holds numbers and fixed words: no prompt, answer, tool name, path or provider ID. An agent waits for its hooks, so the command prints nothing, ends after 200 ms at the latest and exits 0 for each document, also for one it does not know. It records nothing when the agent process of the pane is not one of its own ancestors. <!-- src/mux/hook.rs -->
 
 `--print` shows the settings a person would add. It writes nothing. `snapshot` joins the record with the screen. [Live events](live-events.md) has the rules, the mapping and what was measured.
 

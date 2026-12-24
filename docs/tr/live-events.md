@@ -62,7 +62,8 @@ Linux'ta, Claude Code 2.1.354 ve Codex 0.179.0 ile, 20 kısa senaryoda ölçüld
 | Tur açık | `working` | `hook_turn_open` ya da ekranınki |
 | Tur açık; ama yazı alanı hazır, pencere 3 saniyedir bir şey yazmadı ve açık bir araçtan kalma süreç ajanın altında yaşamıyor | `idle` | ekranınki |
 | Tur 1 saniyeden uzun süre önce bitti, ekranda ise iş görünüyor | ekranın söylediği: bir tur kendiliğinden başlayabilir | ekranınki |
-| Claude son `Stop` olayında bir alt ajan saydı ya da komut saydı ve ajanın altında hâlâ bir şey çalışıyor | `working`, `work_mode` `background` | `hook_background_work` |
+| Claude son `Stop` olayında bir alt ajan ya da süreci olmayan bir görev saydı. Yanındaki bir kabuk bir şeyi değiştirmez | `working`, `work_mode` `waiting` | `hook_helpers_work` |
+| Claude yalnızca komut saydı ve ajanın altında hâlâ bir şey çalışıyor | `working`, `work_mode` `background` | `hook_background_work` |
 | Codex bir komutu çalışır bıraktı ve o zamandan kalma bir süreç altında yaşıyor | aynısı | `hook_background_work` |
 | Aynısı, ama süreç ötekilerden ayırt edilemiyor | `unknown` | `hook_background_not_certain` |
 | Başka her şey | ekranın söylediği | ekranınki |
@@ -107,4 +108,4 @@ Bunu kimin bitirebileceği ilk bilgiden anlaşılır: aracı süreci, soruyu ins
 - macOS bir sürecin başlangıcını olayların saatine göre değil takvime göre verir. Bir aracın programları başlangıçlarına göre bulunur; araç çalışırken bilgisayarın saati değiştirilirse o araç bitmiş görünebilir.
 - Denenmeyenler: API hatası, dakikalarca çalışan bir araç, Codex'te alt ajanlar, kendiliğinden sıkıştırma.
 
-<!-- en: 2745602afea5 -->
+<!-- en: 780a4500be10 -->
