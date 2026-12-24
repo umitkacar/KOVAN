@@ -135,14 +135,15 @@ catalog! {
     HintComposer => " ? Composer unconfirmed", " ? Giriş doğrulanamadı";
     HintObserver => " Read only · F9 Menu · / Find", " Salt okunur · F9 Menü · / Ara";
     HintMonitor => " / Find ? Keys q Exit Read only", " / Ara ? Tuşlar q Çık Salt okunur";
+    HintNeeds => " Needs you   Esc All", " Sizi bekleyenler   Esc Hepsi";
     EscClear => "  Esc clear", "  Esc sil";
     PickerNew => " New", " Yeni";
     // The keys of the rail, behind `?`: a key and what it does, one pair in a line.
-    RailHelp => "KEYS   ? closes\n↑↓ jk\tSelect\nEnter\tOpen, type there\nF9 F10\tList / terminal\n/\tSearch\nEsc\tClear search\nr\tRefresh now\n?\tThese keys\nq\tClose the desk",
-        "TUŞLAR   ? kapatır\n↑↓ jk\tSeç\nEnter\tAç, orada yaz\nF9 F10\tListe / terminal\n/\tAra\nEsc\tAramayı temizle\nr\tŞimdi yenile\n?\tBu tuşlar\nq\tMasayı kapat";
-    RailHelpRead => "KEYS   ? closes\n↑↓ jk\tSelect\n/\tSearch\nEsc\tClear search\nr\tRefresh now\n?\tThese keys\nq\tClose the desk",
-        "TUŞLAR   ? kapatır\n↑↓ jk\tSeç\n/\tAra\nEsc\tAramayı temizle\nr\tŞimdi yenile\n?\tBu tuşlar\nq\tMasayı kapat";
-    RailHelpAgent => "n\tNew agent beside it", "n\tYanına yeni ajan";
+    RailHelp => "KEYS   ? closes\n↑↓ jk\tSelect\nEnter\tOpen, type there\nF9 F10\tList / terminal\n/\tSearch\nEsc\tClear, show all\nn\tNeeds you\nr\tRefresh now\n?\tThese keys\nq\tClose the desk",
+        "TUŞLAR   ? kapatır\n↑↓ jk\tSeç\nEnter\tAç, orada yaz\nF9 F10\tListe / terminal\n/\tAra\nEsc\tTemizle, hepsi\nn\tSizi bekleyen\nr\tŞimdi yenile\n?\tBu tuşlar\nq\tMasayı kapat";
+    RailHelpRead => "KEYS   ? closes\n↑↓ jk\tSelect\n/\tSearch\nEsc\tClear, show all\nn\tNeeds you\nr\tRefresh now\n?\tThese keys\nq\tClose the desk",
+        "TUŞLAR   ? kapatır\n↑↓ jk\tSeç\n/\tAra\nEsc\tTemizle, hepsi\nn\tSizi bekleyen\nr\tŞimdi yenile\n?\tBu tuşlar\nq\tMasayı kapat";
+    RailHelpAgent => "N\tNew agent beside it", "N\tYanına yeni ajan";
     RailHelpMachines => "1–9\tJump to a machine\nc C a\tFold / all / open", "1–9\tMakineye atla\nc C a\tKatla / hepsi / aç";
     // What was typed after `kovan` and is no command.
     NoCommand => "`{}` is no command of KOVAN", "`{}` bir KOVAN komutu değil";
