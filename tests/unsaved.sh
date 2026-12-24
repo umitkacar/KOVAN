@@ -57,8 +57,32 @@ sees many '/ Find' 70
 [[ $(told many) == 'many: saved, last change written just now' ]] || fail "$(told many)"
 chmod 0755 "$root/state/kovan"
 sees many 'Not saved' 100
+# The folder itself is the fault, and every session is still in the list.
+[[ $(told many) == 'many: NOT SAVED: expected private state directory' ]] || fail "$(told many)"
+[[ $(told small) == 'small: NOT SAVED: expected private state directory' ]] || fail "$(told small)"
+[[ $(told bare) == 'bare: NOT SAVED: no sidebar is open in it' ]] || fail "$(told bare)"
 chmod 0700 "$root/state/kovan"
-[[ $(told many) == 'many: NOT SAVED: expected private state directory, last change written '* ]] || fail "$(told many)"
 sees many '/ Find' 70
 [[ $(told many) == 'many: saved, '* ]] || fail "$(told many)"
+sees small '/ Find' 70
 echo 'PASS  the word goes with the next good save and comes back when saves fail again'
+
+# Switched off by the person: the list says so, the sidebar does not complain, and only the first sidebar decides for a session.
+tmux -S "$sock" new-session -d -s off -x 120 -y 30 /bin/cat
+names+=" off"
+KOVAN_CHECKPOINTS=off "$bin" -S "$sock" -t off open
+for _ in $(seq 100); do
+    [[ $(told off) != 'off: NOT SAVED: switched off by KOVAN_CHECKPOINTS=off' ]] || break
+    sleep 0.1
+done
+[[ $(told off) == 'off: NOT SAVED: switched off by KOVAN_CHECKPOINTS=off' ]] || fail "$(told off)"
+sees off '/ Find' 5
+tmux -S "$sock" new-window -t '=small:' /bin/cat
+KOVAN_CHECKPOINTS=off "$bin" -S "$sock" -t small open
+for _ in $(seq 100); do
+    [[ $(tmux -S "$sock" show-options -pqv -t "$(side small)" @kovan-unsaved) != switched* ]] || break
+    sleep 0.1
+done
+[[ $(tmux -S "$sock" show-options -pqv -t "$(side small)" @kovan-unsaved) == switched* ]] || fail 'the second sidebar is not off'
+[[ $(told small) == 'small: saved, '* ]] || fail "$(told small)"
+echo 'PASS  a switched-off sidebar is named, and a second one does not speak for the first'

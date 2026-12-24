@@ -1525,6 +1525,9 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
+            if workspace::disabled() {
+                workspace::switched_off(&mux, id);
+            }
             let mut saver = (!workspace::disabled())
                 .then(|| workspace::Instance::of(&mux, sid))
                 .flatten()

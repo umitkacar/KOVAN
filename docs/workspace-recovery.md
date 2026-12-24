@@ -53,7 +53,7 @@ Each tmux server writes under its own name, `auto-HASH-START-PID-SESSION` (HASH 
 kovan -S SOCKET recover-workspace auto-1a2b3c4d-1766000000-4242-main recovered
 ```
 
-A successful recovery retires the automatic checkpoint it used, unless a folder was missing. The same first start of a new server keeps the checkpoints of the three most recent earlier servers per socket and any checkpoint younger than a week; older ones, and partial files older than an hour, are removed. A later `kovan start` on that server removes nothing. Names starting with `auto-` are reserved: `save-workspace` refuses them.
+A successful recovery retires the automatic checkpoint it used, unless a folder was missing or a pane closed at once. The same first start of a new server keeps the checkpoints of the three most recent earlier servers per socket and any checkpoint younger than a week; older ones, and partial files older than an hour, are removed. A later `kovan start` on that server removes nothing. Names starting with `auto-` are reserved: `save-workspace` refuses them.
 
 The same limits as a manual checkpoint apply.
 
@@ -69,7 +69,7 @@ review: NOT SAVED: more than 64 windows, last change written 3 h ago
 notes: NOT SAVED: no sidebar is open in it
 ```
 
-An age of hours is no fault: the file is only written when something changed. A sidebar of an older KOVAN gives no reason; close it and open it again after an update. A sidebar with `KOVAN_CHECKPOINTS=off` reads **no save yet** here, or shows the age of the last file.
+An age of hours is no fault: the file is only written when something changed. A sidebar of an older KOVAN gives no reason; close it and open it again after an update. A sidebar with `KOVAN_CHECKPOINTS=off` is named here as switched off; its own last row stays as it is.
 
 ## Inspect and clean automatic checkpoints
 
@@ -113,7 +113,7 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. Reopen agents yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
+Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen agents yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
 
 The checkpoint format targets the bundled tmux 3.8a layout. Use at most 64 windows and 32 work panes per window with one optional leftmost sidebar. The file limit is 4 MiB. The current tests cover tiled panes. Floating panes and linked windows have no fidelity guarantee.
 

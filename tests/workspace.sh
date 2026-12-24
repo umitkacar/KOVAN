@@ -98,3 +98,21 @@ fi
 got=$(tmux -S "$three" list-panes -s -t '=again:' -F '#{window_index}|#{pane_current_path}|#{@kovan-task}|#{@kovan-name}' | paste -sd ' ' -)
 [[ $got == "$expected" ]] || fail "$got"
 echo 'PASS  line breaks, separators and a hidden folder in one pane: every pane is saved and comes back'
+
+# Startup files that end the shell: the panes close, so the automatic checkpoint stays and the command fails.
+# One pane beside a sidebar, and a shell that lives for half a second: the rebuilding itself meets no fault.
+echo 'sleep 0.5; exit 0' > "$root/.bash_profile"
+ends="$root/ends"
+trap 'if [[ -S $new ]]; then for s in review third; do tmux -S "$new" kill-session -t "=$s" || true; done; fi; if [[ -S $mine ]]; then tmux -S "$mine" kill-session -t "=own" || true; fi; if [[ -S $three ]]; then for s in rows again; do tmux -S "$three" kill-session -t "=$s" || true; done; fi; if [[ -S $ends ]]; then for s in keeper lost back; do tmux -S "$ends" kill-session -t "=$s" 2>/dev/null || true; done; fi' EXIT
+tmux -S "$ends" -f /dev/null new-session -d -s keeper -x 120 -y 30 -c "$root" /bin/cat
+"$bin" -S "$ends" -t keeper open
+"$bin" -S "$ends" -t keeper save-workspace one
+cp -p "$XDG_STATE_HOME/kovan/workspace-v1-one.json" "$XDG_STATE_HOME/kovan/workspace-v1-auto-one.json"
+if "$bin" -S "$ends" recover-workspace auto-one lost > "$root/said" 2>&1; then fail "a recovery without its panes succeeded: $(<"$root/said")"; fi
+grep -qF '0 of 1 panes are still open in lost.' "$root/said" || fail "$(<"$root/said")"
+[[ -e $XDG_STATE_HOME/kovan/workspace-v1-auto-one.json ]] || fail "the checkpoint is gone: $(<"$root/said")"
+mv "$root/.bash_profile" "$root/profile.off"
+"$bin" -S "$ends" recover-workspace auto-one back > "$root/said"
+grep -qF 'The automatic checkpoint auto-one is retired.' "$root/said" || fail "$(<"$root/said")"
+[[ ! -e $XDG_STATE_HOME/kovan/workspace-v1-auto-one.json ]] || fail 'the used checkpoint was kept'
+echo 'PASS  a shell that ends at once costs no checkpoint'
