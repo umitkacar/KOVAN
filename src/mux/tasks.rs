@@ -41,8 +41,12 @@ impl Mux {
                         id: row.id,
                         name: row.name,
                         window: row.window,
-                        state: super::home::activity::label(&row.state, row.activity.work_mode)
-                            .into(),
+                        // The same word as in the sidebar and on the desk.
+                        state: if row.agent.is_none() && row.state == "unknown" {
+                            "shell".into()
+                        } else {
+                            super::home::activity::label(&row.state, row.activity.work_mode).into()
+                        },
                         task,
                         lane,
                     }

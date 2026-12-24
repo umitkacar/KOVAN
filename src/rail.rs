@@ -173,6 +173,7 @@ struct Rail {
     notice: Option<String>,
     zoom_hint: bool,
     agents: Vec<String>,
+    help: bool,
     picker: Option<(String, usize)>, // Pane key the picker was opened on, highlighted agent
 }
 
@@ -356,7 +357,7 @@ impl Rail {
     }
 
     fn click(&mut self, x: usize, y: usize, l: Layout) -> Action {
-        if self.picker.take().is_some() {
+        if self.picker.take().is_some() || std::mem::take(&mut self.help) {
             return Action::Redraw;
         }
         if (1..l.first).contains(&y) {
@@ -414,6 +415,10 @@ impl Rail {
             }
             return Action::Redraw;
         }
+        // The page of keys goes with any key, and that key does nothing else.
+        if std::mem::take(&mut self.help) {
+            return Action::Redraw;
+        }
         let last = self.visible.len().saturating_sub(1);
         match k.code {
             Esc => {
@@ -454,6 +459,7 @@ impl Rail {
                     .filter(|item| !item.key.is_empty())
                     .map(|item| (item.key.clone(), 0));
             }
+            Char('?') => self.help = true,
             Char('q') => return Action::Quit,
             Char('r') => return Action::Refresh,
             Char('/') => {
@@ -470,6 +476,26 @@ impl Rail {
             _ => {}
         }
         Action::Redraw
+    }
+
+    /// The page of keys: only those that do something in this rail.
+    fn help_lines(&self) -> Vec<(&'static str, &'static str)> {
+        let mut pages = vec![if self.read_only {
+            Msg::RailHelpRead
+        } else {
+            Msg::RailHelp
+        }];
+        if !self.read_only && !self.agents.is_empty() {
+            pages.push(Msg::RailHelpAgent);
+        }
+        if !self.machines.is_empty() {
+            pages.push(Msg::RailHelpMachines);
+        }
+        pages
+            .into_iter()
+            .flat_map(|page| page.text(self.lang).lines())
+            .map(|line| line.split_once('\t').unwrap_or((line, "")))
+            .collect()
     }
 
     fn draw(&mut self, out: &mut Vec<u8>, l: Layout) -> io::Result<()> {
@@ -579,7 +605,7 @@ impl Rail {
                         self.lines.len()
                     )
                 } else if available >= 19 {
-                    format!("  {} {}", self.visible.len(), t(Msg::Panes))
+                    format!("  {}", crate::i18n::panes(self.visible.len(), lang))
                 } else {
                     String::new()
                 };
@@ -639,6 +665,15 @@ impl Rail {
                         navigation_hint(lang, w)
                     };
                     put(hint, w, MUTED, SLATE, false)?;
+                }
+            } else if self.help {
+                match self.help_lines().get(y - l.first) {
+                    Some((title, "")) => put(&format!(" {title}"), w, HONEY, SLATE, true)?,
+                    Some((key, does)) => {
+                        put(&format!(" {key}"), 8, HONEY, NIGHT, true)?;
+                        put(does, w, INK, NIGHT, false)?;
+                    }
+                    None => put("", w, MUTED, NIGHT, false)?,
                 }
             } else {
                 match self.lines.get(self.top + y - l.first) {
@@ -1242,6 +1277,52 @@ mod tests {
             assert_eq!(r.current().unwrap().key, "desk/0");
         }
         assert_eq!(r.layout(25, 4, true).first, 1);
+    }
+
+    #[test]
+    fn the_question_mark_shows_only_the_keys_that_work_here() {
+        for lang in [Lang::En, Lang::Tr] {
+            let mut r = Rail {
+                lang,
+                agents: vec!["claude".into()],
+                ..Default::default()
+            };
+            r.replace(Ok(vec![item("A", "$1/%1", true)]));
+            let shown = |r: &mut Rail, rows| {
+                let mut frame = vec![];
+                r.draw(&mut frame, Layout::new(21, rows, false)).unwrap();
+                plain(&frame).join("\n")
+            };
+            assert!(matches!(key(&mut r, KeyCode::Char('?')), Action::Redraw));
+            let page = shown(&mut r, 24);
+            let new = Msg::RailHelpAgent.text(lang).split('\t').nth(1).unwrap();
+            assert!(page.contains("F9 F10"), "{page}");
+            assert!(page.contains(&new[..8]), "{page}");
+            shown(&mut r, 3);
+            // The key that closes the page does nothing else, also not q.
+            assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Redraw));
+            assert!(!shown(&mut r, 24).contains("F9 F10"));
+            key(&mut r, KeyCode::Char('?'));
+            assert!(matches!(
+                r.click(5, 2, Layout::new(21, 24, false)),
+                Action::Redraw
+            ));
+            assert!(!r.help);
+            // In search it is a sign like any other.
+            key(&mut r, KeyCode::Char('/'));
+            key(&mut r, KeyCode::Char('?'));
+            assert!(!r.help && r.query == "?");
+            key(&mut r, KeyCode::Esc);
+            // Who may only look reads no key that types or starts something.
+            r.read_only = true;
+            let keys: Vec<_> = r.help_lines().iter().map(|line| line.0).collect();
+            assert!(
+                !keys
+                    .iter()
+                    .any(|k| k.contains("F9") || *k == "n" || *k == "Enter"),
+                "{keys:?}"
+            );
+        }
     }
 
     #[test]

@@ -6,6 +6,10 @@
 - **The iTerm2 front end takes the same ssh.** It asks KOVAN which one that is, so the rule stands in one place. A kovan that it finds by PATH lies outside of the present folder as well; the one recorded at the installation still comes first.
 - **`kovan review` shows a submodule by the commit that is recorded for it**, and starts no git in there. For the changes inside, run it in the submodule. It lets git fetch nothing: when an object is missing, it says so.
 - **A resting Codex in a narrow pane is idle.** When it has warnings of its own to show, Codex leaves out the hint for its shortcuts there, for example in a window of 80 columns beside the sidebar. KOVAN read such a pane as unknown, so nothing was said when Codex had finished.
+- **A wrong command says what was wrong.** `kovan lunch` answered with 58 lines of help, and the word that was wrong was not among them. Now KOVAN names it, asks whether you meant `launch`, and shows only the lines of a command that was written wrongly.
+- **The keys of the desk.** `?` in the rail shows the keys that work there. Among them is one that stood nowhere: **n** starts an agent beside the selected pane. [Desk rail](docs/keyboard.md#desk-rail)
+- **The way into the sidebar stands on the screen.** The last line of a session names `Ctrl-b ←`. A session that runs already gets the line with the next `kovan start NAME`.
+- **One word for one thing.** A plain shell is SHELL on the task board, too, where it read UNKNOWN, and one pane is no longer "1 panes".
 
 ## 0.9.0-alpha.7 · distribution candidate
 

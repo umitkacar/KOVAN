@@ -167,33 +167,90 @@ fn help(lang: crate::i18n::Lang) -> &'static str {
 /// Commands that print their own `--help`.
 const OWN_HELP: [&str; 6] = ["demo", "inbox", "flow", "machines", "review", "check-up"];
 
+/// The command words that one line of HELP documents.
+fn commands_of(line: &str) -> Vec<&str> {
+    let mut words = line.split_whitespace();
+    if words.next() != Some("kovan") {
+        return vec![];
+    }
+    let mut in_option = false;
+    while let Some(word) = words.next() {
+        if in_option || word.starts_with('[') {
+            in_option = !word.ends_with(']');
+        } else if matches!(word, "-L" | "-S" | "-t") {
+            words.next();
+        } else if word.starts_with('-') || word.starts_with(|c: char| !c.is_ascii()) {
+            return vec![];
+        } else {
+            // `kovan accept ID | cancel ID` documents two commands on one line.
+            let rest: Vec<&str> = words.collect();
+            let second = rest.windows(2).filter(|pair| pair[0] == "|");
+            return std::iter::once(word)
+                .chain(second.map(|pair| pair[1]))
+                .collect();
+        }
+    }
+    vec![]
+}
+
 /// The HELP lines whose command word is `command`, for `COMMAND --help`.
 fn command_help(command: &str) -> Option<String> {
     let lines: Vec<&str> = help(crate::i18n::Lang::from_env())
         .lines()
-        .filter(|line| {
-            let mut words = line.split_whitespace();
-            if words.next() != Some("kovan") {
-                return false;
-            }
-            let mut in_option = false;
-            while let Some(word) = words.next() {
-                if in_option || word.starts_with('[') {
-                    in_option = !word.ends_with(']');
-                } else if matches!(word, "-L" | "-S" | "-t") {
-                    words.next();
-                } else if word.starts_with('-') {
-                    return false;
-                } else {
-                    // `kovan accept ID | cancel ID` documents two commands on one line.
-                    let rest: Vec<&str> = words.collect();
-                    return word == command || rest.windows(2).any(|pair| pair == ["|", command]);
-                }
-            }
-            false
-        })
+        .filter(|line| commands_of(line).contains(&command))
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The command that was probably meant: one with at most two letters added, left out, changed or swapped.
+fn nearest(typed: &str) -> Option<&'static str> {
+    HELP.lines()
+        .filter(|line| line.starts_with("  kovan "))
+        .flat_map(commands_of)
+        .filter(|name| name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
+        .map(|name| (steps(typed, name), name))
+        .filter(|(steps, name)| *steps <= 2 && *steps * 2 < name.len())
+        .min_by_key(|(steps, _)| *steps)
+        .map(|(_, name)| name)
+}
+
+fn steps(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().take(40).collect(), b.chars().collect());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let change = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut least = change.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
+/// What was typed and is none of KOVAN's: which word it was, and where to go from there. The whole help would push that out of
+/// the window.
+fn not_a_command(args: &[&str]) -> io::Error {
+    let lang = crate::i18n::Lang::from_env();
+    let said = |msg: crate::i18n::Msg, values: &[&str]| crate::i18n::fill(msg.text(lang), values);
+    use crate::i18n::Msg;
+    let typed = clean(args.first().copied().unwrap_or_default());
+    let mut lines = vec![];
+    if let Some(usage) = args.first().and_then(|command| command_help(command)) {
+        lines.push(said(Msg::WrongWords, &[&typed]));
+        lines.push(usage);
+    } else {
+        lines.push(said(Msg::NoCommand, &[&typed]));
+        if let Some(near) = nearest(&typed) {
+            lines.push(said(Msg::DidYouMean, &[near]));
+        }
+    }
+    lines.push(Msg::AllCommands.text(lang).to_owned());
+    io::Error::other(lines.join("\n"))
 }
 
 /// What runs in a pane (#69). It is recognised from the process, never derived from `state`, and
@@ -264,15 +321,18 @@ pub(in crate::mux) fn display_opt<S: serde::Serializer>(
 
 // The managed status line names `kovan open` while the current window has no
 // live sidebar, however that sidebar went away (#41). Nothing is reopened.
+// While it has one, the line names the keys that lead into it, where the window is wide enough for both.
 // A dead pane kept by remain-on-exit still carries the marker and is no sidebar.
 const STATUS_RIGHT: &str = concat!(
-    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},",
+    "#{?#{e|<:#{window_width},80},,#[fg=colour244]Ctrl-b ←  Sidebar   },",
     "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
     "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
 );
 /// The same line in Turkish, for whoever starts the session with Turkish words.
 const STATUS_RIGHT_TR: &str = concat!(
-    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+    "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},",
+    "#{?#{e|<:#{window_width},80},,#[fg=colour244]Ctrl-b ←  Liste   },",
     "#[fg=colour220]kovan open#[fg=colour244]  Liste   }",
     "#[fg=colour244]Ctrl-b d  Ayrıl  #[fg=colour220]%H:%M "
 );
@@ -282,8 +342,20 @@ fn status_right() -> &'static str {
         crate::i18n::Lang::Tr => STATUS_RIGHT_TR,
     }
 }
-// The line written before the hint existed. A resumed session is upgraded only from this exact value.
-const STATUS_RIGHT_BEFORE_HINT: &str = "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ";
+// The lines that KOVAN itself wrote before. A resumed session is upgraded only from one of these exact values.
+const STATUS_RIGHT_BEFORE: [&str; 3] = [
+    "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M ",
+    concat!(
+        "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+        "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
+        "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
+    ),
+    concat!(
+        "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+        "#[fg=colour220]kovan open#[fg=colour244]  Liste   }",
+        "#[fg=colour244]Ctrl-b d  Ayrıl  #[fg=colour220]%H:%M "
+    ),
+];
 const STATUS_RIGHT_LENGTH: &str = "48";
 const STATUS_RIGHT_LENGTH_BEFORE_HINT: &str = "38";
 fn closed_hint() -> &'static str {
@@ -1208,8 +1280,12 @@ impl Mux {
             let fits = ours || length.parse::<u32>().is_ok_and(|cells| cells >= room);
             // Both sides are trimmed: the stored text ends in a space, and whether
             // `query` keeps trailing spaces must not decide the upgrade (#140 defect 8).
-            let before = STATUS_RIGHT_BEFORE_HINT.trim_end();
-            if fits && shown("status-right").is_ok_and(|value| value.trim_end() == before) {
+            let own = |value: &str| {
+                STATUS_RIGHT_BEFORE
+                    .iter()
+                    .any(|before| before.trim_end() == value.trim_end())
+            };
+            if fits && shown("status-right").is_ok_and(|value| own(&value)) {
                 let line = status_right();
                 self.query(&["set-option", "-t", &sid, "status-right", line])?;
                 if ours {
@@ -1643,7 +1719,7 @@ pub fn run() -> io::Result<()> {
                 let _ = mux.query(&["display-message", "-d", "5000", "-t", id, hint]);
             }
         }
-        _ => return Err(io::Error::other(help(crate::i18n::Lang::from_env()))),
+        typed => return Err(not_a_command(typed)),
     }
     Ok(())
 }
@@ -1771,6 +1847,38 @@ mod tests {
     }
     use super::*;
     #[test]
+    fn a_wrong_command_names_itself_and_the_nearest_one() {
+        for (typed, near) in [
+            ("lunch", Some("launch")),
+            ("laucnh", Some("launch")),
+            ("stat", Some("start")),
+            ("dek", Some("desk")),
+            ("inbx", Some("inbox")),
+            ("cancle", Some("cancel")),
+            ("yes", None),
+            ("sidebar", None),
+            ("", None),
+        ] {
+            assert_eq!(nearest(typed), near, "{typed}");
+        }
+        let said = not_a_command(&["lunch", "claude"]).to_string();
+        assert!(
+            said.contains("lunch")
+                && said.contains("kovan launch")
+                && said.contains("kovan --help"),
+            "{said}"
+        );
+        assert!(said.lines().count() <= 3, "{said}");
+        // A right command with wrong words shows its own lines.
+        let said = not_a_command(&["board", "%1"]).to_string();
+        assert!(
+            said.contains("kovan board [--print]") && said.lines().count() <= 4,
+            "{said}"
+        );
+        // Nothing that a terminal would obey comes back.
+        assert!(!not_a_command(&["\x1b[2J\nx"]).to_string().contains('\x1b'));
+    }
+    #[test]
     fn command_help_selects_the_lines_of_one_command() {
         let desk = command_help("desk").unwrap();
         assert_eq!(desk.lines().count(), 5, "{desk}");
@@ -1788,6 +1896,7 @@ mod tests {
         assert!(command_help("cancel")
             .unwrap()
             .contains("accept ID | cancel ID"));
+        assert_eq!(command_help("observe").unwrap().lines().count(), 4);
         assert_eq!(command_help("--version"), None);
         assert_eq!(command_help("nosuch"), None);
     }
