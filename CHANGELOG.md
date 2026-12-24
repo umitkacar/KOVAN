@@ -11,6 +11,7 @@
 - **The way into the sidebar stands on the screen.** The last line of a session names `Ctrl-b ←`. A session that runs already gets the line with the next `kovan start NAME`.
 - **One word for one thing.** A plain shell is SHELL on the task board, too, where it read UNKNOWN, and one pane is no longer "1 panes".
 - **Start an agent from the first screen.** `kovan` offered a shell, SSH and a demo, and no agent. **N** asks which agent, in which folder and with which task, and then shows the preview that `kovan launch` has. Nothing starts before Enter there. [Home](docs/keyboard.md#home)
+- **A launched agent sits in KOVAN, too.** The session that `kovan launch` and **N** make had the bare green row of tmux. It has the last row and the colours of `kovan start`.
 
 ## 0.9.0-alpha.7 · distribution candidate
 

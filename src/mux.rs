@@ -570,6 +570,45 @@ impl Mux {
         ])
     }
 
+    /// The look of a session that KOVAN has made: its own last row, the mouse, and the colours of the focus. The same for
+    /// `kovan start` and `kovan launch`.
+    fn dress(&self, sid: &str, marker: &str) -> io::Result<()> {
+        // One command for all of them: thirteen would be thirteen programs, and a busy computer takes its time for each.
+        let windows = format!("{sid}:");
+        let mut command = vec![];
+        for (key, value) in [
+            ("@kovan-session", marker),
+            ("mouse", "on"),
+            ("status-position", "bottom"),
+            ("status-style", "bg=colour234,fg=colour250"),
+            (
+                "status-left",
+                "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
+            ),
+            ("status-left-length", "36"),
+            ("status-right", status_right()),
+            ("status-right-length", STATUS_RIGHT_LENGTH),
+            ("window-status-current-style", "fg=colour220,bold"),
+            ("window-status-current-format", " #I #W "),
+            ("window-status-format", " #I #W "),
+            ("pane-border-style", "fg=colour238"),
+            ("pane-active-border-style", "fg=colour220"),
+        ] {
+            let inner = key.starts_with("pane-") || key.starts_with("window-");
+            if !command.is_empty() {
+                command.push(";");
+            }
+            command.extend([
+                "set-option",
+                "-t",
+                if inner { &windows } else { sid },
+                key,
+                value,
+            ]);
+        }
+        self.query(&command).map(|_| ())
+    }
+
     fn launch_lock() -> io::Result<DirLock> {
         // Share one kernel lock across copies of the binary. It is released
         // automatically on exit. Never lock a (possibly replaced) executable.
@@ -1157,31 +1196,7 @@ impl Mux {
         let resumed = created.is_err();
         let sid = match created {
             Ok(sid) if valid_id(&sid, '$') => {
-                for (key, value) in [
-                    ("@kovan-session", marker),
-                    ("mouse", "on"),
-                    ("status-position", "bottom"),
-                    ("status-style", "bg=colour234,fg=colour250"),
-                    (
-                        "status-left",
-                        "#[bg=colour220,fg=colour233,bold] KOVAN #[default]  #S  ",
-                    ),
-                    ("status-left-length", "36"),
-                    ("status-right", status_right()),
-                    ("status-right-length", STATUS_RIGHT_LENGTH),
-                    ("window-status-current-style", "fg=colour220,bold"),
-                    ("window-status-current-format", " #I #W "),
-                    ("window-status-format", " #I #W "),
-                    ("pane-border-style", "fg=colour238"),
-                    ("pane-active-border-style", "fg=colour220"),
-                ] {
-                    let target = if key.starts_with("pane-") || key.starts_with("window-") {
-                        format!("{sid}:")
-                    } else {
-                        sid.clone()
-                    };
-                    self.query(&["set-option", "-t", &target, key, value])?;
-                }
+                self.dress(&sid, marker)?;
                 if demo {
                     for (num, title) in [("1", "tests"), ("2", "docs")] {
                         self.query(&[

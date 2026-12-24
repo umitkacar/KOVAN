@@ -47,4 +47,9 @@ done
 folder=$(tmux -L kovan display-message -pt "=$session:" '#{pane_current_path}')
 [[ $folder -ef "$root/project files" ]] || fail
 [[ $(tmux -L kovan list-panes -t "=$session:" -F '#{pane_id}' |wc -l) -eq 2 ]] || fail
+# The same dress as `kovan start`, option for option.
+"$bin" start --detach dressed >/dev/null
+look() { tmux -L kovan show-options -t "=$1:" | grep -v "^default-size "; tmux -L kovan show-options -w -t "=$1:"; }
+[[ $(look "$session") == *' KOVAN '* && $(look "$session") == "$(look dressed)" ]] || fail "$(diff <(look "$session") <(look dressed))"
+tmux -L kovan kill-session -t '=dressed'
 echo 'PASS  cancel, one Enter, private session, exact task label, working directory and sidebar'
