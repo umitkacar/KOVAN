@@ -119,23 +119,36 @@ catalog! {
     MachineOff => "OFF", "YOK";
     // Header, groups and badges.
     Panes => "panes", "panel";
+    PaneOne => "pane", "panel";
     LocalGroup => "Local", "Yerel";
     Job => "JOB", "İŞ";
     Jobs => "JOBS", "İŞ";
     // Bottom line.
-    NavFull => " Enter Open F9 Menu F10 Type / Find q Quit",
-        " Enter Aç F9 Menü F10 Yaz / Ara q Çık";
-    NavKeys => " Enter Open F9/F10 / Find q Quit", " Enter Aç F9/F10 / Ara q Çık";
-    NavFind => " ↵ Open / Find q Quit", " ↵ Aç / Ara q Çık";
+    NavFull => " Enter Open F9 Menu F10 Type / Find ? Keys q Quit",
+        " Enter Aç F9 Menü F10 Yaz / Ara ? Tuşlar q Çık";
+    NavKeys => " Enter Open F9/F10 ? Keys q Quit", " Enter Aç F9/F10 ? Tuşlar q Çık";
+    NavFind => " ↵ Open / Find ? q Quit", " ↵ Aç / Ara ? q Çık";
     NavQuit => " ↵ Open q Quit", " ↵ Aç q Çık";
     NavOpen => " ↵ Open", " ↵ Aç";
     HintLocal => " ◇ Local · unregistered", " ◇ Yerel · kayıt dışı";
     HintFeed => " ? Feed unavailable", " ? Veri akışı yok";
     HintComposer => " ? Composer unconfirmed", " ? Giriş doğrulanamadı";
     HintObserver => " Read only · F9 Menu · / Find", " Salt okunur · F9 Menü · / Ara";
-    HintMonitor => " / Find   q Exit   Read only", " / Ara   q Çık   Salt okunur";
+    HintMonitor => " / Find ? Keys q Exit Read only", " / Ara ? Tuşlar q Çık Salt okunur";
     EscClear => "  Esc clear", "  Esc sil";
     PickerNew => " New", " Yeni";
+    // The keys of the rail, behind `?`: a key and what it does, one pair in a line.
+    RailHelp => "KEYS   ? closes\n↑↓ jk\tSelect\nEnter\tOpen, type there\nF9 F10\tList / terminal\n/\tSearch\nEsc\tClear search\nr\tRefresh now\n?\tThese keys\nq\tClose the desk",
+        "TUŞLAR   ? kapatır\n↑↓ jk\tSeç\nEnter\tAç, orada yaz\nF9 F10\tListe / terminal\n/\tAra\nEsc\tAramayı temizle\nr\tŞimdi yenile\n?\tBu tuşlar\nq\tMasayı kapat";
+    RailHelpRead => "KEYS   ? closes\n↑↓ jk\tSelect\n/\tSearch\nEsc\tClear search\nr\tRefresh now\n?\tThese keys\nq\tClose the desk",
+        "TUŞLAR   ? kapatır\n↑↓ jk\tSeç\n/\tAra\nEsc\tAramayı temizle\nr\tŞimdi yenile\n?\tBu tuşlar\nq\tMasayı kapat";
+    RailHelpAgent => "n\tNew agent beside it", "n\tYanına yeni ajan";
+    RailHelpMachines => "1–9\tJump to a machine\nc C a\tFold / all / open", "1–9\tMakineye atla\nc C a\tKatla / hepsi / aç";
+    // What was typed after `kovan` and is no command.
+    NoCommand => "`{}` is no command of KOVAN", "`{}` bir KOVAN komutu değil";
+    WrongWords => "`{}` is written like this:", "`{}` şöyle yazılır:";
+    DidYouMean => "Did you mean `kovan {}`?", "`kovan {}` mı demek istediniz?";
+    AllCommands => "All commands: kovan --help", "Bütün komutlar: kovan --help";
     PickerKeys => " ↵ Start  Esc Cancel", " ↵ Başlat  Esc İptal";
     // Roster summary and empty states.
     InboxWorking => "working", "ÇALIŞIYOR";
@@ -446,6 +459,12 @@ pub(crate) fn pane_label(state: &str, lang: Lang, cells: usize) -> Option<&'stat
 pub(crate) fn state(state: &str, roomy: bool) -> Option<Msg> {
     let &(_, full, short) = STATES.iter().find(|entry| entry.0 == state)?;
     Some(if roomy { full } else { short })
+}
+
+/// How many panes, in words: one is not many.
+pub(crate) fn panes(count: usize, lang: Lang) -> String {
+    let word = if count == 1 { Msg::PaneOne } else { Msg::Panes };
+    format!("{count} {}", word.text(lang))
 }
 
 /// Puts the values into the braces of a catalog text, one after the other. A value is never read as a text with braces.

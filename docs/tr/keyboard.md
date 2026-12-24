@@ -41,6 +41,8 @@ En sık kullanılan tuşlar. Tüm ekranlar ve ayrıntılar için İngilizce ası
 | **Enter** | Etkileşimli masada seçili terminale odaklan |
 | **/** | Grup, etiket ve durumda ara |
 | **r** | Şimdi yenile (kendiliğinden her iki saniyede) |
+| **n** | Seçili panelin yanında, onun klasöründe yeni ajan: oklarla seçin, **Enter** başlatır, başka her tuş geri döner. Yalnızca `desk --interactive` ile |
+| **?** | Burada çalışan tuşları göster. Her tuş kapatır |
 | **+ - =** | Yazıyı büyüt, küçült, sıfırla (X11'de GNOME Terminal) |
 | **q** | Masayı kapat; kaynak oturumlar çalışmaya devam eder |
 

@@ -149,6 +149,6 @@ tmux -S "$display" kill-session -t '=display' 2>/dev/null || true
 tmux -S "$display" -f /dev/null new-session -d -s display -x 140 -y 32 \
     /usr/bin/env -u TMUX -u TMUX_PANE KOVAN_LANGUAGE=tr "$bin" -S "$source_socket" -t studio desk "${args[@]}"
 wait_text panel || fail "no Turkish pane count"
-wait_text " Ara " || fail "no Turkish rail footer"
+wait_text "Tuşlar" || fail "no Turkish rail footer"
 [[ $(screen) != *" panes"* ]] || fail "English pane count in a Turkish desk"
 echo "PASS  the desk speaks Turkish with KOVAN_LANGUAGE=tr"

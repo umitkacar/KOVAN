@@ -18,7 +18,7 @@
 │▍ Backend                  2 │                                        │
 │   api-tests 1 JOB ● WORKING │                                        │
 │   shell 4      ●     SHELL  │                                        │
-│ F10 Type  · F9 Menu · / Find│                                        │
+│ Enter Open F9/F10 ? Keys    │                                        │
 └─────────────────────────────┴────────────────────────────────────────┘
 ```
 

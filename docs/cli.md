@@ -44,7 +44,7 @@ KOVAN never looks up `tmux` on `PATH`. Every query runs the core with `-u`, so t
 | Status | Meaning |
 | ---: | --- |
 | 0 | Success. |
-| 1 | Any error. The message goes to stderr as `kovan: MESSAGE`. An unknown verb or wrong argument shape prints the full help to stderr. <!-- src/main.rs:11-16, src/mux.rs:984 --> |
+| 1 | Any error. The message goes to stderr as `kovan: MESSAGE`. An unknown verb is named, with the nearest one if there is one. A wrong argument shape prints the usage of that verb. Neither prints the whole help. <!-- src/main.rs:11-16, src/mux.rs:984 --> |
 | 124 | `wait` and `launch --wait`: the time budget ran out before a requested state was observed. <!-- src/mux/wait.rs:269 --> |
 
 Some commands print a complete report *and then* exit 1 to signal that the report is partial: `inbox` (incomplete), `machines` (a machine unavailable) and `fleet` (an incomplete snapshot). Always read the exit status before trusting the payload.
@@ -181,7 +181,7 @@ Creates or resumes session `NAME` (default `main`) and opens a sidebar in its fi
 - Refused inside tmux unless a server option is given (`already inside tmux; use kovan open in this window`).
 - Without `--detach` both stdin and stdout must be terminals. KOVAN then attaches to the session.
 - When the last server has gone and the layout of `NAME` was kept, it [offers to bring it back](workspace-recovery.md#after-a-crash) first.
-- The session's status bar shows `kovan open  Sidebar` while the current window has no sidebar, whether it was closed or its pane was killed. The hint disappears when a sidebar is back. Resuming with `kovan start NAME` reopens the sidebar in the current window. It adds the hint to an older session only when that session still has KOVAN's original `status-right`. A `status-right-length` you changed is kept. The hint is then added only if that length is at least 48 cells. A sidebar pane that is dead but still on screen does not count as a sidebar.
+- While the current window has a sidebar, the session's status bar names the keys that lead into it, `Ctrl-b ←  Sidebar`. It shows `kovan open  Sidebar` while the window has none, whether it was closed or its pane was killed. The hint disappears when a sidebar is back. Resuming with `kovan start NAME` reopens the sidebar in the current window. It renews the line of an older session only when that is still one that KOVAN wrote itself. A `status-right-length` you changed is kept. The hint is then added only if that length is at least 48 cells. A sidebar pane that is dead but still on screen does not count as a sidebar.
 - A name already used by a session that KOVAN did not create fails with `name already in use by an unmanaged session`. Resuming a managed session whose panes have all exited adds a new shell pane. <!-- src/mux.rs:839-1091 -->
 
 Output with `--detach`: `KOVAN session NAME ready`.

@@ -319,6 +319,18 @@ fn a_window_without_its_sidebar_names_kovan_open() {
         "{}",
         studio.status()
     );
+    // While it is there, the line names the keys that lead into it.
+    let resize = |cells: &str| studio.tmux(&["resize-window", "-t", "=garden:", "-x", cells]);
+    resize("110");
+    assert!(
+        studio.status().contains("Ctrl-b ←  Sidebar"),
+        "{}",
+        studio.status()
+    );
+    // In a narrow window it would push the way out of the session off the screen.
+    resize("72");
+    assert!(!studio.status().contains("Ctrl-b ←") && studio.status().contains("Ctrl-b d"));
+    resize("110");
     let panes = studio.tmux(&["list-panes", "-s", "-t", "=garden:", "-F", "#{pane_id}"]);
 
     // Killed from outside: the sidebar process gets no chance to say anything.
@@ -327,6 +339,7 @@ fn a_window_without_its_sidebar_names_kovan_open() {
     let status = studio.status();
     assert!(status.contains("kovan open"), "no hint in: {status}");
     assert!(status.contains("Ctrl-b d"), "{status}");
+    assert!(!status.contains("Ctrl-b ←"), "a way into nothing: {status}");
     // A hint only: no pane was created to replace the sidebar.
     let left = studio.tmux(&["list-panes", "-s", "-t", "=garden:", "-F", "#{pane_id}"]);
     assert_eq!(left.lines().count() + 1, panes.lines().count(), "{left}");
@@ -428,6 +441,14 @@ fn resuming_adds_the_hint_only_to_an_untouched_status_line() {
         "{}",
         studio.status()
     );
+    // The line of alpha.6, which named no way into the sidebar, is KOVAN's own too.
+    set(concat!(
+        "#{?#{P:#{?@kovan-sidebar,#{?pane_dead,,1},}},,",
+        "#[fg=colour220]kovan open#[fg=colour244]  Sidebar   }",
+        "#[fg=colour244]Ctrl-b d  Detach  #[fg=colour220]%H:%M "
+    ));
+    studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
+    assert!(option().contains("Ctrl-b ←"), "{}", option());
     set("mine");
     studio.run(KOVAN, "work", &["start", "--detach", "garden"]);
     assert_eq!(option(), "mine");

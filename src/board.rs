@@ -234,13 +234,7 @@ impl Board {
                 " KOVAN"
             };
             lines[0].add(title, w - n, GOLD, SLATE, true);
-            lines[0].add(
-                &format!("{count} {}", Msg::Panes.text(lang)),
-                n,
-                INK,
-                SLATE,
-                false,
-            );
+            lines[0].add(&i18n::panes(count, lang), n, INK, SLATE, false);
         }
         // On compact screens show only the current column. The numbered
         // navigation rail still exposes the other lane names and counts.
