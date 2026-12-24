@@ -102,6 +102,8 @@ shasum -a 256 -c "$name.tar.gz.sha256" &&
 
 `~/.local` içinde başka bir KOVAN varsa olduğu gibi kalır, açık oturumları da sürer. Yenisi `~/.local/kovan-SÜRÜM` klasörüne kurulur; kurulumun son satırı onu adıyla söyler.
 
+**Mac'te, tarayıcıyla indirdiyseniz,** macOS `tmux` ve `kovan` açılsın mı diye her biri için bir kez sorabilir. **Aç**'ı seçin. Kurulum bu yanıtı bekler. `curl` ile indirilen dosyada böyle bir işaret yoktur ve bir şey sorulmaz.
+
 Linux'ta `sha256sum -c` de olur. Arşivin kurulum betiği kurmadan önce platformu ve dosyaların sağlama değerlerini denetler. Derleyici, Rust, Cargo ya da ağ gerekmez. Programlar sistemin kitaplıklarına dinamik olarak bağlanır. macOS'ta Apple Silicon arşivini kullanın. Ubuntu'da arşivin derlendiği sisteme uyan çalışma paketlerini kurun ya da bağımlılıkları kendiliğinden çözen Debian paketini kullanın. Kurmadan çalıştırmak için açılan klasörü bir arada tutun ve `"$name/release/kovan" demo` kullanın.
 
 ## Yerel bir Ubuntu paketini kurun
