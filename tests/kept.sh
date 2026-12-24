@@ -153,6 +153,8 @@ echo 'PASS  a second crash at once loses nothing, and the later layout of a name
 
 # One comes back and the server ends again: the other one is of a server before the last, and still asked about.
 other=$(jq -r '.sessions[] | select(.name == "main") | .checkpoint' <<<"$said")
+# KOVAN knows the start of a server to the second. A quick computer began two in the same one, and both were the last.
+sleep 1.1
 "$bin" -S "$sock" recover-workspace "$other" main --json > /dev/null
 kill -9 "$(tmux -S "$sock" display-message -p '#{pid}')"
 for _ in $(seq 50); do
