@@ -370,12 +370,19 @@ def main(argv: list[str] | None = None) -> int:
             if module is None:
                 from . import doctor, machines, tmux_keys, toolbelt, zoom
                 if verb == "check-up":
+                    if g["server"] or g["socket"] or g["session"]:
+                        raise UsageError("check-up takes no server or session option")
                     return doctor.check_up_main((["--kovan", g["kovan"]] if g["kovan"] else []) + rest)
                 module = {"machines": machines, "doctor": doctor, "toolbelt": toolbelt, "zoom": zoom,
                           "keys": tmux_keys}[verb]
             routed = verb in ("open", "toolbelt", "keys")
-            return module.main((route(g) if routed else []) +
-                               (["--kovan", g["kovan"]] if g["kovan"] and routed else []) + rest)
+            # An option that has no meaning for a verb is refused: ignored, it answers about another KOVAN or server.
+            if not routed and (g["server"] or g["socket"] or (g["session"] and verb != "machines")):
+                raise UsageError(f"{verb} takes no server or session option")
+            if verb == "zoom" and g["kovan"]:
+                raise UsageError("zoom takes no --kovan: it changes the font of the focused session")
+            return module.main((route(g) if routed or verb == "machines" else []) +
+                               (["--kovan", g["kovan"]] if g["kovan"] else []) + rest)
         if verb == "home":
             return home(g, rest)
         if verb == "browse":

@@ -354,6 +354,41 @@ class Install(unittest.TestCase):
         self.assertEqual(oct(prefix.stat().st_mode & 0o777), "0o755", "only a directory the script created is chmod-ed")
 
 
+class GlobalOptions(unittest.TestCase):
+    """`kovan-iterm2 --kovan PATH doctor` looked at the recorded kovan and said OK about another one."""
+
+    def run_cli(self, *argv):
+        import contextlib
+        import io
+        from kovan_iterm2 import cli
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue() + err.getvalue()
+
+    def test_doctor_and_machines_look_at_the_kovan_that_is_named(self):
+        for verb in (["doctor"], ["machines", "/no/such/machines.toml"]):
+            with self.subTest(verb=verb[0]):
+                code, said = self.run_cli("--kovan", "/no/such/kovan", *verb)
+                self.assertNotEqual(code, 0)
+                self.assertIn("/no/such/kovan does not exist", said)
+
+    def test_an_option_without_a_meaning_is_refused(self):
+        from kovan_iterm2 import doctor, machines, zoom
+
+        def never(argv=None):       # zoom changes a font in the iTerm2 of whoever runs the tests: it must not be reached
+            raise AssertionError("the verb ran although its option was not used")
+        for module, name in ((doctor, "main"), (doctor, "check_up_main"), (machines, "main"), (zoom, "main")):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, never)
+        for argv in (["-L", "work", "doctor"], ["-t", "main", "doctor"], ["-L", "work", "check-up"],
+                     ["-L", "work", "machines", "/x"], ["-L", "work", "zoom", "larger"], ["--kovan", "/x", "zoom", "larger"]):
+            with self.subTest(argv=argv):
+                code, said = self.run_cli(*argv)
+                self.assertEqual(code, 2)
+                self.assertRegex(said, "takes no (server or session option|--kovan)")
+
+
 if __name__ == "__main__":
     unittest.main()
 
