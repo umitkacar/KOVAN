@@ -234,11 +234,28 @@ fn other_ways_into_the_repository() {
         &repo,
         &linked.display().to_string(),
     );
-    for link in [outside.join("git"), linked] {
+    // The other way round: a name inside that leads outside today, by itself and behind a link outside.
+    let theirs = place.dir("theirs");
+    let bin = place.own_bin(&theirs);
+    let (leads, behind) = (repo.join("leads"), place.root.join("behind"));
+    symlink(&bin, &leads).unwrap();
+    symlink(&leads, &behind).unwrap();
+    for (what, dir) in [
+        ("a link inside", &leads),
+        ("a link to a link inside", &behind),
+    ] {
+        place.shows_the_change(what, &repo, &dir.display().to_string());
+    }
+    // A way past the repository, by no name in there, is one from outside: this program runs.
+    let past = format!("{}/../theirs/bin:{SYSTEM}", repo.display());
+    let done = place.command(&repo, &past, &[]).output().unwrap();
+    assert!(done.status.success() && place.mark.exists());
+    fs::remove_file(&place.mark).unwrap();
+    for link in [outside.join("git"), linked, leads, behind] {
         assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
         fs::remove_file(link).unwrap();
     }
-    assert!(repo.join("bin/git").is_file());
+    assert!(repo.join("bin/git").is_file() && theirs.join("bin/git").is_file());
 
     // The helpers of git itself.
     let mut command = place.command(&repo, SYSTEM, &[]);
@@ -424,11 +441,17 @@ fn settings_of_ssh_come_from_outside_too() {
     let of = |dir: &Path, name: &str| dir.join(name).display().to_string();
     let (machines, remote) = (["machines", routes.to_str().unwrap()], ["remote", "far"]);
 
-    let (asked, said) = run(&machines, "KOVAN_SSH_CONFIG", &of(&repo, "ssh.conf"));
-    assert!(
-        asked.is_empty() && said.contains("KOVAN_SSH_CONFIG names a file"),
-        "{asked} {said}"
-    );
+    // The second one leads outside today, and nobody knows where after the next pull.
+    let leads = repo.join("leads.conf");
+    symlink(outside.join("ssh.conf"), &leads).unwrap();
+    for name in ["ssh.conf", "leads.conf"] {
+        let (asked, said) = run(&machines, "KOVAN_SSH_CONFIG", &of(&repo, name));
+        assert!(
+            asked.is_empty() && said.contains("KOVAN_SSH_CONFIG names a file"),
+            "{name}: {asked} {said}"
+        );
+    }
+    fs::remove_file(&leads).unwrap();
     let config = of(&outside, "ssh.conf");
     let (asked, said) = run(&machines, "KOVAN_SSH_CONFIG", &config);
     assert!(asked.contains(&format!("-F {config}")), "{asked} {said}");
