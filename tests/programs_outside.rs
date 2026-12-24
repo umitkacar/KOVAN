@@ -493,3 +493,60 @@ fn a_submodule_is_shown_by_its_commit_and_starts_no_program_of_its_settings() {
     let (well, said) = review();
     assert!(well && said.contains("+Subproject commit"), "{said}");
 }
+
+/// A store may say that objects are missing and where they are. Looking at a change fetches nothing, and starts nothing for it.
+#[test]
+fn an_object_that_is_missing_is_not_fetched() {
+    for (number, settings) in [
+        vec![
+            ("remote.origin.url", "ssh://nobody.invalid/x"),
+            ("core.sshCommand", "TOOL"),
+        ],
+        vec![
+            ("remote.origin.url", "ext::TOOL"),
+            ("protocol.ext.allow", "always"),
+        ],
+        vec![
+            ("remote.origin.url", "HERE"),
+            ("remote.origin.uploadpack", "TOOL"),
+        ],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for staged in [false, true] {
+            let place = Place::new();
+            let repo = place.repository("repo");
+            let tool = place.root.join("tool");
+            place.program(
+                &tool,
+                &format!("echo ran >> '{}'\nexit 1", place.mark.display()),
+            );
+            for (key, value) in [
+                ("core.repositoryFormatVersion", "1"),
+                ("extensions.partialClone", "origin"),
+                ("remote.origin.promisor", "true"),
+            ]
+            .into_iter()
+            .chain(settings.iter().copied())
+            {
+                let value = value.replace("TOOL", tool.to_str().unwrap());
+                let value = value.replace("HERE", place.root.join("elsewhere").to_str().unwrap());
+                place.git(&repo, &["config", key, &value]);
+            }
+            place.repository("elsewhere");
+            if staged {
+                place.git(&repo, &["add", "file"]);
+            }
+            // The blob of "before\n".
+            let blob = repo.join(".git/objects/90/be1f3056c4f471f977a28497b8d4b392c55a02");
+            fs::rename(&blob, place.root.join("the-missing-one")).unwrap();
+            let args: &[&str] = if staged { &["--staged"] } else { &[] };
+            let (well, said) = place.result("a missing object", place.command(&repo, SYSTEM, args));
+            assert!(
+                !well && !place.mark.exists(),
+                "case {number}, staged {staged}: {said}"
+            );
+        }
+    }
+}
