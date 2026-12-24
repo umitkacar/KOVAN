@@ -54,7 +54,7 @@ KOVAN brings its own tmux, built from pinned sources. An older tmux of your syst
 | **Pane options** | [`@kovan-session`](../settings.md#pane-options) · [`@kovan-ending`](../settings.md#pane-options) |
 | **Go deeper** | [Getting started](../getting-started.md) · [Architecture](../architecture.md) |
 | **In the code** | [`src/main.rs`](../../src/main.rs) · [`src/mux.rs`](../../src/mux.rs) |
-| **Proved by** | [`start.sh`](../../tests/start.sh) · [`plain_tmux.sh`](../../tests/plain_tmux.sh) · [`core-links.sh`](../../tests/core-links.sh) · [`targeting.rs`](../../tests/targeting.rs) · [`target_conflict.rs`](../../tests/target_conflict.rs) · [`non_utf8_args.rs`](../../tests/non_utf8_args.rs) |
+| **Proved by** | [`start.sh`](../../tests/start.sh) · [`slow_server.sh`](../../tests/slow_server.sh) · [`plain_tmux.sh`](../../tests/plain_tmux.sh) · [`core-links.sh`](../../tests/core-links.sh) · [`targeting.rs`](../../tests/targeting.rs) · [`target_conflict.rs`](../../tests/target_conflict.rs) · [`non_utf8_args.rs`](../../tests/non_utf8_args.rs) |
 
 [Map of KOVAN](README.md)
 

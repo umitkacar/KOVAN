@@ -54,7 +54,7 @@ KOVAN, sürümü sabitlenmiş kaynaklardan derlenen kendi tmux'unu getirir. Sist
 | **Panel seçenekleri** | [`@kovan-session`](../../settings.md#pane-options) · [`@kovan-ending`](../../settings.md#pane-options) |
 | **Daha derine** | [İlk oturum](../getting-started.md) · [Architecture](../../architecture.md) (İngilizce) |
 | **Kodda** | [`src/main.rs`](../../../src/main.rs) · [`src/mux.rs`](../../../src/mux.rs) |
-| **Kanıtlayan testler** | [`start.sh`](../../../tests/start.sh) · [`plain_tmux.sh`](../../../tests/plain_tmux.sh) · [`core-links.sh`](../../../tests/core-links.sh) · [`targeting.rs`](../../../tests/targeting.rs) · [`target_conflict.rs`](../../../tests/target_conflict.rs) · [`non_utf8_args.rs`](../../../tests/non_utf8_args.rs) |
+| **Kanıtlayan testler** | [`start.sh`](../../../tests/start.sh) · [`slow_server.sh`](../../../tests/slow_server.sh) · [`plain_tmux.sh`](../../../tests/plain_tmux.sh) · [`core-links.sh`](../../../tests/core-links.sh) · [`targeting.rs`](../../../tests/targeting.rs) · [`target_conflict.rs`](../../../tests/target_conflict.rs) · [`non_utf8_args.rs`](../../../tests/non_utf8_args.rs) |
 
 [KOVAN haritası](README.md)
 
