@@ -158,6 +158,8 @@ kovan review                         # tracked working-tree diff in the review v
 kovan review --staged                # staged changes
 kovan review --prs --repo OWNER/REPO # open pull requests through the GitHub CLI
 kovan review --pr 42 --repo OWNER/REPO
+kovan review --open                  # read the pushed branch, then open a request after a typed yes
+kovan review --pr 42 --comments --wait   # for the agent: ends when somebody has written
 ```
 
 Record the outcome. For Flow, the worker reports and a **third** name verifies:

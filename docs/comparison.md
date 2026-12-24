@@ -132,7 +132,7 @@ These are design differences, not measured leads. We have not run matched speed 
 
 - **Mobile client.** The only missing check (Interfaces B). Orca and T3 Code ship store apps, Herdr has a phone app, cmux has an iOS beta. [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) can be built from its source and is in no store yet.
 - **Restart recovery depth.** KOVAN's Continuity B was scored for restoring a recorded task title into an empty pane. Herdr and Orca restore the whole layout and scrollback; Orca keeps agents alive across an app quit. KOVAN rebuilds windows, splits, folders, task labels and lanes from its last [checkpoint](workspace-recovery.md), up to 30 seconds old. The scrollback and the running programs are lost, the shells are new, and no agent is started again.
-- **Pull request creation.** KOVAN reads pull requests; Orca drafts them and T3 Code opens, reviews and merges them.
+- **Pull requests.** KOVAN reads them, [opens one](cli.md#open-a-pull-request) from a branch that is on GitHub after a typed yes, and [brings the comments](cli.md#comments-for-the-agent-that-opened-it) to the agent that opened it. It does not write a draft text, push or merge. Orca drafts them and T3 Code opens, reviews and merges them.
 - **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's [`launch`](workspace-recovery.md#preview-a-task) starts Claude Code or Codex with the task after one Enter, and with `--wait` it says whether the agent has begun, needs you or has ended.
 - **Distribution.** KOVAN has a [source installer and local package targets](install.md). A tested local artifact does not establish that a signed public download is available.
 - **Platforms and field evidence.** KOVAN's machine desk is proven on two Linux computers; macOS and failure during typing are untested. The integrated browser is Linux only.
@@ -146,7 +146,7 @@ A perfect coverage score can only tie Orca and T3 Code. To lead, KOVAN needs the
 3. **One-key agent launch.** Built as [`kovan launch --wait`](workspace-recovery.md#know-whether-the-agent-has-begun): it starts Claude Code or Codex in a new session, registers the kind of agent and the task, waits with a limit and says what became of it. What is left: a real Codex was not tried yet.
 4. **Prebuilt packages.** Signed release binaries for Linux and macOS, plus at least one package manager, with the bundled tmux included and checksums published.
 5. **Multi-machine management.** Move from inventory and switching to running and supervising delegated work on another machine from the same rail, with macOS hosts, host restart and a dropped link tested.
-6. **Pull request creation and comments.** Open a pull request from a reviewed diff and send review comments back to the authoring agent.
+6. **Pull request creation and comments.** Built as [`kovan review --open`](cli.md#open-a-pull-request) and [`--comments`](cli.md#comments-for-the-agent-that-opened-it), and used once on a real repository: the request was opened, and a review woke the agent that waited for it.
 7. **Measured lead.** Run the matched trials for attention latency, machine switching and recovery against at least one full-coverage peer, and publish counts, medians, p95 and failures.
 
 ## Verification boundaries
