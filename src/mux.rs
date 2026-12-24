@@ -1750,19 +1750,24 @@ pub fn run() -> io::Result<()> {
             mux.query(&["set-option", "-pt", id, "@kovan-sidebar", "1"])?;
             let _ = mux.fit_panel();
             let reader = mux.clone();
+            // #12: keep a private layout checkpoint; a failure never stops the sidebar, which says it.
+            let say = |unsaved| sidebar::UNSAVED.store(unsaved, Ordering::Relaxed);
+            let mut saves = None;
             if workspace::disabled() {
                 workspace::switched_off(&mux, id);
+            } else if let Some(instance) = workspace::Instance::of(&mux, sid) {
+                saves = workspace::AutoCheckpoint::new(instance, wid, id)
+                    .run(say)
+                    .ok();
+                // The thread speaks for itself from here on.
+                if saves.is_none() {
+                    say(true);
+                }
             }
-            let mut saver = (!workspace::disabled())
-                .then(|| workspace::Instance::of(&mux, sid))
-                .flatten()
-                .map(|instance| workspace::AutoCheckpoint::new(instance, wid, id));
             let exit = sidebar::run(
                 move || {
-                    // #12: keep a private layout checkpoint; a failure never stops the sidebar, which says it.
-                    if let Some(saver) = saver.as_mut() {
-                        let unsaved = saver.unsaved();
-                        sidebar::UNSAVED.store(unsaved, std::sync::atomic::Ordering::Relaxed);
+                    if saves.as_ref().is_some_and(|saves| saves.is_lost()) {
+                        say(true);
                     }
                     Ok(reader
                         .list()?

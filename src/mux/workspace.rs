@@ -16,6 +16,10 @@ use std::{
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -875,46 +879,91 @@ pub(super) fn saved(mux: &Mux) -> io::Result<()> {
     Ok(())
 }
 
-/// #12: the sidebar's automatic checkpoint of one session. `tick` does nothing until
-/// AUTO_EVERY has passed since its last attempt (no syscall), then replaces the file
+/// #12: the sidebar's automatic checkpoint of one session. `tick` replaces the file
 /// atomically if the session's layout or task metadata changed.
 pub(super) struct AutoCheckpoint {
     instance: Instance,
     window: String,
     pane: String,
-    last: Option<Instant>,
     saved: Option<(String, Vec<u8>)>,
     missed: u32,
     said: bool,
-    shown: bool,
+    watch: Arc<SaveWatch>,
+}
+
+/// What the list knows of the saves beside it. One that never comes back cannot say so itself.
+pub(super) struct SaveWatch {
+    server: Mux,
+    pane: String,
+    begun: Mutex<Instant>,
+    said: AtomicBool,
+}
+
+impl SaveWatch {
+    /// Whether no save has begun for two rounds: the disk does not answer the last one, or its thread has ended. The reason
+    /// goes to where `unsaved` puts its own.
+    pub(super) fn is_lost(&self) -> bool {
+        let lost = self
+            .begun
+            .lock()
+            .map_or(true, |at| at.elapsed() > 2 * AUTO_EVERY);
+        if lost && !self.said.swap(true, Ordering::Relaxed) {
+            let reason = "the last save has not come back for a minute";
+            let _ = self
+                .server
+                .query(&["set-option", "-pt", &self.pane, "--", UNSAVED, reason]);
+        }
+        lost
+    }
 }
 
 impl AutoCheckpoint {
     /// The checkpoint kept by the sidebar of `window`; it writes only while that window holds
     /// the session's first sidebar, and follows a renamed session.
     pub(super) fn new(instance: Instance, window: &str, pane: &str) -> Self {
+        let watch = Arc::new(SaveWatch {
+            server: instance.server.clone(),
+            pane: pane.to_owned(),
+            begun: Mutex::new(Instant::now()),
+            said: AtomicBool::new(false),
+        });
         Self {
             instance,
+            watch,
             window: window.to_owned(),
             pane: pane.to_owned(),
-            last: None,
             saved: None,
             missed: 0,
             said: false,
-            shown: false,
         }
     }
 
-    /// Save when it is time, and answer whether the sidebar has to say that this layout is not saved: at once while there is
+    /// Save now and then every AUTO_EVERY, as long as the sidebar lives. This goes on beside the list and never in its way: a
+    /// save waits for the disk, and a busy one takes seconds. `say` hears each time whether the sidebar has to say that this
+    /// layout is not saved.
+    pub(super) fn run(mut self, say: impl Fn(bool) + Send + 'static) -> io::Result<Arc<SaveWatch>> {
+        let watch = self.watch.clone();
+        std::thread::Builder::new()
+            .name("sidebar-save".into())
+            .spawn(move || loop {
+                let begun = Instant::now();
+                if let Ok(mut last) = self.watch.begun.lock() {
+                    *last = begun;
+                }
+                say(self.unsaved());
+                std::thread::sleep(AUTO_EVERY.saturating_sub(begun.elapsed()));
+            })
+            .map(|_| watch)
+    }
+
+    /// Save, and answer whether the sidebar has to say that this layout is not saved: at once while there is
     /// no save yet, else from the second failure on, because a busy server can miss one. The reason goes to the sidebar's
     /// own pane, where `kovan -L SERVER checkpoints` and the session's other sidebars find it: a person looks at the one in
     /// front of them, and only the first one writes. A full disk has no room for it, tmux has.
-    pub(super) fn unsaved(&mut self) -> bool {
-        let before = self.last;
+    fn unsaved(&mut self) -> bool {
         let result = self.tick();
-        if self.last == before {
-            return self.shown;
-        }
+        // It has come back after all, so the word of the list is over.
+        self.said |= self.watch.said.swap(false, Ordering::Relaxed);
         self.missed = if result.is_err() { self.missed + 1 } else { 0 };
         let say = to_say(self.missed, self.saved.is_some());
         if say || self.said {
@@ -932,15 +981,10 @@ impl AutoCheckpoint {
         self.said = say;
         let sid = self.instance.server.anchor.as_deref().unwrap_or_default();
         let first = first_sidebar(&self.instance.server, sid);
-        self.shown = say || first.is_ok_and(|first| first.is_some_and(|why| !why.is_empty()));
-        self.shown
+        say || first.is_ok_and(|first| first.is_some_and(|why| !why.is_empty()))
     }
 
     fn tick(&mut self) -> io::Result<bool> {
-        if self.last.is_some_and(|t| t.elapsed() < AUTO_EVERY) {
-            return Ok(false);
-        }
-        self.last = Some(Instant::now());
         // Another server on the same socket is never written under this server's name.
         let Some(session) = self.instance.writer(&self.window)? else {
             return Ok(false);
@@ -1296,6 +1340,24 @@ mod tests {
             own: format!("{prefix}{start}-{pid}-"),
             prefix,
         }
+    }
+    #[test]
+    fn a_save_that_never_comes_back_is_said_by_the_list() {
+        let watch = |age: Duration| SaveWatch {
+            server: instance("/nobody/listens", 1_766_000_000, 4242).server,
+            pane: "%1".into(),
+            begun: Mutex::new(Instant::now().checked_sub(age).unwrap()),
+            said: AtomicBool::new(false),
+        };
+        // A save that takes long, or the next one a little late, is no lost one.
+        for age in [Duration::ZERO, AUTO_EVERY, AUTO_EVERY * 19 / 10] {
+            assert!(!watch(age).is_lost(), "{age:?}");
+        }
+        let lost = watch(AUTO_EVERY * 21 / 10);
+        assert!(lost.is_lost() && lost.is_lost());
+        assert!(lost.said.load(Ordering::Relaxed));
+        *lost.begun.lock().unwrap() = Instant::now();
+        assert!(!lost.is_lost());
     }
     #[test]
     fn checkpoint_names_are_valid_and_unique_per_socket_and_server() {

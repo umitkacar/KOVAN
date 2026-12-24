@@ -12,7 +12,7 @@ if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; f
 root=$(mktemp -d "$base/kv-cut.XXXXXX")
 export HOME="$root" XDG_STATE_HOME="$root/state" SHELL=/bin/sh TERM=xterm-256color
 sock="$root/s"
-trap 'if [[ -S $sock ]]; then tmux -S "$sock" kill-session -t "=garden" 2>/dev/null || true; fi
+trap 'if [[ -S $sock ]]; then for s in garden slow1 slow2 slow3 slow4 slow5; do tmux -S "$sock" kill-session -t "=$s" 2>/dev/null || true; done; fi
 if [[ -S $sock.back ]]; then tmux -S "$sock.back" kill-session -t "=back" 2>/dev/null || true; fi' EXIT
 fail() {
     echo "cut save: $*" >&2
@@ -25,6 +25,7 @@ cat > "$root/kovan/lib/kovan/tmux" <<'E'
 """The real core, but the next answers to list-panes are cut, as many as KV_CUTS says. KV_CORE is the real one."""
 import os
 import sys
+import time
 
 args, cuts = sys.argv[1:], os.environ.get("KV_CUTS", "/dev/null")
 left = open(cuts).read().strip() if os.path.exists(cuts) else ""
@@ -50,10 +51,17 @@ if left not in ("", "0") and any(arg.startswith("#{pane_dead}#{@kovan-sidebar}")
     with open(short, "w") as file:
         file.write(str(int(left) - 1))
     args = ["#{pane_dead}" if arg.startswith("#{pane_dead}#{@kovan-sidebar}") else arg for arg in args]
+# A save that takes long. It asks for the layout of the windows and nothing else does; here it waits as long as the file is there.
+hold = os.environ.get("KV_HOLD", "/dev/null")
+if os.path.isfile(hold) and any("#{window_layout}" in arg for arg in args):
+    with open(hold + ".who", "w") as file:
+        file.write(str(os.getpid()))
+    while os.path.exists(hold):
+        time.sleep(0.02)
 os.execv(os.environ["KV_CORE"], [os.environ["KV_CORE"], *args])
 E
 chmod 0755 "$root/kovan/lib/kovan/tmux"
-export KV_CORE="$core"
+export KV_CORE="$core" KV_HOLD="$root/hold"
 kovan="$root/kovan/bin/kovan"
 state="$root/state/kovan"
 
@@ -108,3 +116,31 @@ if wait "$recovery"; then fail "nothing came back, and it said: $(cat "$root/sai
 [[ $(cat "$KV_SHORT") == 0 ]] || fail 'the count was not cut'
 [[ -e $auto ]] || fail "the checkpoint is gone: $(cat "$root/said")"
 echo 'PASS  a cut count of the panes costs no checkpoint'
+
+# A save can take seconds, on a busy disk for one, and the list of the agents never waits for it. KOVAN gives up on a silent tmux
+# after three seconds, so a computer that needs longer for the first list proves nothing: another sidebar tries it again.
+beside=
+for n in 1 2 3 4 5; do
+    : > "$KV_HOLD"
+    : > "$KV_HOLD.who"
+    tmux -S "$sock" new-session -d -s "slow$n" -n "bed$n" -x 120 -y 30 -c "$root/beds" /bin/cat
+    "$kovan" -S "$sock" -t "slow$n" open
+    side=$(tmux -S "$sock" list-panes -s -t "=slow$n:" -F '#{?@kovan-sidebar,#{pane_id},}' | grep .)
+    for _ in $(seq 200); do
+        who=$(cat "$KV_HOLD.who")
+        if tmux -S "$sock" capture-pane -p -t "$side" | grep -qF ' SHELL' && [[ -n $who ]]; then
+            if kill -0 "$who" 2>/dev/null; then beside=$n; fi
+            break
+        fi
+        sleep 0.05
+    done
+    mv "$KV_HOLD" "$root/held$n"
+    if [[ -n $beside ]]; then break; fi
+done
+[[ -n $beside ]] || fail "the list waited for the save: $(tmux -S "$sock" capture-pane -p -t "$side" | grep .)"
+for _ in $(seq 100); do
+    [[ $("$kovan" -S "$sock" checkpoints) != *"slow$beside: saved"* ]] || break
+    sleep 0.1
+done
+[[ $("$kovan" -S "$sock" checkpoints) == *"slow$beside: saved"* ]] || fail "$("$kovan" -S "$sock" checkpoints)"
+echo 'PASS  the list is there while a save still waits, and the save comes'
