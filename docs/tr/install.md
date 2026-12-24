@@ -22,9 +22,11 @@ Kaynaktan kurulum betiği bu depodadır. Aşağıdaki paket hedefleri yerel dosy
 **macOS** (Apple Silicon). `brew` yoksa önce [Homebrew](https://brew.sh)'u kurun; parolanızı sorar. Uyumlu bir Rust zaten kuruluysa `rust`'ı atlayın.
 
 ```sh
-xcode-select --install                     # komut satırı araçları için bir pencere açılır; kuruluysa atlayın
+xcode-select --install
 brew install rust pkgconf bison libevent
 ```
+
+- `xcode-select --install`: komut satırı araçları için bir pencere açılır; kuruluysa atlayın
 
 Bu paketler zaten kuruluysa `brew install` onları ve onlara bağlı her şeyi de günceller. Bunu istemiyorsanız ikinci satırı atlayın: kurulum betiği eksik olan aracın adını söyler, yalnız onu eklersiniz.
 
@@ -32,9 +34,11 @@ Bu paketler zaten kuruluysa `brew install` onları ve onlara bağlı her şeyi d
 
 ```sh
 sudo apt update && sudo apt install git curl build-essential pkg-config bison libevent-dev libncurses-dev
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # sorduğunda Enter'a basın
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 . "$HOME/.cargo/env"
 ```
+
+Sorduğunda Enter'a basın.
 
 ## Tek komutla kurun
 
@@ -149,9 +153,11 @@ Tek komut ve `Install.command`, duran bir programın yerine geçmez. Tek komut y
 Tek komut, paketin kurulu olup olmadığına bakmaz. Bilgisayarda ikisi de varsa `kovan`, PATH'te önce geleni başlatır; Ubuntu'da bu `~/.local/bin` klasörüdür. O zaman paketi güncellemek sizin gördüğünüz sürümü değiştirmez. Hangileri var, bakın:
 
 ```sh
-type -a kovan          # ilk satır, başlayan programdır
+type -a kovan
 /usr/bin/kovan --version
 ```
+
+- `type -a kovan`: ilk satır, başlayan programdır
 
 İkisi de aynı oturumlarla ve aynı kayıtlarla çalışır; oturum açıkken geçiş yapabilirsiniz. Paketi kullanmak için kendi kopyanızı kenara koyun:
 
@@ -160,9 +166,11 @@ old="$HOME/.local/kovan-before"
 mkdir -p "$old/bin" "$old/lib/kovan" &&
   mv "$HOME/.local/bin/kovan" "$old/bin/kovan" &&
   mv "$HOME/.local/lib/kovan/tmux" "$old/lib/kovan/tmux"
-hash -r                # açık duran terminal hâlâ eski yere bakar
+hash -r
 kovan --version
 ```
+
+- `hash -r`: açık duran terminal hâlâ eski yere bakar
 
 Paket, `~/.local/lib/kovan/` içindeki `machine-operator.toml` ve `activity.toml` dosyalarını okumaz. Kendi kopyanızı kullanmak isterseniz `sudo apt remove kovan` çalıştırın.
 
@@ -173,10 +181,12 @@ KOVAN'ın arka planda çalışan bir servisi yoktur ve kabuk ayarlarınıza doku
 1. **İşinizi bitirin.** Bir oturumu kapatmak içindeki ajanları ve kabukları da kapatır. `kovan start` ve `kovan demo` kendi tmux sunucularını kullanır: `kovan` ve `kovan-demo`. Neyin açık olduğuna bakın:
 
    ```sh
-   core="$HOME/.local/lib/kovan/tmux"   # Ubuntu paketi: /usr/lib/kovan/tmux
+   core="$HOME/.local/lib/kovan/tmux"
    "$core" -L kovan list-sessions
    "$core" -L kovan-demo list-sessions
    ```
+
+   Ubuntu paketinde ilk satır `core=/usr/lib/kovan/tmux` olur.
 
    `error connecting to` ya da `no server running on`, orada açık bir şey olmadığını gösterir. **Ctrl-b d** ile ayrıldığınız bir tanıtım hâlâ açıktır.
 
@@ -209,9 +219,12 @@ Hedef işletim sisteminde ve işlemcide çalıştırın. Kaynak gereksinimlerine
 
 ```sh
 cargo fetch --locked
-make check-package    # hazır arşivi derler ve dener
-make check-deb        # yalnız Ubuntu; Debian paketini de derler ve dener
+make check-package
+make check-deb
 ```
+
+- `make check-package`: hazır arşivi derler ve dener
+- `make check-deb`: yalnızca Ubuntu'da; Debian paketini de derler ve dener
 
 Yalnız paketlemek için `make package` ya da `make deb` kullanın. `target/dist/` içindeki her çıktının ayrı bir SHA-256 dosyası vardır. Paketlere derlemenin değil commit'in zamanı yazılır; bu yüzden aynı programlardan yapılan ikinci paket bayt bayt aynı dosyadır (başka bir zaman için `SOURCE_DATE_EPOCH` verin). [Paket oluşturucu](../../scripts/package.py) Rust programını, tmux çekirdeğini, notları ve bağımlılık lisanslarını içerir. [Paket testleri](../../tests/package.sh) atılabilir bir tmux sunucusu kullanır ve geçici bir ev klasörüne kurar. Debian doğrulaması dosyaları açar, sistemin paket veritabanına dokunmaz.
 

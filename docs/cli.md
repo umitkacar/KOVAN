@@ -146,8 +146,9 @@ One desk per tmux server and user: a lock directory `$XDG_RUNTIME_DIR/kovan/desk
 
 A desk replaces the title its launcher gave the window, for example with `gnome-terminal --title`. A launcher that finds an open desk by window title, to raise it instead of starting a second one, must therefore pass the text it matches as `KOVAN_DESK_TITLE`. Otherwise the window is renamed to `KOVAN • Desk — …`, the match fails and a second launch is attempted. Match the prefix only, since the pane part changes.
 
+This raises the open desk, or starts one under the same name:
+
 ```sh
-# Raise the open desk, or start one under the same name.
 wmctrl -a 'KOVAN • Teams' ||
     gnome-terminal --title='KOVAN • Teams' -- env KOVAN_DESK_TITLE='KOVAN • Teams' \
         kovan -S /absolute/path/to/your/socket desk --operator --groups teams.toml

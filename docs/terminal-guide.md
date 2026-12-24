@@ -285,10 +285,10 @@ Use `-S /absolute/socket` for a custom socket and `-t SESSION` to select a sessi
 
 The repository contains the tmux 3.8a **release source** and the release’s generated build files. The C build uses an isolated build folder and never downloads a tarball. Future changes to the C core can be made in `vendor/tmux`. Run `make core` to compile them. KOVAN uses its own `core/tmux` executable, resolved relative to the Rust binary. A system tmux executable is unnecessary. For existing sessions, use a compatible tmux 3.8a server.
 
+The first line fetches the Rust dependencies, once, if they are missing. Everything below it uses only local inputs:
+
 ```sh
-# Prepare Rust dependencies once if they are missing.
 cargo fetch --locked
-# Everything below uses only local inputs.
 make
 make check
 ./target/release/kovan demo

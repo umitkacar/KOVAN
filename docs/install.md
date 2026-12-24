@@ -38,9 +38,11 @@ a checksum mismatch or conflicting files in an explicit prefix.
 
 ```sh
 sudo apt update && sudo apt install git curl build-essential pkg-config bison libevent-dev libncurses-dev
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # press Enter when it asks
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 . "$HOME/.cargo/env"
 ```
+
+Press Enter when it asks.
 
 **macOS.** Use Xcode Command Line Tools and a native toolchain. If `brew` is missing, install [Homebrew](https://brew.sh) first. Skip `rust` if a compatible toolchain is already installed.
 
@@ -144,9 +146,11 @@ The one command and `Install.command` never replace a program that is there. The
 The one command does not look for the package. With both on the computer, `kovan` starts the one that comes first on PATH, and on Ubuntu that is `~/.local/bin`. An update of the package then changes nothing that you see. Ask which ones are there:
 
 ```sh
-type -a kovan          # the first line is the one that starts
+type -a kovan
 /usr/bin/kovan --version
 ```
+
+- `type -a kovan`: the first line is the one that starts
 
 Both work on the same sessions and the same records, so you can change over with a session open. To use the package, put your own copy aside:
 
@@ -155,9 +159,11 @@ old="$HOME/.local/kovan-before"
 mkdir -p "$old/bin" "$old/lib/kovan" &&
   mv "$HOME/.local/bin/kovan" "$old/bin/kovan" &&
   mv "$HOME/.local/lib/kovan/tmux" "$old/lib/kovan/tmux"
-hash -r                # a terminal that is open still looks in the old place
+hash -r
 kovan --version
 ```
+
+- `hash -r`: a terminal that is open still looks in the old place
 
 The package does not read `~/.local/lib/kovan/machine-operator.toml` or `activity.toml` there. To use your own copy instead, run `sudo apt remove kovan`.
 
@@ -168,10 +174,12 @@ KOVAN has no background service and does not edit your shell profile. Removing i
 1. **Finish your work.** Closing a session ends the agents and shells in it. `kovan start` and `kovan demo` each use a tmux server of their own, named `kovan` and `kovan-demo`. See what is still open:
 
    ```sh
-   core="$HOME/.local/lib/kovan/tmux"   # Ubuntu package: /usr/lib/kovan/tmux
+   core="$HOME/.local/lib/kovan/tmux"
    "$core" -L kovan list-sessions
    "$core" -L kovan-demo list-sessions
    ```
+
+   With the Ubuntu package the first line is `core=/usr/lib/kovan/tmux`.
 
    `error connecting to` or `no server running on` means that nothing is open there. A demo that you left with **Ctrl-b d** is still open.
 
@@ -204,9 +212,12 @@ Run on the target OS and CPU. Add Python 3.9+ and jq to the source prerequisites
 
 ```sh
 cargo fetch --locked
-make check-package    # build and test the native archive
-make check-deb        # Ubuntu only, also build and test the Debian package
+make check-package
+make check-deb
 ```
+
+- `make check-package`: build and test the native archive
+- `make check-deb`: Ubuntu only, also build and test the Debian package
 
 Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The packages hold the time of the commit and not that of the build, so a second package from the same executables is the same file, byte for byte (set `SOURCE_DATE_EPOCH` for another time). The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
 

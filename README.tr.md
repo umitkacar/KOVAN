@@ -74,13 +74,18 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh |
 Kabuk ayarlarınıza dokunmaz. Komutun yerini bir kez söyleyin, yeni bir terminal açın ve başlayın:
 
 ```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # Ubuntu: ~/.bashrc
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
+Ubuntu'da `~/.zshrc` yerine `~/.bashrc` yazın.
+
 ```sh
-kovan demo                   # hesap istemeyen bir örnek
-cd ~/projem && kovan start   # kendi projeniz: içinde claude ya da codex yazın
+kovan demo
+cd ~/projem && kovan start
 ```
+
+- `kovan demo`: hesap istemeyen bir örnek
+- `cd ~/projem && kovan start`: kendi projeniz; içinde `claude` ya da `codex` yazın
 
 **Bir şey mi takıldı?** [Derleme ve kurulum sorunları](docs/tr/troubleshooting.md#derleme-ve-kurulum-sorunları) · Sizin için kuran bir ajan adımlarını [AGENTS.md](AGENTS.md#install-kovan) içinde bulur.
 
