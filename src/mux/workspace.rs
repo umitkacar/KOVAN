@@ -370,14 +370,19 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
         "#{s/[\x01-\x1f]+/\x7f/:pane_start_path}}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-task}\x1f",
         "#{s/[\x01-\x1f\x7f]+/ /:@kovan-lane}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-name}\x1f#{pane_active}"
     );
-    let raw = mux.query(&["-N", "list-panes", "-s", "-t", target, "-F", format])?;
     let mut windows: Vec<Window> = vec![];
+    let raw = mux.query(&["-N", "list-panes", "-s", "-t", target, "-F", format])?;
     for row in raw.lines() {
         let cols: Vec<_> = row.split('\x1f').collect();
         let [idx, current, title, layout, side, dir, task, lane, label, active] = cols.as_slice()
         else {
             return Err(io::Error::other("unsupported pane metadata"));
         };
+        // A pane always began somewhere. A cut answer is asked for again by `query`; this is the net below it, so that the root
+        // is never written over a folder that is known.
+        if dir.is_empty() {
+            return Err(super::whole::unanswered());
+        }
         let index = idx
             .parse::<u32>()
             .map_err(|_| io::Error::other("invalid window index"))?;
@@ -722,7 +727,7 @@ pub(super) fn saved(mux: &Mux) -> io::Result<()> {
     for (sid, session) in sessions.lines().filter_map(|row| row.split_once(' ')) {
         let instance = Instance::of(mux, sid)
             .ok_or_else(|| io::Error::other("could not identify the server"))?;
-        let writer = first_sidebar(mux, sid)?;
+        let writer = first_sidebar(mux, sid);
         let file = path(&instance.server, &instance.name(session));
         let last = file
             .as_ref()
@@ -730,8 +735,9 @@ pub(super) fn saved(mux: &Mux) -> io::Result<()> {
             .and_then(|file| fs::symlink_metadata(file).ok()?.modified().ok())
             .map(|time| ago(time.elapsed().unwrap_or_default()));
         let now = match (writer, file) {
-            (None, _) => "NOT SAVED: no sidebar is open in it".to_owned(),
-            (Some(reason), _) if !reason.is_empty() => {
+            (Err(fault), _) => format!("unknown: {fault}"),
+            (Ok(None), _) => "NOT SAVED: no sidebar is open in it".to_owned(),
+            (Ok(Some(reason)), _) if !reason.is_empty() => {
                 format!("NOT SAVED: {}", super::clean(&reason))
             }
             (_, Err(fault)) => format!("NOT SAVED: {fault}"),
