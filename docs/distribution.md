@@ -2,7 +2,7 @@
 
 # Native distribution
 
-A release contains the KOVAN client and its own tmux core. The native builds support Ubuntu 24.04 x86-64 with glibc and Apple Silicon macOS. Linux still uses system libraries including libtinfo. The Mac build links libevent into tmux and uses the system curses library. A signed Mac release is built for the oldest macOS that `scripts/macos-target` names, with a libevent from its pinned source. `scripts/check-macos-target.sh` stops the release when one part was built for a newer macOS or calls what the older one does not have. That is no trial on that macOS: [Install](install.md) says on which one it was tried.
+A release contains the KOVAN client and its own tmux core. The native builds support Ubuntu 24.04 x86-64 with glibc and Apple Silicon macOS. Linux still uses system libraries including libtinfo. The Mac build links libevent into tmux and uses the system curses library. A signed Mac release is built for the oldest macOS that `scripts/macos-target` names, with a libevent from its pinned source. `scripts/check-macos-target.sh` stops the release when one part was built for a newer macOS or wants a function that Apple's headers give to a newer one only. That is no trial on that macOS: [Install](install.md) says on which one it was tried.
 
 ## Which path should I use?
 
