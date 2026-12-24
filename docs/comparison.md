@@ -78,7 +78,7 @@ Evidence is the 0.9.0-alpha.2 source and its `kovan --help` output.
 - **Continuity AB** · tmux sessions survive client disconnects. After a server restart, `kovan restore ID %TO` copies a recorded task into an empty pane from the journal, which lives outside tmux ([what persists](architecture.md#data-and-journals)). The later [workspace checkpoint](workspace-recovery.md) also restores a saved layout and labels in fresh shells.
 - **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). The iPhone app [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) is younger than this record. It is not scored until a cancellation on a physical phone is recorded, so Interfaces B stays —.
 
-The two-computer trial in [competition.md](competition.md#two-computer-trial) covered Linux only. macOS, host restart and a dropped link during typing remain untested.
+The two-computer trial in [competition.md](competition.md#two-computer-trial) covered Linux only. The later trials with macOS, a restarted Linux computer and a server that ended during typing stand in the [backlog](BACKLOG.md#evidence-against-the-checks). A network that is lost during typing remains untested.
 
 ### tmux · 9
 
