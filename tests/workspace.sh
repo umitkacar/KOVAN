@@ -71,3 +71,30 @@ for _ in $(seq 100); do
 done
 [[ $shells == ' 3 bash' ]] || fail "not the shell of the person: $shells"
 echo 'PASS  recovery opens the shell of the person'
+
+# A line break or a separator in one pane does not spoil the rows of the others, and a folder that cannot be read is not the root.
+# "two lines" is another folder: the pane must not open there.
+mkdir -p "$root/plain" "$root/hidden" "$root/two"$'\n'"lines" "$root/two lines"
+three="$root/three"
+trap 'if [[ -S $new ]]; then for s in review third; do tmux -S "$new" kill-session -t "=$s" || true; done; fi; if [[ -S $mine ]]; then tmux -S "$mine" kill-session -t "=own" || true; fi; if [[ -S $three ]]; then for s in rows again; do tmux -S "$three" kill-session -t "=$s" || true; done; fi' EXIT
+tmux -S "$three" -f /dev/null new-session -d -s rows -x 120 -y 30 -c "$root/plain" -n good /bin/cat
+tmux -S "$three" new-window -d -t rows:3 -n odd -c "$root/two"$'\n'"lines" /bin/cat
+tmux -S "$three" set-option -pt '=rows:3' @kovan-task 'First'$'\n''second'$'\x1f''third'
+tmux -S "$three" set-option -pt '=rows:3' @kovan-name 'a'$'\n''b'
+expected="0|$root/plain|| 3|$root|First second third|a b"
+if [[ $(uname -s) == Linux ]]; then
+    # A program that hides its folder, as one with other rights does.
+    tmux -S "$three" new-window -d -t rows:4 -n hidden -c "$root/hidden" \
+        python3 -c 'import ctypes, time; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); time.sleep(600)'
+    for _ in $(seq 100); do
+        [[ -n $(tmux -S "$three" display-message -p -t '=rows:4' '#{pane_current_path}') ]] || break
+        sleep 0.1
+    done
+    [[ -z $(tmux -S "$three" display-message -p -t '=rows:4' '#{pane_current_path}') ]] || fail 'the folder is not hidden'
+    expected+=" 4|$root/hidden||"
+fi
+"$bin" -S "$three" -t rows save-workspace rows
+"$bin" -S "$three" recover-workspace rows again >/dev/null
+got=$(tmux -S "$three" list-panes -s -t '=again:' -F '#{window_index}|#{pane_current_path}|#{@kovan-task}|#{@kovan-name}' | paste -sd ' ' -)
+[[ $got == "$expected" ]] || fail "$got"
+echo 'PASS  line breaks, separators and a hidden folder in one pane: every pane is saved and comes back'
