@@ -77,11 +77,13 @@ fn program() -> Option<(u64, u64, i64, i64)> {
 
 fn alone() -> Duration {
     // Only a debug build knows a word for the tests.
-    env::var(concat!("KOVAN_TEST", "_ALONE_MS"))
-        .ok()
-        .filter(|_| cfg!(debug_assertions))
-        .and_then(|ms| ms.parse().ok())
-        .map_or(ALONE, Duration::from_millis)
+    if cfg!(debug_assertions) {
+        let word = env::var(concat!("KOVAN_TEST", "_ALONE_MS"));
+        if let Some(ms) = word.ok().and_then(|ms| ms.parse().ok()) {
+            return Duration::from_millis(ms);
+        }
+    }
+    ALONE
 }
 
 pub(super) fn run(mux: &Mux, [names, clients, views, operator]: [bool; 4]) -> io::Result<()> {
