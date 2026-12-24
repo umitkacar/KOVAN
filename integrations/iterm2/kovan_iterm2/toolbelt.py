@@ -18,6 +18,7 @@ import re
 import sys
 
 from . import core_link as cl
+from .live import owns
 from .server import REGISTRY as _REGISTRY
 
 # Toolbelt order and titles come from the server's registry; VIEWS lists the views every server has.
@@ -39,12 +40,16 @@ def tool_identifier(name: str) -> str:
 
 def is_gateway(marker: str | None, process: str | None, argv: list[str]) -> bool:
     """A tmux gateway session is ours only when it carries this client's identity and its process is this client.
-    Any program can set a user variable, so the marker alone is never enough (same rule as core_link.open_window)."""
-    return marker == cl.identity(argv) and cl.runs_client(process, argv)
+    Any program can set a user variable, so the marker alone is never enough (same rule as core_link.open_window).
+    Without -t the client is any session of this route, as for the badges (live.owns): `kovan-iterm2 start` attaches with
+    `-t =main`, while the Toolbelt of the AutoLaunch entry names no session. Pane ids are unique on one server."""
+    if "-t" in argv:
+        return marker == cl.identity(argv) and cl.runs_client(process, argv)
+    return owns(process, marker, argv)
 
 
 async def owned_connections(connection, argv: list[str]) -> list[str]:
-    """Connection ids of the iTerm2 tmux connections whose gateway session is this exact client."""
+    """Connection ids of the iTerm2 tmux connections whose gateway session is this client (is_gateway)."""
     import iterm2
 
     owned = []

@@ -35,6 +35,24 @@ class Toolbelt(unittest.TestCase):
         other = argv[:-1] + ["other"]
         self.assertFalse(tb.is_gateway(tb.cl.identity(other), " ".join(other), argv))  # another session's client
 
+    def test_the_panels_of_autolaunch_own_the_window_that_start_opens(self):
+        """`kovan-iterm2 start` attaches with -t =main; the AutoLaunch Toolbelt names no session. A click on a pane and
+        the notifications need that window."""
+        from kovan_iterm2 import cli
+        cl, core = tb.cl, "/opt/kovan/lib/kovan/tmux"
+        none = {"server": None, "socket": None, "session": None, "kovan": None}
+
+        def client(options):
+            return cl.attach_argv(core, cl.Target(options.server, options.socket, options.session))
+        panels = client(tb.parser().parse_args([]))
+        opened = client(cl.parser().parse_args(cli.open_argv(none, cli.DEFAULT_SERVER, "main")))
+        self.assertTrue(tb.is_gateway(cl.identity(opened), " ".join(opened), panels))
+        self.assertTrue(tb.is_gateway(cl.identity(panels), " ".join(panels), panels))
+        self.assertFalse(tb.is_gateway(None, " ".join(opened), panels), "the same command without our marker")
+        self.assertFalse(tb.is_gateway(cl.identity(opened), "/bin/zsh", panels), "a copied marker")
+        elsewhere = client(cl.parser().parse_args(["-L", "other", "-t", "main"]))
+        self.assertFalse(tb.is_gateway(cl.identity(elsewhere), " ".join(elsewhere), panels), "another server")
+
     def test_cli_dispatches_toolbelt_with_the_route(self):
         from kovan_iterm2 import cli
         self.assertIn("toolbelt", cli.OWN)

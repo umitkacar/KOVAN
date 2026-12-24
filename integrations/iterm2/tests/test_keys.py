@@ -478,6 +478,10 @@ class GatewayIdentity(unittest.TestCase):
                 self.run_send(owned, [a, b])
         self.assertEqual((a.sent, b.sent), ([], []))
 
+    def test_two_attached_sessions_ask_for_one_by_name(self):
+        with self.assertRaisesRegex(cl.LinkError, "-t SESSION"):
+            self.run_send(["a", "b"], [self.Conn("a"), self.Conn("b")])
+
     def test_an_owned_id_that_is_gone_is_refused(self):
         other = self.Conn("other")
         with self.assertRaisesRegex(cl.LinkError, "closed"):

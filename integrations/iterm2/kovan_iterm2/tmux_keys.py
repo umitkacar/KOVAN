@@ -46,8 +46,10 @@ async def send(connection, argv: list[str], action: str, api: ITerm2Api | None =
     api = api or ITerm2Api()
     text = command(action)
     owned = await api.owned(connection, argv)
-    if len(owned) != 1:
-        raise cl.LinkError("no single iTerm2 tmux connection of this client: open it with `kovan-iterm2 open` first")
+    if len(owned) > 1:
+        raise cl.LinkError(f"{len(owned)} windows of this server are attached: name one session with -t SESSION")
+    if not owned:
+        raise cl.LinkError("no iTerm2 tmux connection of this client: open it with `kovan-iterm2 open` first")
     for c in await api.connections(connection):
         if c.connection_id == owned[0]:
             await c.async_send_command(text)
