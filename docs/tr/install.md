@@ -73,7 +73,7 @@ bash Install.command
 
 [Kurulum betiği](../../Install.command) paketteki tmux kaynağını denetler, kilitli Rust bağımlılıklarını indirir, ikisini birlikte derler ve `~/.local` altına kurar. Cargo ya da rustc bulunamazsa betik `$CARGO_HOME/bin` klasörüne (varsayılanı `~/.cargo/bin`) de bakar; bu yalnız kurulum süresince geçerlidir. macOS'ta kaynaktan derleme Homebrew'un durağan libevent arşivini kullanır; hazır paket çalışırken sistemin kitaplıklarını kullanır. Önbellek doluysa ağsız kurmak için: `CARGO_NET_OFFLINE=true bash Install.command`. Hiçbir kabuk dosyası değiştirilmez.
 
-Başka bir sürümü bozmadan kurmak için yeni bir mutlak klasör verin, örneğin `bash Install.command "$HOME/.local/kovan-09"`. 0.9.0-alpha.8 kurulum betiği yarıda kalmış bir kopyalamayı sürdürebilir: aynı komutu yeniden çalıştırın. Hedefteki bir dosyanın bütün baytları oraya ait dosyanın başıyla aynıysa betik onu tamamlar; farklı her dosyayı, boş olanı da, geri çevirir. Hangi kopyayı çalıştırdığınızı `"$HOME/.local/kovan-09/bin/kovan" --version` gösterir.
+Başka bir sürümü bozmadan kurmak için yeni bir mutlak klasör verin, örneğin `bash Install.command "$HOME/.local/kovan-09"`. 0.9.0-alpha.9 kurulum betiği yarıda kalmış bir kopyalamayı sürdürebilir: aynı komutu yeniden çalıştırın. Hedefteki bir dosyanın bütün baytları oraya ait dosyanın başıyla aynıysa betik onu tamamlar; farklı her dosyayı, boş olanı da, geri çevirir. Hangi kopyayı çalıştırdığınızı `"$HOME/.local/kovan-09/bin/kovan" --version` gösterir.
 
 ## İmzayı denetleyin
 
@@ -98,7 +98,7 @@ Bir sürümün `install.sh` dosyası kurmadan önce aynı denetimi yapar. Kendin
 İşletim sistemi, işlemci ve çalışma kitaplıkları uymalı. Mac paketi, macOS 26 ya da daha yenisi yüklü Apple Silicon içindir. Arşivi ve ona ait SHA-256 dosyasını birlikte tutun; sağlama değerini güvendiğiniz bir kaynakla karşılaştırın. Sağlama değeri bozulmayı yakalar, yayımlayanı doğrulamaz.
 
 ```sh
-name="kovan-0.9.0-alpha.8-$(uname -s)-$(uname -m)"
+name="kovan-0.9.0-alpha.9-$(uname -s)-$(uname -m)"
 shasum -a 256 -c "$name.tar.gz.sha256" &&
   tar -xzf "$name.tar.gz" &&
   bash "$name/Install.command"
@@ -115,7 +115,7 @@ Linux'ta `sha256sum -c` de olur. Arşivin kurulum betiği kurmadan önce platfor
 Ubuntu 24.04'teki amd64 alfa derlemesi için paket klasöründe şu komutları çalıştırın. Başka derlemelerde gerçek dosya adlarını kullanın.
 
 ```sh
-file=kovan_0.9.0-alpha.8-1_amd64.deb
+file=kovan_0.9.0-alpha.9-1_amd64.deb
 sha256sum -c "$file.sha256" &&
   sudo apt install "./$file"
 /usr/bin/kovan --version

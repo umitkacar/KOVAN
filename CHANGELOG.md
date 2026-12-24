@@ -1,6 +1,6 @@
 # KOVAN changelog
 
-## Unreleased
+## 0.9.0-alpha.9 · distribution candidate
 
 - **The same source gives the same tmux.** Which of two files a checkout had written last decided whether the parser of tmux was made anew. The one that is shipped is taken, always.
 - **One oldest macOS for the whole Mac release.** `kovan` was built for macOS 11 and the tmux beside it for macOS 26, the one of the computer that built it. Both are built for macOS 14 now, with libevent from its own source, and a release stops when a part of it needs more. Tried on macOS 26 only.
