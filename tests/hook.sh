@@ -37,7 +37,7 @@ do_in_agent() {
     local job="$dir/in/$count"
     printf '%s\n' "$1" > "$job.tmp"
     mv "$job.tmp" "$job.job"
-    for _ in {1..200}; do [[ -e $job.job.done ]] && return 0; sleep 0.02; done
+    for _ in {1..1500}; do [[ -e $job.job.done ]] && return 0; sleep 0.02; done
     fail "the agent did not run: $1"
 }
 # send PROVIDER JSON
@@ -91,12 +91,40 @@ do_in_agent "set -o pipefail; cat $dir/doc | \"\$kovan\" hook claude; echo \$? >
 do_in_agent "mkfifo $dir/never; exec 9<>$dir/never; s=\$($now_ms); \"\$kovan\" hook claude <&9; echo \$? > $dir/rc; echo \$((\$($now_ms) - s)) > $dir/ms"
 [[ $(cat "$dir/rc") == 0 && $(cat "$dir/ms") -lt 1500 ]] || fail "rc $(cat "$dir/rc") after $(cat "$dir/ms") ms"
 
-# Many hooks at once: each tool that ended is closed, whatever the order.
-send claude '{"hook_event_name":"UserPromptSubmit"}'
-do_in_agent "for i in 1 2 3 4 5 6; do echo '{\"hook_event_name\":\"PreToolUse\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude & done; wait"
-[[ $(field 13 | tr '+' '\n' | wc -l) -eq 6 ]] || fail "lost an update: $(record)"
-do_in_agent "for i in 1 2 3 4 5; do echo '{\"hook_event_name\":\"PostToolUse\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude & done; wait"
-[[ $(field 13 | tr '+' '\n' | wc -l) -eq 1 ]] || fail "lost an update: $(record)"
+# Many hooks at once: each tool that ended is closed, whatever the order. A hook gives up after 200 ms, so that no agent waits
+# for it. On a computer under a heavy load one of them can run out of that time, and its update is missing by design. So each
+# says how long it took: an update that is missing although all were in time is lost, and that is red at once.
+at_once() { # EVENT COUNT: so many hooks at the same time; the longest took at most $longest ms
+    local i took
+    # Each is a child of the agent itself, not of a shell between them: that one would have the name of an agent, too.
+    do_in_agent "$now_ms > $dir/began; for i in $(seq -s ' ' "$2"); do echo '{\"hook_event_name\":\"$1\",\"tool_use_id\":\"t'\$i'\"}' | \"\$kovan\" hook claude | { cat > /dev/null; $now_ms > $dir/ended.\$i; } & done; wait"
+    longest=0
+    for i in $(seq "$2"); do
+        took=$(($(cat "$dir/ended.$i") - $(cat "$dir/began")))
+        if ((took > longest)); then longest=$took; fi
+    done
+}
+open_tools() { field 13 | tr '+' '\n' | wc -l | tr -d ' '; }
+shown=
+for _ in {1..5}; do
+    send claude '{"hook_event_name":"UserPromptSubmit"}'
+    at_once PreToolUse 6
+    slow=$longest open=$(open_tools)
+    [[ $open == 6 || $longest -ge 200 ]] || fail "lost an update, the longest took $longest ms: $(record)"
+    [[ $open == 6 ]] || continue
+    at_once PostToolUse 5
+    left=$(open_tools)
+    [[ $left == 1 || $longest -ge 200 ]] || fail "lost an update, the longest took $longest ms: $(record)"
+    if [[ $left == 1 ]]; then shown=yes; break; fi
+done
+if [[ -z $shown ]]; then
+    if ((longest > slow)); then slow=$longest; fi
+    send claude '{"hook_event_name":"UserPromptSubmit"}'
+    at_once PreToolUse 1
+    # Where one alone is quick, the computer is not to blame.
+    [[ $longest -ge 100 ]] || fail "six at once never end within 200 ms (up to $slow), one alone takes $longest"
+    echo "NOT SHOWN  six hooks at once: this computer is too busy, one alone takes $longest ms"
+fi
 
 # A call from outside the agent, or without a pane, records nothing.
 before=$(record)
