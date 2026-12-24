@@ -15,6 +15,10 @@ use std::{
 };
 
 const KOVAN: &str = env!("CARGO_BIN_EXE_kovan");
+/// What Home says when somebody wants to open a STALE row, and after an attempt that ran out of time.
+const STILL: &str = "Server does not answer. Enter: try anyway";
+const GAVE_UP: &str = "This server does not answer now. r retries.";
+const EMPTY: &str = "No local sessions yet";
 /// What Home says when it knows nothing of a server that does not answer.
 const MISSING: &str = "A workspace could not be read. r retries.";
 
@@ -94,6 +98,14 @@ impl Desk {
         let clean = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_PANE", KOVAN];
         let start = ["new-session", "-d", "-s", screen];
         self.tmux("screen", &[&start[..], &size[..], &clean[..]].concat());
+    }
+
+    fn press(&self, screen: &str, keys: &[&str]) {
+        let target = format!("={screen}:");
+        self.tmux(
+            "screen",
+            &[&["send-keys", "-t", target.as_str()][..], keys].concat(),
+        );
     }
 
     fn shown(&self, screen: &str) -> String {
@@ -187,8 +199,37 @@ fn a_server_that_stands_still_keeps_its_rows_until_it_answers_or_ends() {
         assert!(row.contains("STALE"), "{row}");
         assert!(desk.fresh("goes-on"));
     }
+    // Enter does not leave Home for a server that will not answer.
+    desk.press("early", &["End", "Enter"]);
+    for step in 0..20 {
+        thread::sleep(Duration::from_millis(200));
+        let shown = desk.shown("early");
+        assert!(shown.contains(STILL), "{step}:\n{shown}");
+        assert!(shown.contains("stands-still") && shown.contains("goes-on"));
+    }
+    // Another Enter tries all the same, since the server could be only slow. This one is not: tmux gives up.
+    desk.press("early", &["Enter"]);
+    let end = Instant::now() + Duration::from_secs(20);
+    while !desk.shown("early").contains(GAVE_UP) {
+        assert!(Instant::now() < end, "{}", desk.shown("early"));
+        thread::sleep(Duration::from_millis(100));
+    }
     // Whoever opens Home only now has no row of it to see, and reads that something is missing.
+    // Before the first reading is there, Home does not say that nothing runs.
     desk.open("late");
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut reads = false;
+    loop {
+        let shown = desk.shown("late");
+        assert!(!shown.contains(EMPTY), "{shown}");
+        reads |= shown.contains("Loading terminals");
+        if shown.contains("goes-on") {
+            break;
+        }
+        assert!(Instant::now() < end, "no first reading:\n{shown}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(reads, "Home did not say that it reads");
     desk.eventually_in("late", "sentence about the missing server", |shown| {
         shown.contains("goes-on") && shown.contains(MISSING) && !shown.contains("stands-still")
     });
@@ -198,6 +239,12 @@ fn a_server_that_stands_still_keeps_its_rows_until_it_answers_or_ends() {
     desk.eventually("fresh row", || desk.fresh("stands-still"));
     desk.eventually_in("late", "list of both servers", |shown| {
         shown.contains("stands-still") && !shown.contains(MISSING) && !shown.contains("STALE")
+    });
+    // The same row opens as ever.
+    assert!(!desk.shown("early").contains(STILL));
+    desk.press("late", &["End", "Enter"]);
+    desk.eventually_in("late", "view of the session", |shown| {
+        shown.contains("[quiet]") && !shown.contains("Workspaces")
     });
 
     desk.tmux("kovan", &["kill-session", "-t", "=quiet"]);
