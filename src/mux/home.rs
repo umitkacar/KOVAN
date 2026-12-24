@@ -45,11 +45,12 @@ struct Space {
 type Snapshot = Vec<Space>;
 type Completeness = std::collections::BTreeMap<String, bool>;
 
-fn read(socket: &[String]) -> io::Result<Snapshot> {
+/// The spaces, and whether every server that runs was read.
+fn read(socket: &[String]) -> io::Result<(Snapshot, bool)> {
     // An absent server is a normal starting point for the interactive picker.
     match inventory(socket) {
-        Ok((spaces, _)) => Ok(spaces),
-        Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(Vec::new()),
+        Ok((spaces, complete)) => Ok((spaces, complete.values().all(|whole| *whole))),
+        Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok((Vec::new(), true)),
         Err(e) => Err(e),
     }
 }
@@ -173,13 +174,16 @@ fn gather<T: Send + 'static>(
 }
 
 /// What the rail shows for one session: fresh panes, the last good panes marked stale when the
-/// read missed the budget, or nothing and unavailable. Returns (panes, unavailable, stale).
+/// read missed the budget or got no whole answer, or nothing and unavailable. Returns (panes, unavailable, stale).
 fn scan_result<T: Clone>(
     read: Option<io::Result<Vec<T>>>,
     cached: Option<&Vec<T>>,
 ) -> (Vec<T>, bool, bool) {
     match (read, cached) {
         (Some(Ok(panes)), _) => (panes, false, false),
+        (Some(Err(e)), Some(panes)) if e.kind() == io::ErrorKind::TimedOut => {
+            (panes.clone(), false, true)
+        }
         (Some(Err(_)), _) | (None, None) => (Vec::new(), true, false),
         (None, Some(panes)) => (panes.clone(), false, true),
     }
@@ -236,6 +240,46 @@ where
     out
 }
 
+/// The sessions of one server: ID and name.
+type Names = Vec<(String, String)>;
+
+/// The sessions of a server for this scan, and whether the server left the question unanswered.
+/// A server that stands still keeps the sessions it had. One that has ended, or refuses, has none.
+fn known_sessions(server: &str, listed: io::Result<Names>) -> io::Result<(Names, bool)> {
+    static LAST: std::sync::Mutex<std::collections::BTreeMap<String, Names>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let Ok(mut last) = LAST.lock() else {
+        return listed.map(|names| (names, false));
+    };
+    match listed {
+        Ok(names) => {
+            last.insert(server.to_owned(), names.clone());
+            Ok((names, false))
+        }
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => match last.get(server) {
+            Some(names) if !names.is_empty() => Ok((names.clone(), true)),
+            _ => Err(e),
+        },
+        Err(e) => {
+            last.remove(server);
+            Err(e)
+        }
+    }
+}
+
+/// The last good panes of each session, without a question to its server.
+fn unanswered(named: Vec<(SessionKey, String, Mux)>) -> Vec<SessionRead> {
+    let last = last_good().lock().ok();
+    named
+        .into_iter()
+        .map(|(key, name, mux)| {
+            let cached = last.as_ref().and_then(|last| last.get(&key));
+            let (panes, unavailable, stale) = scan_result(None, cached);
+            (key, name, mux, panes, unavailable, stale)
+        })
+        .collect()
+}
+
 fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
     let deadline = Instant::now() + SCAN_BUDGET;
     scan_with(socket, |args| {
@@ -253,25 +297,32 @@ fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
                 "#{session_id} #{s/[\x01-\x1f\x7f]/ /:session_name}",
             ],
             left.max(Duration::from_millis(200)),
-        )?;
+        );
         let server = args.join(" ");
-        let mut named = Vec::new();
-        for line in sessions.lines() {
-            let Some((sid, name)) = line.split_once(' ') else {
-                continue;
-            };
-            if !valid_id(sid, '$') {
-                continue;
-            }
-            let mux = Mux {
-                socket: args.clone(),
-                anchor: Some(format!("{sid}:")),
-            };
-            named.push(((server.clone(), sid.to_owned()), name.to_owned(), mux));
-        }
-        for (key, name, mux, panes, unavailable, stale) in
+        let listed = sessions.map(|text| {
+            text.lines()
+                .filter_map(|line| line.split_once(' '))
+                .filter(|(sid, _)| valid_id(sid, '$'))
+                .map(|(sid, name)| (sid.to_owned(), name.to_owned()))
+                .collect()
+        });
+        let (names, still) = known_sessions(&server, listed)?;
+        let named = names
+            .into_iter()
+            .map(|(sid, name)| {
+                let mux = Mux {
+                    socket: args.clone(),
+                    anchor: Some(format!("{sid}:")),
+                };
+                ((server.clone(), sid), name, mux)
+            })
+            .collect();
+        let read = if still {
+            unanswered(named)
+        } else {
             read_sessions(named, |mux: &Mux| mux.list(), deadline)
-        {
+        };
+        for (key, name, mux, panes, unavailable, stale) in read {
             found.push(Space {
                 session: name.clone(),
                 name,
@@ -964,7 +1015,8 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
     let (tx, rx) = mpsc::sync_channel(1);
     let (wake, requests) = mpsc::sync_channel(1);
     std::thread::spawn(move || loop {
-        if tx.send(read(&socket).map(|v| groups.arrange(v))).is_err() {
+        let scan = read(&socket).map(|(spaces, whole)| (groups.arrange(spaces), whole));
+        if tx.send(scan).is_err() {
             break;
         }
         if matches!(
@@ -980,9 +1032,10 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
     loop {
         if let Ok(result) = rx.try_recv() {
             match result {
-                Ok(snapshot) => {
+                Ok((snapshot, whole)) => {
                     home.scan_failed = false;
-                    home.note = if snapshot.iter().any(|s| s.unavailable) {
+                    // Also when nothing is known of a server that does not answer: it has no row to mark.
+                    home.note = if !whole || snapshot.iter().any(|s| s.unavailable) {
                         Msg::HomeUnread.text(home.lang).into()
                     } else {
                         String::new()
@@ -1366,6 +1419,47 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_stands_still_keeps_its_sessions_and_one_that_ended_does_not() {
+        let still = || Err(io::ErrorKind::TimedOut.into());
+        let names = |ids: &[&str]| -> Names {
+            ids.iter()
+                .map(|id| (id.to_string(), format!("n{id}")))
+                .collect()
+        };
+        let server = "-L test-still";
+        // Nothing is known yet: the failure stays a failure.
+        let first = known_sessions(server, still());
+        assert_eq!(first.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let both = names(&["$1", "$2"]);
+        assert_eq!(
+            known_sessions(server, Ok(both.clone())).unwrap(),
+            (both.clone(), false)
+        );
+        // Again and again, and never those of another server.
+        for _ in 0..3 {
+            assert_eq!(
+                known_sessions(server, still()).unwrap(),
+                (both.clone(), true)
+            );
+        }
+        assert!(known_sessions("-L test-other", still()).is_err());
+        // On a busy computer the answer can be cut: that is no answer either.
+        let cut = Err(super::super::whole::unanswered());
+        assert_eq!(known_sessions(server, cut).unwrap(), (both.clone(), true));
+        // It answers again: what it says now counts.
+        let one = names(&["$2"]);
+        known_sessions(server, Ok(one.clone())).unwrap();
+        assert_eq!(known_sessions(server, still()).unwrap(), (one, true));
+        // It has ended, or refuses: nothing of it is left for a later question.
+        for kind in [io::ErrorKind::NotConnected, io::ErrorKind::PermissionDenied] {
+            known_sessions(server, Ok(both.clone())).unwrap();
+            let ended = known_sessions(server, Err(kind.into()));
+            assert_eq!(ended.unwrap_err().kind(), kind);
+            assert!(known_sessions(server, still()).is_err(), "{kind:?}");
+        }
+    }
+
+    #[test]
     fn a_missed_budget_shows_the_last_good_panes_as_stale() {
         // #11 review D3: a session slower than the budget was blank; it keeps its last read.
         let fresh = scan_result(Some(Ok(vec![1, 2])), Some(&vec![9]));
@@ -1374,6 +1468,9 @@ mod tests {
         assert_eq!(late, (vec![9], false, true));
         // No earlier read: nothing to show yet.
         assert_eq!(scan_result::<u8>(None, None), (vec![], true, false));
+        // The same for a read that got no whole answer.
+        let cut = scan_result(Some(Err(super::super::whole::unanswered())), Some(&vec![9]));
+        assert_eq!(cut, (vec![9], false, true));
         // A real error stays unavailable, also with an earlier read.
         let failed = scan_result(Some(Err(io::Error::other("gone"))), Some(&vec![9]));
         assert_eq!(failed, (vec![], true, false));
