@@ -103,11 +103,10 @@ class ViewsComeBack(unittest.TestCase):
                     self.assertEqual(added, [], "the second one is alive: its views stay")
                     self.assertEqual(tb.registered_view_url("home"), self.Server(2).url("home"))
                     await asyncio.to_thread(second.communicate)
-                    for _ in range(100):
-                        if added:
+                    for _ in range(400):
+                        if await asyncio.to_thread(tb.registered_view_url, "home") == mine.url("home"):
                             break
                         await asyncio.sleep(0.05)
-                    await asyncio.sleep(0.3)
                     self.assertEqual(added, [1], "registered again, once")
                     self.assertEqual(tb.registered_view_url("home"), mine.url("home"))
                 finally:
@@ -121,6 +120,39 @@ class ViewsComeBack(unittest.TestCase):
                     del os.environ["XDG_STATE_HOME"]
                 else:
                     os.environ["XDG_STATE_HOME"] = saved
+
+
+    def put_back(self, answers):
+        """How often the loop registers, for the answers of one look after the other."""
+        added, looks = [], list(answers)
+
+        async def add(connection, server):
+            added.append(1)
+            return ["home"]
+
+        async def run():
+            task = asyncio.create_task(tb.keep_views(None, None, ["home"], every=0.001, add=add))
+            while looks and not task.done():
+                await asyncio.sleep(0.001)
+            await asyncio.sleep(0.02)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        saved = tb.registered_view_url, tb.write_views_file
+        tb.registered_view_url = lambda name: looks.pop(0) if looks else "there"
+        tb.write_views_file = lambda server, names: None
+        try:
+            asyncio.run(run())
+        finally:
+            tb.registered_view_url, tb.write_views_file = saved
+        return len(added)
+
+    def test_one_look_that_fails_registers_nothing_and_ends_nothing(self):
+        self.assertEqual(self.put_back(["there", None, "there", None, "there"]), 0)
+        self.assertEqual(self.put_back([None, None, None, "there", None, None, "there"]), 2)
+
+    def test_it_registers_five_times_at_most(self):
+        self.assertEqual(self.put_back([None] * 60), 5, "where no record can be kept")
+        self.assertEqual(self.put_back([None, None, "there"] * 20), 5, "and also when each one succeeds")
 
 
 class AutoLaunchEntry(unittest.TestCase):

@@ -324,20 +324,23 @@ def registered_view_url(name: str) -> str | None:
 
 
 VIEWS_EVERY = 5.0  # seconds between two looks at whose views the Toolbelt shows
+# One registration makes the views anew in every window of iTerm2, so it is counted: at most so many while iTerm2 runs.
+VIEWS_BACK = 5
 
 
 async def keep_views(connection, server, names: list[str], every: float = VIEWS_EVERY, add=register) -> None:
     """Put our views back when nobody's are there. Another Toolbelt of this user (`kovan-iterm2 desk`, `toolbelt`) takes
     the same places in iTerm2; when it ends, they would show a server that is gone until iTerm2 starts again."""
-    while names:
+    missing = back = 0
+    while names and back < VIEWS_BACK:
         await asyncio.sleep(every)
         try:
-            if await asyncio.to_thread(registered_view_url, names[0]) is not None:
+            missing = missing + 1 if await asyncio.to_thread(registered_view_url, names[0]) is None else 0
+            if missing < 2:                 # one look can fail on a busy computer
                 continue
+            missing, back = 0, back + 1
             names = await add(connection, server)
             await asyncio.to_thread(write_views_file, server, names)
-            if await asyncio.to_thread(registered_view_url, names[0]) is None:
-                return                      # no record can be kept here: do not register again and again
         except Exception as exc:  # noqa: BLE001 - one failed iTerm2 call must not end the views
             print(f"kovan-iterm2: views not put back: {type(exc).__name__}", file=sys.stderr, flush=True)
 
