@@ -495,7 +495,7 @@ pub(crate) fn monitor(mux: Mux, file: &str) -> io::Result<()> {
 }
 
 fn snapshot(source: &Mux, groups: &Groups, sid: &str, pane: &str) -> io::Result<Vec<Item>> {
-    Ok(items(groups.arrange(read(&source.socket)?), sid, pane))
+    Ok(items(groups.arrange(read(&source.socket)?.0), sid, pane))
 }
 
 pub(super) fn items(spaces: super::Snapshot, sid: &str, pane: &str) -> Vec<Item> {
