@@ -8,6 +8,7 @@
 - **`kovan launch` from a pane.** An agent or a script that sits in tmux itself got the whole help for an answer, although `--yes --wait` is made for it. It starts now, and without the two you read in one sentence what is missing.
 - **After a crash, one command.** `kovan start` offers the layout that was kept, and Enter brings it back under its own name. Before, it opened an empty session and named the kept layout when you left. [After a crash](docs/workspace-recovery.md#after-a-crash)
 - **`kovan review` takes git and gh from outside the repository.** Programs of these names that lie inside the repository at which you look are passed over, and KOVAN says so when there is no other.
+- **ssh comes from there, too**, for every machine and for `kovan remote`, and so do python3 of `kovan browse` and mesh-list.
 
 ## 0.9.0-alpha.6 · distribution candidate
 

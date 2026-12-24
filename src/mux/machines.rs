@@ -608,7 +608,7 @@ impl Machine {
     ) -> io::Result<Command> {
         let mut cmd = if let Some(routes) = &self.ssh {
             let host = &routes.aliases[index];
-            let mut c = Command::new("ssh");
+            let mut c = crate::tools::command("ssh")?;
             c.env_remove("TMUX").env_remove("TMUX_PANE");
             if let Some(config) = env::var_os("KOVAN_SSH_CONFIG") {
                 let path = Path::new(&config);
@@ -2047,7 +2047,7 @@ fn exchange_with_timeout(
     input: Option<Vec<u8>>,
     timeout: Duration,
 ) -> io::Result<Vec<u8>> {
-    let ssh = command.get_program() == "ssh";
+    let ssh = Path::new(command.get_program()).ends_with("ssh");
     let retryable = ssh && input.is_none();
     let started = std::time::Instant::now();
     let mut child = command
