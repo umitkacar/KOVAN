@@ -175,7 +175,7 @@ pub(super) fn in_place(
     let name = format!("recovered-{}", std::process::id());
     let mut back = rebuild(mux, checkpoint, &name, session, own, say)?;
     // tmux reads a format in the new name, and a format can start a program.
-    let plain = session.replace('#', "##");
+    let plain = super::super::literal(session);
     mux.query(&["-N", "rename-session", "-t", &back.sid, "--", &plain])
         .map_err(|e| {
             io::Error::other(format!(
