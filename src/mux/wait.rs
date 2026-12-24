@@ -1,5 +1,5 @@
 //! Wait for a single observed pane state without focusing or writing to it.
-use super::{lifecycle, parse_inventory, Entry, Mux, Pane, ReadStatus, PANE_FORMAT};
+use super::{lifecycle, parse_inventory, whole, Entry, Mux, Pane, ReadStatus, PANE_FORMAT};
 use std::{
     io, thread,
     time::{Duration, Instant},
@@ -191,15 +191,15 @@ fn observe(
     last: &mut String,
     last_detail: &mut String,
 ) -> io::Result<()> {
-    // Filtering in tmux avoids fetching other panes' labels, titles or screens.
-    let filter = format!("#{{==:#{{pane_id}},{}}}", opts.id);
+    // Picking the pane in tmux avoids fetching other panes' labels, titles or screens.
     let template = format!("#{{pid}}:#{{start_time}}:#{{session_created}} {PANE_FORMAT}");
+    let template = whole::only(opts.id, &template);
     let mut args = vec!["-N", "list-panes"];
     match mux.anchor.as_deref() {
         Some(anchor) => args.extend(["-s", "-t", anchor]),
         None => args.push("-a"),
     }
-    args.extend(["-f", &filter, "-F", &template]);
+    args.extend(["-F", &template]);
     // Both the initial read and the confirmation may outlast a single
     // client. Keep the original deadline and any identity already pinned.
     let read = || loop {

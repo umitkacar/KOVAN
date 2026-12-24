@@ -389,8 +389,8 @@ impl Mux {
         args[question.at] = &question.format;
         for _ in 0..whole::TRIES {
             let reply = self.query_once(&args, rest())?;
-            if question.is_whole(&reply) {
-                return Ok(trimmed(&whole::unmarked(&reply)));
+            if let Some(answer) = question.answer(&reply) {
+                return Ok(answer);
             }
             thread::sleep(whole::PAUSE.min(rest()));
         }
