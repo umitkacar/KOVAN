@@ -12,6 +12,8 @@ room_for_desk() {
     uid=$(id -u)
     path="$(test_tmpdir)/$1-$uid/tmux-$uid/kovan-desk-9999999-9999999999999999999"
     if (( ${#path} > 103 )); then export TMPDIR=/tmp; fi
+    # A stand-in for ssh is a program inside the repository when the root lies in the clone, and KOVAN takes none from there.
+    if [[ $(test_tmpdir) == "$PWD"/* ]]; then export TMPDIR=/tmp; fi
 }
 
 test_root() {
