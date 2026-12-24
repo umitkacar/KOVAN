@@ -319,6 +319,20 @@ def runs_client(args: str | None, argv: list[str]) -> bool:
     return args is not None and args == " ".join(argv)
 
 
+def workspace_session(windows, connections, gateway):
+    """The session in front of the workspace that this gateway carries, or the gateway when none of its tabs is shown.
+    The marker is on the gateway of `tmux -CC`. A person who opens KOVAN again wants the workspace: in the gateway a key
+    is a command to tmux (Esc detaches)."""
+    mine = {c.connection_id for c in connections
+            if c.owning_session is not None and c.owning_session.session_id == gateway.session_id}
+    for window in windows:
+        tabs = [tab for tab in window.tabs if tab.tmux_connection_id in mine and tab.current_session is not None]
+        if tabs:
+            chosen = window.current_tab if window.current_tab in tabs else tabs[0]
+            return chosen.current_session
+    return gateway
+
+
 async def open_window(connection, argv: list[str], title: str) -> str:
     """Bring the window attached with this exact command to the front, or open one. Returns 'reused' or 'opened'.
     The front end starts the client and names its window; it never types into a session."""
@@ -333,7 +347,8 @@ async def open_window(connection, argv: list[str], title: str) -> str:
                     continue
                 if not runs_client(process_args(await session.async_get_variable("pid")), argv):
                     continue        # a marker without the client behind it (forged or stale): never type into it
-                await session.async_activate()
+                connections = await iterm2.async_get_tmux_connections(connection)
+                await workspace_session(app.windows, connections, session).async_activate()
                 await app.async_activate(raise_all_windows=False)
                 return "reused"
     window = await iterm2.Window.async_create(connection, command=window_command(argv))

@@ -456,5 +456,26 @@ class Reuse(unittest.TestCase):
             self.assertFalse(cl.runs_client(cl.process_args(pid), argv), pid)
 
 
+class WhatOpensAgain(unittest.TestCase):
+    """The choice alone; the shapes are those of the iterm2 package. The real window: tests/e2e_iterm2.py."""
+
+    def test_the_workspace_comes_to_the_front_and_not_the_gateway(self):
+        from types import SimpleNamespace as N
+        gateway, other = N(session_id="gate"), N(session_id="other-gate")
+        connections = [N(connection_id="c0", owning_session=None), N(connection_id="c1", owning_session=other),
+                       N(connection_id="c2", owning_session=gateway)]
+
+        def tab(name, connection):
+            return N(current_session=name, tmux_connection_id=connection)
+        first, second = tab("first", "c2"), tab("second", "c2")
+        plain = N(tabs=[tab(gateway, None)], current_tab=None)
+        foreign = N(tabs=[tab("not ours", "c1")], current_tab=None)
+        ours = N(tabs=[first, second], current_tab=second)
+        self.assertEqual(cl.workspace_session([plain, foreign, ours], connections, gateway), "second")
+        ours.current_tab = None
+        self.assertEqual(cl.workspace_session([plain, foreign, ours], connections, gateway), "first")
+        self.assertIs(cl.workspace_session([plain, foreign], connections, gateway), gateway, "nothing is shown yet")
+
+
 if __name__ == "__main__":
     unittest.main()
