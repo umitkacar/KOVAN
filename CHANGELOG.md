@@ -9,6 +9,7 @@
 - **An agent needs no first task, and its session gets the name that you give.** `kovan launch claude "$PWD" --session shop` opens Claude Code in the session `shop`, and it waits for you. Without a name it is `task-` with a number, as before. The agent gets the PATH of the terminal in which you type, also when the server was begun elsewhere. When it ends at once, `--wait` takes its own pane away and no other window of that session. [Launch](docs/wiki/launch.md)
 - **A key takes a quarter of the time.** In a view that shows one agent alone, each key started four tmux clients, and to start a program takes longer than the answer: 16 ms from the key to its letter on the computer where we measured, and 4 now. KOVAN asks the server by itself now. The rules for a key are the same, and one that may have gone out is never sent again. `KOVAN_ASK_BY_PROGRAM=1` brings the old way back. [How KOVAN asks tmux](docs/architecture.md)
 - **A reader that stays.** `kovan snapshot --follow` answers one line with one object, for a program that shows states all day long. [Snapshot](docs/json-api.md#snapshot)
+- **`kovan review` names new files.** An agent had made ten files, and the page said "No changes.", because Git did not know them yet. Their names stand above the changes now, 200 at most, and never what is in them. [Review](docs/cli.md#review)
 
 ## 0.9.0-alpha.9 · distribution candidate
 
@@ -24,7 +25,6 @@
 - **The settings have a screen.** **,** in Home opens it, in English and Turkish. It shows who decides about each switch. To forbid takes one key, to allow takes a yes. [Its keys](docs/keyboard.md#settings)
 - **A program can ask what was kept.** `kovan kept --json` names the sessions of the last server with their agents, and starts no server; `recover-workspace NAME SESSION --json` brings one back and names each pane by its pin. [For a program](docs/workspace-recovery.md#the-same-question-for-a-program)
 - **A second crash right after a recovery loses nothing.** The layout that came back was kept under a passing name for up to 30 seconds, so `kovan start` did not ask about it when the server ended again. It is kept under its own name at once now, and the older checkpoint goes only after that.
-- **`kovan review` names new files.** An agent had made ten files, and the page said "No changes.", because Git did not know them yet. Their names stand above the changes now, 200 at most, and never what is in them. [Review](docs/cli.md#review)
 
 ## 0.9.0-alpha.8 · distribution candidate
 
