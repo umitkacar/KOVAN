@@ -99,6 +99,7 @@ Bu çıktıda gerçek proje adları varsa kendinize saklayın.
 
 | İleti | Nedeni | Çözüm |
 | --- | --- | --- |
+| Yeni pencere silinmiş bir klasörde açılıyor ya da klasörünü bulamıyor | tmux yeni bir panelin klasörünü, ancak **sunucusunun** başlatıldığı klasör duruyorsa bulur. KOVAN kendi sunucusunu `/` klasöründe başlatır. Sizin ya da eski bir KOVAN'ın başlattığı sunucu, artık olmayan bir klasörde duruyor olabilir | Çalışmak istediğiniz yere `cd` ile geçin. Kalıcı çözüm için uygun olduğunuzda o sunucunun oturumlarını kapatıp yeniden başlatın. `kovan launch` her sunucuda klasörünü bulur |
 | `target session not found` | O sunucuda bu tam adla bir oturum yok | Oturum adlarını `kovan -L AD inbox --all --json` ile görün ve sunucu adını denetleyin |
 | `this command does not take -t SESSION` | `-t`, onu almayan bir komutla kullanıldı; örneğin `start`, `flow` ya da `machines` | `-t`'yi kaldırın. `start` ve `remote` oturum adını argüman olarak alır |
 | `missing socket` · `missing target session` | Değeri olmayan `-L`, `-S` ya da `-t` | Değeri verin. Sıra şöyledir: `kovan [-L NAME \| -S SOCKET] [-t SESSION] COMMAND` |

@@ -415,6 +415,20 @@ fn literal(word: &str) -> String {
     out + rest
 }
 
+/// The folder in which the person stands, by the name that tmux itself would take: the way of the shell, so that a link stays a link.
+/// None where that name cannot be handed on.
+fn here() -> Option<String> {
+    let real = env::current_dir().ok()?;
+    let same = env::var_os("PWD")
+        .map(std::path::PathBuf::from)
+        .filter(|way| way.is_absolute())
+        .filter(
+            |way| matches!((way.canonicalize(), real.canonicalize()), (Ok(a), Ok(b)) if a == b),
+        );
+    let way = same.unwrap_or(real).into_os_string().into_string().ok()?;
+    workspace::usable(&way).then_some(way)
+}
+
 /// Whether a program can begin there: a folder, and one that this user can go into.
 fn enterable(dir: &std::path::Path) -> bool {
     dir.join(".").is_dir()
@@ -545,7 +559,20 @@ impl Mux {
         if !self.socket.is_empty() {
             command.env_remove("TMUX").env_remove("TMUX_PANE");
         }
+        // A server stands in the folder in which it was begun for as long as it runs. When that one has been deleted, tmux finds the
+        // folder of no new pane. So it begins in one that stays, where the folder of its first pane is named.
+        if args.contains(&"new-session") && args.contains(&"-c") && self.known_everywhere() {
+            command.current_dir("/");
+        }
         command
+    }
+    /// Whether the socket is the same one from every folder.
+    fn known_everywhere(&self) -> bool {
+        let root = env::var_os("TMUX_TMPDIR").unwrap_or_default();
+        match &self.socket[..] {
+            [flag, path] if flag == "-S" => path.starts_with('/'),
+            _ => root.is_empty() || std::path::Path::new(&root).is_absolute(),
+        }
     }
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, patience())
@@ -1257,6 +1284,7 @@ impl Mux {
         let executable = path
             .to_str()
             .ok_or_else(|| io::Error::other("invalid path"))?;
+        let folder = here().map(|way| literal(&way));
         let mut create = Vec::new();
         if managed {
             create.extend(["-f", "/dev/null"]);
@@ -1276,6 +1304,9 @@ impl Mux {
             "-F",
             "#{session_id}",
         ]);
+        if let Some(folder) = &folder {
+            create.extend(["-c", folder]);
+        }
         if demo {
             create.extend([executable, "sample", "0"]);
         }

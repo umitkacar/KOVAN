@@ -322,7 +322,7 @@ fn kept(s: &str) -> String {
 }
 
 /// A folder that can be handed to tmux: it reads a word that ends in `;` as the end of a command.
-fn usable(dir: &str) -> bool {
+pub(super) fn usable(dir: &str) -> bool {
     dir.starts_with('/') && !dir.ends_with(';') && !dir.chars().any(char::is_control)
 }
 

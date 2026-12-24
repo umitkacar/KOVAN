@@ -6,7 +6,7 @@ set -euo pipefail
 unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 base=${TMPDIR:-/tmp}
-if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
+if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 40 ]]; then base=/tmp; fi   # the socket of a desk has a long name
 root=$(mktemp -d "$base/kv-kin.XXXXXX")
 mkdir -p "$root/work" "$root/bin" "$root/seen" "$root/run"
 fail() {
