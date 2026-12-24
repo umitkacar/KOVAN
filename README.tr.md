@@ -69,7 +69,7 @@ macOS'ta sekmeler, bölmeler ve Toolbelt görünümleri için isteğe bağlı [i
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 ```
 
-[Kurulum betiği](install.sh) önce gerekenleri denetler, sonra sabitlenmiş **0.9.0-alpha.8** kaynağını indirir, SHA-256 değerini doğrular, KOVAN ile tmux'u derler ve `doctor --smoke` çalıştırır. Yazdırdığı **Verified installation** yolunu kullanın. Varsayılan yerde eski bir kurulum varsa yenisi onun yanına kurulur, var olan komutunuz değişmez.
+[Kurulum betiği](install.sh) önce gerekenleri denetler, sonra sabitlenmiş **0.9.0-alpha.9** kaynağını indirir, SHA-256 değerini doğrular, KOVAN ile tmux'u derler ve `doctor --smoke` çalıştırır. Yazdırdığı **Verified installation** yolunu kullanın. Varsayılan yerde eski bir kurulum varsa yenisi onun yanına kurulur, var olan komutunuz değişmez.
 
 Kabuk ayarlarınıza dokunmaz. Komutun yerini bir kez söyleyin, yeni bir terminal açın ve başlayın:
 
@@ -118,7 +118,7 @@ kovan demo
 <details>
 <summary><b>Kurulum seçenekleri, paketlerin durumu ve çevrimdışı tur</b></summary>
 
-**Platformlar** · Ubuntu 24.04 x86-64 ve macOS 26 yüklü Apple Silicon, kurulum denetimlerinden geçti. Mac için hazır paket imzalıdır, Apple tarafından onaylanmıştır ve macOS 26 ya da daha yenisini ister. Mac'te kaynaktan derleme Homebrew kullanır. Tarayıcı penceresi Linux ve WebKitGTK gerektirir. Windows için hazır bir paket yoktur.
+**Platformlar** · Ubuntu 24.04 x86-64 ve macOS 26 yüklü Apple Silicon, kurulum denetimlerinden geçti. Mac için hazır paket imzalıdır, Apple tarafından onaylanmıştır ve macOS 14 ya da daha yenisi için derlenir; yalnız 26'da denendi. Mac'te kaynaktan derleme Homebrew kullanır. Tarayıcı penceresi Linux ve WebKitGTK gerektirir. Windows için hazır bir paket yoktur.
 
 <!-- release-key -->
 **Sürüm anahtarı** · `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o` · [İndirilen dosyayı denetleme](docs/tr/install.md#i̇mzayı-denetleyin)

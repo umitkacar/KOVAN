@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh |
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
-**0.9.0-alpha.8** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+**0.9.0-alpha.9** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
@@ -123,7 +123,7 @@ kovan demo
 <details>
 <summary><b>Install options, package status and the offline tour</b></summary>
 
-**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon with macOS 26 have passed installation checks. The ready-made Mac package is signed, notarized by Apple and needs macOS 26 or newer. The Mac source build uses Homebrew. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
+**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon with macOS 26 have passed installation checks. The ready-made Mac package is signed, notarized by Apple and built for macOS 14 or newer; it was tried on 26 only. The Mac source build uses Homebrew. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
 
 <!-- release-key -->
 **Release key** · `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o` · [Check a download](docs/install.md#check-the-signature)
