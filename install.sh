@@ -3,11 +3,11 @@
 install_immutable_source() (
     set -eu
     umask 077
-    revision=92dc609616e687a998999e6f64656521a0976774
+    revision=48aa1fc762b06373b681f962b0cb08e5be2f6cfd
     # GitHub puts the source into a folder named after the repository, so a new name of the repository is another
     # archive of the same files. The digests are of the unpacked tar: as KOVAN, and as kovan-z.
-    digest_kovan=74d129e67fa24be6c0e14ccc23e8dd4908ca5f74dfac4b2336c7010ddef8e489
-    digest_kovan_z=420d507794fedbddb8731740c3947020ee633c778f74d67eada0224db9aeba24
+    digest_kovan=19904fe53d31d689e8ac9c3db200a831d7af7b4d13bec69c5ab3f795e4e21e62
+    digest_kovan_z=0739102d214d6b439587e50217a9c50462e082a174ac540da58570d6a0b25cb2
     case "$(uname -s)" in Linux|Darwin) ;; *) echo "Use Ubuntu or macOS" >&2; exit 2 ;; esac
     prefix=${KOVAN_PREFIX:-"$HOME/.local"}
     case "$prefix" in /|'') echo 'Choose a non-root install prefix' >&2; exit 2 ;; /*) ;; *) echo 'KOVAN_PREFIX must be absolute' >&2; exit 2 ;; esac

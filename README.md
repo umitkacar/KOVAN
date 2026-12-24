@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh |
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
-**0.9.0-alpha.5** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+**0.9.0-alpha.6** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
