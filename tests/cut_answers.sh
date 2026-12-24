@@ -23,7 +23,7 @@ trap over EXIT
 "$core" -S "$one" -f /dev/null new-session -d -s cut -n plain -x 100 -y 30 /bin/cat
 
 # Our own core in front of the real one. As long as "cuts" holds a number above 0 it takes the parts out of a format that tmux
-# would have left empty.
+# would have left empty. A word in "at" keeps the cuts for the requests that hold it.
 mkdir -p "$dir/app/bin" "$dir/app/lib/kovan"
 cp -p "$bin" "$dir/app/bin/kovan"
 cat > "$dir/app/lib/kovan/tmux" <<CORE
@@ -31,10 +31,12 @@ cat > "$dir/app/lib/kovan/tmux" <<CORE
 printf '%s\n' "\$*" >> '$dir/requests'
 left=\$(cat '$dir/cuts')
 words=("\$@")
-if (( left > 0 )) && [[ "\$*" == *'#{?'* || " \$* " == *' source-file - '* ]]; then
+if (( left > 0 )) && [[ "\$*" == *"\$(cat '$dir/at')"* ]] && [[ "\$*" == *'#{?'* || " \$* " == *' source-file - '* ]]; then
     echo \$(( left - 1 )) > '$dir/cuts'
     for i in "\${!words[@]}"; do
         words[i]=\$(printf '%s' "\${words[i]}" | sed -E 's/#\{\?[^#{}]*,[^#{}]*,[^#{}]*\}//g')
+        # A filter that is cut leaves out whom it should show.
+        if (( i > 0 )) && [[ \${words[i-1]} == -f && \${words[i]} == *'#{'* ]]; then words[i]=; fi
     done
     # The own view asks on standard input, for a picture some times in a second.
     if [[ " \$* " == *' source-file - '* ]]; then
@@ -56,6 +58,7 @@ exec '$core' "\${words[@]}"
 CORE
 chmod +x "$dir/app/lib/kovan/tmux"
 kovan="$dir/app/bin/kovan"
+: > "$dir/at"
 run() { : > "$dir/requests"; echo "$1" > "$dir/cuts"; shift; "$kovan" -S "$one" "$@"; }
 asked() { wc -l < "$dir/requests" | tr -d ' '; }
 
@@ -121,6 +124,28 @@ plain=$("$core" -S "$one" display-message -p -t =cut: '#{pane_id}')
 run 20 wait "$plain" --until unknown --timeout-ms 15000 > "$dir/out" 2> "$dir/err" || fail "the wait ended: $(cat "$dir/err")"
 [[ $(cat "$dir/cuts") == 0 ]] || fail "$(cat "$dir/cuts") answers were not cut"
 echo 'PASS  a wait goes on while answers are cut'
+
+# One pane of several is looked at: a cut answer is not that it is gone, and the pane beside it is not in the answer.
+for side in -db -d; do "$core" -S "$one" split-window "$side" -t "$plain" /bin/cat; done
+echo list-panes > "$dir/at"
+"$core" -S "$one" set-option -pt "$plain" @kovan-task 'a, b} #{pid} #{?x,y'
+"$core" -S "$one" send-keys -t "$plain" -l 'only here'
+# The program has to write it first.
+for _ in {1..100}; do [[ $(run 0 -t cut preview "$plain" --json) != *'only here'* ]] || break; sleep 0.05; done
+run 0 -t cut preview "$plain" --json > "$dir/whole"
+grep -q 'only here' "$dir/whole" || fail "the preview: $(cat "$dir/whole")"
+run 3 -t cut preview "$plain" --json > "$dir/again" 2> "$dir/err" || fail "the preview ended: $(cat "$dir/err")"
+[[ $(cat "$dir/cuts") == 0 ]] || fail "$(cat "$dir/cuts") answers were not cut"
+cmp -s "$dir/whole" "$dir/again" || fail "another preview: $(cat "$dir/again")"
+run 3 -t cut wait "$plain" --until unknown --timeout-ms 5000 > "$dir/out" || fail "no wait beside another pane"
+[[ $(cat "$dir/cuts") == 0 ]] || fail "$(cat "$dir/cuts") answers were not cut"
+: > "$dir/at"
+for ask in "preview %99 --json" "wait %99 --until unknown --timeout-ms 5000"; do
+    read -ra words <<< "$ask"
+    if run 0 -t cut "${words[@]}" > "$dir/out" 2> "$dir/err"; then fail "a pane that is not there: $ask"; fi
+done
+grep -q 'wait target is no longer available' "$dir/err" || fail "said: $(cat "$dir/err")"
+echo 'PASS  a look at one pane of several is taken again, too'
 
 # A mark is ours alone: nobody sees it.
 if grep -q '~whole~' "$dir/whole" "$dir/again"; then fail "the mark is in an answer"; fi

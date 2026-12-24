@@ -24,6 +24,13 @@ const READS: [&str; 6] = [
     "show-options",
 ];
 
+const PICK: &str = "#{?#{==:#{pane_id},";
+/// The format of one pane alone in a list; each other one leaves an empty row, which `Marked::answer` takes away. tmux could
+/// pick the pane itself, with `-f`, but a filter that is cut leaves a living pane out or lets others in, and no mark can tell.
+pub(super) fn only(id: &str, format: &str) -> String {
+    format!("{PICK}{id}}},{format},}}")
+}
+
 /// The same kind as a question that ran into its time: whoever can ask later, or keeps what it knew, does so.
 pub(super) fn unanswered() -> io::Error {
     io::Error::new(
@@ -40,6 +47,8 @@ pub(super) struct Marked {
     pub(super) format: String,
     /// `display-message` has one answer, always. A list has a row for each member, and none for nobody.
     one: bool,
+    /// The format is that of `only`.
+    pick: bool,
 }
 
 /// None: there is nothing to fill in, or something here does more than read.
@@ -66,6 +75,7 @@ pub(super) fn marked(args: &[&str]) -> Option<Marked> {
         at,
         format: format!("{format}{MARK}"),
         one,
+        pick: format.starts_with(PICK),
     })
 }
 
@@ -75,6 +85,22 @@ fn prints(part: &[&str]) -> bool {
 }
 
 impl Marked {
+    /// What tmux answered, without the marks and the last line ends. None: it is cut, and has to be asked again.
+    pub(super) fn answer(&self, reply: &str) -> Option<String> {
+        if self.pick {
+            // A whole row of the pane counts, however many rows of other panes are cut. That it is not there takes them all.
+            let rows: Vec<_> = reply
+                .lines()
+                .filter_map(|row| row.strip_suffix(SHOWN))
+                .filter(|row| !row.is_empty())
+                .collect();
+            if !rows.is_empty() {
+                return Some(rows.join("\n"));
+            }
+        }
+        self.is_whole(reply)
+            .then(|| unmarked(reply).trim_end_matches('\n').to_owned())
+    }
     /// `reply` as tmux wrote it, with its line ends: a row that was cut to nothing is a line end alone.
     pub(super) fn is_whole(&self, reply: &str) -> bool {
         if self.one {
@@ -137,6 +163,30 @@ mod tests {
             let args: Vec<_> = words.split(' ').collect();
             assert_eq!(place(&args), at, "{words}");
         }
+    }
+
+    #[test]
+    fn one_pane_is_picked_in_the_format_and_the_others_are_empty_rows() {
+        let format = only("%1", "#{pid} #{?x,1,0}");
+        assert_eq!(format, "#{?#{==:#{pane_id},%1},#{pid} #{?x,1,0},}");
+        let list = marked(&["list-panes", "-s", "-F", &format]).unwrap();
+        for (reply, answer) in [
+            ("~whole~\n7 1~whole~\n~whole~\n", Some("7 1")),
+            // Several sessions show it.
+            ("7 1~whole~\n~whole~\n7 1~whole~\n", Some("7 1\n7 1")),
+            // Rows of others that are cut, one of them where the pane is asked for.
+            ("\n7 1~whole~\n8 \n", Some("7 1")),
+            // It is not there, and nobody can say whether it is.
+            ("~whole~\n~whole~\n", Some("")),
+            ("~whole~\n\n~whole~\n", None),
+            ("~whole~\n7 \n~whole~\n", None),
+        ] {
+            assert_eq!(list.answer(reply).as_deref(), answer, "{reply:?}");
+        }
+        // In any other list each row counts.
+        let all = marked(&["list-panes", "-F", "#{pid}"]).unwrap();
+        assert_eq!(all.answer("\n7~whole~\n"), None);
+        assert_eq!(all.answer("6~whole~\n7~whole~\n").unwrap(), "6\n7");
     }
 
     #[test]

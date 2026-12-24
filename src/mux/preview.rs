@@ -1,5 +1,5 @@
 //! A read-only tail, scoped to the same session and sidebar policy as list.
-use super::{invisible_format, parse_inventory, valid_id, Mux, PANE_FORMAT};
+use super::{invisible_format, parse_inventory, valid_id, whole, Mux, PANE_FORMAT};
 use std::io;
 
 fn clean(line: &str) -> String {
@@ -29,12 +29,12 @@ pub(super) fn run(mux: &Mux, args: &[&str]) -> io::Result<()> {
         return Err(usage());
     }
 
-    // Filter inside the selected session. A bare %ID can otherwise address
+    // Pick the pane inside the selected session. A bare %ID can otherwise address
     // any pane on this server. Recheck membership before releasing any text.
-    let filter = format!("#{{==:#{{pane_id}},{id}}}");
     let format =
         format!("#{{history_size}} #{{pid}}:#{{start_time}}:#{{session_created}} {PANE_FORMAT}");
-    let mut query = vec!["-N", "list-panes", "-s", "-f", &filter, "-F", &format];
+    let format = whole::only(id, &format);
+    let mut query = vec!["-N", "list-panes", "-s", "-F", &format];
     if let Some(anchor) = mux.anchor.as_deref() {
         query.extend(["-t", anchor]);
     }
