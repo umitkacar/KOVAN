@@ -517,8 +517,14 @@ fn new_files_are_named_and_never_opened() {
     fs::write(repo.join("known"), "one\n").unwrap();
     fs::write(repo.join(".gitignore"), "left-out\n").unwrap();
     git(&["add", "known", ".gitignore"]);
-    assert_eq!(run(&root, &child, kovan, &["review"]), "KOVAN · Unstaged\nNo changes.\n");
-    assert_eq!(json(&["review", "--json"])["new_files"], serde_json::json!({"names":[],"more":0}));
+    assert_eq!(
+        run(&root, &child, kovan, &["review"]),
+        "KOVAN · Unstaged\nNo changes.\n"
+    );
+    assert_eq!(
+        json(&["review", "--json"])["new_files"],
+        serde_json::json!({"names":[],"more":0})
+    );
 
     // Nothing of the repository may run for this list either.
     let ran = root.join("ran");
@@ -534,13 +540,24 @@ fn new_files_are_named_and_never_opened() {
     // Read from the folder of somebody who stands far below.
     let text = run(&root, &child, kovan, &["review"]);
     let rows: Vec<&str> = text.lines().collect();
-    assert_eq!(rows[..2], ["KOVAN · Unstaged", "New files, not in Git yet: 3"], "{text}");
-    assert_eq!(rows[rows.len() - 2..], ["", "No changes in files that Git knows."], "{text}");
+    assert_eq!(
+        rows[..2],
+        ["KOVAN · Unstaged", "New files, not in Git yet: 3"],
+        "{text}"
+    );
+    assert_eq!(
+        rows[rows.len() - 2..],
+        ["", "No changes in files that Git knows."],
+        "{text}"
+    );
     for name in ["  key.txt", "  deep/er/çöp kutusu"] {
         assert!(rows.contains(&name), "{name} in {text}");
     }
     assert_eq!(rows.len(), 7, "a line end in a name makes no row: {text:?}");
-    assert!(!text.contains("left-out") && !text.contains('\x1b'), "{text:?}");
+    assert!(
+        !text.contains("left-out") && !text.contains('\x1b'),
+        "{text:?}"
+    );
     assert!(!text.contains("THE-WORDS-IN-IT"), "{text}");
     assert!(!ran.exists(), "the repository has started a program");
 
@@ -556,10 +573,16 @@ fn new_files_are_named_and_never_opened() {
     }
     let text = run(&root, &child, kovan, &["review"]);
     assert!(text.contains("New files, not in Git yet: 213\n"), "{text}");
-    assert!(text.contains("\n  and 13 more\n\ndiff --git a/known b/known\n"), "{text}");
+    assert!(
+        text.contains("\n  and 13 more\n\ndiff --git a/known b/known\n"),
+        "{text}"
+    );
     assert!(!text.contains("No changes"), "{text}");
     let document = json(&["review", "--json"]);
-    assert_eq!(document["new_files"]["names"].as_array().unwrap().len(), 200);
+    assert_eq!(
+        document["new_files"]["names"].as_array().unwrap().len(),
+        200
+    );
     assert_eq!(document["new_files"]["more"], 13);
     assert_eq!(document["files"][0]["path"], "known");
 }

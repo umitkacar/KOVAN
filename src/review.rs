@@ -456,8 +456,7 @@ impl Review {
             })
             .collect::<io::Result<Vec<_>>>()?;
         let pr = pr.map(|n| n.parse::<u32>().expect("validated PR number"));
-        let mut document =
-            serde_json::json!({"version":1,"source":{"kind":kind,"pr":pr,"repo":repo},"files":files});
+        let mut document = serde_json::json!({"version":1,"source":{"kind":kind,"pr":pr,"repo":repo},"files":files});
         if let Some(new) = &self.new {
             document["new_files"] = new.json();
         }
@@ -507,7 +506,10 @@ impl NewFiles {
                 rows.extend(names.iter().map(|name| format!("  {name}")));
                 if *more > 0 {
                     let more = more.to_string();
-                    rows.push(format!("  {}", fill(Msg::ReviewNewMore.text(lang), &[&more])));
+                    rows.push(format!(
+                        "  {}",
+                        fill(Msg::ReviewNewMore.text(lang), &[&more])
+                    ));
                 }
                 rows
             }
