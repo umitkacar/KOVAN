@@ -26,6 +26,7 @@ KOVAN_BIN ?= $(OUT)/debug/kovan
 
 integration: core
 	bash tests/assertions.sh
+	bash tests/macos_target.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/doctor-path.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/temp-growth.sh

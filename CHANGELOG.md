@@ -1,5 +1,9 @@
 # KOVAN changelog
 
+## Unreleased
+
+- **One oldest macOS for the whole Mac release.** `kovan` was built for macOS 11 and the tmux beside it for macOS 26, the one of the computer that built it. Both are built for macOS 14 now, with libevent from its own source, and a release stops when a part of it needs more. Tried on macOS 26 only.
+
 ## 0.9.0-alpha.8 · distribution candidate
 
 - **The settings of ssh come from outside the repository, too.** `KOVAN_SSH_CONFIG` names a file outside, and `SSH_ASKPASS` a program outside. A link in the repository counts as inside, wherever it leads. [Where programs come from](SECURITY.md#where-programs-come-from)

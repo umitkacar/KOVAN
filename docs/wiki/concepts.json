@@ -122,7 +122,7 @@
     "project": ["architecture", "agent-state-v2", "testing", "distribution", "network-test", "MASTER-GUIDE", "comparison", "competition", "comparison-archive", "quality-audit", "ROADMAP", "BACKLOG"]
   },
   "other_tests": {
-    "assertions.sh": "keeps the other scripts honest", "common": "shared by the Rust tests", "compare.py": "measures two builds", "distribution.sh": "packages", "iterm2-desk.py": "the front end for iTerm2",
+    "assertions.sh": "keeps the other scripts honest", "common": "shared by the Rust tests", "compare.py": "measures two builds", "distribution.sh": "packages", "iterm2-desk.py": "the front end for iTerm2", "macos_target.sh": "packages",
     "move-recovery.sh": "how a test cleans up", "package.sh": "packages", "questions": "screens of real questions", "signature.sh": "packages", "source-path.sh": "building from any folder",
     "stand-in.sh": "shared by the scripts", "temp-growth.sh": "leaves nothing behind", "test-root.sh": "where tests may write"
   },
