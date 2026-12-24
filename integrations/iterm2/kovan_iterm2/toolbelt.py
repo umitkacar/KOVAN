@@ -323,6 +323,25 @@ def registered_view_url(name: str) -> str | None:
     return url
 
 
+VIEWS_EVERY = 5.0  # seconds between two looks at whose views the Toolbelt shows
+
+
+async def keep_views(connection, server, names: list[str], every: float = VIEWS_EVERY, add=register) -> None:
+    """Put our views back when nobody's are there. Another Toolbelt of this user (`kovan-iterm2 desk`, `toolbelt`) takes
+    the same places in iTerm2; when it ends, they would show a server that is gone until iTerm2 starts again."""
+    while names:
+        await asyncio.sleep(every)
+        try:
+            if await asyncio.to_thread(registered_view_url, names[0]) is not None:
+                continue
+            names = await add(connection, server)
+            await asyncio.to_thread(write_views_file, server, names)
+            if await asyncio.to_thread(registered_view_url, names[0]) is None:
+                return                      # no record can be kept here: do not register again and again
+        except Exception as exc:  # noqa: BLE001 - one failed iTerm2 call must not end the views
+            print(f"kovan-iterm2: views not put back: {type(exc).__name__}", file=sys.stderr, flush=True)
+
+
 async def reveal_view(connection, name: str, url: str) -> None:
     """Show an already registered Toolbelt view: iTerm2 reveals a tool registered again under the same identifier."""
     import iterm2
@@ -463,9 +482,11 @@ def build(a: argparse.Namespace):
         write_views_file(server, names)
         print(f"kovan-iterm2: Toolbelt views registered: {', '.join(names)} (View > Show Toolbelt)", flush=True)
         from .attention import NotificationPolicy
+        keeper = asyncio.create_task(keep_views(connection, server, names))
         try:
             await watch_inbox(connection, client, lambda: session_source("inbox"), NotificationPolicy())  # until exit
         finally:
+            keeper.cancel()
             forget_views_file()
 
     return server, run

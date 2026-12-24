@@ -62,6 +62,67 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ViewsComeBack(unittest.TestCase):
+    """Two Toolbelts of one user: `kovan-iterm2 desk` beside the one of AutoLaunch."""
+
+    class Server:
+        def __init__(self, port):
+            self.port = port
+
+        def url(self, name):
+            return f"http://127.0.0.1:{self.port}/t/view/{name}"
+
+    def test_the_first_toolbelt_is_back_when_the_second_has_ended(self):
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as base:
+            saved = os.environ.get("XDG_STATE_HOME")
+            os.environ["XDG_STATE_HOME"] = base
+            code = ("import sys\nfrom kovan_iterm2 import toolbelt as t\nfrom tests.test_toolbelt import ViewsComeBack as V\n"
+                    "t.write_views_file(V.Server(2), ['home'])\nprint('on', flush=True)\nsys.stdin.read()\nt.forget_views_file()")
+            added = []
+
+            async def add(connection, server):
+                added.append(server.port)
+                return ["home"]
+
+            async def run():
+                mine = self.Server(1)
+                tb.write_views_file(mine, ["home"])
+                second = subprocess.Popen([sys.executable, "-B", "-c", code], stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE, cwd=Path(__file__).parent.parent,
+                                          env={**os.environ, "PYTHONPATH": os.pathsep.join(p or "." for p in sys.path)})
+                keeper = asyncio.create_task(tb.keep_views(None, mine, ["home"], every=0.05, add=add))
+                try:
+                    await asyncio.to_thread(second.stdout.readline)
+                    await asyncio.sleep(0.3)
+                    self.assertEqual(added, [], "the second one is alive: its views stay")
+                    self.assertEqual(tb.registered_view_url("home"), self.Server(2).url("home"))
+                    await asyncio.to_thread(second.communicate)
+                    for _ in range(100):
+                        if added:
+                            break
+                        await asyncio.sleep(0.05)
+                    await asyncio.sleep(0.3)
+                    self.assertEqual(added, [1], "registered again, once")
+                    self.assertEqual(tb.registered_view_url("home"), mine.url("home"))
+                finally:
+                    keeper.cancel()
+                    second.kill()
+                    second.wait()
+            try:
+                asyncio.run(run())
+            finally:
+                if saved is None:
+                    del os.environ["XDG_STATE_HOME"]
+                else:
+                    os.environ["XDG_STATE_HOME"] = saved
+
+
 class AutoLaunchEntry(unittest.TestCase):
     def test_the_toolbelt_starts_with_iterm2(self):
         from kovan_iterm2 import autolaunch, toolbelt
