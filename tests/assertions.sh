@@ -59,3 +59,16 @@ hits=$(printf '%s\n' "$fixture" | awk "$scan" | sed 's/.*:\([0-9]*\): .*/\1/' | 
 [[ $(printf '%s\n' 'cat <<EOF' '[[ a == b ]]' | awk "$scan") == *"unterminated heredoc"* ]] ||
     fail "scanner self-test: unterminated heredoc not reported"
 printf 'PASS  every [[ ]] and (( )) test in tests/*.sh fails explicitly; no wc count is compared as text\n'
+
+# A script that nobody runs shows nothing. `make check` names each one, or another script runs it or reads it in, or it is a step
+# of a release. By hand alone, since they compare with other programs or want a second computer: docs/testing.md, docs/network-test.md.
+by_hand=' compare.py flow_race.py network.py '
+lines=$(grep -hvE '^[[:space:]]*#' tests/*.sh)
+for script in tests/*.sh tests/*.py; do
+    name=${script##*/}
+    [[ $by_hand != *" $name "* ]] || continue
+    grep -qF "$script" Makefile docs/distribution.md && continue
+    grep -qE "(source|\.|python3) .*/${name//./\\.}(\"|[[:space:]]|\$)" <<< "$lines" && continue
+    fail "nothing runs $script: name it in the Makefile"
+done
+printf 'PASS  each script in tests is run, but for three that are run by hand\n'
