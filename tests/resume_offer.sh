@@ -69,7 +69,7 @@ done
 [[ $(jq -c '[.agents[] | [.window, .pane, .agent, .alone]]' "${saved%.json}.agents") == \
     '[[0,0,"claude",false],[0,1,"claude",false],[3,0,"codex",true],[4,0,"claude",true],[6,0,"claude",false]]' ]] ||
     fail "$(cat "${saved%.json}.agents" 2>/dev/null || echo 'no file beside the checkpoint')"
-[[ $(jq -c 'keys' "${saved%.json}.agents") == '["agents","layout","made"]' ]] || fail 'something more is in the file'
+[[ $(jq -c 'keys' "${saved%.json}.agents") == '["agents","layout","made","session"]' ]] || fail 'something more is in the file'
 [[ $(cksum < "$saved") == "$before" ]] || fail 'the checkpoint itself has changed'
 if grep -qE 'claude|codex|agent' "$saved"; then fail 'an older KOVAN could not read this checkpoint'; fi
 echo 'PASS  the agents are noted beside the checkpoint, which stays as it was'

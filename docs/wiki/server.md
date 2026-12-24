@@ -50,7 +50,7 @@ KOVAN brings its own tmux, built from pinned sources. An older tmux of your syst
 | | |
 | --- | --- |
 | **Commands** | [`kovan start`](../cli.md#start) |
-| **Settings** | [`XDG_STATE_HOME`](../settings.md) · [`XDG_RUNTIME_DIR`](../settings.md) · [`KOVAN_BUILD_ID`](../settings.md) · [`KOVAN_BUILD_REVISION`](../settings.md) |
+| **Settings** | [`XDG_STATE_HOME`](../settings.md) · [`XDG_RUNTIME_DIR`](../settings.md) · [`TMUX_TMPDIR`](../settings.md) · [`KOVAN_BUILD_ID`](../settings.md) · [`KOVAN_BUILD_REVISION`](../settings.md) |
 | **Pane options** | [`@kovan-session`](../settings.md#pane-options) · [`@kovan-ending`](../settings.md#pane-options) |
 | **Go deeper** | [Getting started](../getting-started.md) · [Architecture](../architecture.md) |
 | **In the code** | [`src/main.rs`](../../src/main.rs) · [`src/mux.rs`](../../src/mux.rs) |

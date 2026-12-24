@@ -66,12 +66,12 @@ To move a live agent, or to give its work to another, see [Handoff](handoff.md).
 
 | | |
 | --- | --- |
-| **Commands** | [`kovan save-workspace`](../cli.md) · [`kovan recover-workspace`](../cli.md) · [`kovan checkpoints`](../cli.md) |
+| **Commands** | [`kovan save-workspace`](../cli.md) · [`kovan recover-workspace`](../cli.md) · [`kovan checkpoints`](../cli.md) · [`kovan kept`](../cli.md) |
 | **Settings** | [`KOVAN_CHECKPOINTS`](../settings.md) |
 | **Pane options** | [`@kovan-unsaved`](../settings.md#pane-options) |
 | **Go deeper** | [Start a task and recover a workspace](../workspace-recovery.md) |
-| **In the code** | [`src/mux/workspace.rs`](../../src/mux/workspace.rs) · [`src/mux/workspace/agents.rs`](../../src/mux/workspace/agents.rs) · [`src/mux/workspace/last.rs`](../../src/mux/workspace/last.rs) · [`src/mux/workspace/made.rs`](../../src/mux/workspace/made.rs) |
-| **Proved by** | [`last_layout.py`](../../tests/last_layout.py) · [`auto_checkpoint.sh`](../../tests/auto_checkpoint.sh) · [`workspace.sh`](../../tests/workspace.sh) · [`checkpoints.rs`](../../tests/checkpoints.rs) · [`cut_save.sh`](../../tests/cut_save.sh) · [`resume_offer.sh`](../../tests/resume_offer.sh) · [`unsaved.sh`](../../tests/unsaved.sh) |
+| **In the code** | [`src/mux/workspace.rs`](../../src/mux/workspace.rs) · [`src/mux/workspace/agents.rs`](../../src/mux/workspace/agents.rs) · [`src/mux/workspace/data.rs`](../../src/mux/workspace/data.rs) · [`src/mux/workspace/last.rs`](../../src/mux/workspace/last.rs) · [`src/mux/workspace/made.rs`](../../src/mux/workspace/made.rs) |
+| **Proved by** | [`last_layout.py`](../../tests/last_layout.py) · [`auto_checkpoint.sh`](../../tests/auto_checkpoint.sh) · [`workspace.sh`](../../tests/workspace.sh) · [`checkpoints.rs`](../../tests/checkpoints.rs) · [`cut_save.sh`](../../tests/cut_save.sh) · [`resume_offer.sh`](../../tests/resume_offer.sh) · [`kept.sh`](../../tests/kept.sh) · [`unsaved.sh`](../../tests/unsaved.sh) |
 
 [Map of KOVAN](README.md)
 

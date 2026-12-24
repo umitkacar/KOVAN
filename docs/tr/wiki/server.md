@@ -50,7 +50,7 @@ KOVAN, sürümü sabitlenmiş kaynaklardan derlenen kendi tmux'unu getirir. Sist
 | | |
 | --- | --- |
 | **Komutlar** | [`kovan start`](../cli.md#start) |
-| **Ayarlar** | [`XDG_STATE_HOME`](../settings.md) · [`XDG_RUNTIME_DIR`](../settings.md) · [`KOVAN_BUILD_ID`](../settings.md) · [`KOVAN_BUILD_REVISION`](../settings.md) |
+| **Ayarlar** | [`XDG_STATE_HOME`](../settings.md) · [`XDG_RUNTIME_DIR`](../settings.md) · [`TMUX_TMPDIR`](../settings.md) · [`KOVAN_BUILD_ID`](../settings.md) · [`KOVAN_BUILD_REVISION`](../settings.md) |
 | **Panel seçenekleri** | [`@kovan-session`](../settings.md#panel-seçenekleri) · [`@kovan-ending`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [İlk oturum](../getting-started.md) · [Architecture](../../architecture.md) (İngilizce) |
 | **Kodda** | [`src/main.rs`](../../../src/main.rs) · [`src/mux.rs`](../../../src/mux.rs) |
