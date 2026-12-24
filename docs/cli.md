@@ -49,7 +49,7 @@ KOVAN never looks up `tmux` on `PATH`. Every query runs the core with `-u`, so t
 
 Some commands print a complete report *and then* exit 1 to signal that the report is partial: `inbox` (incomplete), `machines` (a machine unavailable) and `fleet` (an incomplete snapshot). Always read the exit status before trusting the payload.
 
-Every tmux query has a hard 3-second deadline. A slow server makes the command fail with `tmux client timed out`. <!-- src/mux.rs:95-149 -->
+Every tmux query has a deadline of 3 seconds. It is 10 in a command that makes something, such as `start`, `launch` or `task`, and in `list`, `inbox`, `checkpoints` and `board --print` when standard error is a terminal, so a person waits and a script hears early. The screen of an agent is given 3 in each case. Behind it the command fails with `tmux client timed out`. <!-- src/mux.rs:95-149 -->
 
 ## Command index
 

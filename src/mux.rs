@@ -26,9 +26,10 @@ use crate::{
     sidebar::{self, Row},
 };
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     env,
-    io::{self, Read},
+    io::{self, IsTerminal, Read},
     process::{Command, Stdio},
     thread,
     time::Duration,
@@ -161,6 +162,31 @@ fn help(lang: crate::i18n::Lang) -> &'static str {
     match lang {
         crate::i18n::Lang::En => HELP,
         crate::i18n::Lang::Tr => HELP_TR,
+    }
+}
+
+/// How long one answer of tmux may take, in seconds. A view that draws again and again keeps its last reading after three; see
+/// `may_wait` for those that wait longer on a busy computer.
+static PATIENCE: AtomicU64 = AtomicU64::new(3);
+const LONGER: u64 = 10;
+/// For the screen of each agent, one after the other. Without it the list still says who is there.
+const SCREEN: Duration = Duration::from_secs(3);
+
+fn patience() -> Duration {
+    Duration::from_secs(PATIENCE.load(Ordering::Relaxed))
+}
+
+/// Whether this command may wait longer. One that makes something always: to give up in the middle of that is worst of all. One
+/// that only reads does so for a person at a terminal; a program that asks has a limit of its own, and hears better after
+/// three seconds that KOVAN did not answer than nothing at all.
+fn may_wait(args: &[&str], person: bool) -> bool {
+    match args {
+        ["start" | "launch" | "open" | "next" | "task" | "lane", ..]
+        | ["handoff" | "accept" | "cancel" | "restore", ..]
+        | ["save-workspace" | "recover-workspace", ..] => true,
+        ["list" | "inbox" | "checkpoints", ..] => person,
+        ["board", flags @ ..] => person && flags.contains(&"--print"),
+        _ => false,
     }
 }
 
@@ -450,7 +476,7 @@ impl Mux {
         command
     }
     fn query(&self, args: &[&str]) -> io::Result<String> {
-        self.query_with_timeout(args, Duration::from_secs(3))
+        self.query_with_timeout(args, patience())
     }
     /// One question. A reading that tmux did not fill in to its end is taken again, see `whole`.
     fn query_with_timeout(&self, args: &[&str], timeout: Duration) -> io::Result<String> {
@@ -503,11 +529,8 @@ impl Mux {
             pipe.read_to_end(&mut bytes)?;
             Ok::<_, io::Error>(bytes)
         });
-        let Some(status) = child.wait_timeout(
-            timeout
-                .min(Duration::from_secs(3))
-                .saturating_sub(start.elapsed()),
-        )?
+        let Some(status) =
+            child.wait_timeout(timeout.min(patience()).saturating_sub(start.elapsed()))?
         else {
             // Only reap the short-lived client we launched.
             let _ = child.kill();
@@ -625,7 +648,7 @@ impl Mux {
             match guard.try_lock() {
                 Ok(()) => break,
                 Err(std::fs::TryLockError::WouldBlock)
-                    if start.elapsed() < Duration::from_secs(4) =>
+                    if start.elapsed() < patience() + Duration::from_secs(1) =>
                 {
                     thread::sleep(Duration::from_millis(20))
                 }
@@ -972,7 +995,7 @@ pub(crate) fn session_name(name: &str) -> io::Result<()> {
 
 impl Mux {
     fn session_rows(&self) -> io::Result<String> {
-        self.session_rows_with_timeout(Duration::from_secs(3))
+        self.session_rows_with_timeout(patience())
     }
     fn session_rows_with_timeout(&self, timeout: Duration) -> io::Result<String> {
         let mut args = vec!["list-panes", "-s", "-F", PANE_FORMAT];
@@ -988,7 +1011,7 @@ impl Mux {
         let sampled_at = lifecycle::now();
         let feed = home::activity::Feed::load();
         for entry in parse_inventory(&raw)? {
-            rows.push(self.classify_entry(&entry, sampled_at, Duration::from_secs(3), &feed));
+            rows.push(self.classify_entry(&entry, sampled_at, SCREEN, &feed));
         }
         Ok(rows)
     }
@@ -1141,7 +1164,6 @@ impl Mux {
 
     /// `asked`: the person has answered about a kept layout. The others are still to be named.
     fn start_after(mut self, name: &str, detach: bool, demo: bool, asked: bool) -> io::Result<()> {
-        use std::io::IsTerminal;
         session_name(name)?;
         if env::var_os("TMUX").is_some() && self.socket.is_empty() {
             return Err(io::Error::other(
@@ -1472,6 +1494,18 @@ pub fn run() -> io::Result<()> {
             // Existing endpoints must already be local sockets owned by the caller.
             validate_socket(path)?;
         }
+    }
+    // Before the first question: with -t the session is looked up ahead of the command.
+    let mut words: Vec<_> = args.clone().collect();
+    if words.first().is_some_and(|word| word == "-t") {
+        words.drain(..words.len().min(2));
+    }
+    let person = io::stderr().is_terminal();
+    if may_wait(
+        &words.iter().map(String::as_str).collect::<Vec<_>>(),
+        person,
+    ) {
+        PATIENCE.store(LONGER, Ordering::Relaxed);
     }
     if args.peek().map(String::as_str) == Some("-t") {
         args.next();
@@ -1861,6 +1895,34 @@ mod tests {
         );
     }
     use super::*;
+    #[test]
+    fn only_a_person_or_a_command_that_makes_something_waits_longer() {
+        for person in [true, false] {
+            for view in [
+                &[][..],
+                &["home"],
+                &["desk", "--interactive"],
+                &["demo"],
+                &["board"],
+                &["snapshot", "--operator"],
+                &["snapshot", "--views"],
+                &["preview", "%1", "--json"],
+                &["wait", "%1"],
+            ] {
+                assert!(!may_wait(view, person), "{view:?}");
+            }
+            for makes in [
+                &["start", "x"][..],
+                &["task", "%1", "Water"],
+                &["accept", "h1"],
+            ] {
+                assert!(may_wait(makes, person), "{makes:?}");
+            }
+            for reads in [&["list"][..], &["inbox", "--all"], &["board", "--print"]] {
+                assert_eq!(may_wait(reads, person), person, "{reads:?}");
+            }
+        }
+    }
     #[test]
     fn a_wrong_command_names_itself_and_the_nearest_one() {
         for (typed, near) in [

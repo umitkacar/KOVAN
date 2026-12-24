@@ -112,7 +112,7 @@ Bu çıktıda gerçek proje adları varsa kendinize saklayın.
 | Ana ekranda *No local sessions yet.* | Taranan soketlerde çalışan sunucu yok | Kabuk için **w**, tanıtım için **d**, SSH için **s** |
 | `Use a regular terminal to attach. You are already inside tmux.` | Ana ekrandan tmux içinde bir panel açıldı | Ana ekranı sıradan bir terminalden çalıştırın |
 | `Pane in copy mode. Exit copy mode in its terminal first.` | Ana ekranda seçilen panel kopyalama kipinde | O panelde kopyalama kipinden çıkın |
-| `tmux client timed out` | tmux sunucusu 3 saniyede yanıt vermedi | Sunucunun yükünü denetleyin. Bir kez yeniden deneyin |
+| `tmux client timed out` | tmux sunucusu zamanında yanıt vermedi: bir kişi için 10, okuyan bir betik için 3 saniye | Bilgisayar çok yoğun ya da sunucu duruyor. Yüküne bakın, sonra yeniden deneyin |
 | `demo is incomplete; press q in a remaining example before reopening` | Önceki tanıtım yarı kapanmış | Kalan örnekte **q**'ya basın, sonra yeniden `kovan demo` çalıştırın |
 
 ## Görev ve sütun hataları
