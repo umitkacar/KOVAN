@@ -615,9 +615,10 @@ gone one
 
 # The program clears its history while somebody looks back, as Claude Code does, or takes the other screen, and shows a menu.
 # Enter was meant for the text that was there. It only comes back, and the second one answers.
+# The file is empty before the menu shows: on a slow computer the key that opened the menu was still in it and looked like an answer.
 for how in '\033[2J\033[3J\033[H' '\033[?1049h\033[2J\033[H'; do
     tmux -S "$s" respawn-pane -k -t %0 -c "$socket_dir" \
-        "stty raw -echo; for n in \$(seq 1 120); do printf 'line-%03d\r\n' \$n; done; printf ASK; head -c 1 > away; printf '${how}MENU'; exec cat > away"
+        "stty raw -echo; for n in \$(seq 1 120); do printf 'line-%03d\r\n' \$n; done; printf ASK; head -c 1 > /dev/null; : > away; printf '${how}MENU'; exec cat > away"
     seen shared ASK
     first=$(pin %0)
     start_one ASK
