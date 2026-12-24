@@ -91,7 +91,7 @@ Bu çıktıda gerçek proje adları varsa kendinize saklayın.
 | `run this command in the relevant tmux pane` | `report` tmux dışında ya da `-L` / `-S` ile çalıştı | Anlattığı panelin içinde, soket seçeneği olmadan çalıştırın |
 | `screen exceeds 1 MiB` | `classify` girdisi çok büyük | Yalnız görünen ekranı gönderin |
 | Hiçbir şey sormadığı hâlde Codex **BLOCKED** okunuyor | Codex görünümü yukarı kaydırılmış (`↓ Back to bottom`, `Earlier messages available`); görünen istem eski olabilir (`codex_scrolled`) | O panelde en alta dönün |
-| Boştaki bir panel **WORKING** okunuyor | Bir [etkinlik akışı](../cli.md#activity-and-the-read-only-desk) o pencere için arka plan işleri bildiriyor (`state_source: background`). Ray bir JOBS rozeti gösterir | Beklenen durum. `pane_state` terminalin okumasını korur |
+| Boştaki bir panel **WORKING** okunuyor | Bir [etkinlik akışı](cli.md#etkinlik-ve-yalnızca-okunan-masa) o pencere için arka plan işleri bildiriyor (`state_source: background`). Ray bir JOBS rozeti gösterir | Beklenen durum. `pane_state` terminalin okumasını korur |
 | Boştaki bir panel **UNKNOWN** okunuyor, rayda adın önünde `◇` ya da `?` var | Akış açık ama o pencere için satırı yok (`unmapped_worker`), ya da akış yok, 30 saniyeden eski ya da başka bir soket için (`activity_unavailable`) | O oturum ve pencere için yeni bir gözlem yayımlayın ya da kişisel bir sunucuda `KOVAN_ACTIVITY_FILE` ayarını kaldırın |
 | Adın arkasında `?`, **UNKNOWN** | Boş bir giriş kutusu doğrulanmadan boşta başlığı (`idle_title_without_empty_composer`) | Paneli açıp bakın. KOVAN yalnız başlığa bakarak hazır saymaz |
 
@@ -167,7 +167,7 @@ Sunucu ortadan kalktıysa eskimiş açık bir isteği kapatmak için yalnız `ko
 
 ## Flow hataları
 
-Bütün [Flow](../flow.md) komutları başarıda JSON yazar. En sık göreceğiniz hatalar şunlar.
+Bütün [Flow](flow.md) komutları başarıda JSON yazar. En sık göreceğiniz hatalar şunlar.
 
 | İleti | Nedeni | Çözüm |
 | --- | --- | --- |

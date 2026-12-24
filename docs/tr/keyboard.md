@@ -2,7 +2,7 @@
 
 # Klavye
 
-En sık kullanılan tuşlar. Tüm ekranlar ve ayrıntılar için İngilizce asıl sayfa: [Keyboard reference](../keyboard.md).
+En sık kullanılan tuşlar. Tüm ekranlar ve ayrıntılar için İngilizce asıl sayfa: [Keyboard reference](keyboard.md).
 
 ## Ana ekran (`kovan` veya `kovan home`, tmux dışında)
 

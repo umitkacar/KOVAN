@@ -15,7 +15,7 @@ KOVAN **görevin bilgisini** kaydeder ve yönlendirir. Bir ajana asla komut yazm
 | İlerleme | Yok, yalnızca başlık | görüldü, kabul edildi, başladı, yaşam işareti, soru ve yanıt, sonuç, doğrulama |
 | En uygun olduğu yer | İki panel arasında ara sıra "şuna bir bakar mısın?" | Benzer işlerden oluşan bir kuyruk ve izlenebilir bir geçmiş |
 | Komutlar | `task`, `handoff`, `accept`, `cancel`, `history`, `restore` | `kovan flow PROJE …` |
-| Başvuru | [CLI (İngilizce)](../cli.md#handoff-journal) | [Flow](flow.md) |
+| Başvuru | [CLI](cli.md#devir-defteri) | [Flow](flow.md) |
 
 ## Bir kez hazırlayın
 
@@ -52,7 +52,7 @@ flow status
 
 - `flow status`: JSON olarak çalışanlar, kimin uygun olduğu ve işler
 
-Bir çalışan ancak şunların hepsi doğruyken iş alır: etkin olmalı, istenen beceriye sahip olmalı, görevi veren kendisi olmamalı, panelinde görev başlığı ya da süren başka bir Flow görevi bulunmamalı ve ekranında KOVAN'ın tanıdığı **boş bir Claude ya da Codex satırı** görünmeli. Sıradan bir kabuk, örnek paneli, yazı alanında bekleyen bir taslak ya da kopyalama kipi uygun sayılmaz. Bir [etkinlik dosyası](../cli.md#activity-and-the-read-only-desk) kullanıyorsanız dosya da güncel olmalı ve o pencere için sıfır arka plan işi bildirmelidir. KOVAN paneli atamadan, kabulden ve başlamadan önce yeniden denetler.
+Bir çalışan ancak şunların hepsi doğruyken iş alır: etkin olmalı, istenen beceriye sahip olmalı, görevi veren kendisi olmamalı, panelinde görev başlığı ya da süren başka bir Flow görevi bulunmamalı ve ekranında KOVAN'ın tanıdığı **boş bir Claude ya da Codex satırı** görünmeli. Sıradan bir kabuk, örnek paneli, yazı alanında bekleyen bir taslak ya da kopyalama kipi uygun sayılmaz. Bir [etkinlik dosyası](cli.md#etkinlik-ve-yalnızca-okunan-masa) kullanıyorsanız dosya da güncel olmalı ve o pencere için sıfır arka plan işi bildirmelidir. KOVAN paneli atamadan, kabulden ve başlamadan önce yeniden denetler.
 
 ### Görev verin
 
@@ -252,7 +252,7 @@ Geri getirilen panel, başka bir ajanın konuşmasını devralmaz. Projeyi yenid
 
 ## Bilgisayarlar arasında
 
-- Kaydedilmiş gelen kutularını çevrimdışı birleştirin: [`kovan fleet`](../cli.md#fleet).
+- Kaydedilmiş gelen kutularını çevrimdışı birleştirin: [`kovan fleet`](cli.md#fleet).
 - SSH ile bağlı bilgisayarlar için tek ray ve aralarında öneriler: [Makineler](machines.md).
 - Tek bir Flow düzenleyicisini başka bir masaüstünden kullanın: `kovan flow --via machines.toml AD studio status` ([ayrıntılar](flow.md#başka-bir-masaüstünden-tek-düzenleyici)).
 - Uzak bir bilgisayarda KOVAN'ı başlatın ya da sürdürün: `kovan remote --print build-box studio` SSH komutunu gösterir, `kovan remote build-box studio` çalıştırır.

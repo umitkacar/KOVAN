@@ -65,9 +65,9 @@ Tanıklar anlaşamıyor ve hiçbiri kesin değilse durum `unknown` olur.
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan classify`](../../cli.md#classify) · [`kovan report`](../../cli.md#report) · [`kovan observe`](../../cli.md) |
-| **Ayarlar** | [`KOVAN_ACTIVITY_FILE`](../../settings.md) |
-| **Panel seçenekleri** | [`@kovan-agent`](../../settings.md#pane-options) · [`@kovan-report`](../../settings.md#pane-options) · [`@kovan-report-owner`](../../settings.md#pane-options) · [`@kovan-sample`](../../settings.md#pane-options) |
+| **Komutlar** | [`kovan classify`](../cli.md#classify) · [`kovan report`](../cli.md#report) · [`kovan observe`](../cli.md) |
+| **Ayarlar** | [`KOVAN_ACTIVITY_FILE`](../settings.md) |
+| **Panel seçenekleri** | [`@kovan-agent`](../settings.md#panel-seçenekleri) · [`@kovan-report`](../settings.md#panel-seçenekleri) · [`@kovan-report-owner`](../settings.md#panel-seçenekleri) · [`@kovan-sample`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [KOVAN Agent State Engine v2](../../agent-state-v2.md) (İngilizce) |
 | **Kodda** | [`src/detect/mod.rs`](../../../src/detect/mod.rs) · [`src/detect/manifest.rs`](../../../src/detect/manifest.rs) · [`src/detect/claude_capture.rs`](../../../src/detect/claude_capture.rs) · [`src/detect/launcher.rs`](../../../src/detect/launcher.rs) · [`src/detect/startup.rs`](../../../src/detect/startup.rs) · [`src/mux/join.rs`](../../../src/mux/join.rs) · [`src/mux/lifecycle.rs`](../../../src/mux/lifecycle.rs) · [`src/mux/home/activity.rs`](../../../src/mux/home/activity.rs) · [`src/observe.rs`](../../../src/observe.rs) · [`src/observe/basic.rs`](../../../src/observe/basic.rs) · [`src/observe/claude.rs`](../../../src/observe/claude.rs) · [`src/observe/codex.rs`](../../../src/observe/codex.rs) · [`src/observe/petri.rs`](../../../src/observe/petri.rs) · [`src/observe/petri/orders.rs`](../../../src/observe/petri/orders.rs) · [`src/observe/timeline.rs`](../../../src/observe/timeline.rs) |
 | **Kanıtlayan testler** | [`join.sh`](../../../tests/join.sh) · [`report.sh`](../../../tests/report.sh) · [`behind_shell.sh`](../../../tests/behind_shell.sh) · [`osc_progress.rs`](../../../tests/osc_progress.rs) · [`observe_v2.rs`](../../../tests/observe_v2.rs) |

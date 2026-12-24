@@ -58,8 +58,8 @@ Kayıtlar bilgisayarınızda tek, özel bir dosyadadır. [Nerede durduğu ve iç
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan handoff`](../../cli.md#handoff) · [`kovan accept`](../../cli.md#accept) · [`kovan cancel`](../../cli.md#cancel) · [`kovan restore`](../../cli.md#restore) · [`kovan history`](../../cli.md#history) · [`kovan transfer`](../../cli.md#transfer) |
-| **Ayarlar** | [`KOVAN_HANDOFF_EXPIRE_HOURS`](../../settings.md) |
+| **Komutlar** | [`kovan handoff`](../cli.md#handoff) · [`kovan accept`](../cli.md#accept) · [`kovan cancel`](../cli.md#cancel) · [`kovan restore`](../cli.md#restore) · [`kovan history`](../cli.md#history) · [`kovan transfer`](../cli.md#transfer) |
+| **Ayarlar** | [`KOVAN_HANDOFF_EXPIRE_HOURS`](../settings.md) |
 | **Daha derine** | [İş tarifleri](../workflows.md) · [İlk oturum](../getting-started.md) |
 | **Kodda** | [`src/mux/journal.rs`](../../../src/mux/journal.rs) |
 | **Kanıtlayan testler** | [`workflow.sh`](../../../tests/workflow.sh) · [`handoff_expiry.rs`](../../../tests/handoff_expiry.rs) |

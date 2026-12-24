@@ -30,7 +30,7 @@
   {"id": "wiki/checkpoint", "group": "ideas", "en": {"file": "docs/wiki/checkpoint.md", "title": "Checkpoint and recovery", "line": "The layout, saved by itself, and brought back after a server is lost. Shells only."}, "tr": {"file": "docs/tr/wiki/checkpoint.md", "title": "Kayıt noktası ve kurtarma", "line": "Kendiliğinden kaydedilen düzen; sunucu kaybolunca geri gelir. Yalnızca kabuklar."}},
   {"id": "wiki/review", "group": "ideas", "en": {"file": "docs/wiki/review.md", "title": "Review", "line": "Read a change in the terminal, open the pull request, bring the comments to the agent."}, "tr": {"file": "docs/tr/wiki/review.md", "title": "İnceleme", "line": "Değişikliği terminalde okuyun, pull request'i açın, yorumları ajana ulaştırın."}},
   {"id": "wiki/check-up", "group": "ideas", "en": {"file": "docs/wiki/check-up.md", "title": "Check-up and language", "line": "Is this installation whole, and in which language does it speak?"}, "tr": {"file": "docs/tr/wiki/check-up.md", "title": "Kontrol ve dil", "line": "Bu kurulum eksiksiz mi ve hangi dilde konuşuyor?"}},
-  {"id": "cli", "group": "reference", "en": {"file": "docs/cli.md", "title": "CLI reference"}},
+  {"id": "cli", "group": "reference", "en": {"file": "docs/cli.md", "title": "CLI reference"}, "tr": {"file": "docs/tr/cli.md", "title": "Komut başvurusu"}},
   {"id": "settings", "group": "reference", "en": {"file": "docs/settings.md", "title": "Settings"}, "tr": {"file": "docs/tr/settings.md", "title": "Ayarlar"}},
   {"id": "json-api", "group": "reference", "en": {"file": "docs/json-api.md", "title": "JSON interfaces for automation"}},
   {"id": "architecture", "group": "project", "en": {"file": "docs/architecture.md", "title": "Architecture"}},

@@ -42,7 +42,7 @@ kovan -L kovan desk --interactive
 - **Bir sunucu için tek masa.** İkincisi, birincinin açık olduğunu söyler.
 - **Saklanmaz.** Masa bir görünümdür. Kalıcı olan, arkasındaki sunucudur.
 
-Gruplar, başlıklar ve operatör yetkileri [uzun sayfada (İngilizce)](../../desk.md); kısa Türkçesi [Masa](../desk.md).
+Gruplar, başlıklar ve operatör yetkileri [uzun sayfada](../desk.md); kısa Türkçesi [Masa](../desk.md).
 
 <!-- made by scripts/docs-graph.py -->
 
@@ -55,9 +55,9 @@ Gruplar, başlıklar ve operatör yetkileri [uzun sayfada (İngilizce)](../../de
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan desk`](../../cli.md#desk) |
-| **Ayarlar** | [`KOVAN_DESK_TITLE`](../../settings.md) |
-| **Panel seçenekleri** | [`@kovan-title`](../../settings.md#pane-options) |
+| **Komutlar** | [`kovan desk`](../cli.md#desk) |
+| **Ayarlar** | [`KOVAN_DESK_TITLE`](../settings.md) |
+| **Panel seçenekleri** | [`@kovan-title`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [Masa](../desk.md) |
 | **Kodda** | [`src/mux/home/desk.rs`](../../../src/mux/home/desk.rs) · [`src/mux/paint.rs`](../../../src/mux/paint.rs) · [`src/mux/past.rs`](../../../src/mux/past.rs) · [`src/mux/typed.rs`](../../../src/mux/typed.rs) |
 | **Kanıtlayan testler** | [`desk.sh`](../../../tests/desk.sh) · [`desk_title.rs`](../../../tests/desk_title.rs) · [`own-window.sh`](../../../tests/own-window.sh) · [`readonly.sh`](../../../tests/readonly.sh) · [`slow_terminal.py`](../../../tests/slow_terminal.py) · [`still_server.rs`](../../../tests/still_server.rs) · [`suspended_view.py`](../../../tests/suspended_view.py) · [`way_out.py`](../../../tests/way_out.py) |

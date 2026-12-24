@@ -41,7 +41,7 @@ Bir teklif beş dakika yanıtsız kalırsa ya da çalışandan beş dakika ses �
 - **Kendiliğinden yinelemez.** Başarısız bir görev, siz `retry` deyince yeniden denenir.
 - **Tek kişi içindir.** Bütün ajanlar sizin hesabınızla çalışır; adları etikettir, kilit değildir.
 
-Her adım komutuyla birlikte [uzun sayfada (İngilizce)](../../flow.md).
+Her adım komutuyla birlikte [uzun sayfada](../flow.md).
 
 <!-- made by scripts/docs-graph.py -->
 
@@ -53,7 +53,7 @@ Her adım komutuyla birlikte [uzun sayfada (İngilizce)](../../flow.md).
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan flow`](../../cli.md#flow) |
+| **Komutlar** | [`kovan flow`](../cli.md#flow) |
 | **Daha derine** | [Bir görevi istekten incelemeye izleyin](../flow.md) |
 | **Kodda** | [`src/mux/machines/flow.rs`](../../../src/mux/machines/flow.rs) · [`src/mux/machines/flow/claims.rs`](../../../src/mux/machines/flow/claims.rs) · [`src/mux/machines/flow/desk.rs`](../../../src/mux/machines/flow/desk.rs) |
 | **Kanıtlayan testler** | [`flow.sh`](../../../tests/flow.sh) · [`flow_claims.sh`](../../../tests/flow_claims.sh) · [`flow_race.py`](../../../tests/flow_race.py) |

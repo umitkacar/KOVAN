@@ -139,4 +139,4 @@ Ajan kenar çubuğunda belirir: çalışıyor, bitti ya da sizi bekliyor.
 | `Rust 1.89 or newer is required` | Mac: `brew upgrade rust`. Ubuntu: `rustup update`. |
 | `Keeping the existing installation` | Sizde eski bir KOVAN vardı ve yerinde duruyor. Yenisi, en sonda yazan yoldadır. |
 
-Geri kalan her şeye `kovan doctor` bakar. Dahası: [Sorun giderme (İngilizce)](../troubleshooting.md) · [Daha uzun ilk tur](getting-started.md) · [Öteki kurulum yolları (İngilizce)](../install.md)
+Geri kalan her şeye `kovan doctor` bakar. Dahası: [Sorun giderme](troubleshooting.md) · [Daha uzun ilk tur](getting-started.md) · [Öteki kurulum yolları](install.md)

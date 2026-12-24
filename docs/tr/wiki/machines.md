@@ -54,8 +54,8 @@ Daha fazlası: [Makineler, uzun sayfa](../machines.md) ve [bir ağ nasıl deneni
 
 | | |
 | --- | --- |
-| **Komutlar** | [`kovan machines`](../../cli.md#machines) · [`kovan roster`](../../cli.md#roster) · [`kovan remote`](../../cli.md#remote) |
-| **Ayarlar** | [`KOVAN_SSH_CONFIG`](../../settings.md) |
+| **Komutlar** | [`kovan machines`](../cli.md#makineler) · [`kovan roster`](../cli.md#roster) · [`kovan remote`](../cli.md#remote) |
+| **Ayarlar** | [`KOVAN_SSH_CONFIG`](../settings.md) |
 | **Daha derine** | [Makineler (SSH)](../machines.md) · [Three-endpoint network test](../../network-test.md) (İngilizce) |
 | **Kodda** | [`src/mux/machines.rs`](../../../src/mux/machines.rs) · [`src/mux/machines/desk.rs`](../../../src/mux/machines/desk.rs) · [`src/mux/machines/roster.rs`](../../../src/mux/machines/roster.rs) · [`src/extras.rs`](../../../src/extras.rs) |
 | **Kanıtlayan testler** | [`machines.sh`](../../../tests/machines.sh) · [`network.py`](../../../tests/network.py) |

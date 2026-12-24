@@ -2,7 +2,7 @@
 
 # İlk oturum
 
-Bu sayfa sizi temiz bir kopyadan çalışan bir ajan masasına yaklaşık on dakikada götürür. İngilizce asıl sayfa: [Getting started](../getting-started.md).
+Bu sayfa sizi temiz bir kopyadan çalışan bir ajan masasına yaklaşık on dakikada götürür. İngilizce asıl sayfa: [Getting started](getting-started.md).
 
 | Adım | Süre | Sonuç |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ kovan --version
 - `cargo fetch --locked`: ağı kullanan tek adım
 - `make`: önce target/core/tmux, sonra target/release/kovan
 
-Bir öneke kurmak için `make install` (varsayılan `~/.local`) kullanın. Sorun olursa: [Troubleshooting](../troubleshooting.md#build-and-install-problems).
+Bir öneke kurmak için `make install` (varsayılan `~/.local`) kullanın. Sorun olursa: [Troubleshooting](troubleshooting.md#derleme-ve-kurulum-sorunları).
 
 ## 2. Çevrimdışı demo
 
