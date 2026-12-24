@@ -173,7 +173,7 @@ These keys work inside the example panes started by `kovan demo`. The sidebar be
 | Key | Action |
 | --- | --- |
 | **Ctrl-b d** | Detach. Run `kovan start NAME` again to return |
-| **Ctrl-b c** | New window. Run `kovan open` in it for a sidebar |
+| **Ctrl-b c** | New window, with a sidebar of its own. A [setting](settings.md) switches that off |
 | **Ctrl-b ←** | Go into the sidebar. **Tab** there goes back to the pane you left |
 | **Ctrl-b z** | Zoom or unzoom the current pane |
 
