@@ -42,7 +42,7 @@ Sorduğunda Enter'a basın.
 
 ## Tek komutla kurun
 
-Kurulum betiği [0.9.0-alpha.8 sürümünü, c71c50a4](https://github.com/umitkacar/kovan-z/commit/c71c50a4e3e8048b2f27176f97af55dcaca899b6) indirir, arşivin SHA-256 değerini denetler ve `~/.local` altına kurar. Derleme araçları gerekir. Betik depodan indirilip çalıştırıldığı için isterseniz önce [kendisini](../../install.sh) okuyun. Kabuk ayarlarınızı değiştirmez ve ilgisiz bir kurulumun üstüne yazmaz.
+Kurulum betiği [0.9.0-alpha.9 sürümünü, 802b4fec](https://github.com/umitkacar/kovan-z/commit/802b4fec48e156c25094ff74d7e460621f41ab31) indirir, arşivin SHA-256 değerini denetler ve `~/.local` altına kurar. Derleme araçları gerekir. Betik depodan indirilip çalıştırıldığı için isterseniz önce [kendisini](../../install.sh) okuyun. Kabuk ayarlarınızı değiştirmez ve ilgisiz bir kurulumun üstüne yazmaz.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
@@ -95,7 +95,7 @@ Bir sürümün `install.sh` dosyası kurmadan önce aynı denetimi yapar. Kendin
 
 ## Hazır bir arşivi kurun
 
-İşletim sistemi, işlemci ve çalışma kitaplıkları uymalı. Mac paketi, macOS 26 ya da daha yenisi yüklü Apple Silicon içindir. Arşivi ve ona ait SHA-256 dosyasını birlikte tutun; sağlama değerini güvendiğiniz bir kaynakla karşılaştırın. Sağlama değeri bozulmayı yakalar, yayımlayanı doğrulamaz.
+İşletim sistemi, işlemci ve çalışma kitaplıkları uymalı. Mac paketi Apple Silicon içindir. 0.9.0-alpha.9'dan beri macOS 14 ya da daha yenisi için derlenir ve yalnız 26'da denendi; 0.9.0-alpha.8 macOS 26 ister. Arşivi ve ona ait SHA-256 dosyasını birlikte tutun; sağlama değerini güvendiğiniz bir kaynakla karşılaştırın. Sağlama değeri bozulmayı yakalar, yayımlayanı doğrulamaz.
 
 ```sh
 name="kovan-0.9.0-alpha.9-$(uname -s)-$(uname -m)"

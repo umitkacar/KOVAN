@@ -100,7 +100,7 @@ kovan --version
 kovan demo
 ```
 
-The first line answers `kovan 0.9.0-alpha.8`. The second opens a sample with three terminals, without an account and without the net. Leave it with <kbd>Ctrl</kbd> + <kbd>b</kbd>, then <kbd>d</kbd>.
+The first line answers `kovan 0.9.0-alpha.9`. The second opens a sample with three terminals, without an account and without the net. Leave it with <kbd>Ctrl</kbd> + <kbd>b</kbd>, then <kbd>d</kbd>.
 
 ## 5. Your first agent
 

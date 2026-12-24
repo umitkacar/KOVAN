@@ -19,7 +19,7 @@ The source installer is available in this repository. The package targets below 
 
 ## Install from source
 
-After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.8 at c71c50a4](https://github.com/umitkacar/kovan-z/commit/c71c50a4e3e8048b2f27176f97af55dcaca899b6), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
+After installing the prerequisites below, run `bash Install.command` in your checkout or use the [source bootstrap](../install.sh). The bootstrap downloads [0.9.0-alpha.9 at 802b4fec](https://github.com/umitkacar/kovan-z/commit/802b4fec48e156c25094ff74d7e460621f41ab31), checks the archive SHA-256 and installs under `~/.local`. This path requires the build toolchain. It runs a script fetched from the repository, so inspect the script first if you prefer. The installer never edits your shell profile or overwrites an unrelated installation.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
@@ -88,7 +88,7 @@ The `install.sh` of a release makes the same check before it installs anything. 
 
 ## Install a native archive
 
-Match the OS, processor and runtime libraries. The Mac package is for Apple Silicon with macOS 26 or newer. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
+Match the OS, processor and runtime libraries. The Mac package is for Apple Silicon. Since 0.9.0-alpha.9 it is built for macOS 14 or newer, and it was tried on 26 only; 0.9.0-alpha.8 needs macOS 26. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
 
 ```sh
 name="kovan-0.9.0-alpha.9-$(uname -s)-$(uname -m)"
