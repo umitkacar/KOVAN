@@ -387,3 +387,66 @@ fn ssh_python_and_the_roster_come_from_outside_too() {
         assert!(!well && said.contains("PATH"), "{args:?}: {said}");
     }
 }
+
+/// A file with settings of ssh can start programs, and one variable names a program that asks for a password.
+#[test]
+fn settings_of_ssh_come_from_outside_too() {
+    let place = Place::new();
+    let repo = place.repository("repo");
+    let outside = place.dir("outside");
+    let seen = place.root.join("seen");
+    let text = format!(
+        "echo \"ask=$SSH_ASKPASS$SSH_SK_HELPER$SSH_PKCS11_HELPER $*\" >> '{}'",
+        seen.display()
+    );
+    place.program(&outside.join("ssh"), &text);
+    let routes = place.root.join("routes.toml");
+    fs::write(&routes, "[[machine]]\nname = \"far\"\nssh = \"far\"\n").unwrap();
+    for dir in [&repo, &outside] {
+        fs::write(dir.join("ssh.conf"), "Host far\n").unwrap();
+        place.program(&dir.join("ask"), "true");
+    }
+    let run = |args: &[&str], name: &str, value: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovan"));
+        command
+            .args(args)
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", format!("{}:{SYSTEM}", outside.display()))
+            .env("HOME", &place.root)
+            .env(name, value)
+            .stdin(Stdio::null());
+        let before = fs::read_to_string(&seen).unwrap_or_default();
+        let (_, said) = place.result(&format!("{name}={value}"), command);
+        let after = fs::read_to_string(&seen).unwrap_or_default();
+        (after.strip_prefix(&before).unwrap().to_owned(), said)
+    };
+    let of = |dir: &Path, name: &str| dir.join(name).display().to_string();
+    let (machines, remote) = (["machines", routes.to_str().unwrap()], ["remote", "far"]);
+
+    let (asked, said) = run(&machines, "KOVAN_SSH_CONFIG", &of(&repo, "ssh.conf"));
+    assert!(
+        asked.is_empty() && said.contains("KOVAN_SSH_CONFIG names a file"),
+        "{asked} {said}"
+    );
+    let config = of(&outside, "ssh.conf");
+    let (asked, said) = run(&machines, "KOVAN_SSH_CONFIG", &config);
+    assert!(asked.contains(&format!("-F {config}")), "{asked} {said}");
+
+    for name in ["SSH_ASKPASS", "SSH_SK_HELPER", "SSH_PKCS11_HELPER"] {
+        for inside in [of(&repo, "ask"), "./ask".into()] {
+            let (asked, said) = run(&remote, name, &inside);
+            assert!(
+                asked.starts_with("ask= "),
+                "{name}={inside}: {asked} {said}"
+            );
+        }
+        for own in [of(&outside, "ask"), "ask".into()] {
+            let (asked, said) = run(&remote, name, &own);
+            assert!(
+                asked.starts_with(&format!("ask={own} ")),
+                "{name}={own}: {asked} {said}"
+            );
+        }
+    }
+}

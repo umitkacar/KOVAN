@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The settings of ssh come from outside the repository, too.** `KOVAN_SSH_CONFIG` names a file outside, and `SSH_ASKPASS` a program outside. [Where programs come from](SECURITY.md#where-programs-come-from)
 - **A resting Codex in a narrow pane is idle.** When it has warnings of its own to show, Codex leaves out the hint for its shortcuts there, for example in a window of 80 columns beside the sidebar. KOVAN read such a pane as unknown, so nothing was said when Codex had finished.
 
 ## 0.9.0-alpha.7 · distribution candidate

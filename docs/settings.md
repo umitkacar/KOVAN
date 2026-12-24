@@ -16,7 +16,7 @@ KOVAN has no file for your everyday settings. It reads the variables below when 
 | Variable | Values | What it changes |
 | --- | --- | --- |
 | `KOVAN_DESK_TITLE` | text, at most 40 characters | The first part of the window title of a [desk](desk.md), for a launcher that looks for its window by title |
-| `KOVAN_SSH_CONFIG` | absolute path | The SSH configuration that KOVAN gives to `ssh -F` for the computers of a [machines file](machines.md). `kovan remote` does not read it. Never one that somebody else has sent you |
+| `KOVAN_SSH_CONFIG` | absolute path | The SSH configuration that KOVAN gives to `ssh -F` for the computers of a [machines file](machines.md). `kovan remote` does not read it. Never one that somebody else has sent you, and not one inside the repository or the folder in which you stand: KOVAN refuses it. A home that is a repository counts when you stand right in it |
 | `KOVAN_ACTIVITY_FILE` | absolute path | A file in which a program of yours reports [background work](cli.md#the-activity-feed). With it every server counts as managed: `kovan desk --interactive` is refused, and an agent at rest that is not in the file reads UNKNOWN. [More](troubleshooting.md) |
 
 ## Where files go

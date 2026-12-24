@@ -18,6 +18,17 @@ KOVAN takes these names away when it starts, and out of the global environment o
 - A newer agent can bring a new name. `kovan doctor` names each one that begins with `CLAUDE` or `CODEX`, ends like a key, a socket or a session, and is not known. It never shows a value.
 - Claude Code also gives `GIT_EDITOR=true` to what it starts, and Codex `NO_COLOR=1` and `PAGER=cat`. They are no secret and can be your own setting, so they stay: on a server that an agent has begun, `git commit` without `-m` then ends with an empty message. Begin your server from a terminal of your own.
 
+## Where programs come from
+
+KOVAN starts git, gh, ssh, python3 and mesh-list for you. It looks for them in `PATH` and passes over each folder that leads into the one in which you stand, into a repository around it, or into another worktree of the same store. What it starts gets the same `PATH`. When no other program is there, KOVAN says so. The rule stands in one place, [`src/tools.rs`](src/tools.rs).
+
+- An SSH configuration can start programs, too. `KOVAN_SSH_CONFIG` may not name a file that lies in there. `SSH_ASKPASS`, `SSH_SK_HELPER` and `SSH_PKCS11_HELPER` each name a program, and are left out when it does.
+- Your home can be a repository itself. It counts only when you stand in it and in no other repository below it.
+- `kovan launch` takes Claude Code or Codex out of your `PATH` as it is. The whole path of the program is the first thing that it says.
+- A shim of a tool manager lies outside and may still start what a file of the project names.
+
+This keeps out what a project brings along by itself. It is no wall against somebody who can set every variable of your shell: such a person runs programs before KOVAN begins.
+
 ## Checkpoint privacy
 
 Layout checkpoints contain plaintext directory paths, window names and task
