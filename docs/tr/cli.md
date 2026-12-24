@@ -40,7 +40,7 @@ KOVAN, `PATH` üzerinde `tmux` aramaz. Her sorgu çekirdeği `-u` ile çalışt�
 
 Bazı komutlar eksiksiz bir rapor yazar *ve ardından*, raporun bir bölümünün eksik olduğunu bildirmek için 1 ile biter: `inbox` (eksik), `machines` (bir bilgisayara ulaşılamadı) ve `fleet` (eksik bir anlık görüntü). İçeriğe güvenmeden önce her zaman çıkış koduna bakın.
 
-Her tmux sorgusunun 3 saniyelik kesin bir sınırı vardır. Yavaş bir sunucuda komut `tmux client timed out` ile biter.
+Her tmux sorgusunun 3 saniyelik bir sınırı vardır. Bir şey oluşturan ya da değiştiren `start`, `launch` ve `task` gibi komutlarda, standart hata bir terminalse `list`, `inbox`, `checkpoints` ve `board --print` komutlarında da sınır 10 saniyedir; böylece insan bekler, betik erken haber alır. Bir ajanın ekranı her durumda 3 saniyede okunmalıdır. Süre dolunca komut `tmux client timed out` ile biter.
 
 ## Komut dizini
 
@@ -777,4 +777,4 @@ Bir gözlem, ancak soketi panelin sunucusuyla eşleşiyorsa, en çok 30 saniyeli
 
 Arka planda işi olan satır `N JOB` ya da `N JOBS` etiketi gösterir (liste darsa `N◆`). Tanınan bir ajanda etiketin önündeki `◇`, geçerli bir etkinlik dosyasında penceresinin bulunmadığını; öndeki `?`, etkinlik dosyasına ulaşılamadığını; etiketin ardındaki `?` ise yazı alanının boş olduğu doğrulanmamış bir boşta başlığını gösterir. En alttaki satır, seçili işareti açıklar.
 
-<!-- en: a1a7372e3eef -->
+<!-- en: 0c3bccde153a -->
