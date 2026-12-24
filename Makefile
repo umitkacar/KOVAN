@@ -1,7 +1,7 @@
 # Keep Make from regenerating vendored release files via its built-in .y.c rule.
 .SUFFIXES:
 
-.PHONY: all rust core test check-core integration demo check
+.PHONY: all rust core test check-core integration demo check check-docs
 OUT := $(if $(CARGO_TARGET_DIR),$(abspath $(CARGO_TARGET_DIR)),$(CURDIR)/target)
 CORE := $(OUT)/core/tmux
 CORE_INPUTS := $(wildcard vendor/tmux/* vendor/tmux/compat/* vendor/tmux/etc/*)
@@ -73,7 +73,7 @@ check-core: rust
 	cargo test --locked --offline
 	$(MAKE) integration KOVAN_BIN="$(OUT)/release/kovan"
 
-check: core check-vendor
+check: core check-vendor check-docs
 	cargo fmt --all --check
 	cargo clippy --offline --locked --all-targets -- -D warnings
 	$(MAKE) check-core
@@ -111,6 +111,11 @@ check-signature:
 
 demo: rust
 	"$(OUT)/release/kovan" demo
+
+# Links, counts, and the knowledge graph against the program itself. No build, no network.
+check-docs:
+	python3 -IB scripts/check-docs.py
+	python3 -IB scripts/docs-graph.py --check
 
 .PHONY: check-vendor
 check-vendor:

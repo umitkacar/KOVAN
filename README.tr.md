@@ -240,6 +240,8 @@ KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LA
 
 ## Belgeler
 
+**[KOVAN haritası](docs/tr/wiki/README.md):** on altı kavram, her biri için kısa bir sayfa; komutları, ayarları, kaynak dosyaları ve testleriyle birbirine bağlı. Harita programla karşılaştırılarak denetlenir; sessizce eskiyemez.
+
 | Türkçe | İngilizce |
 | --- | --- |
 | [Hızlı başlangıç](docs/tr/README.md) · [İlk oturum](docs/tr/getting-started.md) | [Kurulum](docs/tr/install.md) · [Örnekler](docs/examples.md) · [Sorun giderme](docs/tr/troubleshooting.md) |

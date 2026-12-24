@@ -248,8 +248,8 @@ The sidebar listens for tmux title changes and coalesces bursts. Periodic snapsh
 | Badge | Meaning |
 | --- | --- |
 | **WORKING** | The agent reports activity or matches an activity rule |
-| **BLOCKED** | A prompt, approval or other request needs input |
-| **IDLE** | A ready signal matched. A generic Codex title alone is insufficient |
+| **NEEDS YOU** | A prompt, approval or other request needs input |
+| **STANDBY** | A ready signal matched. A generic Codex title alone is insufficient |
 | **DONE** | A completion report or an explicit completion footer matched |
 | **UNREAD** | This sidebar observed a background completion or a working-to-idle transition |
 | **DOWN** | tmux retained a pane whose process exited |
