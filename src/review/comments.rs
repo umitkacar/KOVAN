@@ -1,7 +1,7 @@
 //! `kovan review --pr N --comments`: what people wrote about a request, for the agent that has opened it.
 //!
-//! She runs it herself, with `--wait` as a program in the background: it ends when something new is there, and her own CLI
-//! tells her so, with what it printed. Nothing is typed into a pane. A remark from outside is what a program has read, and
+//! The agent runs it itself, with `--wait` as a program in the background: it ends when something new is there, and its own CLI
+//! tells it so, with what was printed. Nothing is typed into a pane. A remark from outside is what a program has read, and
 //! never a word of the person at this computer; so no line of it can stand where a line of ours stands.
 use super::{
     clean,

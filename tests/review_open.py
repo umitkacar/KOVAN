@@ -243,7 +243,7 @@ def comments():
     code, out, error = plain("--pr", "17", "--comments", "--after", place, "--wait", "--timeout-ms", "2000")
     if code or "| Thank you" not in out or "Not at noon" in out or time.monotonic() - begun < 1.5:
         fail(code, out, error)
-    # A stranger does not wake her, and is counted.
+    # A stranger does not wake the agent, and is counted.
     scene(get={**base, "issues/17/comments": [talk, [*talk, note(12, "2026-12-23T12:00:00Z", "wake up", "eve")]]})
     code, out, error = plain("--pr", "17", "--comments", "--after", place, "--wait", "--timeout-ms", "1000")
     if code != 124 or "wake up" in out or "1 more from people" not in out:

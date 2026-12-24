@@ -18,7 +18,7 @@ cleanup() { tmux -L kovan kill-server 2>/dev/null || true; }
 trap cleanup EXIT
 export PATH="$root/bin:$PATH"
 
-# A stand-in named claude that runs the given lines, then reads: whatever is typed into her lands in the file "typed".
+# A stand-in named claude that runs the given lines, then reads: whatever is typed into it lands in the file "typed".
 agent() {
     printf '#!/bin/sh\nstate() { "%s" report claude "$1"; }\n%s\ncat >>"%s/typed"\n' "$bin" "$1" "$root" >"$root/bin/claude"
     chmod 700 "$root/bin/claude"
@@ -27,7 +27,7 @@ agent() {
 launch() {
     local want=$1 code=0
     shift
-    # A folder of her own each time, else the agents before her stop the start.
+    # A folder of its own each time, else the agents before it stop the start.
     dir=$(mktemp -d "$root/work/XXXXXX")
     out=$("$bin" launch claude "$dir" 'Check the draft' --yes --wait --json "$@" 2>"$root/err" </dev/null) || code=$?
     [[ $code == "$want" ]] || fail "exit $code, not $want: $out $(cat "$root/err")"
@@ -44,14 +44,14 @@ pane=$(jq -r .id <<<"$out")
     'length==1 and .[0].id==$id and .[0].task=="Check the draft" and .[0].agent=="claude"' >/dev/null || fail "not in the list"
 [[ $(tmux -L kovan show-options -pqv -t "$pane" remain-on-exit) == "" ]] || fail "the pane keeps an option of ours"
 
-# At her start she rests before she has read the task: that alone is no beginning.
+# At its start it rests before it has read the task: that alone is no beginning.
 agent 'state idle; sleep .8; state working'
 launch 0
 is '.outcome=="begun" and .state=="working"'
 agent 'state idle'
 launch 124 --timeout-ms 2500
 is '.outcome=="not_known" and .state=="idle" and .elapsed_ms>=2400'
-# Her own hook says that she took it, although she rests again when we look.
+# Its own hook says that it took the task, although it rests again when we look.
 agent 'state idle; tmux -L kovan set-option -p -t "$TMUX_PANE" @kovan-hook 2/5/claude/done/0/0/0/6.7/1/1/0/-/-'
 launch 0 --timeout-ms 8000
 is '.outcome=="begun" and .state=="idle"'
@@ -72,7 +72,7 @@ grep -qF "$taken" "$root/err" || fail "the other agent is not named: $(cat "$roo
 [[ $(sessions) == $((before + 1)) ]] || fail "a start that was stopped has started something"
 "$bin" launch claude "$dir" 'Check the draft' --yes --shared --wait --json </dev/null >/dev/null 2>&1 || fail "--shared"
 
-# She can end before, between and after the marks that KOVAN gives a new pane.
+# It can end before, between and after the marks that KOVAN gives a new pane.
 before=$(sessions)
 for pause in '' '' '' '' '' '' 'sleep .01;' 'sleep .02;' 'sleep .05;' 'sleep .1;' 'sleep .3;'; do
     agent "$pause echo 'not signed in'; exit 1"
@@ -84,7 +84,7 @@ done
 agent ':'
 launch 124 --timeout-ms 700
 is '.outcome=="not_known" and .elapsed_ms<5000'
-[[ $(sessions) == $((before + 1)) ]] || fail "she has to go on running"
+[[ $(sessions) == $((before + 1)) ]] || fail "it has to go on running"
 
 out=$("$bin" launch shell "$root/work" 'Look around' --yes --wait --json </dev/null 2>/dev/null) || fail "shell"
 is '.outcome=="begun" and .agent=="shell"'
@@ -119,4 +119,4 @@ for alone in '--wait' '--yes' ''; do
     if "$bin" launch claude "$root/work" 'Check' $alone </dev/null >/dev/null 2>&1; then fail "without a person: $alone"; fi
 done
 [[ $(sessions) == "$before" ]] || fail "a refused launch has started something"
-echo 'PASS  begun, taken by her own record, needs a person, folder taken, ended with its last line, not known in time, a shell; nothing typed, nothing left'
+echo 'PASS  begun, taken by its own record, needs a person, folder taken, ended with its last line, not known in time, a shell; nothing typed, nothing left'
