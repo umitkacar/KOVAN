@@ -122,19 +122,25 @@ KOVAN bir çökmeyi, sizin istediğiniz bir kapanıştan ayıramaz: son kabuğu 
 
 ### Aynı soru, bir program için
 
-`kovan start` yerine bir pencere de sorabilir. Bu komut sunucu başlatmaz, hiçbir şeyi silmez ve klasörlerin hiçbirine bakmaz:
+`kovan start` yerine kendi yazdığınız bir pencere de sorabilir. Bu komut sunucu başlatmaz, hiçbir şeyi silmez ve klasörlerin hiçbirine bakmaz:
 
 ```sh
 kovan -L kovan kept --json
 ```
 
-Bu soketin daha önceki sunucularından kalan ve kimsenin geri getirmediği her oturumu söyler; aynı adlı oturumlardan yalnız sonuncusunu. `last`, son sunucudakiler için `true` olur. `why` boşsa (`null`) düzen geri gelebilir. Değilse nedenini söyler: `running` (o sunucunun numarası kullanımda), `elsewhere` (başka bir bilgisayarda saklanmış), `unknown` (daha eski bir KOVAN saklamış) ya da `unreadable` (okunamıyor). Kişi evet derse:
+```json
+{"format":1,"socket":"/tmp/tmux-1000/kovan","running":false,"sessions":[
+  {"checkpoint":"auto-1a2b3c4d-1766000000-4242-main","name":"main","windows":3,"panes":7,"age_s":120,"last":true,
+   "agents":[{"window":"0:api","folder":"/home/you/work/api","agent":"claude"}],"why":null}]}
+```
+
+Bu soketin daha önceki sunucularından kalan ve kimsenin geri getirmediği her oturumu söyler; aynı adlı oturumlardan yalnızca sonuncusunu. `last`, son sunucudan kalanlarda `true` olur. Şu anda çalışan bir sunucunun (`running`) kendi sakladıkları listede yer almaz. Düzen geri getirilebiliyorsa `why` değeri `null` olur. Getirilemiyorsa nedenini söyler: `running` (o sunucunun numarası kullanımda), `elsewhere` (başka bir bilgisayarda saklanmış), `unknown` (daha eski bir KOVAN saklamış) ya da `unreadable` (okunamıyor). Dosyanın yalnızca kısaltılmış adı kaldıysa `name` değeri `null` olur. Ad, tmux'un bir adda kabul ettiği her işaretle, olduğu gibi verilir; çünkü sonraki komut onu böyle ister. Ekrana yazmadan önce temizleyin. Pencere ve klasör adları temizlenmiştir. Kişi evet derse:
 
 ```sh
 kovan -L kovan recover-workspace auto-1a2b3c4d-1766000000-4242-main main --json
 ```
 
-Cevapta her panel için `kovan snapshot` çıktısındaki `pin`, düzendeki yeri, klasörünün durup durmadığı ve ajanını geri getiren satır vardır. `"done":false` ise o adda bir oturum zaten açıktır: ona dokunulmaz, hiçbir şey kurulmaz. Alanların tam listesi [İngilizce sayfada](../workspace-recovery.md#the-same-question-for-a-program).
+Düzen, yukarıdaki **Enter** gibi, ancak kurulup ayakta durunca adını alır. Yanıtta her panel için bir öğe vardır: `kovan snapshot` çıktısındaki `pin`, düzendeki penceresi ve yeri, klasörünün gidip gitmediği ve ajanını geri getiren satır. `"done":false` ise o adda bir oturum zaten açıktır: ona dokunulmaz ve hiçbir şey kurulmaz. Bir hata, yanıt yerine bir ileti ve 0 dışında bir çıkış kodu verir.
 
 ## Sunucuyu kaybettikten sonra kurtarma
 
@@ -168,4 +174,4 @@ Kayıt biçimi, KOVAN'la gelen tmux 3.8a düzenine göredir. En çok 64 pencere,
 
 Tek bir devir için `kovan restore ID %PANEL` kullanın. Ayrı ortamda yapılan kabul denemeleri için [çalışma alanı testine](../../tests/workspace.sh) ve [başlatma testine](../../tests/launch.sh) bakın.
 
-<!-- en: 4942c75e4614 -->
+<!-- en: 9f5e160423bf -->

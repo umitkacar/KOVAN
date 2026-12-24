@@ -35,7 +35,7 @@ KOVAN_LANGUAGE=tr kovan
 kovan settings
 ```
 
-İki anahtar var; siz değiştirene kadar ikisi de yasak (`forbidden`). Her birine kimin karar verdiği de yazar. Bunlar, bir ajana kendi klasörünü ve dalını açabilecek sonraki bir sürüm için; bu sürüm bunu henüz yapmıyor. Bilgisayarın sahibi anahtarları kilitleyebilir. Bir depodaki hiçbir şey onları açamaz. [Ayarlar](../../cli.md#settings)
+İki anahtar var; siz değiştirene kadar ikisi de yasak (`forbidden`). Her birine kimin karar verdiği de yazar. Bunlar, bir ajana kendi klasörünü ve dalını açabilecek sonraki bir sürüm için; bu sürüm bunu henüz yapmıyor. Bilgisayarın sahibi anahtarları kilitleyebilir. Bir depodaki hiçbir şey onları açamaz. [Ayarlar](../cli.md#ayarlar)
 
 ## Bende hangisi var?
 

@@ -15,7 +15,7 @@ KOVAN'ın size ait tek bir küçük dosyası vardır; orada [neler yapabileceği
 
 ## KOVAN neler yapabilir?
 
-`kovan settings` iki anahtarı, `worktrees` ve `links`, ve her birine kimin karar verdiğini gösterir. İkisi de `forbidden` (yasak) ile başlar; bu sürüm henüz ikisini de yapmaz. `~/.config/kovan/settings.toml` dosyasında dururlar. Dosyanın nasıl okunduğunu ve bilgisayarın sahibinin bunları nasıl kilitlediğini [komutun sayfası](../cli.md#settings) anlatır.
+`kovan settings` iki anahtarı, `worktrees` ve `links`, ve her birine kimin karar verdiğini gösterir. İkisi de `forbidden` (yasak) ile başlar; bu sürüm henüz ikisini de yapmaz. `~/.config/kovan/settings.toml` dosyasında dururlar. Dosyanın nasıl okunduğunu ve bilgisayarın sahibinin bunları nasıl kilitlediğini [komutun sayfası](cli.md#ayarlar) anlatır.
 
 | Değişken | Değerler | Neyi değiştirir? |
 | --- | --- | --- |
@@ -73,4 +73,4 @@ KOVAN'ın tmux'ta tuttuğu işaretlerdir. Birine bakmak için: `tmux -L kovan sh
 | `@kovan-sample`, `@kovan-ending` | Örneğin bir paneli; kapanmakta olan bir örnek | `kovan demo` |
 | `@kovan-title` | Bir masanın pencere başlığı, masanın kendi sunucusunda | `kovan desk` |
 
-<!-- en: 08c3b669823a -->
+<!-- en: 17162465ef01 -->

@@ -187,7 +187,7 @@ Gerçek ajanlar kredi harcayabilir ve var olan izinleriyle hareket eder. Görev 
 | Bir projedeki ajanları ve görevleri izleyin | `kovan -L kovan flow studio desk` |
 | Tanıtımda ilgi bekleyen işlere bakın | `kovan -L kovan-demo -t demo inbox` |
 
-[İlk görev](docs/tr/flow.md) · [Devir örnekleri](docs/tr/examples.md) · [CLI ve JSON](docs/tr/json-api.md) (İngilizce)
+[İlk görev](docs/tr/flow.md) · [Devir örnekleri](docs/tr/examples.md) · [CLI ve JSON](docs/tr/json-api.md)
 
 ## Makineler arasında geçin, yerinizi kaybetmeyin
 

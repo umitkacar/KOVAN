@@ -679,7 +679,7 @@ kovan settings worktrees|links use|forbidden
 
 İki anahtar vardır: `worktrees` ve `links`. **İkisi de `forbidden` (yasak) ile başlar.** Bir ajana kendi git worktree'sini verebilecek ileriki bir KOVAN içindirler. Bu sürüm ikisini de yapmaz; bu yüzden anahtarların henüz bir etkisi yoktur.
 
-Yalnız başına yazılan komut her anahtar için neyin geçerli olduğunu ve buna kimin karar verdiğini gösterir; hiçbir şey yazmaz. İkinci biçim bir anahtarı sizin için değiştirir. Bir terminal ister ve onu bir ajan başlattıysa reddeder. Dosyada tek bir sözcüğü değiştirir. Notlar, sıra ve KOVAN'ın tanımadığı anahtarlar olduğu gibi kalır.
+Seçeneksiz yazılan komut, her anahtar için neyin geçerli olduğunu ve buna kimin karar verdiğini gösterir; hiçbir şey yazmaz. İkinci biçim bir anahtarı sizin için değiştirir. Bir terminal ister ve onu bir ajan başlattıysa reddeder. Dosyada tek bir sözcüğü değiştirir. Notlar, sıra ve KOVAN'ın tanımadığı anahtarlar olduğu gibi kalır.
 
 **Sizin dosyanız**, bilgisayarın hesabınız için kayıtlı tuttuğu ev klasöründeki `.config/kovan/settings.toml` dosyasıdır:
 
@@ -690,7 +690,7 @@ links = "forbidden"
 
 `HOME` ve `XDG_CONFIG_HOME` değişkenlerine bakılmaz; çünkü bir proje, içinde çalışan herkes için değişken belirleyebilir. Bir depodaki, görevdeki ya da ajan raporundaki hiçbir şey bir anahtarı değiştirmez.
 
-**Bilgisayarın sahibi**, root'a ait `/etc/kovan/settings.toml` dosyasına `forbidden` yazarak bir anahtarı kilitleyebilir. Orada `use` yazması hiçbir şeye izin vermez. KOVAN'ın tanımadığı bir anahtar ikisini de kilitler; çünkü yanlış yazılan söz bir kilit olsun diye yazılmıştı. `KOVAN_WORKTREES=forbidden` ve `KOVAN_LINKS=forbidden` aynı işi tek bir komut için yapar. Bu değişkenlerdeki başka her söz de yasaklar.
+**Bilgisayarın sahibi**, root'a ait `/etc/kovan/settings.toml` dosyasına `forbidden` yazarak bir anahtarı kilitleyebilir. Orada `use` yazması hiçbir şeye izin vermez. KOVAN'ın tanımadığı bir anahtar ikisini de kilitler; çünkü yazım hatası olan bir satır da kilit niyetiyle yazılmıştır. `KOVAN_WORKTREES=forbidden` ve `KOVAN_LINKS=forbidden` aynı işi tek bir komut için yapar. Bu değişkenlerdeki başka her söz de yasaklar.
 
 **Kuşku varsa yasaktır ve nedeni söylenir:** TOML olmayan, başka bir hesaba ait olan, başkalarının yazabildiği, 64 KiB'tan büyük olan ya da bir bağlantı (link) olan dosya sayılmaz. `kovan` klasörü de bağlantı olamaz. `~/.config` klasörünün kendisini bir git deposunda tutuyorsanız dosyada ne yazacağına o depo karar verir.
 
@@ -812,4 +812,4 @@ Bir gözlem, ancak soketi panelin sunucusuyla eşleşiyorsa, en çok 30 saniyeli
 
 Arka planda işi olan satır `N JOB` ya da `N JOBS` etiketi gösterir (liste darsa `N◆`). Tanınan bir ajanda etiketin önündeki `◇`, geçerli bir etkinlik dosyasında penceresinin bulunmadığını; öndeki `?`, etkinlik dosyasına ulaşılamadığını; etiketin ardındaki `?` ise yazı alanının boş olduğu doğrulanmamış bir boşta başlığını gösterir. En alttaki satır, seçili işareti açıklar.
 
-<!-- en: 0c3bccde153a -->
+<!-- en: c252f98c0fa3 -->
