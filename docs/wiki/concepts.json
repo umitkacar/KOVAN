@@ -43,7 +43,7 @@
     {"id": "snapshot", "en": "Snapshot", "tr": "Anlık görüntü", "group": "see",
      "short": {"en": "All panes of a server in one reading, as JSON: who it is, its state, why, and when it was read.", "tr": "Bir sunucunun bütün panelleri tek okumada, JSON olarak: kim, durumu, nedeni ve okunduğu an."},
      "commands": ["snapshot", "preview"], "settings": [], "options": [],
-     "sources": ["src/mux/snapshot.rs", "src/mux/snapshot/views.rs", "src/mux/screens.rs", "src/mux/cache.rs", "src/mux/whole.rs", "src/mux/preview.rs"], "tests": ["snapshot.sh", "snapshot_operator.sh", "views.sh", "screens.sh", "cut_answers.sh", "printed.sh"],
+     "sources": ["src/mux/snapshot.rs", "src/mux/snapshot/follow.rs", "src/mux/snapshot/views.rs", "src/mux/screens.rs", "src/mux/cache.rs", "src/mux/whole.rs", "src/mux/preview.rs"], "tests": ["snapshot.sh", "follow.sh", "snapshot_operator.sh", "views.sh", "screens.sh", "cut_answers.sh", "printed.sh"],
      "pages": ["json-api.md"], "near": [["reads", "agent-state"], ["reads", "server"]]},
     {"id": "attention", "en": "Attention", "tr": "Sizi bekleyenler", "group": "act",
      "short": {"en": "Who needs you now, in one list, and a command that waits until it is so.", "tr": "Şu anda size kimin ihtiyacı var, tek listede; ve bu olana kadar bekleyen bir komut."},

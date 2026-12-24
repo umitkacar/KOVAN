@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+mod follow;
 pub(super) mod views;
 
 const VERSION: u8 = 1;
@@ -197,6 +198,9 @@ fn witness(text: &str, process: Option<Process>, reading: join::Reading) -> Opti
 #[derive(Debug, Serialize)]
 struct Snapshot {
     version: u8,
+    /// Of `--follow`: the number of the request that this answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     host: Option<String>,
     captured_ms: u64,
@@ -374,12 +378,12 @@ fn granted(grant: Option<&Operator>, socket: &str, session: &str) -> io::Result<
 
 fn read(
     mux: &Mux,
+    host: Option<String>,
     names: bool,
     clients: bool,
     views: bool,
     grant: Option<&Operator>,
 ) -> io::Result<Snapshot> {
-    let host = host_id();
     let captured_ms = lifecycle::now();
     let own_view = views.then_some(super::machines::OWN_VIEW);
     // The first and the last look are for the grant alone. What was not granted at one of them is in no
@@ -525,6 +529,7 @@ fn read(
     });
     Ok(Snapshot {
         version: VERSION,
+        request: None,
         host,
         captured_ms,
         finished_ms: lifecycle::now(),
@@ -542,13 +547,17 @@ pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
     for &flag in flags {
         if !matches!(
             flag,
-            "--json" | "--names" | "--clients" | "--views" | "--operator"
+            "--json" | "--names" | "--clients" | "--views" | "--operator" | "--follow"
         ) || !seen.insert(flag)
         {
             return Err(io::Error::other(
-                "use kovan snapshot [--json] [--names] [--clients] [--views] [--operator]",
+                "use kovan snapshot [--json] [--names] [--clients] [--views] [--operator] [--follow]",
             ));
         }
+    }
+    if seen.contains("--follow") {
+        let asked = ["--names", "--clients", "--views", "--operator"];
+        return follow::run(mux, asked.map(|flag| seen.contains(flag)));
     }
     // Without a readable grant there is no answer, and no narrower one either.
     let grant = seen
@@ -558,6 +567,7 @@ pub(super) fn run(mux: &Mux, flags: &[&str]) -> io::Result<()> {
     // The document is complete before its first byte is written: a failure prints no JSON.
     let mut text = serde_json::to_vec(&read(
         mux,
+        host_id(),
         seen.contains("--names"),
         seen.contains("--clients"),
         seen.contains("--views"),
@@ -813,6 +823,7 @@ mod tests {
     fn the_document_has_a_version_a_time_and_no_free_text() {
         let value = serde_json::to_value(Snapshot {
             version: VERSION,
+            request: None,
             host: None,
             captured_ms: 5,
             finished_ms: 6,

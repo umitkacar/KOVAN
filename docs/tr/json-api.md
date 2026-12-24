@@ -81,6 +81,15 @@ Yetkili bir `--operator` görüntüsü, izin tek oturumu kapsasa bile varsa ayn�
 
 Yalnızca o sunucudaki tmux istemci sürecini eşleştirin. Yerel bir SSH süreç kimliği uzak bir istemciyi tanıtamaz. Eşleşmeyen istemcileri ve değişmiş bağlantıları atın. Odak değişince yeniden bakın ve eski örnekleri geçersiz sayın. Uçların eşleşmesi, aradaki sürede başka yere gidip dönmeyi fark edemez. Bu gözlem hiçbir zaman girdiye izin vermez.
 
+`--follow` ile program açık kalır ve cevap verir; böylece bütün gün soran bir görünüm her okuma için yeni bir program başlatmaz. Kendiliğinden hiçbir şey yazmaz. Her nesne için standart girdisine bir satır yazın:
+
+| Satır | Cevap |
+|---|---|
+| `now N` | Hemen: her şey, satır geldikten sonra okunur |
+| `wait N` | En geç bir saniye sonra |
+
+`N` satırdan satıra büyüyen bir tam sayıdır ve nesnede `request` olarak geri gelir. Yeniden sormadan önce cevabı bekleyin. Yeni bir satır eskisini geçersiz kılar: eskisi cevap almaz. Bir durumun yaşını, satırı yazdığınız andan başlayarak sayın. Program; girdisi kapanınca, 60 saniye boyunca satır gelmeyince ve KOVAN güncellenince biter. İlk sunucunun yerini başka bir sunucu aldıysa çıkış kodu 3, satır yanlışsa ya da bir okuma başarısız olursa 1'dir. O zaman yeniden başlatın.
+
 Linux'ta ve macOS'ta `snapshot --views` ayrıca `views` döndürür: `{word_hash, created_s, pin}` dizisi. Her başlatma için 32–64 küçük harfli onaltılık karakterden yeni, rastgele bir dizi üretin ve `--view WORD` olarak `machine-join PIN --interactive` komutuna ya da onun yönetici biçimine, `--own-window` olsun olmasın, ekleyin. Bu söz aynı zamanda bir taahhüttür: görünüm, klavyeye giden yolun tamamında, onunla birlikte biten bir terminalin ilk programıdır. O zaman kendi görünümü hemen çıkar ve yolda bir yapıştırma olup olmadığını sormaz ([bağımsız klavye görünümü](cli.md#bağımsız-klavye-görünümü)). **ASCII metnin**, satır sonu olmadan, küçük harfli SHA-256 değerini karşılaştırın. Kayıt zamanı Unix saniyesidir. Eksik, belirsiz, eski ya da eşleşmeyen bağlantıları atın. İki komut için de aynı hesabı ve aynı yerel durum klasörünü kullanın.
 
 `own_view`, bu sistemde `machine-join` komutunun kendi görünümü için aldığı seçenekleri sayar; örneğin `["--own-window","--follow-pane","--fit","--sight","--present","--last"]`; yoksa boştur. Eski bir KOVAN'da bu üye yoktur: yalnızca `--own-window` bilir. `--last` ile program, görünüm SSH üzerinden başlatılmış olsa bile ondan sonra terminali kimsenin okumayacağını söyler ([bağımsız klavye görünümü](cli.md#bağımsız-klavye-görünümü)).

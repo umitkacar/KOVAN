@@ -27,6 +27,11 @@ thread_local! {
     static CACHE:RefCell<HashMap<Key,Value>>=RefCell::new(HashMap::new());
 }
 
+/// For a reading that has to be new from end to end.
+pub(super) fn forget() {
+    CACHE.with(|cache| cache.borrow_mut().clear());
+}
+
 pub(super) fn detect(
     mux: &Mux,
     row: &Entry<'_>,

@@ -39,6 +39,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/question.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/same_folder.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/follow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/behind_shell.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/screens.sh
 	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/wire.py
@@ -65,6 +66,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/cut_save.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/resume_offer.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/kept.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/own-window.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_shared.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_wait.sh
