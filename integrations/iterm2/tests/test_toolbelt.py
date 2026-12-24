@@ -68,6 +68,29 @@ class AutoLaunchEntry(unittest.TestCase):
         self.assertIn("toolbelt", autolaunch.MODULES)
         self.assertTrue(inspect.iscoroutinefunction(toolbelt.autolaunch))
 
+    def test_a_module_that_falls_leaves_the_others_running(self):
+        import contextlib
+        import io
+
+        from kovan_iterm2 import autolaunch, live, toolbelt
+        done = []
+
+        async def falls(connection):
+            raise RuntimeError("no answer")
+
+        async def goes_on(connection):
+            await asyncio.sleep(0.05)
+            done.append("badges")
+        saved, err = (toolbelt.autolaunch, live.autolaunch), io.StringIO()
+        toolbelt.autolaunch, live.autolaunch = falls, goes_on
+        try:
+            with contextlib.redirect_stderr(err):
+                asyncio.run(autolaunch.main(None))
+        finally:
+            toolbelt.autolaunch, live.autolaunch = saved
+        self.assertEqual(done, ["badges"])
+        self.assertIn("toolbelt ended: RuntimeError: no answer", err.getvalue())
+
     def test_a_missing_kovan_ends_only_the_toolbelt(self):
         import contextlib
         import io
