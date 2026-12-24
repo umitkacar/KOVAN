@@ -134,8 +134,9 @@ region = "after_last_horizontal_rule"
 visible_blocker = true
 # Claude Code can ask at its start, for example whether auto mode becomes the
 # default, or whether a server of the project may run. Enter takes the marked
-# answer, and Esc declines or rejects instead of cancelling.
-line_regex = ['(?i)^\s*enter to confirm · esc to (?:decline|reject)\s*$']
+# answer, and Esc declines, rejects or closes instead of cancelling. The word
+# for Esc changes with each new question, so any word counts.
+line_regex = ['(?i)^\s*enter to confirm · esc to [^·]+$']
 all = [{ line_regex = ['^\s*❯\s+\S'] }]
 
 [[rules]]

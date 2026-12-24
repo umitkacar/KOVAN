@@ -299,7 +299,13 @@ pub(super) fn evaluate(id: &str, input: DetectionInput<'_>) -> (&'static str, &'
             _ if id == "cline" && rule.id == "default_cline_working" => "unknown",
             // Codex's default idle title rule matches any non-empty title.
             // tmux may supply a hostname even if the app emitted no OSC.
-            Some(ManifestState::Idle) if id == "codex" && rule.id == "osc_title_idle" => "unknown",
+            // Claude Code keeps its title of rest while a dialog or a panel
+            // stands there. Only an empty prompt shows that nobody is asked.
+            Some(ManifestState::Idle)
+                if matches!(id, "claude" | "codex") && rule.id == "osc_title_idle" =>
+            {
+                "unknown"
+            }
             Some(ManifestState::Idle) => "idle",
             Some(ManifestState::Working) => "working",
             Some(ManifestState::Blocked) => "blocked",
@@ -1149,7 +1155,12 @@ fn prompt_box_top_border_index(lines: &[&str]) -> Option<usize> {
         if is_horizontal_rule(lines[index]) {
             border_count += 1;
             if border_count == 2 {
-                return Some(index);
+                // The same between two lines: with a second row in the first column it is no composer but a part of the
+                // talk, and the message that somebody sent there must not be read as a prompt or a draft.
+                let mut flush = lines[index + 1..bottom]
+                    .iter()
+                    .filter(|line| !line.is_empty() && !line.starts_with(char::is_whitespace));
+                return (flush.nth(1).is_none()).then_some(index);
             }
         }
     }

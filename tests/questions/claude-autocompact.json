@@ -1,0 +1,27 @@
+{
+ "hash": "779144c82e532578d7d623c3df9c1de3cf9fdd16007d1c5e072ae8c3baffc64c",
+ "kind": "choice",
+ "title": "Autocompact now defaults to 400k tokens",
+ "detail": "Auto will now compact near 400k tokens instead of 1M. Quality should stay the same for most tasks at lower\nusage and cost, especially on long sessions. You can change your model's compaction threshold at any time\nwith /autocompact.",
+ "command": "",
+ "choices": [
+  {
+   "n": null,
+   "label": "Apply (all models)",
+   "marked": true
+  },
+  {
+   "n": null,
+   "label": "Apply (Opus 5.6 only)",
+   "marked": false
+  },
+  {
+   "n": null,
+   "label": "Keep 1M",
+   "marked": false
+  }
+ ],
+ "truncated": false,
+ "altered": false,
+ "source": "screen"
+}

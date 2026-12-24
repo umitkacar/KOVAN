@@ -739,6 +739,104 @@ mod tests {
     }
 
     #[test]
+    fn a_dialog_that_no_rule_knows_is_never_idle() {
+        // Claude Code 2.1.356 asks this by itself after a turn, below its title of rest. The words above the frame are those
+        // of the turn, and an answer can hold a line of its own there.
+        let rule = "─".repeat(60);
+        let turn = "❯ please ring\n\n⏺ Three tests pass.\n\n✻ Crunched for 0s · done 4:34 AM\n\n";
+        let marked = "  Autocompact now defaults to 400k tokens\n\n  Quality should stay the same for most tasks.\n\n  \
+                      ❯ Apply (all models)\n    Apply (Opus 5.6 only)\n    Keep 1M\n";
+        let numbers = "  A question of tomorrow\n\n  ❯ 1. This\n    2. That\n";
+        // `/autocompact` has no mark.
+        let slider = "  Auto-compact window\n\n  Window: auto (400k tokens)\n  ─▲────────────\n  auto  100k  200k   1m\n";
+        let is = |state: &str, rule: &str| (state.to_owned(), rule.to_owned());
+        for title in ["", "✳ Claude Code"] {
+            for turn in [turn.to_owned(), format!("{rule}\n{turn}")] {
+                let said = |frame: char, body: &str, footer: &str| {
+                    let frame = frame.to_string().repeat(60);
+                    let screen = format!("{turn}{frame}\n{body}\n  {footer}\n");
+                    classify("claude", &screen, title)
+                };
+                for body in [marked, numbers] {
+                    // Enter takes the marked answer: somebody is asked, whatever Esc is called.
+                    for esc in ["close", "skip", "go back to the list", "keep 1M"] {
+                        let footer = format!("enter to confirm · esc to {esc}");
+                        assert_eq!(
+                            said('─', body, &footer),
+                            is("blocked", "live_question_to_decline"),
+                            "{esc} {title}"
+                        );
+                    }
+                }
+                // Any other last row: nobody can say what it is, but the agent does not stand at an empty prompt.
+                for (body, footer) in [marked, numbers, slider].into_iter().flat_map(|body| {
+                    [
+                        "esc to close",
+                        "↑/↓ to choose · enter to apply · esc to close",
+                        "↵ to go on, ctrl+c to\n  close",
+                        "1-2 to choose",
+                    ]
+                    .map(|footer| (body, footer))
+                }) {
+                    for frame in ['─', '▔'] {
+                        let (state, detail) = said(frame, body, footer);
+                        assert_eq!(state, "unknown", "{detail}: {frame} {footer} {title}");
+                    }
+                }
+            }
+            let field = |draft: &str, below: &str| {
+                let screen = format!("{turn}{rule}\n❯ {draft}\n{rule}\n{below}\n");
+                classify("claude", &screen, title)
+            };
+            // An empty prompt stays one, also above a status line that somebody has made with such a mark.
+            for below in ["  ? for shortcuts", "  ❯ main · 3 files"] {
+                assert_eq!(
+                    field("", below),
+                    is("idle", "live_prompt_box"),
+                    "{below} {title}"
+                );
+            }
+            // A draft stays a draft: a menu below it, and words like those of a dialog in it.
+            for (draft, below) in [
+                (
+                    "/re",
+                    "  ❯ /review   Review a pull request\n    /resume   Go on with a talk",
+                ),
+                ("enter to confirm · esc to close", "  ? for shortcuts"),
+                ("say\n\n  esc to close", "  ? for shortcuts"),
+                (
+                    "keys:\n\n  enter to send · esc to stop",
+                    "  ? for shortcuts",
+                ),
+            ] {
+                assert_eq!(
+                    field(draft, below),
+                    is("unknown", "composer_has_text"),
+                    "{draft} {title}"
+                );
+            }
+            // The same words in an answer above the field.
+            let told = format!("⏺ It said:\n{marked}\n  enter to confirm · esc to close\n{rule}\n❯ \n{rule}\n  ? for shortcuts");
+            assert_eq!(
+                classify("claude", &told, title),
+                is("idle", "live_prompt_box")
+            );
+        }
+    }
+
+    #[test]
+    fn the_menu_of_models_changes_no_state() {
+        // Somebody has opened it by hand, also while a turn runs. The state of before stays.
+        let menu = format!(
+            "{}\n  Select model\n\n  ❯ 1. Default\n    2. Another\n\n  Enter to set as default · Esc to cancel\n",
+            "─".repeat(60)
+        );
+        for title in ["", "✳ Claude Code"] {
+            assert_eq!(classify("claude", &menu, title).1, "model_picker_menu");
+        }
+    }
+
+    #[test]
     fn questions_without_the_usual_last_row_wait_for_somebody() {
         // Claude Code 2.1.354: several answers at once, a new server of the project, a pane of 40 columns.
         let rule = "─".repeat(40);
