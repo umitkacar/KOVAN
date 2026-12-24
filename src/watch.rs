@@ -114,7 +114,8 @@ fn resolve_filter(anchor: &str, stop: &Receiver<()>, live: &LiveReaders) -> Resu
             .map_err(|_| Wait::Failed)?,
     );
     let windows = read_bounded(query, stop, Instant::now() + Duration::from_secs(2), live)?;
-    title_filter(anchor, windows.trim_end_matches('\n')).ok_or(Wait::Failed)
+    // Not trimmed: an empty row at the end is a window that tmux had no time for, and the filter would leave it out.
+    title_filter(anchor, &windows).ok_or(Wait::Failed)
 }
 
 // Read the client's stdout while it runs (#36): waiting first deadlocks once the output fills the
@@ -299,9 +300,13 @@ mod tests {
     #[test]
     fn matches_only_the_session_windows() {
         assert_eq!(
-            title_filter("%3", "@0\n@2\n@2").unwrap(),
+            title_filter("%3", "@0\n@2\n@2\n").unwrap(),
             "#{&&:#{m/r:^(@0|@2)$,#{window}},#{!=:#{pane},%3}}"
         );
+        // Rows that were cut, in the middle and at the end.
+        for cut in ["@0\n\n@2\n", "@0\n\n", "@0\n@2\n\n\n", "\n"] {
+            assert!(title_filter("%3", cut).is_none(), "{cut:?}");
+        }
     }
 
     #[test]
