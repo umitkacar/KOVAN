@@ -28,6 +28,7 @@ The first only watches. The second has the terminal on the right, and you type i
 | **F10** | to the terminal |
 | **/** | search |
 | **Enter** | show the chosen pane on the right |
+| **n** in the list, with `--interactive` | start Claude Code or Codex beside the chosen pane |
 | **q** in the list | close the desk. The agents go on |
 
 ## Sidebar or desk?
@@ -55,7 +56,7 @@ Groups, titles and the rights of an operator are in the [long page](../desk.md).
 | | |
 | --- | --- |
 | **Commands** | [`kovan desk`](../cli.md#desk) |
-| **Settings** | [`KOVAN_DESK_TITLE`](../settings.md) · [`KOVAN_OBSERVER`](../settings.md) |
+| **Settings** | [`KOVAN_DESK_TITLE`](../settings.md) |
 | **Pane options** | [`@kovan-title`](../settings.md#pane-options) |
 | **Go deeper** | [The desk](../desk.md) |
 | **In the code** | [`src/mux/home/desk.rs`](../../src/mux/home/desk.rs) · [`src/mux/paint.rs`](../../src/mux/paint.rs) · [`src/mux/past.rs`](../../src/mux/past.rs) · [`src/mux/typed.rs`](../../src/mux/typed.rs) |

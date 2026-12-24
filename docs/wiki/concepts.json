@@ -52,7 +52,7 @@
      "pages": ["workflows.md", "json-api.md"], "near": [["waits for", "agent-state"], ["shows", "handoff"]]},
     {"id": "desk", "en": "Desk", "tr": "Masa", "group": "see",
      "short": {"en": "All agents on the left and one live terminal on the right, without moving a pane.", "tr": "Solda bütün ajanlar, sağda tek canlı terminal; hiçbir panel yerinden oynamaz."},
-     "commands": ["desk"], "settings": ["KOVAN_DESK_TITLE", "KOVAN_OBSERVER"], "options": ["@kovan-title"],
+     "commands": ["desk"], "settings": ["KOVAN_DESK_TITLE"], "options": ["@kovan-title"],
      "sources": ["src/mux/home/desk.rs", "src/mux/paint.rs", "src/mux/past.rs", "src/mux/typed.rs"], "tests": ["desk.sh", "desk_title.rs", "own-window.sh", "readonly.sh", "slow_terminal.py", "still_server.rs", "suspended_view.py", "way_out.py"],
      "pages": ["desk.md"], "near": [["shows", "agent-state"], ["opens", "server"], ["reads", "snapshot"]]},
     {"id": "machines", "en": "Machines", "tr": "Makineler", "group": "act",
