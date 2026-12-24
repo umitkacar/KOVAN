@@ -1,8 +1,8 @@
 {
- "hash": "fb2fab4dc939bf7ab5b038a04b56a927a782a8760e0c8631c24cb52f4b41691c",
+ "hash": "7eeab7072d25b8d5e7efee8ccfebe52d9373d94175ac14119e5a582948469c55",
  "kind": "start",
  "title": "Detected a custom API key in your environment",
- "detail": "ANTHROPIC_API_KEY: sk-ant-...made-up\nDo you want to use this API key?",
+ "detail": "ANTHROPIC_API_KEY: (made up, not a key)\nDo you want to use this API key?",
  "command": "",
  "choices": [
   {
