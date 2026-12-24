@@ -1,5 +1,6 @@
 """Cross-check the public guides and offline comparison with the standard library."""
 from pathlib import Path
+import hashlib
 import json
 import re
 from urllib.parse import urlsplit
@@ -194,8 +195,21 @@ def check_paste():
     print(f"PASS {count} shell blocks can be pasted as they stand")
 
 
+def check_translations():
+    """A Turkish page may end with the mark of the English text it was made from: `<!-- en: ` and twelve signs of its SHA-256. This says when
+    that text has moved on. It is no fault: the English page may go first."""
+    known, behind = 0, []
+    for page in sorted((DOCS / "tr").glob("*.md")):
+        if mark := re.search(r"<!-- en: ([0-9a-f]{12}) -->\s*$", text(page)):
+            known += 1
+            if hashlib.sha256((DOCS / page.name).read_bytes()).hexdigest()[:12] != mark[1]:
+                behind.append(page.name)
+    print(f"PASS {known} Turkish pages know their English text" + (f"; it has moved on for {', '.join(behind)}" if behind else ""))
+
+
 if __name__ == "__main__":
     check_links()
     check_paste()
+    check_translations()
     check_comparison()
     check_tour()

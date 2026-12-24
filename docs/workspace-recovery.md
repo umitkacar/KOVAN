@@ -1,4 +1,4 @@
-[KOVAN](../README.md) / [CLI reference](cli.md)
+[KOVAN](../README.md) / [CLI reference](cli.md) · [Türkçe](tr/workspace-recovery.md)
 
 # Start a task and recover a workspace
 

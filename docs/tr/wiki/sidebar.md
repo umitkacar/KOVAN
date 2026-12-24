@@ -55,7 +55,7 @@ tmux set-option -p @kovan-name reviewer
 | **Komutlar** | [`kovan open`](../../cli.md#open) · [`kovan next`](../../cli.md#next) · [`kovan list`](../../cli.md#list) |
 | **Ayarlar** | [`NO_COLOR`](../../settings.md) |
 | **Panel seçenekleri** | [`@kovan-sidebar`](../../settings.md#pane-options) · [`@kovan-name`](../../settings.md#pane-options) |
-| **Daha derine** | [Terminal guide](../../terminal-guide.md) (İngilizce) · [Klavye](../keyboard.md) |
+| **Daha derine** | [Terminal rehberi](../terminal-guide.md) · [Klavye](../keyboard.md) |
 | **Kodda** | [`src/sidebar.rs`](../../../src/sidebar.rs) · [`src/rail.rs`](../../../src/rail.rs) · [`src/watch.rs`](../../../src/watch.rs) · [`src/zoom.rs`](../../../src/zoom.rs) |
 | **Kanıtlayan testler** | [`experience.py`](../../../tests/experience.py) · [`sidebar_hint.rs`](../../../tests/sidebar_hint.rs) · [`sidebar_race.sh`](../../../tests/sidebar_race.sh) |
 

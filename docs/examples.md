@@ -1,4 +1,4 @@
-[KOVAN](../README.md) / [First install](getting-started.md) / [Keyboard](keyboard.md) / [JSON fields](json-api.md)
+[KOVAN](../README.md) / [First install](getting-started.md) / [Keyboard](keyboard.md) / [JSON fields](json-api.md) · [Türkçe](tr/examples.md)
 
 # Three ways to try KOVAN
 

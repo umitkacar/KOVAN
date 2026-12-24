@@ -1,4 +1,4 @@
-[Command reference](cli.md#hook) / [Agent State v2](agent-state-v2.md)
+[Command reference](cli.md#hook) / [Agent State v2](agent-state-v2.md) · [Türkçe](tr/live-events.md)
 
 # Live events of Claude Code and Codex
 

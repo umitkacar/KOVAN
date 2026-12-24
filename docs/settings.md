@@ -1,3 +1,5 @@
+[Türkçe](tr/settings.md)
+
 # Settings
 
 KOVAN has no file for your everyday settings. It reads the variables below when a command begins, and keeps its marks in tmux. The [documentation graph](wiki/README.md) checks the names on this page against the program: a setting that is missing here fails the tests. What is said about them was read by the people who built it.

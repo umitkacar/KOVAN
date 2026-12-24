@@ -1,4 +1,4 @@
-[KOVAN](../README.md) / [Roadmap](ROADMAP.md) / [CLI](cli.md)
+[KOVAN](../README.md) / [Roadmap](ROADMAP.md) / [CLI](cli.md) · [Türkçe](tr/flow.md)
 
 # Follow a task from request to review
 

@@ -54,7 +54,7 @@ Her adım komutuyla birlikte [uzun sayfada (İngilizce)](../../flow.md).
 | | |
 | --- | --- |
 | **Komutlar** | [`kovan flow`](../../cli.md#flow) |
-| **Daha derine** | [Follow a task from request to review](../../flow.md) (İngilizce) |
+| **Daha derine** | [Bir görevi istekten incelemeye izleyin](../flow.md) |
 | **Kodda** | [`src/mux/machines/flow.rs`](../../../src/mux/machines/flow.rs) · [`src/mux/machines/flow/claims.rs`](../../../src/mux/machines/flow/claims.rs) · [`src/mux/machines/flow/desk.rs`](../../../src/mux/machines/flow/desk.rs) |
 | **Kanıtlayan testler** | [`flow.sh`](../../../tests/flow.sh) · [`flow_claims.sh`](../../../tests/flow_claims.sh) · [`flow_race.py`](../../../tests/flow_race.py) |
 
