@@ -31,7 +31,7 @@ See the [prioritized backlog](BACKLOG.md) for the state model, usability fixes a
 
 The desktop candidate combines [coordinated work](flow.md) with the [machine desk](machines.md). It passed two-computer Linux application recovery and local duplicate-delivery checks. The opt-in action is restricted to inventory. Persistent cloud agents and company policy engines are outside the scope. The phone client is a program of its own: [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app).
 
-**Next validation** · A lost reply between a Mac and a Linux machine, with the queue on either side, [passed](BACKLOG.md#evidence-against-the-checks), and a killed server was [rebuilt](comparison.md#roadmap-to-lead) on both systems. What is left: restart a machine while the rail is open, lose the network itself, and run the [matched timing protocol](competition.md#how-to-measure-a-lead). The [backlog](BACKLOG.md) identifies which checks still need field evidence.
+**Next validation** · A lost reply between a Mac and a Linux machine, with the queue on either side, [passed](BACKLOG.md#evidence-against-the-checks), a killed server was [rebuilt](comparison.md#roadmap-to-lead) on both systems, and a Linux computer that restarted under an open desk came back by itself. What is left: lose the network itself, restart a Mac under an open desk, and run the [matched timing protocol](competition.md#how-to-measure-a-lead). The [backlog](BACKLOG.md) identifies which checks still need field evidence.
 
 ## Comparison policy
 
