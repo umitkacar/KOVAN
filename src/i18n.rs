@@ -250,6 +250,16 @@ catalog! {
     OpenDone => "Open: {}  {}", "Açıldı: {}  {}";
     OpenComments => "Comments for the agent that wrote it: kovan review --pr {} --comments --wait", "İsteği yazan ajana yorumları iletmek için: kovan review --pr {} --comments --wait";
     DoneLane => "DONE", "BİTTİ";
+    // The screen. "Çalışma alanı" is a workspace here, so git's own word stays beside "çalışma ağacı".
+    SettingsTitle => "Settings", "Ayarlar";
+    SettingsWorktrees => "Worktrees", "Çalışma ağaçları (worktree)";
+    SettingsWorktreesWhat => "KOVAN may give an agent a folder and a branch of its own.", "KOVAN bir ajana kendi klasörünü ve dalını açabilir.";
+    SettingsLinks => "Links to heavy folders", "Büyük klasörlere bağlantı";
+    SettingsLinksWhat => "Only folders that you name, only in a tree that KOVAN has made.", "Yalnızca adını verdiğiniz klasörler, yalnızca KOVAN'ın açtığı ağaçlarda.";
+    SettingsNoEffect => "No effect while worktrees are forbidden.", "Çalışma ağaçları yasakken etkisi yok.";
+    SettingsNotYet => "This KOVAN makes neither yet, so the switches have no effect.", "Bu KOVAN henüz ikisini de yapmıyor; anahtarların şimdilik etkisi yok.";
+    SettingsAsk => "{}: allow it? y: yes · any other key: no", "{}: izin verilsin mi? e: evet · başka tuş: hayır";
+    SettingsKeys => " ↑ ↓ Select   Enter Change   Esc Back", " ↑ ↓ Seç   Enter Değiştir   Esc Geri";
     SettingsUse => "Use", "Kullan";
     SettingsForbidden => "Forbidden", "Yasak";
     SettingsNobody => "nothing chosen yet", "henüz seçilmedi";
@@ -311,8 +321,8 @@ catalog! {
     HomeDemo => "Local demo", "Yerel demo";
     HomeShortcuts => "  ?  Shortcuts", "  ?  Kısayollar";
     HomeOpenButton => " [ Open ] ", " [  Aç  ] ";
-    HomeKeys => "KEYS\n0–9     Filter by workspace\n↑ ↓     Select a terminal\nEnter   Open workspace\np       Read-only preview\nN       New agent\nn       Needs you\n/       Search\ns       Connect via SSH\n+ - =   Text size / reset (GNOME X11)\nw       Start or resume a shell\nd       Local demo\nEsc     Back\nq       Quit",
-        "TUŞLAR\n0–9     Çalışma alanına göre süz\n↑ ↓     Terminal seç\nEnter   Çalışma alanını aç\np       Salt okunur önizleme\nN       Yeni ajan\nn       Sizi bekleyenler\n/       Ara\ns       SSH ile bağlan\n+ - =   Yazı boyutu / sıfırla (GNOME X11)\nw       Kabuk başlat ya da sürdür\nd       Yerel demo\nEsc     Geri\nq       Çık";
+    HomeKeys => "KEYS\n0–9     Filter by workspace\n↑ ↓     Select a terminal\nEnter   Open workspace\np       Read-only preview\nN       New agent\nn       Needs you\n/       Search\ns       Connect via SSH\n+ - =   Text size / reset (GNOME X11)\nw       Start or resume a shell\nd       Local demo\n,       Settings\nEsc     Back\nq       Quit",
+        "TUŞLAR\n0–9     Çalışma alanına göre süz\n↑ ↓     Terminal seç\nEnter   Çalışma alanını aç\np       Salt okunur önizleme\nN       Yeni ajan\nn       Sizi bekleyenler\n/       Ara\ns       SSH ile bağlan\n+ - =   Yazı boyutu / sıfırla (GNOME X11)\nw       Kabuk başlat ya da sürdür\nd       Yerel demo\n,       Ayarlar\nEsc     Geri\nq       Çık";
     HomeFailed => "Could not read sessions.\nCheck the socket and tmux core.\nr   Retry\nq   Quit",
         "Oturumlar okunamadı.\nSoketi ve tmux çekirdeğini denetleyin.\nr   Yeniden dene\nq   Çık";
     HomeEmpty => "No local sessions yet.\nN   Start an agent\nw   Open a shell\ns   Connect to an SSH host\nd   Try three offline examples",

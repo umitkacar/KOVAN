@@ -992,6 +992,7 @@ enum Open {
     Quit,
     Shell,
     Demo,
+    Settings,
     Remote(String),
     /// An agent, a folder and a task: the preview of `kovan launch` asks before it starts.
     Agent(String, String, String),
@@ -1035,6 +1036,10 @@ fn discard(wait: Duration) -> io::Result<Option<bool>> {
         return Ok(None);
     }
     Ok(Some(matches!(event::read()?, Event::Key(_))))
+}
+/// Throw away what is typed until the terminal is quiet. False when the keys do not stop.
+pub(super) fn typed_out() -> io::Result<bool> {
+    settle(SETTLE_QUIET, SETTLE_LIMIT, discard)
 }
 fn home_key(key: event::KeyEvent) -> Option<K> {
     if matches!(key.code, K::Char(_))
@@ -1265,7 +1270,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
         if home.editing {
             // Keys typed after the Enter must not reach the pane about to be
             // attached: pending input is discarded before anything opens (F1).
-            let quiet = || settle(SETTLE_QUIET, SETTLE_LIMIT, discard);
+            let quiet = typed_out;
             if let Some(open) = home.search_input(code, quiet)? {
                 return Ok(open);
             }
@@ -1296,6 +1301,14 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             K::Char('q') => return Ok(Open::Quit),
             K::Char('w') => return Ok(Open::Shell),
             K::Char('d') => return Ok(Open::Demo),
+            // A sentence that falls into Home has a comma, too. What comes behind it reaches no switch.
+            K::Char(',') => {
+                if typed_out()? {
+                    return Ok(Open::Settings);
+                }
+                // A change of size may have been thrown away with the keys.
+                old.clear();
+            }
             K::Char('s') => home.ssh = Some(String::new()),
             K::Char('N') => {
                 let agents = super::launch::agents();
@@ -1357,6 +1370,12 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
     let mut failure = String::new();
     loop {
         let selection = picker(mux.socket.clone(), groups.clone(), &failure)?;
+        // The settings touch no server, so they open inside tmux, too.
+        if matches!(selection, Open::Settings) {
+            let result = super::settings::screen::open(Lang::from_env());
+            failure = result.err().map(|e| e.to_string()).unwrap_or_default();
+            continue;
+        }
         if env::var_os("TMUX").is_some() && !matches!(selection, Open::Quit) {
             failure = Msg::HomeInsideTmux.text(Lang::from_env()).into();
             continue;
@@ -1366,7 +1385,7 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
             socket: mux.socket.clone(),
         };
         let outcome = match selection {
-            Open::Quit => return Ok(()),
+            Open::Quit | Open::Settings => return Ok(()),
             Open::Demo => local.start("demo", false, true),
             Open::Shell => local.start("main", false, false),
             Open::Remote(host) => crate::extras::remote(&host, "main", false),

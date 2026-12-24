@@ -93,7 +93,7 @@
     {"id": "check-up", "en": "Check-up and language", "tr": "Kontrol ve dil", "group": "ground",
      "short": {"en": "Is this installation whole, and in which language does it speak?", "tr": "Bu kurulum eksiksiz mi ve hangi dilde konuşuyor?"},
      "commands": ["doctor", "settings"], "settings": ["KOVAN_LANGUAGE", "KOVAN_PREFIX", "KOVAN_ARCHIVE_DIR", "KOVAN_WORKTREES", "KOVAN_LINKS"], "options": [],
-     "sources": ["src/doctor.rs", "src/i18n.rs", "src/mux/settings.rs"], "tests": ["settings.sh", "doctor.sh", "doctor-path.sh", "install.sh", "smoke.sh", "subcommand_help.rs"],
+     "sources": ["src/doctor.rs", "src/i18n.rs", "src/mux/settings.rs", "src/mux/settings/screen.rs"], "tests": ["settings.sh", "settings_screen.sh", "doctor.sh", "doctor-path.sh", "install.sh", "smoke.sh", "subcommand_help.rs"],
      "pages": ["install.md", "troubleshooting.md", "distribution.md"], "near": [["reads", "server"]]}
   ],
   "groups": {"ground": {"en": "What everything stands on", "tr": "Her şeyin temeli"}, "see": {"en": "Seeing", "tr": "Görmek"},

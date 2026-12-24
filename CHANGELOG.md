@@ -9,6 +9,7 @@
 - **A new window has its sidebar.** **Ctrl-b c** opened a bare window, and one had to type `kovan open` in it. A session that `kovan start` or `kovan launch` makes does that by itself now; the keys stay in the new shell. `@kovan-window-sidebar off` ends it. [Settings](docs/settings.md)
 - **A busy computer gets more time.** `kovan start`, `launch`, `task` and the others that make something gave up after three seconds with "tmux client timed out". They wait ten, and so do `list` and `inbox` for a person at a terminal. Views, and programs that ask, hear after three as before.
 - **A place for your settings.** `kovan settings` shows two switches, `worktrees` and `links`, what counts for each and who decides it. Both start at `forbidden`. You change them at a terminal, the owner of a computer can lock them for everybody, and nothing in a repository can turn them on. This version makes neither worktrees nor links: the switches come first. [Settings](docs/cli.md#settings)
+- **The settings have a screen.** **,** in Home opens it, in English and Turkish. It shows who decides about each switch. To forbid takes one key, to allow takes a yes. [Its keys](docs/keyboard.md#settings)
 
 ## 0.9.0-alpha.8 · distribution candidate
 

@@ -3,6 +3,7 @@
 //! Nothing that a project can set decides here: the home comes from the account's entry in the computer and
 //! neither from HOME nor from XDG_CONFIG_HOME. A file of the computer's owner and two variables can make it
 //! stricter and never looser. Every question opens the files anew, so whoever forbids it has forbidden it now.
+pub(super) mod screen;
 use crate::i18n::{Lang, Msg};
 use rustix::{
     fs::{self as at, AtFlags, Mode, OFlags},
