@@ -483,7 +483,12 @@ for attempt in {1..65}; do
     if [[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]]; then break; fi
     sleep .05
 done
-[[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') == %0 ]] || fail
+if [[ $(tmux -S "$east" display-message -pt studio: '#{pane_id}') != %0 ]]; then
+    screen
+    tmux -S "$east" list-windows -t studio -F '#{window_name} #{pane_id} active #{window_active}'
+    tmux -S "$east" list-clients -F 'client #{client_pid} since #{client_created}'
+    fail "the source still shows another window"
+fi
 [[ -z $(tmux -S "$east" capture-pane -pt "$other") ]] || fail
 pass_step
 
