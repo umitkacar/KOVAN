@@ -888,6 +888,14 @@ pub fn run(
     let mut dirty = true;
     loop {
         if dirty {
+            // crossterm drops a change of size that arrives together with a key, and nobody tells it again.
+            let (cols, lines) = terminal::size()?;
+            let now = Layout::new(cols, lines);
+            if (l.width, l.height) != (now.width, now.height) {
+                on_resize();
+                l = now;
+                last.clear();
+            }
             frame.clear();
             list.draw(&mut frame, l)?;
             if frame != last {
