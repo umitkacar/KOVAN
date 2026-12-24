@@ -20,6 +20,8 @@ fail() {
 }
 mkdir -p "$root/kovan/bin" "$root/kovan/lib/kovan" "$root/beds"
 cp "$bin" "$root/kovan/bin/kovan"
+# A core that stands in front of the real one is asked only when questions go by a program (src/mux/wire.rs).
+export KOVAN_ASK_BY_PROGRAM=1
 cat > "$root/kovan/lib/kovan/tmux" <<'E'
 #!/usr/bin/env python3
 """The real core, but the next answers to list-panes are cut, as many as KV_CUTS says. KV_CORE is the real one."""

@@ -41,6 +41,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/behind_shell.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/screens.sh
+	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/wire.py
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/cut_answers.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/slow_server.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/window_sidebar.sh

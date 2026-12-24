@@ -1,5 +1,9 @@
 # KOVAN changelog
 
+## Unreleased
+
+- **A key takes a quarter of the time.** In a view that shows one agent alone, each key started four tmux clients, and to start a program takes longer than the answer: 16 ms from the key to its letter on the computer where we measured, and 4 now. KOVAN asks the server by itself now. The rules for a key are the same, and one that may have gone out is never sent again. `KOVAN_ASK_BY_PROGRAM=1` brings the old way back. [How KOVAN asks tmux](docs/architecture.md)
+
 ## 0.9.0-alpha.9 · distribution candidate
 
 - **The same source gives the same tmux.** Which of two files a checkout had written last decided whether the parser of tmux was made anew. The one that is shipped is taken, always.

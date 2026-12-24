@@ -28,6 +28,7 @@ KOVAN'ın size ait tek bir küçük dosyası vardır; orada [neler yapabileceği
 | `KOVAN_DESK_TITLE` | en çok 40 karakterlik metin | Bir [masanın](desk.md) pencere başlığının ilk bölümünü; penceresini başlığından arayan bir başlatıcı için |
 | `KOVAN_SSH_CONFIG` | tam yol | [Makineler dosyasındaki](machines.md) bilgisayarlar için KOVAN'ın `ssh -F` ile verdiği SSH ayar dosyasını. `kovan remote` bunu okumaz. Başkasının gönderdiği bir dosyayı asla kullanmayın. Bulunduğunuz klasördeki ya da deponun içindeki dosyayı KOVAN kabul etmez. Ev klasörünüz bir depoysa bu kural, doğrudan orada dururken de geçerlidir |
 | `KOVAN_ACTIVITY_FILE` | tam yol | Bir programınızın [arka plandaki işleri](cli.md#etkinlik-dosyası) bildirdiği dosyayı. Bu dosya verilince her sunucu yönetilen sayılır: `kovan desk --interactive` reddedilir ve dosyada adı geçmeyen, boşta duran bir ajan BELİRSİZ görünür. [Daha fazlası](troubleshooting.md) |
+| `KOVAN_ASK_BY_PROGRAM` | herhangi bir değer | KOVAN bir tmux sunucusuna sorularını soketinden kendisi sorar. Bu verilirse her soru için bir tmux istemcisi başlatır; 0.9.0-alpha.10'dan önceki sürümler böyle yapardı. Karşılaştırmak için, ya da KOVAN ile çekirdeği arasında başka bir şey durduğunda |
 
 ## Dosyalar nereye yazılır?
 
@@ -35,7 +36,7 @@ KOVAN'ın size ait tek bir küçük dosyası vardır; orada [neler yapabileceği
 | --- | --- | --- |
 | `XDG_STATE_HOME` | `~/.local/state` | `kovan/`: devir defteri, kayıt noktaları, Flow'un adımları ve üstlenmeleri, açık görünümlerin listesi. Tam yol olmalıdır, değilse yok sayılır |
 | `XDG_RUNTIME_DIR` | `~/.cache` | `kovan/`: iki başlatma birbirine girmesin diye kilit yerine geçen boş klasörler. Tam yol olmalıdır, değilse yok sayılır |
-| `TMUX_TMPDIR` | `/tmp` | tmux'un bir ayarı: soketlerinin klasörü, `tmux-UID/AD`. KOVAN onu yalnız `-L AD` ile verilen `kept --json` için okur; orada hiçbir sunucuya sorulmaz |
+| `TMUX_TMPDIR` | `/tmp` | tmux'un bir ayarı: soketlerinin klasörü, `tmux-UID/AD`. KOVAN, `-L AD` ile verilen [sunucuyu](wiki/server.md) orada arar |
 
 ## Kurarken ya da derlerken
 
