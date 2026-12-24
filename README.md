@@ -302,7 +302,7 @@ KOVAN uluslararası İngilizce ve Türkçe konuşur. `KOVAN_LANGUAGE=tr` ile Tü
 
 ## Sources and credits
 
-KOVAN is an independent project by **Ümit Kaçar**. The repository includes the following upstream source code. KOVAN’s sidebar, task board, review tools and browser companion are original implementations.
+KOVAN is an independent project by **Dr. Ümit Kaçar**. The repository includes the following upstream source code. KOVAN’s sidebar, task board, review tools and browser companion are original implementations.
 
 | Project | What KOVAN uses | Upstream terms |
 | --- | --- | --- |
