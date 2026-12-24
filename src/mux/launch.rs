@@ -23,9 +23,11 @@ struct Asked<'a> {
     wait: bool,
     timeout: Duration,
     json: bool,
+    /// With `json`: one more object, as soon as the pane is there.
+    started: bool,
 }
 
-const USAGE: &str = "launch AGENT DIR [TASK] [--session NAME] [--yes [--shared]] [--wait [--timeout-ms N] [--json]]";
+const USAGE: &str = "launch AGENT DIR [TASK] [--session NAME] [--yes [--shared]] [--wait [--timeout-ms N] [--json [--started]]]";
 /// Nothing was started: a person said no, or with `--yes`, where nobody reads the preview, what it
 /// warns of.
 const NOTHING: u8 = 4;
@@ -44,6 +46,7 @@ fn parse<'a>(words: &[&'a str]) -> io::Result<Asked<'a>> {
         wait: false,
         timeout: Duration::from_secs(60),
         json: false,
+        started: false,
     };
     let (mut rest, mut timed) = (flags, false);
     while !rest.is_empty() {
@@ -68,6 +71,10 @@ fn parse<'a>(words: &[&'a str]) -> io::Result<Asked<'a>> {
                 asked.json = true;
                 more
             }
+            ["--started", more @ ..] if !asked.started => {
+                asked.started = true;
+                more
+            }
             ["--timeout-ms", n, more @ ..]
                 if !timed && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) =>
             {
@@ -83,7 +90,10 @@ fn parse<'a>(words: &[&'a str]) -> io::Result<Asked<'a>> {
             _ => return Err(wrong()),
         };
     }
-    if (!asked.wait && (timed || asked.json)) || (asked.shared && !asked.yes) {
+    let alone = (!asked.wait && (timed || asked.json))
+        || (asked.shared && !asked.yes)
+        || (asked.started && !asked.json);
+    if alone {
         return Err(wrong());
     }
     Ok(asked)
@@ -507,6 +517,14 @@ pub(super) fn run(agent: &str, dir: &str, words: &[&str]) -> io::Result<u8> {
         marked?;
     }
     if asked.wait {
+        if asked.started {
+            // Before anybody waits, so that a program can show the terminal while the agent comes up.
+            println!(
+                "{}",
+                serde_json::json!({"session":name,"id":pane,"agent":agent,"outcome":"started"})
+            );
+            io::stdout().flush()?;
+        }
         let new = New {
             name: &name,
             pane,
@@ -732,6 +750,7 @@ mod tests {
             &["--session"],
             &["--session", "a", "--session", "b"],
             &["one", "two"],
+            &["--wait", "--started"],
         ] {
             assert!(parse(wrong).is_err(), "{wrong:?}");
         }

@@ -51,6 +51,28 @@ is '.outcome=="begun" and .state=="working"'
 agent 'state idle'
 launch 124 --timeout-ms 2500
 is '.outcome=="not_known" and .state=="idle" and .elapsed_ms>=2400'
+# A program can show the terminal while the agent comes up: the pane is named at once, and the last line says how it came out.
+started() { # CODE OUTCOME
+    local code=0 job
+    dir=$(mktemp -d "$root/work/XXXXXX")
+    : >"$root/lines"   # nothing of the round before
+    "$bin" launch claude "$dir" 'Check the draft' --yes --wait --json --started >"$root/lines" 2>"$root/err" </dev/null &
+    job=$!
+    for _ in {1..100}; do if [[ -s $root/lines ]]; then break; fi; sleep .02; done
+    out=$(<"$root/lines")
+    is '.outcome=="started" and .agent=="claude" and has("last_line")==false'
+    pane=$(jq -r .id <<<"$out")
+    [[ $(tmux -L kovan display-message -p -t "$pane" '#{pane_dead}') == 0 ]] || fail "no pane $pane while the agent comes up"
+    wait "$job" || code=$?
+    [[ $code == "$1" && $(wc -l <"$root/lines") -eq 2 ]] || fail "exit $code, not $1: $(cat "$root/lines" "$root/err")"
+    out=$(tail -n 1 "$root/lines")
+    is ".outcome==\"$2\" and .id==\"$pane\""
+}
+agent 'sleep 1.5; state working'
+started 0 begun
+agent 'sleep 1.5; echo no login; exit 3'
+started 1 ended
+is '.last_line=="no login"'
 # Its own hook says that it took the task, although it rests again when we look.
 agent 'state idle; tmux -L kovan set-option -p -t "$TMUX_PANE" @kovan-hook 2/5/claude/done/0/0/0/6.7/1/1/0/-/-'
 launch 0 --timeout-ms 8000

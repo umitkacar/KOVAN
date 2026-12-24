@@ -50,7 +50,7 @@ kovan launch claude "$PWD" "Summarize the changes in this directory" --yes --wai
 
 An agent that rests is not called begun, since it rests before it has read the task, too. One without a task has begun as soon as it rests. An agent that is very quick can therefore end as `not_known` when no hook is set up.
 
-`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json` standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. `task` is `null` without a task. The preview goes to standard error.
+`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json --started` one more object comes first, as soon as the pane is there: `session`, `id`, `agent` and `"outcome":"started"`. So a program can show the terminal while the agent comes up. With `--json` alone standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. `task` is `null` without a task. The preview goes to standard error.
 
 ## Checkpoint a workspace
 

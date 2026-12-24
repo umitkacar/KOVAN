@@ -50,7 +50,7 @@ kovan launch claude "$PWD" "Bu klasördeki değişiklikleri özetle" --yes --wai
 
 Boşta duran bir ajan başlamış sayılmaz, çünkü görevi okumadan önce de boşta durur. Görevi olmayan bir ajan ise boşta durduğunda başlamıştır. Bu yüzden çok hızlı bir ajan, kancası kurulu değilse `not_known` ile bitebilir.
 
-`--yes`, betikler için önizlemenin sorusunu atlar. O zaman uyarısını kimse okumaz; bu nedenle klasördeki başka bir ajan başlatmayı durdurur. `--shared` buna rağmen başlatır. KOVAN, bir ajanın kendi sorularını atlamasını sağlayan bir seçeneği asla eklemez. `--json` ile standart çıktıda tek bir nesne bulunur: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` ve `elapsed_ms`. Görev yoksa `task` değeri `null` olur. Önizleme standart hataya yazılır.
+`--yes`, betikler için önizlemenin sorusunu atlar. O zaman uyarısını kimse okumaz; bu nedenle klasördeki başka bir ajan başlatmayı durdurur. `--shared` buna rağmen başlatır. KOVAN, bir ajanın kendi sorularını atlamasını sağlayan bir seçeneği asla eklemez. `--json --started` ile, panel açılır açılmaz önce bir nesne daha gelir: `session`, `id`, `agent` ve `"outcome":"started"`. Böylece bir program, ajan açılırken terminali gösterebilir. Yalnız `--json` ile standart çıktıda tek bir nesne bulunur: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` ve `elapsed_ms`. Görev yoksa `task` değeri `null` olur. Önizleme standart hataya yazılır.
 
 ## Çalışma alanını kaydedin
 
