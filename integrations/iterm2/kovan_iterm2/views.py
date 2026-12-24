@@ -34,6 +34,7 @@ from html import escape
 from typing import Any
 from urllib.parse import urlencode
 
+from .badges import SHELL, style_of
 from .plain import INVISIBLE
 from .state import Pane, display_state, parse_list
 
@@ -489,7 +490,7 @@ def _focus_form(pane: Pane, action: str, *, card: bool = False,
         content = (
             '<span class="row">'
             f'<span class="pane-id">{pane_id}</span>'
-            f'<span class="badge">[{_html(display_state(pane.state))}]</span>'
+            f'<span class="badge">[{_html("shell" if style_of(pane) is SHELL else display_state(pane.state))}]</span>'
             "</span>"
             f'<span class="title">{title}</span>'
             f'<span class="meta">· {window} / {_html(pane.name)}</span>'
@@ -499,7 +500,7 @@ def _focus_form(pane: Pane, action: str, *, card: bool = False,
         content = (
             '<span class="row">'
             f'<span class="title">{title}</span>'
-            f'<span class="badge">{_html(pane.badge)}</span>'
+            f'<span class="badge">{_html(style_of(pane).badge)}</span>'
             "</span>"
             f'<span class="meta">{window}</span>'
         )
@@ -724,7 +725,7 @@ def render_home(groups: Any, *, focus_url: str, navigation: dict[str, str] | Non
                 # The view server's last good read (KOVAN desk STALE): text only, never a focus form and never a
                 # selectable row, because a remembered %N is not known to be that pane now.
                 content = _stale(row["stale_ms"], where) + "".join(
-                    f'<p class="stale-row">{_html(pane.id)} · {_html(_title(pane))} · {_html(pane.badge)}</p>'
+                    f'<p class="stale-row">{_html(pane.id)} · {_html(_title(pane))} · {_html(style_of(pane).badge)}</p>'
                     for pane in visible)
             else:
                 content = "".join(

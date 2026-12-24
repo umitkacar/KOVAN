@@ -307,7 +307,7 @@ class ViewTests(unittest.TestCase):
         for pane, form in zip(panes, document.forms, strict=True):
             self.assertEqual(form["fields"]["title"], pane["name"])
             self.assertEqual(form["fields"]["meta"], pane["window"])
-            self.assertEqual(form["fields"]["badge"], "Unknown")
+            self.assertEqual(form["fields"]["badge"], "Shell")
 
     def test_sidebar_prefers_nonblank_task_titles(self):
         panes = fixture("list-board.json")
@@ -1194,6 +1194,23 @@ class ViewTests(unittest.TestCase):
 
                 self.assertEqual(first, second)
                 self.assertEqual(data, original)
+
+
+class APlainShell(unittest.TestCase):
+    """KOVAN says SHELL for a pane without an agent, in the sidebar, on Home and on the board (docs/json-api.md, `kind`)."""
+
+    def test_the_panels_say_shell_and_keep_unknown_for_an_agent(self):
+        row = {"id": "%1", "name": "zsh %1", "window": "work", "agent": None, "state": "unknown", "detail": "", "active": False,
+               "task": "", "lane": "", "pane_state": "unknown", "codename": None, "job_count": None,
+               "activity_status": "disabled", "state_source": "pane", "state_reason": ""}
+        home = [{"group": "work", "session": "work", "unavailable": False, "panes": [row]}]
+        agent = dict(row, agent="claude")
+        for name, page in (("sidebar", lambda r: views.render_sidebar([r], focus_url="/t/focus")),
+                           ("home", lambda r: views.render_home([dict(home[0], panes=[r])], focus_url="/t/focus")),
+                           ("board", lambda r: views.render_board([r], focus_url="/t/focus"))):
+            with self.subTest(view=name):
+                self.assertRegex(page(row), r'class="badge">\[?[Ss]hell\]?<')
+                self.assertRegex(page(agent), r'class="badge">\[?[Uu]nknown\]?<')
 
 
 if __name__ == "__main__":
