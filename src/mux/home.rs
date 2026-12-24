@@ -1,6 +1,7 @@
 //! Compact, read-only session picker. No implicit connection, command or pane creation.
 pub(super) mod activity;
 pub(super) mod desk;
+mod fresh;
 use super::{valid_id, Mux, Pane};
 use crate::i18n::{Lang, Msg};
 use crate::zoom;
@@ -451,6 +452,8 @@ struct Home {
     query: String,
     editing: bool,
     ssh: Option<String>,
+    /// The questions for a new agent, while they stand.
+    fresh: Option<fresh::Fresh>,
     preview: bool,
     help: bool,
     note: String,
@@ -464,12 +467,19 @@ struct Home {
     asked: Option<RowKey>,
     lang: Lang,
 }
+/// Below this many rows the left column has no place for all four actions.
+const SHORT: usize = 10;
 /// One pane on one server: its socket, session ID and pane ID.
 type RowKey = (String, String, String);
 fn row_key(s: &Space, p: &Pane) -> RowKey {
     (s.socket.clone(), s.sid.clone(), p.id.clone())
 }
 impl Home {
+    /// No question stands in the last row that takes the keys for itself.
+    fn asks_nothing(&self) -> bool {
+        self.ssh.is_none() && self.fresh.is_none()
+    }
+
     fn filtered(&self) -> Vec<(usize, usize)> {
         let mut rows = Vec::new();
         let q = crate::i18n::search_text(&self.query);
@@ -723,15 +733,17 @@ impl Home {
                 )?;
             }
             for (i, (key, label)) in [
+                ("N", Msg::HomeNew),
                 ("s", Msg::HomeSsh),
                 ("w", Msg::HomeShell),
                 ("d", Msg::HomeDemo),
             ]
             .iter()
             .enumerate()
+            .skip(usize::from(h < SHORT))
             {
-                c.put((0, h - 5 + i), 4, &format!(" {key}"), HONEY, SIDE, true)?;
-                c.put((4, h - 5 + i), r - 4, label.text(lang), TEXT, SIDE, false)?;
+                c.put((0, h - 6 + i), 4, &format!(" {key}"), HONEY, SIDE, true)?;
+                c.put((4, h - 6 + i), r - 4, label.text(lang), TEXT, SIDE, false)?;
             }
             c.put(
                 (0, h - 1),
@@ -934,6 +946,8 @@ impl Home {
             format!("  {}", Msg::HomeAnyway.text(lang))
         } else if let Some(host) = &self.ssh {
             fill(Msg::HomeSshLine, &[host])
+        } else if let Some(fresh) = &self.fresh {
+            fresh.line(lang, width)
         } else if self.preview && !self.editing {
             fill(Msg::HomePreviewKeys, &[open_action])
         } else if self.editing || !self.query.is_empty() {
@@ -979,6 +993,8 @@ enum Open {
     Shell,
     Demo,
     Remote(String),
+    /// An agent, a folder and a task: the preview of `kovan launch` asks before it starts.
+    Agent(String, String, String),
     Attach(Mux, String, String),
 }
 /// How long the terminal must stay free of keys after a search Enter before a
@@ -1130,7 +1146,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             }
             continue;
         }
-        if !home.help && !home.editing && home.ssh.is_none() && zoom::available() {
+        if !home.help && !home.editing && home.asks_nothing() && zoom::available() {
             let width = usize::from(width);
             let action = match input {
                 Event::Mouse(m)
@@ -1173,7 +1189,7 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                 let Some(code) = home_key(k) else { continue };
                 code
             }
-            Event::Mouse(m) if !home.help && !home.editing && home.ssh.is_none() => {
+            Event::Mouse(m) if !home.help && !home.editing && home.asks_nothing() => {
                 let y = m.row as usize;
                 let h = usize::from(height);
                 match m.kind {
@@ -1194,8 +1210,8 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
                             home.choose(y - 3);
                             continue;
                         }
-                        if (h - 5..h - 2).contains(&y) {
-                            rail_action = Some(['s', 'w', 'd'][y - (h - 5)]);
+                        if (h - 6 + usize::from(h < SHORT)..h - 2).contains(&y) {
+                            rail_action = Some(['N', 's', 'w', 'd'][y - (h - 6)]);
                         }
                         if y == h - 1 {
                             rail_action = Some('?');
@@ -1236,6 +1252,16 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             }
             continue;
         }
+        if let Some(fresh) = &mut home.fresh {
+            match fresh.key(code) {
+                fresh::Answer::Goes => {}
+                fresh::Answer::Left => home.fresh = None,
+                fresh::Answer::Asked(agent, folder, task) => {
+                    return Ok(Open::Agent(agent, folder, task))
+                }
+            }
+            continue;
+        }
         if home.editing {
             // Keys typed after the Enter must not reach the pane about to be
             // attached: pending input is discarded before anything opens (F1).
@@ -1271,6 +1297,14 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             K::Char('w') => return Ok(Open::Shell),
             K::Char('d') => return Ok(Open::Demo),
             K::Char('s') => home.ssh = Some(String::new()),
+            K::Char('N') => {
+                let agents = super::launch::agents();
+                if agents.is_empty() {
+                    home.note = Msg::HomeNoAgent.text(home.lang).into();
+                } else {
+                    home.fresh = Some(fresh::Fresh::new(agents, env::current_dir().ok()));
+                }
+            }
             K::Char('?') => home.help = true,
             K::Char('o') | K::Enter => {
                 if let Some(open) = home.open_current() {
@@ -1333,6 +1367,9 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
             Open::Demo => local.start("demo", false, true),
             Open::Shell => local.start("main", false, false),
             Open::Remote(host) => crate::extras::remote(&host, "main", false),
+            Open::Agent(agent, folder, task) => {
+                super::launch::run(&agent, &folder, &task, &[]).map(|_| ())
+            }
             Open::Attach(target, sid, id) => {
                 if target
                     .socket
@@ -1964,12 +2001,18 @@ mod tests {
             view
         };
         type Change = fn(&mut Home);
-        let views: [(&str, Change); 9] = [
+        let views: [(&str, Change); 10] = [
             ("list", |_| ()),
             ("waiting", |v| v.active_only = true),
             ("help", |v| v.help = true),
             ("preview", |v| v.preview = true),
             ("ssh", |v| v.ssh = Some("host-a".into())),
+            ("new agent", |v| {
+                v.fresh = Some(fresh::Fresh::new(
+                    vec!["claude".into()],
+                    Some("/studio".into()),
+                ))
+            }),
             ("search", |v| v.editing = true),
             ("match", |v| v.query = "claude".into()),
             ("no match", |v| v.query = "zzz".into()),

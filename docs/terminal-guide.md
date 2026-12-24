@@ -64,7 +64,7 @@ Run `kovan` outside tmux for **Home**. It reads the local `default` and `kovan` 
 | **Enter** · click a pane | Monitor the selection, or attach to an unmanaged personal KOVAN session |
 | **p** · **Esc** | Preview without typing, then return to the list |
 | **o** or **Open** | Open the selected terminal according to the desk’s input policy |
-| **w** · **d** | Start a local shell or try the offline demo |
+| **N** · **w** · **d** | Start an agent, start a local shell or try the offline demo |
 | **s** | Enter an SSH destination. Enter connects, Esc cancels |
 | **?** · **q** | Show help or exit |
 

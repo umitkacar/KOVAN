@@ -13,6 +13,7 @@ En sık kullanılan tuşlar. Tüm ekranlar ve ayrıntılar için İngilizce ası
 | **p** | Seçili panelin salt okunur önizlemesi |
 | **/** | Oturum, panel adı, pencere, görev ve durumda ara |
 | **n** | Yalnız size ihtiyaç duyanlar (BEKLİYOR, BİTTİ, kapalı) |
+| **N** (büyük) | Yeni ajan. Son satırda üç soru: hangi ajan, hangi klasör, hangi görev. Ardından `kovan launch` önizlemesi gelir; ajan ancak orada **Enter** ile başlar. **Esc** bir soru geri döner |
 | **0** · **1**–**9** | Tüm çalışma alanları · yalnız o çalışma alanı |
 | **Esc** | Aramayı ve süzgeçleri temizle |
 | **r** | Şimdi yenile (kendiliğinden her üç saniyede) |

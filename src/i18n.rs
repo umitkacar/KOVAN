@@ -271,16 +271,22 @@ catalog! {
     HomeWorkspaces => "  Workspaces", "  Çalışma alanları";
     HomeAll => "All", "Tümü";
     HomeSsh => "Connect SSH", "SSH ile bağlan";
+    HomeNew => "New agent", "Yeni ajan";
+    HomeNewAgent => "  New {}   ← → Choose   Enter Next   Esc Cancel", "  Yeni {}   ← → Seç   Enter İleri   Esc Vazgeç";
+    HomeNewFolder => "  Folder {}▏  Enter Next  Esc Back", "  Klasör {}▏  Enter İleri  Esc Geri";
+    HomeNoFolder => "  No such folder {}▏  Esc Back", "  Böyle bir klasör yok {}▏  Esc Geri";
+    HomeNewTask => "  Task {}▏  Enter Preview  Esc Back", "  Görev {}▏  Enter Önizle  Esc Geri";
+    HomeNoAgent => "Neither claude nor codex is on the PATH.", "PATH üzerinde claude da codex de yok.";
     HomeShell => "New shell", "Yeni kabuk";
     HomeDemo => "Local demo", "Yerel demo";
     HomeShortcuts => "  ?  Shortcuts", "  ?  Kısayollar";
     HomeOpenButton => " [ Open ] ", " [  Aç  ] ";
-    HomeKeys => "KEYS\n0–9     Filter by workspace\n↑ ↓     Select a terminal\nEnter   Open workspace\np       Read-only preview\nn       Needs you\n/       Search\ns       Connect via SSH\n+ - =   Text size / reset (GNOME X11)\nw       Start or resume a shell\nd       Local demo\nEsc     Back\nq       Quit",
-        "TUŞLAR\n0–9     Çalışma alanına göre süz\n↑ ↓     Terminal seç\nEnter   Çalışma alanını aç\np       Salt okunur önizleme\nn       Sizi bekleyenler\n/       Ara\ns       SSH ile bağlan\n+ - =   Yazı boyutu / sıfırla (GNOME X11)\nw       Kabuk başlat ya da sürdür\nd       Yerel demo\nEsc     Geri\nq       Çık";
+    HomeKeys => "KEYS\n0–9     Filter by workspace\n↑ ↓     Select a terminal\nEnter   Open workspace\np       Read-only preview\nN       New agent\nn       Needs you\n/       Search\ns       Connect via SSH\n+ - =   Text size / reset (GNOME X11)\nw       Start or resume a shell\nd       Local demo\nEsc     Back\nq       Quit",
+        "TUŞLAR\n0–9     Çalışma alanına göre süz\n↑ ↓     Terminal seç\nEnter   Çalışma alanını aç\np       Salt okunur önizleme\nN       Yeni ajan\nn       Sizi bekleyenler\n/       Ara\ns       SSH ile bağlan\n+ - =   Yazı boyutu / sıfırla (GNOME X11)\nw       Kabuk başlat ya da sürdür\nd       Yerel demo\nEsc     Geri\nq       Çık";
     HomeFailed => "Could not read sessions.\nCheck the socket and tmux core.\nr   Retry\nq   Quit",
         "Oturumlar okunamadı.\nSoketi ve tmux çekirdeğini denetleyin.\nr   Yeniden dene\nq   Çık";
-    HomeEmpty => "No local sessions yet.\nw   Open a shell\ns   Connect to an SSH host\nd   Try three offline examples",
-        "Henüz yerel oturum yok.\nw   Kabuk aç\ns   SSH ile bir bilgisayara bağlan\nd   Üç çevrimdışı örneği dene";
+    HomeEmpty => "No local sessions yet.\nN   Start an agent\nw   Open a shell\ns   Connect to an SSH host\nd   Try three offline examples",
+        "Henüz yerel oturum yok.\nN   Ajan başlat\nw   Kabuk aç\ns   SSH ile bir bilgisayara bağlan\nd   Üç çevrimdışı örneği dene";
     HomeNoMatch => "No matching panes.\nEsc   Clear filters\n0     All workspaces\nr     Refresh",
         "Eşleşen panel yok.\nEsc   Filtreleri temizle\n0     Tüm çalışma alanları\nr     Yenile";
     HomePaneGone => "Pane unavailable", "Panele erişilemiyor";
