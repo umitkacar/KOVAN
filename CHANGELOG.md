@@ -1,6 +1,6 @@
 # KOVAN changelog
 
-## Unreleased
+## 0.9.0-alpha.8 · distribution candidate
 
 - **The settings of ssh come from outside the repository, too.** `KOVAN_SSH_CONFIG` names a file outside, and `SSH_ASKPASS` a program outside. A link in the repository counts as inside, wherever it leads. [Where programs come from](SECURITY.md#where-programs-come-from)
 - **The iTerm2 front end takes the same ssh.** It asks KOVAN which one that is, so the rule stands in one place. A kovan that it finds by PATH lies outside of the present folder as well; the one recorded at the installation still comes first.

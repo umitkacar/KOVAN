@@ -94,7 +94,7 @@ To build the current checkout instead, use a separate installation directory.
 ```sh
 git clone --depth 1 https://github.com/umitkacar/kovan-z.git
 cd kovan-z
-prefix="$HOME/.local/kovan-alpha7"
+prefix="$HOME/.local/kovan-alpha8"
 bash Install.command "$prefix"
 export PATH="$prefix/bin:$PATH"
 kovan --version
