@@ -253,7 +253,7 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 ![Desktop comparison showing the seven workspaces and interactive check filters](docs/desktop-comparison.png)
 
-On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19, T3 Code 20 and Ruflo 19 ([20-check comparison](docs/comparison.md)).
+On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 20, tmux 9, Herdr 17, Orca 20, cmux 19, T3 Code 20 and Ruflo 19 ([20-check comparison](docs/comparison.md)).
 
 ![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux, T3 Code and Ruflo. Full and desktop scores in order: KOVAN 20 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19, Ruflo 19 and 18.](docs/img/comparison-scorecard.png)
 
