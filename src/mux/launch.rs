@@ -437,8 +437,7 @@ fn mark(mux: &mut Mux, sid: &str, pane: &str, agent: &str, task: &str) -> io::Re
         // #39: the pane names its agent, whatever process name the agent shows.
         mux.query(&["set-option", "-p", "-t", pane, "@kovan-agent", agent])?;
     }
-    mux.query(&["set-option", "-t", sid, "@kovan-session", "1"])?;
-    mux.query(&["set-option", "-t", sid, "mouse", "on"])?;
+    mux.dress(sid, "1")?;
     mux.open_locked()
 }
 
