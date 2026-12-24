@@ -2,6 +2,7 @@
 """A question to tmux without a program for it (src/mux/wire.rs). The answers are those of the program, nothing is started, a key
 goes out once also when the line breaks behind it, and a server gets no file of the person. Real servers of this test alone; what
 stands between is written here in tmux's own messages (vendor/tmux/tmux-protocol.h)."""
+import contextlib
 import json
 import os
 import pty
@@ -88,7 +89,9 @@ def messages(sock, buffer):
             one, buffer = buffer[:size], buffer[size:]
             yield struct.unpack_from("=I", one)[0], one
         try:
-            more = sock.recv(65536)
+            more, given, _, _ = socket.recv_fds(sock, 65536, 16)
+            for one in given:   # the program hands over its input and output; macOS keeps what nobody takes
+                os.close(one)
         except OSError:
             return
         if not more:
@@ -122,7 +125,8 @@ class Listening:
         return self
 
     def __exit__(self, *_):
-        self.socket.shutdown(socket.SHUT_RDWR)
+        with contextlib.suppress(OSError):   # macOS: a socket that listens is not connected
+            self.socket.shutdown(socket.SHUT_RDWR)
         self.socket.close()
 
 
@@ -205,7 +209,13 @@ class View:
             os.write(self.fd, b"\x1d")
         except OSError:
             pass
-        code = os.waitpid(self.pid, 0)[1]
+        # macOS: a terminal does not close before somebody has read what stands in it.
+        done, code = os.waitpid(self.pid, os.WNOHANG)
+        while not done:
+            if select.select([self.fd], [], [], 0.02)[0]:
+                with contextlib.suppress(OSError):
+                    os.read(self.fd, 65536)
+            done, code = os.waitpid(self.pid, os.WNOHANG)
         os.close(self.fd)
         return code
 
