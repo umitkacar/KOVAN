@@ -84,7 +84,11 @@ pub(super) fn ask(
     }
     // `-N` is for the program: here a server that is not there is never started.
     let words = words.strip_prefix(&["-N"]).unwrap_or(words);
-    let asks = |one: &[&str]| one.first().is_some_and(|word| ASKS.contains(word));
+    let asks = |one: &[&str]| {
+        // tmux ends a command at a word that ends with ';', too. No question of ours has one.
+        one.first().is_some_and(|word| ASKS.contains(word))
+            && one.iter().all(|word| !word.ends_with(';'))
+    };
     let ours = match input {
         Some(_) => words == ["source-file", "-"],
         None => words.split(|word| *word == ";").all(asks),
@@ -95,8 +99,11 @@ pub(super) fn ask(
     let Some(hello) = hello(words) else {
         return Ok(None);
     };
-    let Ok(stream) = connect(&path, timeout) else {
-        return Ok(None);
+    let stream = match connect(&path, timeout) {
+        Ok(stream) => stream,
+        // A server that stands still, with a full queue. The program would wait for it once more.
+        Err(why) if why.kind() == io::ErrorKind::WouldBlock => return Err(late(why)),
+        Err(_) => return Ok(None),
     };
     Line { stream, end }.run(&hello, input)
 }
@@ -368,6 +375,9 @@ mod tests {
             &["-N", "new-window", "-d"][..],
             &["new-session", "-d"],
             &["list-panes", ";", "split-window"],
+            // For tmux a command ends at a word that ends like this, too.
+            &["display-message", "-p", "x;", "new-window"],
+            &["list-panes;", "new-window"],
             &["send-keys", "x"],
             &["-N", "source-file", "-"],
             &["-N"],
@@ -380,6 +390,32 @@ mod tests {
         // Where no server is, the program says so.
         fs::remove_dir_all(&root).unwrap();
         assert!(!heard(&named, &["-N", "list-sessions"], None));
+    }
+
+    /// Its queue is full and nobody takes anything out of it. macOS refuses such a connection at once.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_server_that_lets_nobody_in_is_waited_for_once() {
+        let root = env::temp_dir().join(format!("kovan-full-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let place = root.join("s");
+        let kind = (AddressFamily::UNIX, SocketType::STREAM);
+        let server = rustix::net::socket(kind.0, kind.1, None).unwrap();
+        rustix::net::bind(&server, &SocketAddrUnix::new(&place).unwrap()).unwrap();
+        rustix::net::listen(&server, 0).unwrap();
+        let _first = UnixStream::connect(&place).unwrap();
+        let named = ["-S".to_owned(), place.to_str().unwrap().to_owned()];
+        let begun = Instant::now();
+        let answer = ask(
+            &named,
+            &["-N", "list-sessions"],
+            None,
+            Duration::from_millis(80),
+        );
+        // An error, and not the word to ask the program, which would wait once more.
+        assert!(answer.is_err_and(|why| why.kind() == io::ErrorKind::TimedOut));
+        assert!(begun.elapsed() < Duration::from_secs(1));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
