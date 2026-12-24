@@ -44,21 +44,27 @@ fn output(command: &mut Command) -> String {
 }
 
 fn private_root(stamp: u128) -> PathBuf {
-    // Reserve the directory atomically. Parallel tests can have identical
-    // timestamps on systems where the clock ticks in microseconds.
+    // Parallel tests can have identical timestamps on systems where the clock ticks in microseconds.
+    // So no name is given twice, also not after its folder is gone: a test that looks whether its
+    // root was removed must not find the root of another one there.
     let mut base = env::temp_dir();
     if !base.is_absolute() || base.as_os_str().len() > 55 {
         base = PathBuf::from("/tmp");
     }
-    for suffix in 0..100 {
-        let path = base.join(format!("kg-{}-{stamp:x}-{suffix}", std::process::id()));
-        match fs::DirBuilder::new().mode(0o700).create(&path) {
-            Ok(()) => return path,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => panic!("cannot create test root {path:?}: {e}"),
-        }
+    let name = format!("kg-{}-{stamp:x}-{}", std::process::id(), common::next_id());
+    let path = base.join(name);
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path) {
+        panic!("cannot create test root {path:?}: {e}");
     }
-    panic!("all temporary names in use")
+    path
+}
+
+#[test]
+fn a_name_does_not_come_back_when_its_root_is_gone() {
+    let first = private_root(7);
+    drop(common::Root(first.clone()));
+    let second = common::Root(private_root(7));
+    assert_ne!(first, second.0);
 }
 
 #[test]
