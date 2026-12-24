@@ -50,6 +50,7 @@ Marks that KOVAN keeps in tmux. Look at one with `tmux -L kovan show-options -p 
 | --- | --- |
 | `@kovan-agent` | Which agent runs here: `claude`, `codex` and so on. It wins over what KOVAN sees by itself, and `kovan launch` writes it, too |
 | `@kovan-name` | The name that the lists show for this pane |
+| `@kovan-window-sidebar` | For a session: `off`, and a new window gets no sidebar by itself. `tmux -L kovan set-option -t SESSION @kovan-window-sidebar off`. The session remembers the KOVAN that made it: when that folder is gone after an update, new windows are bare until the session is made anew |
 
 **Written by KOVAN.** Read them if you like; change them with the command beside them, not by hand:
 

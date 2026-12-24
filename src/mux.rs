@@ -388,6 +388,27 @@ fn closed_hint() -> &'static str {
     crate::i18n::Msg::SidebarClosed.text(crate::i18n::Lang::from_env())
 }
 
+/// What tmux does when somebody opens a window in a session of KOVAN: that window gets a sidebar as the first one has. Not one that
+/// is opened behind the one in front, since a program does that, and not where the person has switched it off.
+fn window_sidebar() -> io::Result<String> {
+    let path = env::current_exe()?;
+    let exe = path
+        .to_str()
+        .filter(|exe| journal::printable(exe, 4096))
+        .ok_or_else(|| io::Error::other("invalid path"))?;
+    // For the shell first, then for the format of run-shell, which would read '#' as its own.
+    let exe = format!("'{}'", exe.replace('\'', "'\\''")).replace('#', "##");
+    let language = crate::i18n::Lang::from_env().code();
+    // The pane that was made, and not the window in front: with three windows in a row that is another one by now.
+    let open = format!(
+        "TMUX=#{{q:socket_path}},#{{pid}},0 TMUX_PANE=#{{pane_id}} KOVAN_LANGUAGE={language} {exe} open >/dev/null 2>&1 || :"
+    );
+    Ok(format!(
+        "if-shell -F '#{{&&:#{{window_active}},#{{!=:#{{@kovan-window-sidebar}},off}}}}' {}",
+        tmux_quote(&format!("run-shell -b {}", tmux_quote(&open)))
+    ))
+}
+
 fn sidebar_width(total: u16) -> u16 {
     ((total as u32 * 2 / 5) as u16)
         .clamp(12, 26)
@@ -628,6 +649,10 @@ impl Mux {
                 key,
                 value,
             ]);
+        }
+        let sidebar = window_sidebar()?;
+        if marker == "1" {
+            command.extend([";", "set-hook", "-t", sid, "after-new-window", &sidebar]);
         }
         self.query(&command).map(|_| ())
     }
