@@ -555,12 +555,7 @@ impl Mux {
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
-        if let Some(reply) = wire::ask(
-            &self.socket,
-            args,
-            None,
-            timeout.min(Duration::from_secs(3)),
-        )? {
+        if let Some(reply) = wire::ask(&self.socket, args, None, timeout.min(patience()))? {
             let message = String::from_utf8_lossy(&reply.err);
             return answered(args, reply.code == 0, &reply.out, &message);
         }
