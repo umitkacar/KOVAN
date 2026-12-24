@@ -288,10 +288,15 @@ pub(super) fn asks_sharing(args: &[&str]) -> bool {
             .all(|(arg, own)| arg.starts_with(own))
 }
 
+/// A task that an agent can be started with. A last ';' would end the command for tmux, and a first '-' is an option.
+pub(super) fn takes(task: &str) -> bool {
+    journal::printable(task, 120) && !task.ends_with(';') && !task.starts_with('-')
+}
+
 pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Result<u8> {
     let asked = parse(flags)?;
     let task = title.trim();
-    if !journal::printable(task, 120) || task.ends_with(';') || task.starts_with('-') {
+    if !takes(task) {
         return Err(io::Error::other(
             "Use a printable task, 1–120 characters, without initial '-' or final ';'",
         ));

@@ -276,6 +276,7 @@ catalog! {
     HomeNewFolder => "  Folder {}▏  Enter Next  Esc Back", "  Klasör {}▏  Enter İleri  Esc Geri";
     HomeNoFolder => "  No such folder {}▏  Esc Back", "  Böyle bir klasör yok {}▏  Esc Geri";
     HomeNewTask => "  Task {}▏  Enter Preview  Esc Back", "  Görev {}▏  Enter Önizle  Esc Geri";
+    HomeNoTask => "  Not with - first or ';' last: {}▏  Esc Back", "  Başta - ya da sonda ';' olmaz: {}▏  Esc Geri";
     HomeNoAgent => "Neither claude nor codex is on the PATH.", "PATH üzerinde claude da codex de yok.";
     HomeShell => "New shell", "Yeni kabuk";
     HomeDemo => "Local demo", "Yerel demo";

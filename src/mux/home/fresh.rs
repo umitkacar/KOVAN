@@ -23,8 +23,8 @@ pub(super) struct Fresh {
     folder: String,
     task: String,
     step: Step,
-    /// What was typed as a folder is none.
-    missing: bool,
+    /// What was typed as a folder is none, or as a task cannot be given.
+    refused: bool,
 }
 
 /// What a key did to the questions.
@@ -46,13 +46,13 @@ impl Fresh {
             folder: short(&here),
             task: String::new(),
             step: Step::Agent,
-            missing: false,
+            refused: false,
         }
     }
 
     pub(super) fn key(&mut self, code: K) -> Answer {
         let last = self.agents.len().saturating_sub(1);
-        self.missing = false;
+        self.refused = false;
         match (self.step, code) {
             // One step back, and out of the first one.
             (Step::Agent, K::Esc) => return Answer::Left,
@@ -70,10 +70,13 @@ impl Fresh {
                 if Path::new(&long(self.folder.trim())).is_dir() {
                     self.step = Step::Task
                 } else {
-                    self.missing = true
+                    self.refused = true
                 }
             }
-            (Step::Task, K::Enter) if !self.task.trim().is_empty() => {
+            (Step::Task, K::Enter) if !super::super::launch::takes(self.task.trim()) => {
+                self.refused = !self.task.trim().is_empty()
+            }
+            (Step::Task, K::Enter) => {
                 let agent = self.agents.get(self.choice).cloned().unwrap_or_default();
                 return Answer::Asked(agent, long(self.folder.trim()), self.task.trim().to_owned());
             }
@@ -102,8 +105,9 @@ impl Fresh {
                     .collect();
                 return fill(Msg::HomeNewAgent.text(lang), &[&names.join(" ")]);
             }
-            Step::Folder if self.missing => (Msg::HomeNoFolder.text(lang), &self.folder),
+            Step::Folder if self.refused => (Msg::HomeNoFolder.text(lang), &self.folder),
             Step::Folder => (Msg::HomeNewFolder.text(lang), &self.folder),
+            Step::Task if self.refused => (Msg::HomeNoTask.text(lang), &self.task),
             Step::Task => (Msg::HomeNewTask.text(lang), &self.task),
         };
         let room = width.saturating_sub(text.chars().count() + 1).max(8);
@@ -178,6 +182,26 @@ mod tests {
             fresh.key(K::Enter),
             Answer::Asked("codex".into(), "/usr/bin".into(), "Run the tests q?".into())
         );
+    }
+
+    #[test]
+    fn a_task_that_cannot_be_given_stays_in_the_line() {
+        for (task, cure) in [
+            ("Run the tests;", K::Backspace),
+            ("- look at the logs", K::Esc),
+        ] {
+            let mut fresh = asked();
+            fresh.key(K::Enter);
+            fresh.key(K::Enter);
+            typed(&mut fresh, task);
+            assert_eq!(fresh.key(K::Enter), Answer::Goes, "{task}");
+            for lang in [Lang::En, Lang::Tr] {
+                let line = fresh.line(lang, 110);
+                assert!(line.contains(task) && line.contains("';'"), "{line}");
+            }
+            fresh.key(cure);
+            assert!(!fresh.line(Lang::En, 110).contains("';'"));
+        }
     }
 
     #[test]

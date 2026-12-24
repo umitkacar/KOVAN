@@ -1299,7 +1299,10 @@ fn picker(socket: Vec<String>, groups: Groups, failure: &str) -> io::Result<Open
             K::Char('s') => home.ssh = Some(String::new()),
             K::Char('N') => {
                 let agents = super::launch::agents();
-                if agents.is_empty() {
+                if env::var_os("TMUX").is_some() {
+                    // Said before the questions and not behind them.
+                    home.note = Msg::HomeInsideTmux.text(home.lang).into();
+                } else if agents.is_empty() {
                     home.note = Msg::HomeNoAgent.text(home.lang).into();
                 } else {
                     home.fresh = Some(fresh::Fresh::new(agents, env::current_dir().ok()));
