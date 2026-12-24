@@ -39,6 +39,7 @@ Birbirlerinin dosyalarının üstüne yazabilirler. Klasörde, içinde ya da üs
 - **Uzun metin almaz.** Görev 1 ile 120 karakterdir; başında `-`, sonunda `;` olmaz. Uzun açıklamaları ajanın okuyacağı bir dosyaya yazın.
 - **Sır saklamaz.** Görev metni, çalışan programların listesinde ve kabuğunuzun geçmişinde görünür. İçine parola yazmayın.
 - **Başkasının yönettiği bir sunucuda çalışmaz.**
+- **Oturum devretmez.** Yeni ajan, onu başka bir ajan başlatsa da kendi oturumuyla başlar. [Neler çıkarılır (İngilizce)](../../../SECURITY.md#the-session-of-an-agent)
 - **Başladı, anladı demek değildir.** İlk yanıta bakın.
 
 <!-- made by scripts/docs-graph.py -->
@@ -52,8 +53,8 @@ Birbirlerinin dosyalarının üstüne yazabilirler. Klasörde, içinde ya da üs
 | --- | --- |
 | **Komutlar** | [`kovan home`](../../cli.md#home) · [`kovan launch`](../../cli.md) · [`kovan demo`](../../cli.md#demo) |
 | **Daha derine** | [Sıfırdan kurulum](../from-zero.md) · [İlk oturum](../getting-started.md) · [Three ways to try KOVAN](../../examples.md) (İngilizce) · [Start a task and recover a workspace](../../workspace-recovery.md) (İngilizce) |
-| **Kodda** | [`src/mux/home.rs`](../../../src/mux/home.rs) · [`src/mux/launch.rs`](../../../src/mux/launch.rs) · [`src/sample.rs`](../../../src/sample.rs) |
-| **Kanıtlayan testler** | [`launch.sh`](../../../tests/launch.sh) · [`launch_wait.sh`](../../../tests/launch_wait.sh) · [`launch_shared.sh`](../../../tests/launch_shared.sh) · [`groups.rs`](../../../tests/groups.rs) · [`demo.py`](../../../tests/demo.py) |
+| **Kodda** | [`src/mux/home.rs`](../../../src/mux/home.rs) · [`src/mux/launch.rs`](../../../src/mux/launch.rs) · [`src/of_a_session.rs`](../../../src/of_a_session.rs) · [`src/sample.rs`](../../../src/sample.rs) |
+| **Kanıtlayan testler** | [`launch.sh`](../../../tests/launch.sh) · [`launch_wait.sh`](../../../tests/launch_wait.sh) · [`launch_shared.sh`](../../../tests/launch_shared.sh) · [`of_a_session.sh`](../../../tests/of_a_session.sh) · [`groups.rs`](../../../tests/groups.rs) · [`demo.py`](../../../tests/demo.py) |
 
 [KOVAN haritası](README.md)
 

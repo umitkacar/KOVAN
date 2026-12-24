@@ -364,7 +364,10 @@ impl Mux {
     /// The short-lived tmux client behind every query.
     fn client(&self, args: &[&str]) -> Command {
         let mut command = Command::new(crate::core_path());
-        command.arg("-u").args(&self.socket).args(args);
+        command
+            .arg("-u")
+            .args(&self.socket)
+            .args(crate::of_a_session::without(args));
         // A detached client with a named socket must not inherit another pane.
         // Without a socket option the client stays pane-local: tmux finds its
         // server through TMUX and its current client through TMUX_PANE. The

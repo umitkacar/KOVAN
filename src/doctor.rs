@@ -1,6 +1,7 @@
 //! Check only our own install. Never attach to an existing socket or run an agent.
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     env, fs,
     io::{self, IsTerminal, Read},
     os::unix::fs::{DirBuilderExt, PermissionsExt},
@@ -14,7 +15,7 @@ use wait_timeout::ChildExt;
 struct Check {
     id: &'static str,
     status: &'static str,
-    message: &'static str,
+    message: Cow<'static, str>,
     fix: &'static str,
 }
 
@@ -147,7 +148,7 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
     checks.push(Check {
         id: "core",
         status: if problem.is_some() { "fail" } else { "pass" },
-        message: problem.unwrap_or("tmux 3.8a starts"),
+        message: problem.unwrap_or("tmux 3.8a starts").into(),
         fix: if problem.is_some() { fix } else { "" },
     });
     let exe = env::current_exe()?.canonicalize()?;
@@ -156,7 +157,7 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
         .is_some_and(|p| p == exe);
     checks.push(Check {
         id:"path",status:if same{"pass"}else{"info"},
-        message:if same{"Shell resolves this installation"}else{"Bare kovan is missing or resolves another entry point"},
+        message:if same{"Shell resolves this installation"}else{"Bare kovan is missing or resolves another entry point"}.into(),
         fix:if same{""}else{"Use the full path or put this bin directory first on PATH. Wrappers may also cause this notice."}
     });
     let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
@@ -167,7 +168,8 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
             "Interactive terminal"
         } else {
             "Non-interactive input or output"
-        },
+        }
+        .into(),
         fix: if tty {
             ""
         } else {
@@ -189,8 +191,20 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
                 "Found on PATH"
             } else {
                 "Not on PATH"
-            },
+            }
+            .into(),
             fix: if found { "" } else { help },
+        });
+    }
+    // The names that KOVAN knows are gone since its start. Names alone: a value can be a key.
+    let names = env::vars_os().filter_map(|(name, _)| name.into_string().ok());
+    let strange = crate::of_a_session::unknown(names);
+    if !strange.is_empty() {
+        checks.push(Check {
+            id: "session",
+            status: "info",
+            message: format!("An agent's session may be passed on: {}", strange.join(", ")).into(),
+            fix: "Start KOVAN from a terminal of your own and not from an agent, and report these names.",
         });
     }
     if flags.contains(&"--smoke") {
@@ -214,7 +228,7 @@ pub(crate) fn run(flags: &[&str]) -> io::Result<()> {
         checks.push(Check {
             id: "smoke",
             status,
-            message,
+            message: message.into(),
             fix,
         });
     }

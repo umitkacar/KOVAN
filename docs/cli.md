@@ -685,7 +685,7 @@ kovan doctor [--json] [--smoke]
 kovan check-up [--json] [--smoke]
 ```
 
-Both names run the same offline check. The default report checks the bundled tmux version, shell lookup, interactive terminal and availability of optional tools. The human report shows the executable paths. The JSON form omits them. Add `--smoke` to start, inspect and close one isolated tmux session. It never attaches to a user session.
+Both names run the same offline check. The default report checks the bundled tmux version, shell lookup, interactive terminal and availability of optional tools. The human report shows the executable paths. The JSON form omits them. Add `--smoke` to start, inspect and close one isolated tmux session. It never attaches to a user session. When the environment holds a name that sounds like the session of an agent and that KOVAN does not know, a notice `session` says the name and never the value. [Why](../SECURITY.md#the-session-of-an-agent)
 
 JSON schema 1 has `version`, `os`, `arch`, `ready` and a `checks` array. Each item has `id`, `status`, `message` and `fix`. Only a `fail` status makes `ready` false and returns exit code 1. Informational and optional notices allow exit code 0. A detected program on PATH may still require authentication. [Distribution guide](distribution.md)
 

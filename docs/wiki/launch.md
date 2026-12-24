@@ -39,6 +39,7 @@ They can overwrite each other's files. When one sits there already, in the folde
 - **It takes no long text.** A task has 1 to 120 characters, no `-` in front and no `;` at its end. Longer words belong into a file that the agent reads.
 - **It keeps no secret.** The task stands in the list of processes and in the history of your shell. Put no password into it.
 - **It does not work on a server that somebody manages** for you.
+- **It passes no session on.** A new agent begins with a session of its own, also when another agent launches it. [What is taken away](../../SECURITY.md#the-session-of-an-agent)
 - **Begun is not understood.** Look at the first answer.
 
 <!-- made by scripts/docs-graph.py -->
@@ -52,8 +53,8 @@ They can overwrite each other's files. When one sits there already, in the folde
 | --- | --- |
 | **Commands** | [`kovan home`](../cli.md#home) · [`kovan launch`](../cli.md) · [`kovan demo`](../cli.md#demo) |
 | **Go deeper** | [From zero](../from-zero.md) · [Getting started](../getting-started.md) · [Three ways to try KOVAN](../examples.md) · [Start a task and recover a workspace](../workspace-recovery.md) |
-| **In the code** | [`src/mux/home.rs`](../../src/mux/home.rs) · [`src/mux/launch.rs`](../../src/mux/launch.rs) · [`src/sample.rs`](../../src/sample.rs) |
-| **Proved by** | [`launch.sh`](../../tests/launch.sh) · [`launch_wait.sh`](../../tests/launch_wait.sh) · [`launch_shared.sh`](../../tests/launch_shared.sh) · [`groups.rs`](../../tests/groups.rs) · [`demo.py`](../../tests/demo.py) |
+| **In the code** | [`src/mux/home.rs`](../../src/mux/home.rs) · [`src/mux/launch.rs`](../../src/mux/launch.rs) · [`src/of_a_session.rs`](../../src/of_a_session.rs) · [`src/sample.rs`](../../src/sample.rs) |
+| **Proved by** | [`launch.sh`](../../tests/launch.sh) · [`launch_wait.sh`](../../tests/launch_wait.sh) · [`launch_shared.sh`](../../tests/launch_shared.sh) · [`of_a_session.sh`](../../tests/of_a_session.sh) · [`groups.rs`](../../tests/groups.rs) · [`demo.py`](../../tests/demo.py) |
 
 [Map of KOVAN](README.md)
 

@@ -5,6 +5,7 @@ mod extras;
 mod i18n;
 mod mux;
 mod observe;
+mod of_a_session;
 mod rail;
 mod review;
 mod sample;
@@ -12,6 +13,7 @@ mod sidebar;
 mod watch;
 mod zoom;
 fn main() {
+    of_a_session::leave_behind();
     if let Err(error) = mux::run() {
         eprintln!("kovan: {error}");
         std::process::exit(1);
