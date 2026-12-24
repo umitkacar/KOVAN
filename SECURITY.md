@@ -23,6 +23,7 @@ KOVAN takes these names away when it starts, and out of the global environment o
 KOVAN starts git, gh, ssh, python3 and mesh-list for you. It looks for them in `PATH` and passes over each folder that leads into the one in which you stand, into a repository around it, or into another worktree of the same store. What it starts gets the same `PATH`. When no other program is there, KOVAN says so. The rule stands in one place, [`src/tools.rs`](src/tools.rs).
 
 - An SSH configuration can start programs, too. `KOVAN_SSH_CONFIG` may not name a file that lies in there. `SSH_ASKPASS`, `SSH_SK_HELPER` and `SSH_PKCS11_HELPER` each name a program, and are left out when it does.
+- `kovan review` looks at what is there: it lets git fetch nothing, and starts no git in a submodule.
 - Your home can be a repository itself. It counts only when you stand in it and in no other repository below it.
 - `kovan launch` takes Claude Code or Codex out of your `PATH` as it is. The whole path of the program is the first thing that it says.
 - A shim of a tool manager lies outside and may still start what a file of the project names.

@@ -143,6 +143,9 @@ fn git() -> io::Result<Command> {
     let mut cmd = crate::tools::command("git")?;
     cmd.env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // We look at what is there and fetch nothing, also when an object is missing. An older git knows the second word alone.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
         .args(["--no-pager", "-c", "core.fsmonitor=false"]);
     Ok(cmd)
 }
@@ -524,7 +527,7 @@ impl Review {
                 if staged {
                     cmd.arg("--cached");
                 }
-                let bytes = capture(cmd.arg("--"), "git diff failed; run inside a working tree")?;
+                let bytes = capture(cmd.arg("--"), "git diff failed; run inside a working tree. KOVAN lets git fetch nothing, so an object that is missing here stays missing")?;
                 let kind = if staged {
                     Msg::ReviewStaged
                 } else {
