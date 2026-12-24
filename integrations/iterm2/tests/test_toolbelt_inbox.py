@@ -59,6 +59,49 @@ class InboxPoll(unittest.TestCase):
         self.assertIsNone(tb.pick_gateway(pairs, {"mine-too"}))          # owned but no gateway session
         self.assertIsNone(tb.pick_gateway([("other-server", "s-other")], {"mine"}))
 
+    def test_what_waits_before_a_window_is_attached_is_announced_when_it_is(self):
+        """The loop itself, with the three iTerm2 calls recorded."""
+        import asyncio
+        import sys
+        import types
+
+        from kovan_iterm2 import notify
+
+        posted, windows = [], [None, None, "s-mine"]
+
+        async def gateway(connection, argv):
+            return windows.pop(0) if len(windows) > 1 else windows[0]
+
+        async def post(app, own, items):
+            posted.append((own, [i.id for i in items]))
+            return True
+
+        async def app(connection):
+            return None
+
+        async def run():
+            task = asyncio.create_task(tb.watch_inbox(None, [], reader(self.full), NotificationPolicy(0), every=0.01))
+            for _ in range(300):
+                await asyncio.sleep(0.01)
+                if posted:
+                    break
+            await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+        saved = tb.gateway_session, notify.post, sys.modules.get("iterm2")
+        tb.gateway_session, notify.post = gateway, post
+        sys.modules["iterm2"] = types.SimpleNamespace(async_get_app=app)
+        try:
+            asyncio.run(run())
+        finally:
+            tb.gateway_session, notify.post = saved[:2]
+            if saved[2] is None:
+                del sys.modules["iterm2"]
+            else:
+                sys.modules["iterm2"] = saved[2]
+        self.assertEqual(posted, [("s-mine", [i["id"] for i in self.full["items"]])], "once, and not lost")
+
     def test_the_poll_interval_is_two_seconds(self):
         self.assertEqual(tb.INBOX_EVERY, 2.0)
 

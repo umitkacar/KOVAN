@@ -133,11 +133,11 @@ async def watch_inbox(connection, argv: list[str], read_inbox, policy, every: fl
     log = StateLog()
     while True:
         try:
-            items = await asyncio.to_thread(poll_once, read_inbox, policy, log)
+            # The window comes first: the policy names an item once, so without a window nothing may be asked of it.
+            own = await gateway_session(connection, argv)
+            items = await asyncio.to_thread(poll_once, read_inbox, policy, log) if own is not None else ()
             if items:
-                own = await gateway_session(connection, argv)
-                if own is not None:
-                    await notify.post(await iterm2.async_get_app(connection), own, items)
+                await notify.post(await iterm2.async_get_app(connection), own, items)
         except Exception as exc:  # noqa: BLE001 - one failed iTerm2 call must not end notifications
             print(f"kovan-iterm2: notification round failed: {type(exc).__name__}", file=sys.stderr, flush=True)
         await asyncio.sleep(every)
