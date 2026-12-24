@@ -1,6 +1,6 @@
 # KOVAN changelog
 
-## Unreleased
+## 0.9.0-alpha.6 · distribution candidate
 
 - **Who sat where, after a crash.** `recover-workspace` names each pane where Claude Code or Codex ran, with the line that gets the last conversation of that folder back. It starts nothing and types nothing. [The offer](docs/workspace-recovery.md#get-an-agent-back)
 - **A layout that is not saved says so.** When the automatic checkpoint fails (a full disk, more than 64 windows), the last row of the sidebar reads **Not saved**, and `kovan -L SERVER checkpoints` names the reason for each session. Before, it was silent.
@@ -61,7 +61,7 @@
 - **Task tracking and display.** The Turkish interface distinguishes an idle agent from one waiting for helpers. [Flow](docs/flow.md) alerts the origin once per overdue offer on a scheduler tick. Pane reports distinguish waiting and paused, and waits preserve their deadline across temporary read timeouts.
 - **Recovery.** Disable automatic saves with `KOVAN_CHECKPOINTS=off`. Preview old layouts with `kovan checkpoints --clean`. Check [the recovery limits](docs/workspace-recovery.md) before removing any files.
 - **Signed releases.** From this release on the owner signs the list of files. The `install.sh` of a release has the public key inside and refuses a missing or wrong signature before it installs anything. An installer made without the key says that the release is not signed. The fingerprint of the key is in the [README](README.md). The source installer below checks the SHA-256 of its pinned source instead. [Check a download](docs/install.md#check-the-signature)
-- **Installation.** Build this candidate from the checkout with `bash Install.command`. The network bootstrap verifies the [pinned source archive](https://github.com/umitkacar/KOVAN/commit/92dc609616e687a998999e6f64656521a0976774) before building. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
+- **Installation.** Build this candidate from the checkout with `bash Install.command`. The network bootstrap verifies the [pinned source archive](https://github.com/umitkacar/kovan-z/commit/92dc609616e687a998999e6f64656521a0976774) before building. [Installation and removal](docs/install.md) cover both the workspace and demo servers.
 
 ### Before you update
 
