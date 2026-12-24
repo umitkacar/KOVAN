@@ -518,6 +518,8 @@ impl Review {
                     "--no-ext-diff",
                     "--no-textconv",
                     "--submodule=short",
+                    // A submodule is shown by its commit alone: no git is started in there.
+                    "--ignore-submodules=dirty",
                 ]);
                 if staged {
                     cmd.arg("--cached");

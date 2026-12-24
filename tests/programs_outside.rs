@@ -450,3 +450,46 @@ fn settings_of_ssh_come_from_outside_too() {
         }
     }
 }
+
+/// To learn whether a submodule has changes of its own, git starts a git in there, and that one goes by other settings.
+#[test]
+fn a_submodule_is_shown_by_its_commit_and_starts_no_program_of_its_settings() {
+    let place = Place::new();
+    let seed = place.repository("seed");
+    let repo = place.repository("repo");
+    let from = seed.display().to_string();
+    place.git(&repo, &["submodule", "--quiet", "add", &from, "part"]);
+    place.git(&repo, &["commit", "--quiet", "-am", "two"]);
+    let part = repo.join("part");
+    let filter = place.root.join("filter");
+    place.program(
+        &filter,
+        &format!("echo ran >> '{}'\ncat", place.mark.display()),
+    );
+    place.git(
+        &part,
+        &["config", "filter.own.clean", &filter.display().to_string()],
+    );
+    let info = repo.join(".git/modules/part/info");
+    fs::create_dir_all(&info).unwrap();
+    fs::write(info.join("attributes"), "* filter=own\n").unwrap();
+    // As long as before: git then has to read the file, through the filter, to know.
+    fs::write(part.join("file"), "after!\n").unwrap();
+    let review = || place.result("a submodule", place.command(&repo, SYSTEM, &[]));
+    let (well, said) = review();
+    assert!(well && !said.contains("Subproject"), "{said}");
+    // A new commit in there is a change out here.
+    place.git(
+        &part,
+        &[
+            "-c",
+            "filter.own.clean=",
+            "commit",
+            "--quiet",
+            "-am",
+            "three",
+        ],
+    );
+    let (well, said) = review();
+    assert!(well && said.contains("+Subproject commit"), "{said}");
+}

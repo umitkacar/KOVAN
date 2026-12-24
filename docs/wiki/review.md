@@ -38,6 +38,7 @@ It ends when something new was written, or when the request is merged or closed.
 - **It merges nothing and approves nothing.** That stays on GitHub, with you.
 - **It is no lock.** An agent that has `gh` can open a request without it.
 - **It does not show files that Git does not know yet.** `git status` names them.
+- **It does not look into a submodule.** It shows the commit that is recorded for it. For the changes in there, run `kovan review` in the submodule.
 - **A comment is not your word.** Each line from outside begins with `| `, so that an agent does not take it for an order of yours.
 
 `kovan browse` opens a page beside the terminal, on Linux only. Keys and signs are in the [terminal guide](../terminal-guide.md#review-code-and-pull-requests).
