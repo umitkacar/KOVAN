@@ -357,12 +357,7 @@ fn footer(rows: &[&str], claude: bool) -> Option<(usize, String)> {
             .join(" ")
             .to_lowercase();
         let ends: &[&str] = if claude {
-            &[
-                "esc to cancel",
-                "esc to reject",
-                "esc to decline",
-                "enter to continue",
-            ]
+            &["esc to cancel", "enter to confirm", "enter to continue"]
         } else {
             &[
                 "enter to confirm",

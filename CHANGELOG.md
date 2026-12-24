@@ -1,5 +1,9 @@
 # KOVAN changelog
 
+## Unreleased
+
+- **A dialog that KOVAN does not know is never idle.** Claude Code 2.1.356 asks by itself how full a talk may get, and its last row says "esc to close". KOVAN went by the title of the window, which stays that of an agent at rest: somebody was asked and nobody was told. Such a question reads NEEDS YOU now, whatever it calls its Esc key, and `kovan question` prints it. For Claude Code, as for Codex before, a title alone no longer means idle: without an empty prompt on the screen the state is unknown.
+
 ## 0.9.0-alpha.6 · distribution candidate
 
 - **Who sat where, after a crash.** `recover-workspace` names each pane where Claude Code or Codex ran, with the line that gets the last conversation of that folder back. It starts nothing and types nothing. [The offer](docs/workspace-recovery.md#get-an-agent-back)

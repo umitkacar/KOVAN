@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.356
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/garden
+
+
+❯ please ring
+
+⏺ Three tests pass.
+
+✻ Crunched for 0s · done 4:34 AM
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Autocompact now defaults to 400k tokens
+
+  Auto will now compact near 400k tokens instead of 1M. Quality should stay the same for most tasks at lower
+  usage and cost, especially on long sessions. You can change your model's compaction threshold at any time
+  with /autocompact.
+
+  ❯ Apply (all models)
+    Apply (Opus 5.6 only)
+    Keep 1M
+
+  enter to confirm · esc to close
