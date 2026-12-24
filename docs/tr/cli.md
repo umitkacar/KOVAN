@@ -700,6 +700,8 @@ Bu anahtarlar KOVAN'ı bağlar. Ajan ise sizin haklarınızla çalışır: dosya
 
 `--json`; `version`, `path`, `owner_path`, `unknown` ve `switches` alanlarını yazar. Her anahtarda `name`, `state` (`use` ya da `forbidden`), `in_effect` (KOVAN'ın bunu şu anda yapıp yapamayacağı), `held_by` (`nobody`, `person`, `owner` ya da `variable`), `fault` ve `variable` bulunur. `fault` ya null'dır ya da dosyanın neden sayılmadığını söyler: `link`, `not_a_file`, `wrong_owner`, `others_can_write`, `too_large`, `not_toml`, `unknown_word`, `unknown_key`, `unreadable` ya da `no_home`.
 
+[Home](keyboard.md) ekranında **,** tuşu aynı iki anahtarı bir ekran olarak gösterir.
+
 Örnek: `kovan settings worktrees forbidden`
 
 ## Sürüm ve yardım

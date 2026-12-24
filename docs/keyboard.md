@@ -14,6 +14,7 @@ Every key KOVAN handles, per screen, taken from the input handlers in the source
 | [Task board](#task-board) | `kovan board` |
 | [Flow desk](#flow-desk) | `kovan flow PROJECT desk` |
 | [Review viewer](#review-viewer) | `kovan review` |
+| [Settings](#settings) | **,** in Home |
 | [Demo examples](#demo-examples) | `kovan demo` |
 | [Managed session](#managed-session) | `kovan start` |
 
@@ -37,6 +38,7 @@ Every key KOVAN handles, per screen, taken from the input handlers in the source
 | **N** (large) | New agent. Three questions in the last row: which agent, which folder, which task. Then you read the preview of [`kovan launch`](workspace-recovery.md#preview-a-task), and **Enter** there starts it. **Esc** goes one question back |
 | **w** | Start or resume the `main` shell session |
 | **d** | Start the offline demo |
+| **,** | Open the [settings](#settings) |
 | **s** | Type an SSH destination. See below |
 | **+ - =** | Larger, smaller, reset text size (GNOME Terminal on X11 only) |
 | **?** | Show the key help. Any key closes it |
@@ -156,6 +158,17 @@ In the Workers column, **+** marks a worker that is eligible for new work, the n
 | **G** · **End** | Last line |
 | **?** | Toggle the key list |
 | **q** · **Esc** | Quit |
+
+## Settings
+
+Opened with **,** in Home. The [command](cli.md#settings) does the same.
+
+| Key | Action |
+| --- | --- |
+| **↑ ↓** · **j k** · click a row | Select a switch |
+| **Enter** · click the selected row | Forbid it at once, or ask whether to allow it |
+| **y** | Answer the question with yes. Any other key leaves it forbidden |
+| **Esc** · **q** | Back to Home |
 
 ## Demo examples
 

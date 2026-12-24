@@ -59,8 +59,8 @@ kovan settings
 | **Komutlar** | [`kovan doctor`](../cli.md) · [`kovan settings`](../cli.md#ayarlar) |
 | **Ayarlar** | [`KOVAN_LANGUAGE`](../settings.md) · [`KOVAN_PREFIX`](../settings.md) · [`KOVAN_ARCHIVE_DIR`](../settings.md) · [`KOVAN_WORKTREES`](../settings.md) · [`KOVAN_LINKS`](../settings.md) |
 | **Daha derine** | [KOVAN'ı kurun](../install.md) · [Sorun giderme](../troubleshooting.md) · [Native distribution](../../distribution.md) (İngilizce) |
-| **Kodda** | [`src/doctor.rs`](../../../src/doctor.rs) · [`src/i18n.rs`](../../../src/i18n.rs) · [`src/mux/settings.rs`](../../../src/mux/settings.rs) |
-| **Kanıtlayan testler** | [`settings.sh`](../../../tests/settings.sh) · [`doctor.sh`](../../../tests/doctor.sh) · [`doctor-path.sh`](../../../tests/doctor-path.sh) · [`install.sh`](../../../tests/install.sh) · [`smoke.sh`](../../../tests/smoke.sh) · [`subcommand_help.rs`](../../../tests/subcommand_help.rs) |
+| **Kodda** | [`src/doctor.rs`](../../../src/doctor.rs) · [`src/i18n.rs`](../../../src/i18n.rs) · [`src/mux/settings.rs`](../../../src/mux/settings.rs) · [`src/mux/settings/screen.rs`](../../../src/mux/settings/screen.rs) |
+| **Kanıtlayan testler** | [`settings.sh`](../../../tests/settings.sh) · [`settings_screen.sh`](../../../tests/settings_screen.sh) · [`doctor.sh`](../../../tests/doctor.sh) · [`doctor-path.sh`](../../../tests/doctor-path.sh) · [`install.sh`](../../../tests/install.sh) · [`smoke.sh`](../../../tests/smoke.sh) · [`subcommand_help.rs`](../../../tests/subcommand_help.rs) |
 
 [KOVAN haritası](README.md)
 

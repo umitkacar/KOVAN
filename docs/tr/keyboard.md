@@ -18,6 +18,7 @@ En sık kullanılan tuşlar. Tüm ekranlar ve ayrıntılar için İngilizce ası
 | **Esc** | Aramayı ve süzgeçleri temizle |
 | **r** | Şimdi yenile (kendiliğinden her üç saniyede) |
 | **d** | Çevrimdışı demoyu başlat |
+| **,** | Ayarları aç: **Enter** seçili anahtarı değiştirir, izin vermek için **e** ile onaylayın, **Esc** geri |
 | **?** | Tuş yardımı |
 | **q** | Çık |
 

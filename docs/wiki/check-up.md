@@ -59,8 +59,8 @@ Two switches, both at `forbidden` until you change them, and who decides about e
 | **Commands** | [`kovan doctor`](../cli.md) · [`kovan settings`](../cli.md#settings) |
 | **Settings** | [`KOVAN_LANGUAGE`](../settings.md) · [`KOVAN_PREFIX`](../settings.md) · [`KOVAN_ARCHIVE_DIR`](../settings.md) · [`KOVAN_WORKTREES`](../settings.md) · [`KOVAN_LINKS`](../settings.md) |
 | **Go deeper** | [Install KOVAN](../install.md) · [Troubleshooting](../troubleshooting.md) · [Native distribution](../distribution.md) |
-| **In the code** | [`src/doctor.rs`](../../src/doctor.rs) · [`src/i18n.rs`](../../src/i18n.rs) · [`src/mux/settings.rs`](../../src/mux/settings.rs) |
-| **Proved by** | [`settings.sh`](../../tests/settings.sh) · [`doctor.sh`](../../tests/doctor.sh) · [`doctor-path.sh`](../../tests/doctor-path.sh) · [`install.sh`](../../tests/install.sh) · [`smoke.sh`](../../tests/smoke.sh) · [`subcommand_help.rs`](../../tests/subcommand_help.rs) |
+| **In the code** | [`src/doctor.rs`](../../src/doctor.rs) · [`src/i18n.rs`](../../src/i18n.rs) · [`src/mux/settings.rs`](../../src/mux/settings.rs) · [`src/mux/settings/screen.rs`](../../src/mux/settings/screen.rs) |
+| **Proved by** | [`settings.sh`](../../tests/settings.sh) · [`settings_screen.sh`](../../tests/settings_screen.sh) · [`doctor.sh`](../../tests/doctor.sh) · [`doctor-path.sh`](../../tests/doctor-path.sh) · [`install.sh`](../../tests/install.sh) · [`smoke.sh`](../../tests/smoke.sh) · [`subcommand_help.rs`](../../tests/subcommand_help.rs) |
 
 [Map of KOVAN](README.md)
 
