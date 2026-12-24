@@ -19,6 +19,8 @@ const AUTO_EVERY: Duration = Duration::from_secs(30);
 const AUTO_KEEP: usize = 3;
 const AUTO_KEEP_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const PARTIAL_KEEP_AGE: Duration = Duration::from_secs(3600);
+/// How long a recovery waits before it counts what stayed open.
+const SETTLE: Duration = Duration::from_secs(2);
 
 pub(super) fn disabled() -> bool {
     std::env::var_os("KOVAN_CHECKPOINTS").as_deref() == Some(std::ffi::OsStr::new("off"))
@@ -682,6 +684,21 @@ fn fnv1a(bytes: &[u8]) -> u32 {
 /// Why the sidebar of this pane cannot save the layout. Empty or absent: it can.
 const UNSAVED: &str = "@kovan-unsaved";
 
+/// A sidebar with KOVAN_CHECKPOINTS=off says so to `kovan -L SERVER checkpoints`. It was asked not to save, so its row stays calm.
+pub(super) fn switched_off(mux: &Mux, pane: &str) {
+    let reason = "switched off by KOVAN_CHECKPOINTS=off";
+    let _ = mux.query(&["set-option", "-pt", pane, "--", UNSAVED, reason]);
+}
+
+/// What the first sidebar of a session, the one that writes, says about its saves: nothing, or why there are none.
+/// `None` without a sidebar.
+fn first_sidebar(mux: &Mux, sid: &str) -> io::Result<Option<String>> {
+    let format = format!("#{{?@kovan-sidebar,1,0}}#{{{UNSAVED}}}");
+    let panes = mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", &format])?;
+    let first = panes.lines().find_map(|row| row.strip_prefix('1'));
+    Ok(first.map(str::to_owned))
+}
+
 fn to_say(missed: u32, saved: bool) -> bool {
     missed > 1 || (missed == 1 && !saved)
 }
@@ -705,25 +722,21 @@ pub(super) fn saved(mux: &Mux) -> io::Result<()> {
     for (sid, session) in sessions.lines().filter_map(|row| row.split_once(' ')) {
         let instance = Instance::of(mux, sid)
             .ok_or_else(|| io::Error::other("could not identify the server"))?;
-        let format = format!("#{{?@kovan-sidebar,1,0}}#{{{UNSAVED}}}");
-        let panes = mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", &format])?;
-        let mut sidebars = panes
-            .lines()
-            .filter_map(|row| row.strip_prefix('1'))
-            .peekable();
-        let file = path(&instance.server, &instance.name(session))?;
-        let last = fs::symlink_metadata(file)
-            .and_then(|meta| meta.modified())
+        let writer = first_sidebar(mux, sid)?;
+        let file = path(&instance.server, &instance.name(session));
+        let last = file
+            .as_ref()
             .ok()
+            .and_then(|file| fs::symlink_metadata(file).ok()?.modified().ok())
             .map(|time| ago(time.elapsed().unwrap_or_default()));
-        let now = if sidebars.peek().is_none() {
-            "NOT SAVED: no sidebar is open in it".to_owned()
-        } else if let Some(reason) = sidebars.find(|reason| !reason.is_empty()) {
-            format!("NOT SAVED: {}", super::clean(reason))
-        } else if last.is_some() {
-            "saved".to_owned()
-        } else {
-            "no save yet".to_owned()
+        let now = match (writer, file) {
+            (None, _) => "NOT SAVED: no sidebar is open in it".to_owned(),
+            (Some(reason), _) if !reason.is_empty() => {
+                format!("NOT SAVED: {}", super::clean(&reason))
+            }
+            (_, Err(fault)) => format!("NOT SAVED: {fault}"),
+            _ if last.is_some() => "saved".to_owned(),
+            _ => "no save yet".to_owned(),
         };
         let last = last.map_or(String::new(), |age| format!(", last change written {age}"));
         writeln!(out, "{}: {now}{last}", super::clean(session))?;
@@ -786,13 +799,9 @@ impl AutoCheckpoint {
             ]);
         }
         self.said = say;
-        let format = format!("#{{{UNSAVED}}}");
         let sid = self.instance.server.anchor.as_deref().unwrap_or_default();
-        let all = self
-            .instance
-            .server
-            .query(&["list-panes", "-s", "-t", sid, "-F", &format]);
-        self.shown = say || all.is_ok_and(|rows| rows.lines().any(|row| !row.is_empty()));
+        let first = first_sidebar(&self.instance.server, sid);
+        self.shown = say || first.is_ok_and(|first| first.is_some_and(|why| !why.is_empty()));
         self.shown
     }
 
@@ -883,6 +892,13 @@ fn stand_in(windows: &mut [Window]) -> Vec<String> {
     gone
 }
 
+/// How many work panes of a session are open. An answer that tmux could not give counts as none.
+fn open_panes(mux: &Mux, sid: &str) -> usize {
+    let format = "#{pane_dead}#{@kovan-sidebar}";
+    mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", format])
+        .map_or(0, |rows| rows.lines().filter(|row| *row == "0").count())
+}
+
 pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
     session_name(session)?;
     let file = path(mux, name)?;
@@ -948,7 +964,20 @@ pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
             println!("  {line}");
         }
         println!("The checkpoint {name} is kept, for another try when they are back.");
-    } else if name.starts_with("auto-") {
+    }
+    // The startup files of a shell can end it. What is left a moment later decides whether the layout came back.
+    io::stdout().flush()?;
+    std::thread::sleep(SETTLE);
+    let all: usize = windows.iter().map(|w| w.panes.len()).sum();
+    let open = open_panes(mux, sid).max(open_panes(mux, sid));
+    require(
+        open >= all,
+        &format!(
+            "{open} of {all} panes are still open in {session}. The startup files of your shell may end it. \
+             The checkpoint {name} is kept"
+        ),
+    )?;
+    if gone.is_empty() && name.starts_with("auto-") {
         // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
         if fs::remove_file(path(mux, name)?).is_ok() {
             println!("The automatic checkpoint {name} is retired.");
