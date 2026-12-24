@@ -266,6 +266,15 @@ catalog! {
         "Başlatmak için Enter'a basın, vazgeçmek için q yazıp Enter'a basın. ";
     LaunchCancelled => "Cancelled.", "Vazgeçildi.";
     LaunchCreated => "Created {} {}. Work start is unconfirmed.", "{} {} açıldı. İşe başladığı henüz doğrulanmadı.";
+    LaunchTaken => "Nothing was started: {}\nAdd --shared to start all the same.",
+        "Hiçbir şey başlatılmadı: {}\nYine de başlatmak için --shared ekleyin.";
+    LaunchShellBegun => "{}: the shell is there. Open: {}", "{}: kabuk hazır. Açmak için: {}";
+    LaunchBegun => "{}: {} has begun. Open: {}", "{}: {} başladı. Açmak için: {}";
+    LaunchNeedsYou => "{}: {} asks something first. Answer there: {}", "{}: {} önce bir şey soruyor. Orada yanıtlayın: {}";
+    LaunchAsks => "  She asks: \"{}\"", "  Sorusu: \"{}\"";
+    LaunchEnded => "{} ended before she began: {}", "{} işe başlamadan kapandı: {}";
+    LaunchNotKnown => "{}: not known in time whether {} has begun (last seen: {}). She goes on. Look: {}",
+        "{}: {} başladı mı, süresi içinde anlaşılamadı (son görülen: {}). Çalışmaya devam ediyor. Bakmak için: {}";
     LaunchShared => "Warning: an agent is open in this folder: {}.\nTwo agents in one folder can overwrite each other's files.\n\n",
         "Uyarı: Bu klasörde açık bir ajan var: {}.\nAynı klasördeki iki ajan birbirinin dosyalarının üzerine yazabilir.\n\n";
     LaunchUnchecked => "Could not check this folder for other agents: {}\n\n", "Bu klasörde başka ajan var mı, bakılamadı: {}\n\n";
