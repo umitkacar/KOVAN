@@ -95,7 +95,7 @@ Bir sürümün `install.sh` dosyası kurmadan önce aynı denetimi yapar. Kendin
 
 ## Hazır bir arşivi kurun
 
-İşletim sistemi, işlemci ve çalışma kitaplıkları uymalı. Arşivi ve ona ait SHA-256 dosyasını birlikte tutun; sağlama değerini güvendiğiniz bir kaynakla karşılaştırın. Sağlama değeri bozulmayı yakalar, yayımlayanı doğrulamaz.
+İşletim sistemi, işlemci ve çalışma kitaplıkları uymalı. Mac paketi, macOS 26 ya da daha yenisi yüklü Apple Silicon içindir. Arşivi ve ona ait SHA-256 dosyasını birlikte tutun; sağlama değerini güvendiğiniz bir kaynakla karşılaştırın. Sağlama değeri bozulmayı yakalar, yayımlayanı doğrulamaz.
 
 ```sh
 name="kovan-0.9.0-alpha.8-$(uname -s)-$(uname -m)"
@@ -228,4 +228,4 @@ make check-deb
 
 Yalnız paketlemek için `make package` ya da `make deb` kullanın. `target/dist/` içindeki her çıktının ayrı bir SHA-256 dosyası vardır. Paketlere derlemenin değil commit'in zamanı yazılır; bu yüzden aynı programlardan yapılan ikinci paket bayt bayt aynı dosyadır (başka bir zaman için `SOURCE_DATE_EPOCH` verin). [Paket oluşturucu](../../scripts/package.py) Rust programını, tmux çekirdeğini, notları ve bağımlılık lisanslarını içerir. [Paket testleri](../../tests/package.sh) atılabilir bir tmux sunucusu kullanır ve geçici bir ev klasörüne kurar. Debian doğrulaması dosyaları açar, sistemin paket veritabanına dokunmaz.
 
-Hazır paket testleri Ubuntu 24.04 x86-64 ve macOS 26.6.2 arm64 üzerinde yapıldı. Mac testi salt okunur bir DMG kurulumunu da içeriyordu. Geliştirici araçları olmayan ayrı bir Mac, Intel Mac, Developer ID imzası ve noterlik henüz doğrulanmadı. Bkz. [dağıtım ve sağlık denetimleri](../distribution.md).
+Hazır paket testleri Ubuntu 24.04 x86-64 ve macOS 26.6.2 arm64 üzerinde yapıldı. Mac testi salt okunur bir DMG kurulumunu da içeriyordu. 0.9.0-alpha.8'in Mac paketi Developer ID ile imzalıdır ve Apple tarafından onaylanmıştır (notarized). Geliştirici araçları olmayan ayrı bir Mac, 26'dan eski bir macOS ve Intel Mac henüz denenmedi. Bkz. [dağıtım ve sağlık denetimleri](../distribution.md).

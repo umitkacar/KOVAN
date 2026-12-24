@@ -118,7 +118,7 @@ kovan demo
 <details>
 <summary><b>Kurulum seçenekleri, paketlerin durumu ve çevrimdışı tur</b></summary>
 
-**Platformlar** · Ubuntu 24.04 x86-64 ve Apple Silicon kurulum denetimlerinden geçti. Mac'te kaynaktan derleme Homebrew kullanır; hazır imaj çalışırken macOS'un kendi kitaplıklarını kullanır. Tarayıcı penceresi Linux ve WebKitGTK gerektirir. Windows için hazır bir paket yoktur.
+**Platformlar** · Ubuntu 24.04 x86-64 ve macOS 26 yüklü Apple Silicon, kurulum denetimlerinden geçti. Mac için hazır paket imzalıdır, Apple tarafından onaylanmıştır ve macOS 26 ya da daha yenisini ister. Mac'te kaynaktan derleme Homebrew kullanır. Tarayıcı penceresi Linux ve WebKitGTK gerektirir. Windows için hazır bir paket yoktur.
 
 <!-- release-key -->
 **Sürüm anahtarı** · `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o` · [İndirilen dosyayı denetleme](docs/tr/install.md#i̇mzayı-denetleyin)

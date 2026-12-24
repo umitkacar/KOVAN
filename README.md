@@ -123,7 +123,7 @@ kovan demo
 <details>
 <summary><b>Install options, package status and the offline tour</b></summary>
 
-**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon have passed installation checks. The Mac source build uses Homebrew. The native image uses macOS system libraries at runtime. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
+**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon with macOS 26 have passed installation checks. The ready-made Mac package is signed, notarized by Apple and needs macOS 26 or newer. The Mac source build uses Homebrew. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
 
 <!-- release-key -->
 **Release key** · `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o` · [Check a download](docs/install.md#check-the-signature)
