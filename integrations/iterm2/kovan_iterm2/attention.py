@@ -59,11 +59,14 @@ def _field(row, key, expected=str):
 
 
 def _item(row):
+    """One item, or None for a kind or a state that a newer KOVAN writes: it is left out, and the rest is still announced."""
     kind = _field(row, "kind")
     state = _field(row, "state")
     identifier = _field(row, "id")
     common = kind, state, _field(row, "session"), identifier, _field(row, "task")
-    if kind == "pane" and state in ("blocked", "down", "done"):
+    if kind not in ("pane", "handoff") or state not in _RANK:
+        return None
+    if kind == "pane" and state in ("blocked", "down", "done", "turn failed", "unsent input"):
         if not re.fullmatch(r"%[0-9]+", identifier):
             raise ValueError("invalid pane ID")
         return Item(
@@ -72,7 +75,7 @@ def _item(row):
             name=_field(row, "name"),
             active=_field(row, "active", bool),
         )
-    if kind == "handoff" and state in ("pending", "expired", "orphaned"):
+    if kind == "handoff" and state in ("pending", "assigning", "expired", "orphaned"):
         if not re.fullmatch(r"h[0-9]+", identifier):
             raise ValueError("invalid handoff ID")
         return Item(
@@ -88,7 +91,10 @@ def _item(row):
 
 
 # Match Report::finish in src/mux/inbox.rs, including journal IDs.
-_RANK = {"blocked": 0, "down": 1, "pending": 2, "expired": 2, "orphaned": 2, "done": 3}
+_RANK = {"blocked": 0, "down": 1, "pending": 2, "assigning": 2, "expired": 2, "orphaned": 2,
+         "done": 3, "turn failed": 3, "unsent input": 3}
+# A draft in the composer is the person's own typing. It stands in the Inbox view; a notification would interrupt them.
+_QUIET = frozenset({"unsent input"})
 
 
 def parse_inbox(data: str | bytes | dict) -> Inbox:
@@ -107,7 +113,7 @@ def parse_inbox(data: str | bytes | dict) -> Inbox:
     complete = _field(row, "complete", bool)
     if any(not isinstance(e, str) for e in errors) or (complete and errors):
         raise ValueError("invalid inbox errors")
-    items = tuple(_item(r) for r in _field(row, "items", list))
+    items = tuple(item for r in _field(row, "items", list) if (item := _item(r)) is not None)
     seen = set()
     previous = None
     for item in items:
@@ -158,6 +164,8 @@ class NotificationPolicy:
         self._sent.intersection_update((item.key, item.state) for item in inbox.items)
         notifications = []
         for item in inbox.items:
+            if item.state in _QUIET:
+                continue
             if now < self._next:
                 break
             transition = (item.key, item.state)

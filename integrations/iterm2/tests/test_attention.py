@@ -75,6 +75,21 @@ class AttentionTests(unittest.TestCase):
                 (item.state, item.source, item.reason), (state, "remote/%7", "session gone")
             )
 
+    def test_every_state_of_the_contract_is_read_and_a_new_one_hides_nothing(self):
+        """docs/json-api.md, Inbox: one state that was not known here used to end every notification."""
+        pane, request = self.raw["items"]
+        for extra, announced in (
+            (dict(pane, id="%9", state="turn failed"), True),
+            (dict(pane, id="%9", state="unsent input"), False),      # the person is typing
+            (dict(request, id="h9", state="assigning", needs_review=True), True),
+            (dict(pane, id="%9", state="state of a later KOVAN"), False),
+            (dict(pane, id="%9", kind="kind of a later KOVAN"), False),
+        ):
+            with self.subTest(state=extra["state"], kind=extra["kind"]):
+                inbox = parse_inbox(dict(self.raw, items=[pane, extra]))
+                told = NotificationPolicy().update(inbox, now=0).notifications
+                self.assertEqual([i.id for i in told], [pane["id"]] + ([extra["id"]] if announced else []))
+
     def test_invalid_data(self):
         pane = self.raw["items"][0]
         for change in (
