@@ -851,7 +851,7 @@ pub fn previous(rows: &str, sidebar: &str) -> io::Result<String> {
         .ok_or_else(|| io::Error::other("No previous pane"))
 }
 
-/// The layout of this session cannot be saved. Set by the scan, shown in the last row.
+/// The layout of this session cannot be saved. Set beside the scans, shown in the last row.
 pub static UNSAVED: AtomicBool = AtomicBool::new(false);
 
 /// Why the sidebar stopped. Only a close the user asked for earns a hint.
