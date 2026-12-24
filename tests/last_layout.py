@@ -101,6 +101,27 @@ def layout(sock, session):
     return sorted(rows.splitlines())
 
 
+def ours():
+    """Every process whose folder is below ours. A list of the panes would miss those that a step has closed itself, and the
+    children: on macOS a shell that loses its line while it forks can turn for ever, and it is the child that turns."""
+    if sys.platform == "linux":
+        rows = []
+        for entry in Path("/proc").glob("[0-9]*"):
+            try:
+                rows.append((int(entry.name), os.readlink(entry / "cwd")))
+            except OSError:
+                pass   # gone, or somebody else's
+    else:
+        found = subprocess.run(["/usr/sbin/lsof", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"], capture_output=True, text=True)
+        rows, pid = [], 0
+        for line in found.stdout.splitlines():
+            if line.startswith("p"):
+                pid = int(line[1:])
+            elif line.startswith("n"):
+                rows.append((pid, line[1:]))
+    return [pid for pid, where in rows if where == str(ROOT) or where.startswith(f"{ROOT}/")]
+
+
 def sessions(sock):
     return sorted(core(sock, "list-sessions", "-F", "#{session_name}").splitlines())
 
@@ -119,12 +140,17 @@ def crashed(name, session="main", stop=False):
     core(sock, "split-window", "-h", "-t", f"={session}:", "-c", ROOT / "work/docs", check=True)
     core(sock, "new-window", "-d", "-t", f"={session}:", "-n", "docs", "-c", ROOT / "work/docs", check=True)
     core(sock, "set-option", "-pt", f"={session}:docs", "@kovan-task", "Read the page", check=True)
+    pid = int(core(sock, "display-message", "-p", "#{pid}"))
     before = kept()
     subprocess.run([KOVAN, "-S", sock, "-t", session, "open"], env=ENV, check=True, capture_output=True, timeout=30)
-    until("a kept layout", lambda: len(kept()) > len(before))
-    file = Path(ENV["XDG_STATE_HOME"]) / "kovan" / next(name for name in kept() if name not in before)
+
+    # The name holds the number of the server. A server of the step before can keep its own layout in this very moment.
+    def own():
+        return [name for name in kept() if name not in before and f"-{pid}-" in name]
+    until("a kept layout", own)
+    file = Path(ENV["XDG_STATE_HOME"]) / "kovan" / own()[0]
     until("where it was made", lambda: file.with_suffix(".agents").exists())
-    stood, pid = layout(sock, session), int(core(sock, "display-message", "-p", "#{pid}"))
+    stood = layout(sock, session)
     if not stop:
         os.kill(pid, signal.SIGKILL)
         until("the end of the server", lambda: not alive(pid))
@@ -304,7 +330,7 @@ def nobody_waits_for_the_one_who_reads():
     elsewhere = ROOT / "elsewhere"
     servers.append(elsewhere)
     for where, name in ((elsewhere, "other"), (sock, "main")):
-        done = subprocess.run([KOVAN, "-S", where, "start", "--detach", name], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        done = subprocess.run([KOVAN, "-S", where, "start", "--detach", name], env=ENV, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         if done.returncode:
             fail(f"a start beside somebody who reads: {done}")
     first.answer(b"\x03")
@@ -407,10 +433,10 @@ def a_step_that_fails_leaves_the_name_free():
 
 def without_a_person_nothing_is_asked():
     sock, _, _ = crashed("pipe")
-    done = subprocess.run([KOVAN, "-S", sock, "start"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    done = subprocess.run([KOVAN, "-S", sock, "start"], env=ENV, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if not done.returncode or QUESTION in done.stdout + done.stderr:
         fail(f"a pipe was asked: {done}")
-    done = subprocess.run([KOVAN, "-S", sock, "start", "--detach"], env=ENV, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    done = subprocess.run([KOVAN, "-S", sock, "start", "--detach"], env=ENV, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if done.returncode or QUESTION in done.stdout + done.stderr or "recover-workspace" not in done.stderr:
         fail(f"--detach: {done}")
     other = crashed("other", session="studio")[0]
@@ -456,3 +482,10 @@ finally:
                 os.waitpid(view.pid, 0)
             except (ProcessLookupError, ChildProcessError):
                 pass
+    time.sleep(0.3)   # most of them have gone with their line
+    for pid in ours():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    shutil.rmtree(ROOT, ignore_errors=True)
