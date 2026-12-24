@@ -105,7 +105,8 @@ The same keys work in the local desk and the machine desk. See [The desk](desk.m
 | **Backspace** | Delete one search character |
 | **Esc** | Clear the search |
 | **r** | Refresh now. The rail also refreshes every two seconds |
-| **n** | New agent beside the selected pane, in its folder: choose with the arrows, **Enter** starts it, any other key goes back. Only in `desk --interactive` |
+| **n** | Toggle Needs You: BLOCKED, DONE, DOWN and unread rows, and what cannot be read, such as a computer that is away. **Esc** shows all again |
+| **N** (large) | New agent beside the selected pane, in its folder: choose with the arrows, **Enter** starts it, any other key goes back. Only in `desk --interactive` |
 | **?** | Show the keys that work here. Any key closes them |
 | **+ - =** | Larger, smaller, reset text size, outside search (GNOME Terminal on X11) |
 | **q** | Close the desk, outside search. Source sessions keep running |

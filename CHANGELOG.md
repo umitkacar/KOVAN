@@ -4,6 +4,7 @@
 
 - **The same source gives the same tmux.** Which of two files a checkout had written last decided whether the parser of tmux was made anew. The one that is shipped is taken, always.
 - **One oldest macOS for the whole Mac release.** `kovan` was built for macOS 11 and the tmux beside it for macOS 26, the one of the computer that built it. Both are built for macOS 14 now, with libevent from its own source, and a release stops when a part of it needs more. Tried on macOS 26 only.
+- **One letter means one thing.** In the rail of the desk **n** started an agent, while it shows who needs you in Home and in the sidebar. It does that in the rail, too, and the large **N** starts an agent on every screen. [Desk rail](docs/keyboard.md#desk-rail)
 - **A new window has its sidebar.** **Ctrl-b c** opened a bare window, and one had to type `kovan open` in it. A session that `kovan start` or `kovan launch` makes does that by itself now; the keys stay in the new shell. `@kovan-window-sidebar off` ends it. [Settings](docs/settings.md)
 - **A busy computer gets more time.** `kovan start`, `launch`, `task` and the others that make something gave up after three seconds with "tmux client timed out". They wait ten, and so do `list` and `inbox` for a person at a terminal. Views, and programs that ask, hear after three as before.
 

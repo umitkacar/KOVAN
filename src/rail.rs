@@ -174,6 +174,8 @@ struct Rail {
     zoom_hint: bool,
     agents: Vec<String>,
     help: bool,
+    /// Only those that wait for the person or have something new for them.
+    needs_you: bool,
     picker: Option<(String, usize)>, // Pane key the picker was opened on, highlighted agent
 }
 
@@ -314,6 +316,16 @@ impl Rail {
             {
                 continue;
             }
+            // What cannot be read is not caught up: a computer that is away or still connecting, and a session that did not answer.
+            if self.needs_you
+                && !(item.key.ends_with("/-") && item.state == "unknown")
+                && !matches!(
+                    item.state.as_str(),
+                    "blocked" | "done" | "unread" | "down" | "offline" | "error" | "stale"
+                )
+            {
+                continue;
+            }
             let group = positions.entry(&item.group).or_insert_with(|| {
                 groups.push(Vec::new());
                 groups.len() - 1
@@ -422,6 +434,10 @@ impl Rail {
         let last = self.visible.len().saturating_sub(1);
         match k.code {
             Esc => {
+                // The search first, then the filter, as in the sidebar.
+                if !self.editing && self.query.is_empty() {
+                    self.needs_you = false;
+                }
                 self.editing = false;
                 self.query.clear();
                 self.edit("");
@@ -453,7 +469,13 @@ impl Rail {
             Char(c @ '1'..='9') if !self.machines.is_empty() => {
                 return self.jump(c as usize - '1' as usize)
             }
-            Char('n') if !self.read_only && !self.agents.is_empty() => {
+            Char('n') => {
+                self.remember();
+                self.needs_you = !self.needs_you;
+                self.rebuild();
+            }
+            // The large letter, as in Home: a habit must not start a program.
+            Char('N') if !self.read_only && !self.agents.is_empty() => {
                 self.picker = self
                     .current()
                     .filter(|item| !item.key.is_empty())
@@ -651,7 +673,9 @@ impl Rail {
                         true,
                     )?;
                 } else {
-                    let hint = if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
+                    let hint = if self.needs_you {
+                        t(Msg::HintNeeds)
+                    } else if self.current().is_some_and(|i| i.label.starts_with("◇ ")) {
                         t(Msg::HintLocal)
                     } else if self.current().is_some_and(|i| i.label.starts_with("? ")) {
                         t(Msg::HintFeed)
@@ -792,6 +816,8 @@ impl Rail {
                             Msg::Unavailable
                         } else if !self.folded.is_empty() && self.query.is_empty() {
                             Msg::ExpandAll
+                        } else if self.query.is_empty() && self.needs_you {
+                            Msg::CaughtUp
                         } else if self.query.is_empty() {
                             Msg::NoTerminals
                         } else {
@@ -844,7 +870,7 @@ pub(crate) fn run_inner(
     )
 }
 
-/// `run_inner` plus the agent picker (#37): `n` offers `agents` for the selected pane and
+/// `run_inner` plus the agent picker (#37): `N` offers `agents` for the selected pane and
 /// `launch(pane key, agent)` starts the choice. An empty list leaves the key inert.
 pub(crate) fn run_with_agents(
     mut snapshot: impl FnMut() -> io::Result<Vec<Item>> + Send + 'static,
@@ -1319,7 +1345,7 @@ mod tests {
             assert!(
                 !keys
                     .iter()
-                    .any(|k| k.contains("F9") || *k == "n" || *k == "Enter"),
+                    .any(|k| k.contains("F9") || *k == "N" || *k == "Enter"),
                 "{keys:?}"
             );
         }
@@ -1464,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn n_picks_an_agent_for_the_selected_pane_only_where_input_is_allowed() {
+    fn large_n_picks_an_agent_for_the_selected_pane_only_where_input_is_allowed() {
         let mut r = Rail {
             agents: vec!["claude".into(), "codex".into()],
             ..Default::default()
@@ -1474,7 +1500,7 @@ mod tests {
             item("A", "$1/%2", false),
         ]));
         key(&mut r, KeyCode::Down);
-        assert!(matches!(key(&mut r, KeyCode::Char('n')), Action::Redraw));
+        assert!(matches!(key(&mut r, KeyCode::Char('N')), Action::Redraw));
         let l = Layout::new(21, 6, false);
         let mut frame = vec![];
         r.draw(&mut frame, l).unwrap();
@@ -1490,23 +1516,23 @@ mod tests {
         }
         assert!(r.picker.is_none());
         // Any other key, or a click, closes the picker without quitting or opening a pane.
-        key(&mut r, KeyCode::Char('n'));
+        key(&mut r, KeyCode::Char('N'));
         assert!(matches!(key(&mut r, KeyCode::Char('q')), Action::Redraw));
-        key(&mut r, KeyCode::Char('n'));
+        key(&mut r, KeyCode::Char('N'));
         assert!(matches!(r.click(5, 2, l), Action::Redraw));
         assert!(r.picker.is_none());
         assert!(matches!(r.click(5, 2, l), Action::Open));
-        // In search n is a letter. Read-only rails and rails without agents ignore the key.
+        // In search N is a letter. Read-only rails and rails without agents ignore the key.
         key(&mut r, KeyCode::Char('/'));
-        key(&mut r, KeyCode::Char('n'));
-        assert_eq!(r.query, "n");
+        key(&mut r, KeyCode::Char('N'));
+        assert_eq!(r.query, "N");
         key(&mut r, KeyCode::Esc);
         r.read_only = true;
-        key(&mut r, KeyCode::Char('n'));
+        key(&mut r, KeyCode::Char('N'));
         assert!(r.picker.is_none());
         r.read_only = false;
         r.agents.clear();
-        key(&mut r, KeyCode::Char('n'));
+        key(&mut r, KeyCode::Char('N'));
         assert!(r.picker.is_none());
     }
 
@@ -1527,6 +1553,72 @@ mod tests {
             }
         }
         rows
+    }
+
+    #[test]
+    fn small_n_shows_who_needs_the_person_and_starts_nothing() {
+        let mut r = Rail {
+            agents: vec!["claude".into()],
+            ..Default::default()
+        };
+        let with = |state: &str, key: &str| {
+            let mut one = item("A", key, false);
+            one.state = state.into();
+            one
+        };
+        r.replace(Ok(vec![
+            with("working", "$1/%1"),
+            with("blocked", "$1/%2"),
+            with("idle", "$1/%3"),
+            with("done", "$1/%4"),
+        ]));
+        assert!(matches!(key(&mut r, KeyCode::Char('n')), Action::Redraw));
+        assert!(r.picker.is_none());
+        let shown = |r: &Rail| {
+            r.visible
+                .iter()
+                .map(|&i| r.items[i].key.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&r), ["$1/%2", "$1/%4"]);
+        // Esc takes the search first and then the filter.
+        key(&mut r, KeyCode::Char('/'));
+        key(&mut r, KeyCode::Esc);
+        assert_eq!(r.visible.len(), 2);
+        key(&mut r, KeyCode::Esc);
+        assert_eq!(r.visible.len(), 4);
+        // Nobody waits: that is said, and not that there is no terminal.
+        key(&mut r, KeyCode::Char('n'));
+        r.replace(Ok(vec![with("working", "$1/%1")]));
+        let mut frame = vec![];
+        r.draw(&mut frame, Layout::new(38, 8, false)).unwrap();
+        let page = plain(&frame).join("\n");
+        assert!(
+            page.contains("All caught up") && page.contains("Esc All"),
+            "{page}"
+        );
+        // A computer that is away or still connecting, or a session that did not answer: somebody may wait there.
+        for (state, name) in [
+            ("offline", "west/-"),
+            ("unknown", "west/-"),
+            ("error", "$2/%7"),
+            ("stale", "$2/%7"),
+        ] {
+            r.replace(Ok(vec![with("working", "$1/%1"), with(state, name)]));
+            assert_eq!(shown(&r), [name], "{state}");
+            let mut frame = vec![];
+            r.draw(&mut frame, Layout::new(38, 8, false)).unwrap();
+            let page = plain(&frame).join("\n");
+            assert!(!page.contains("All caught up"), "{state}: {page}");
+        }
+        // An agent of which nothing is known is there, and it was read.
+        // So was a computer without terminals.
+        r.replace(Ok(vec![with("unknown", "$1/%1"), with("empty", "west/-")]));
+        assert!(shown(&r).is_empty());
+        // Who may only look can filter, too.
+        r.read_only = true;
+        key(&mut r, KeyCode::Char('n'));
+        assert_eq!(r.visible.len(), 2);
     }
 
     #[test]
