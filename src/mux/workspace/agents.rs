@@ -194,7 +194,7 @@ pub(super) fn offers(seats: &[Seat], place: impl Fn(u32, usize) -> Option<Place>
             let (line, why) = if at.gone {
                 (
                     "",
-                    "sat here. Its folder is gone, and its conversations belong to that folder",
+                    "sat here. This pane is not in its folder, and its conversations belong to that folder",
                 )
             } else {
                 match (agent, seat.alone) {
@@ -259,12 +259,12 @@ mod tests {
             (
                 seat(0, 0, "claude"),
                 "/gone/x",
-                "claude sat here. Its folder is gone",
+                "claude sat here. This pane is not in its folder",
             ),
             (
                 one_of_many("codex"),
                 "/gone/x",
-                "codex sat here. Its folder is gone",
+                "codex sat here. This pane is not in its folder",
             ),
         ] {
             let rows = offers(&[seat], |_, _| at(folder));

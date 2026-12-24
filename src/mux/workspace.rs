@@ -326,14 +326,14 @@ fn usable(dir: &str) -> bool {
     dir.starts_with('/') && !dir.ends_with(';') && !dir.chars().any(char::is_control)
 }
 
-/// The folder of a pane as recovery takes it. Linux names a folder that was removed `PATH (deleted)`.
+/// The folder of a pane as it was seen, also one that is not `usable`: recovery takes the nearest one above it and says so. Linux names
+/// a folder that was removed `PATH (deleted)`.
 fn folder(dir: &str) -> String {
     let dir = match dir.strip_suffix(" (deleted)") {
         Some(before) if !Path::new(dir).is_dir() => before,
         _ => dir,
     };
-    let mut above = Path::new(dir).ancestors().filter_map(Path::to_str);
-    above.find(|d| usable(d)).unwrap_or("/").to_owned()
+    if dir.starts_with('/') { dir } else { "/" }.to_owned()
 }
 
 fn validate(windows: &[Window]) -> io::Result<()> {
@@ -362,7 +362,7 @@ fn validate(windows: &[Window]) -> io::Result<()> {
             "expected tmux 3.8a layout",
         )?;
         for p in &w.panes {
-            require(usable(&p.dir), "invalid working directory")?;
+            require(p.dir.starts_with('/'), "invalid working directory")?;
             require(
                 field(&p.task)
                     && field(&p.label)
@@ -1055,7 +1055,7 @@ fn store(
 }
 
 /// Folders are removed while nobody looks, and that is no reason to refuse all the others: such a pane opens in the nearest
-/// folder above that is still there. One line for each says so.
+/// folder above that is still there. So does one whose folder cannot be named to tmux. One line for each says so.
 fn stand_in(windows: &mut [Window]) -> Vec<String> {
     let mut gone = vec![];
     for w in windows {
@@ -1219,7 +1219,9 @@ fn rebuild(
         );
     }
     if say && !gone.is_empty() {
-        println!("These folders are gone. Each pane opened in the nearest folder above:");
+        println!(
+            "These folders are gone, or KOVAN cannot open them. Each pane opened in the nearest folder above:"
+        );
         for line in &gone {
             println!("  {line}");
         }
@@ -1600,12 +1602,40 @@ mod tests {
             // A folder can really have such a name.
             (real.to_owned(), real),
             (format!("{dir}/a;/b"), &*format!("{dir}/a;/b")),
-            (format!("{dir}/a;"), dir),
-            (format!("{dir}/a\nb/c"), dir),
+            // These cannot be named to tmux, and recovery has to know that.
+            (format!("{dir}/a;"), &*format!("{dir}/a;")),
+            (format!("{dir}/a\u{7f}b/c"), &*format!("{dir}/a\u{7f}b/c")),
             (String::new(), "/"),
         ] {
             assert_eq!(folder(&there), saved, "{there}");
         }
+        // Each pane that does not stand in its own folder has a line, and only those.
+        let odd = format!("{dir}/a;");
+        fs::create_dir(&odd).unwrap();
+        let pane = |dir: &str| Pane {
+            dir: dir.into(),
+            task: String::new(),
+            lane: String::new(),
+            label: String::new(),
+            active: false,
+        };
+        let mut windows = [Window {
+            index: 1,
+            name: "work".into(),
+            layout: String::new(),
+            current: true,
+            sidebar: false,
+            panes: vec![pane(dir), pane(&odd), pane(&format!("{dir}/gone"))],
+        }];
+        let said = stand_in(&mut windows);
+        assert_eq!(
+            said,
+            [
+                format!("1:work  {odd} -> {dir}"),
+                format!("1:work  {dir}/gone -> {dir}")
+            ]
+        );
+        assert!(windows[0].panes.iter().all(|p| p.dir == dir));
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]

@@ -96,7 +96,7 @@ Agents that sat here. None was started. To get one back, type its line in its pa
   ${ids[2]}  3:infra  $root/in fra \$(touch x)
       codex resume --last  the last conversation in this folder
   ${ids[3]}  4:old  $root/gone
-      claude sat here. Its folder is gone, and its conversations belong to that folder
+      claude sat here. This pane is not in its folder, and its conversations belong to that folder
   ${ids[5]}  6:both  $root/both
       claude --resume      more than one sat in this folder, choose from its list
 E

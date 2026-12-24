@@ -174,7 +174,7 @@ It names every session that earlier servers of this socket had and that nobody h
 kovan -L kovan recover-workspace auto-1a2b3c4d-1766000000-4242-main main --json
 ```
 
-The layout gets its name when it stands, as with **Enter** above. The answer has one entry for each pane, with its `pin` as in `kovan snapshot`, its window and place in the layout, whether its folder is gone, and the line that gets its agent back. With `"done":false` somebody has a session of that name already: it stays theirs, and nothing is built. A failure is a message and an exit code other than 0, without an answer.
+The layout gets its name when it stands, as with **Enter** above. The answer has one entry for each pane, with its `pin` as in `kovan snapshot`, its window and place in the layout, whether it stands above its own folder (`folder_gone`), and the line that gets its agent back. With `"done":false` somebody has a session of that name already: it stays theirs, and nothing is built. A failure is a message and an exit code other than 0, without an answer.
 
 ## Recover after losing a server
 
@@ -186,7 +186,7 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone, or one that you cannot enter, opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen [agents](#get-an-agent-back) yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
+Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone, or one that you cannot enter, opens in the nearest folder above that is still there; so does one whose folder has a name that ends in `;` or holds a line break, a tab or another control character. Recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen [agents](#get-an-agent-back) yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
 
 ### Get an agent back
 

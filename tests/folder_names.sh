@@ -70,6 +70,23 @@ launch "$root/work/goes"
 [[ $(jq -r .outcome <<<"$out") == ended ]] || fail "$out"
 echo 'PASS  a folder that goes in the moment of the start: no agent begins, and the answer says so'
 
+# tmux takes a last ';' as the end of a command, and no line end at all. Such a folder has a name that KOVAN cannot give to it.
+n=0
+for odd in 'f;' $'line\nend' $'tab\tend'; do
+    n=$((n + 1))
+    mkdir "$root/work/$odd"
+    (cd "$root/work/$odd" && "$kovan" start --detach plain >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
+    "$kovan" -L kovan -t plain save-workspace "odd$n" >/dev/null
+    "$kovan" -L kovan recover-workspace "odd$n" back --json >"$root/back" 2>"$root/err" || fail "$(cat "$root/err")"
+    [[ $(folders back) == "$root/work" ]] || fail "the shell stands in $(folders back)"
+    [[ $(jq -c '[.whole, (.panes | map(.folder_gone))]' "$root/back") == '[false,[true]]' ]] || fail "$(cat "$root/back")"
+    core kill-session -t '=back'
+    out=$("$kovan" -L kovan recover-workspace "odd$n" back 2>&1) || fail "$out"
+    [[ $out == *" -> $root/work"* ]] || fail "nothing said: $out"
+    for s in back plain; do core kill-session -t "=$s"; done
+done
+echo 'PASS  a folder whose name cannot be handed on: the recovered shell stands above it, and both answers say so'
+
 if [[ $(id -u) == 0 ]]; then
     echo 'SKIP  a folder that nobody can enter: root can'
     exit 0
