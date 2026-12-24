@@ -5,7 +5,8 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::{OsStr, OsString},
-    fs, io,
+    fs,
+    io::{self, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{MetadataExt, PermissionsExt},
@@ -53,6 +54,27 @@ pub(crate) fn of_the_work(file: &Path) -> io::Result<bool> {
     let answer = work()?.holds(file);
     known.insert(file.to_owned(), answer);
     Ok(answer)
+}
+
+/// Where `name` was found, the PATH that goes with it, and the name of each variable that it must not get, each with a zero
+/// byte behind it: for our iTerm2 front end, which starts ssh itself and must not have a rule of its own.
+pub(crate) fn tell(name: &'static str) -> io::Result<()> {
+    let command = command(name)?;
+    let path = command
+        .get_envs()
+        .find_map(|(key, value)| (key == "PATH").then_some(value?));
+    let without = command
+        .get_envs()
+        .filter_map(|(key, value)| value.is_none().then_some(key));
+    let mut out = io::stdout().lock();
+    for part in [command.get_program(), path.unwrap_or_default()]
+        .into_iter()
+        .chain(without)
+    {
+        out.write_all(part.as_bytes())?;
+        out.write_all(b"\0")?;
+    }
+    out.flush()
 }
 
 /// The present folder. A shell can stand in one that has gone. It still says which one that was.
@@ -162,6 +184,7 @@ impl Own {
 
     /// Whether `place` is one of the work, or a name on the way to it: a link in there that leads outside today can be a folder
     /// of the work after the next pull. What is not there yet, or not any more, counts by the folder in which it would be.
+    /// `place` is absolute.
     fn holds(&self, place: &Path) -> bool {
         let inside = |dir: &Path| number(dir).is_some_and(|one| self.0.contains(&one));
         let (mut way, mut left, mut links) = (PathBuf::new(), place.to_owned(), 0);

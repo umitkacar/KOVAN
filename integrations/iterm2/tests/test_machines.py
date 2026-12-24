@@ -297,6 +297,52 @@ class Commands(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(LinkError):
                 mm.ssh_prefix("h", tty=True)
 
+    def test_the_questions_go_through_the_ssh_that_kovan_names(self):
+        program, core = self.exe("/opt/lab/bin/kovan"), self.exe("/opt/lab/lib/kovan/tmux")
+        m = mm.Machine(name="east", ssh=("east-a", "east-b"), program=program, input=True)
+        own, outside, asked = self.root / "own", self.root / "outside", self.root / "asked"
+        for folder, words in ((own, "exit 1"), (outside, 'while [ "$1" != -- ]; do shift; done; shift 2; exec "$@"')):
+            folder.mkdir()
+            ssh = write(folder / "ssh", f'#!/bin/sh\necho "{folder.name} $PATH" >> "{asked}"\n{words}\n')
+            ssh.chmod(0o755)
+        kovan = write(self.root / "kovan", f"""#!/bin/sh
+echo "kovan $*" >> "{asked}"
+printf '%s\\0%s\\0' "{outside}/ssh" "{outside}:/usr/bin:/bin"
+""")
+        kovan.chmod(0o755)
+        path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        os.environ["PATH"] = f"{own}:/usr/bin:/bin"
+        self.assertEqual(asked.exists(), False)
+        [(_, first), (_, second)] = mm.plan([m, m], kovan, "")
+        self.assertEqual(first[-6:], [core, "-f", "/dev/null", "-L", "kovan", "-CC", "attach-session"][-6:])
+        self.assertEqual(first, second)
+        said = asked.read_text().splitlines()
+        self.assertEqual(said[0], "kovan internal-program ssh")
+        self.assertGreater(len(said), 6)
+        self.assertEqual(set(said[1:]), {f"outside {outside}:/usr/bin:/bin"}, "KOVAN is asked once, and its ssh runs")
+
+    def test_ssh_does_not_get_what_kovan_takes_out(self):
+        log = self.root / "log"
+        ssh = write(self.root / "their-ssh", f'#!/bin/sh\necho "[$SSH_ASKPASS] [$KEPT]" >> {log}\nexit 255\n')
+        kovan = write(self.root / "kovan", f"#!/bin/sh\nprintf '{ssh}\\0/usr/bin:/bin\\0SSH_ASKPASS\\0'\n")
+        for program in (ssh, kovan):
+            program.chmod(0o755)
+        env = {"SSH_ASKPASS": "/work/ask", "KEPT": "yes", "PATH": "/usr/bin:/bin"}
+        mm.kovans_ssh(kovan)(["ssh", "-T"], env=env)
+        self.assertEqual(log.read_text(), "[] [yes]\n")
+
+    def test_a_kovan_that_names_no_ssh_is_refused(self):
+        m = mm.Machine(name="east", ssh="east", program=self.exe("/opt/lab/bin/kovan"), input=True)
+        for words, said in (("echo 'kovan: unknown command; see kovan --help' >&2; exit 1", "too old"),
+                            ("exit 0", "too old"), ("printf 'ssh\\0/usr/bin\\0'", "too old"),
+                            ("echo 'kovan: KOVAN runs no ssh from there' >&2; exit 1", "runs no ssh from there")):
+            kovan = write(self.root / "kovan", f"#!/bin/sh\n{words}\n")
+            kovan.chmod(0o755)
+            with self.subTest(words=words), self.assertRaises(LinkError) as caught:
+                mm.machine_argv(m, kovan, "")
+            self.assertIn(said, str(caught.exception))
+
     def test_a_machine_is_checked_before_it_becomes_a_command(self):
         for fields in ({"name": "a b"}, {"name": "a", "server": "-x"}, {"name": "a", "colony": "theirs"},
                        {"name": "a", "ssh": "-oProxyCommand=x"}, {"name": "a", "ssh": ()},

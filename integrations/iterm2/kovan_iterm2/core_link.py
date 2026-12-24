@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import pwd
 import shlex
 import shutil
 import stat
@@ -71,12 +72,68 @@ def pinned_kovan(pin: Path | None = None) -> str | None:
     return text if text.startswith("/") and "\n" not in text else None
 
 
+def _number(place: Path) -> tuple[int, int] | None:
+    """One folder can have two names. None for what is not there, and for what this account may not look at."""
+    try:
+        there = place.stat()
+    except OSError:
+        return None
+    return there.st_dev, there.st_ino
+
+
+def _leads_in(place: str, around: set[tuple[int, int]]) -> bool:
+    """holds() of src/tools.rs: whether an absolute place is in one of these folders, or a name on the way to it. A link in
+    there that leads outside today can lead elsewhere after the next pull."""
+    way, left, links = Path("/"), list(Path(place).parts[1:]), 0
+    while left:
+        name = left.pop(0)
+        if name == "..":
+            way = way.parent
+            continue
+        if _number(way) in around:
+            return True
+        way /= name
+        if links < 40 and os.path.islink(way):  # the system itself follows no more than these
+            links += 1
+            target = Path(os.readlink(way))
+            way = Path("/") if target.is_absolute() else way.parent
+            left = [*(target.parts[1:] if target.is_absolute() else target.parts), *left]
+    return _number(way) in around
+
+
+def kovan_on_path(home: Path | None = None) -> str | None:
+    """The first kovan on PATH that lies outside of the present folder and of the repositories around it: a folder can
+    put a bin of its own first. The home of the account does not count, since half of PATH can lie below it."""
+    try:
+        here = Path.cwd()
+    except OSError:                     # it has gone; the shell still says which one it was
+        here = Path(os.environ.get("PWD") or "/")
+        here = next((d for d in (here, *here.parents) if _number(d)), Path("/"))
+    try:
+        home = home or Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    except KeyError:                    # an account that this computer does not know
+        home = Path("/")
+    home = Path(os.path.realpath(home))     # the present folder comes by its real name, too
+    # As in src/tools.rs: an empty .git, as a sandbox leaves one behind, is no repository.
+    around = {_number(d) for d in (here, *here.parents)
+              if d == here or os.path.isfile(d / ".git") or os.path.lexists(d / ".git/HEAD")}
+    around -= {None, *map(_number, (home, *home.parents))}
+
+    def outside(place: str) -> bool:
+        return not _leads_in(place, around)
+
+    folders = [d for d in os.environ.get("PATH", "/usr/bin:/bin").split(":") if d.startswith("/") and outside(d)]
+    found = (shutil.which("kovan", path=d) for d in folders)
+    return next((f for f in found if f and outside(f)), None)
+
+
 def kovan_executable(explicit: str | None = None, pin: Path | None = None) -> Path:
-    """The kovan executable: the one given, else the one recorded at install time, else the first on PATH. Made
-    absolute but not resolved through links, as KOVAN's own current_exe() sees it when started through the same path."""
-    found = explicit if explicit is not None else (pinned_kovan(pin) or shutil.which("kovan"))
+    """The kovan executable: the one given, else the one recorded at install time, else the first on PATH from outside of
+    the present folder. Made absolute but not resolved through links, as KOVAN's own current_exe() sees it when started
+    through the same path."""
+    found = explicit if explicit is not None else (pinned_kovan(pin) or kovan_on_path())
     if not found:
-        raise LinkError("kovan is not installed (no kovan on PATH; pass --kovan PATH)")
+        raise LinkError("kovan is not installed (no kovan on PATH outside of this folder; pass --kovan PATH)")
     path = Path(found).absolute()
     if not path.exists():
         raise LinkError(f"{found} does not exist")

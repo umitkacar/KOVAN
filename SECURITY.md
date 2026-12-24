@@ -20,7 +20,7 @@ KOVAN takes these names away when it starts, and out of the global environment o
 
 ## Where programs come from
 
-KOVAN starts git, gh, ssh, python3 and mesh-list for you. It looks for them in `PATH` and passes over each folder that leads into the one in which you stand, into a repository around it, or into another worktree of the same store, and each one that is reached by a name in there, such as a link of the repository. What it starts gets the same `PATH`. When no other program is there, KOVAN says so. The rule stands in one place, [`src/tools.rs`](src/tools.rs).
+KOVAN starts git, gh, ssh, python3 and mesh-list for you. It looks for them in `PATH` and passes over each folder that leads into the one in which you stand, into a repository around it, or into another worktree of the same store, and each one that is reached by a name in there, such as a link of the repository. What it starts gets the same `PATH`. When no other program is there, KOVAN says so. The rule stands in one place, [`src/tools.rs`](src/tools.rs). The iTerm2 front end asks KOVAN which ssh it takes. It has to find `kovan` itself first: the one that was recorded at the installation, else one from `PATH` by the same rule.
 
 - An SSH configuration can start programs, too. `KOVAN_SSH_CONFIG` may not name a file that lies in there. `SSH_ASKPASS`, `SSH_SK_HELPER` and `SSH_PKCS11_HELPER` each name a program, and are left out when it does.
 - `kovan review` looks at what is there: it lets git fetch nothing, and starts no git in a submodule.

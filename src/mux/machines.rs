@@ -567,6 +567,24 @@ fn check_target(mux: &Mux, pin: &Pin) -> io::Result<()> {
     Ok(())
 }
 
+/// The SSH configuration that the person has named, from outside of the work.
+pub(super) fn ssh_config() -> io::Result<Option<std::ffi::OsString>> {
+    let Some(config) = env::var_os("KOVAN_SSH_CONFIG") else {
+        return Ok(None);
+    };
+    let path = Path::new(&config);
+    if !path.is_absolute() || !path.is_file() || config.to_string_lossy().contains(';') {
+        return Err(io::Error::other("expected an absolute SSH config path"));
+    }
+    // Such a file can start programs: ProxyCommand, Match exec.
+    if crate::tools::of_the_work(path)? {
+        return Err(io::Error::other(
+            "KOVAN_SSH_CONFIG names a file of this repository or the folder here; keep it elsewhere",
+        ));
+    }
+    Ok(Some(config))
+}
+
 impl Machine {
     fn program(&self) -> &str {
         self.program.as_deref().unwrap_or("kovan")
@@ -610,18 +628,7 @@ impl Machine {
             let host = &routes.aliases[index];
             let mut c = crate::tools::command("ssh")?;
             c.env_remove("TMUX").env_remove("TMUX_PANE");
-            if let Some(config) = env::var_os("KOVAN_SSH_CONFIG") {
-                let path = Path::new(&config);
-                if !path.is_absolute() || !path.is_file() || config.to_string_lossy().contains(';')
-                {
-                    return Err(io::Error::other("expected an absolute SSH config path"));
-                }
-                // Such a file can start programs: ProxyCommand, Match exec.
-                if crate::tools::of_the_work(path)? {
-                    return Err(io::Error::other(
-                        "KOVAN_SSH_CONFIG names a file of this repository or the folder here; keep it elsewhere",
-                    ));
-                }
+            if let Some(config) = ssh_config()? {
                 c.arg("-F").arg(config);
             }
             // Authenticated connections emit SSH's own login diagnostic. A
