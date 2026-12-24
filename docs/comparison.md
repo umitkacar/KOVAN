@@ -135,7 +135,7 @@ These are design differences, not measured leads. We have not run matched speed 
 - **Pull requests.** KOVAN reads them, [opens one](cli.md#open-a-pull-request) from a branch that is on GitHub after a typed yes, and [brings the comments](cli.md#comments-for-the-agent-that-opened-it) to the agent that opened it. It does not write a draft text, push or merge. Orca drafts them and T3 Code opens, reviews and merges them.
 - **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's [`launch`](workspace-recovery.md#preview-a-task) starts Claude Code or Codex with the task after one Enter, and with `--wait` it says whether the agent has begun, needs you or has ended.
 - **Distribution.** KOVAN has a [source installer and local package targets](install.md). A tested local artifact does not establish that a signed public download is available.
-- **Platforms and field evidence.** KOVAN's machine desk is proven on two Linux computers; macOS and failure during typing are untested. The integrated browser is Linux only.
+- **Platforms and field evidence.** KOVAN's machine desk was tried between Linux computers and between a Mac and a Linux computer, also with a server that ended while somebody typed ([evidence](BACKLOG.md#evidence-against-the-checks)). A computer that restarts, a cable that is pulled and more than one Mac are untested. The integrated browser is Linux only.
 
 ## Roadmap to lead
 
