@@ -19,8 +19,8 @@ use std::{
 struct Found {
     program: PathBuf,
     path: OsString,
-    /// Whether git may take helpers of its own from where GIT_EXEC_PATH says.
-    helpers: bool,
+    /// Variables that would start a program of the work: the helpers of git and of ssh.
+    without: Vec<&'static str>,
 }
 
 /// `name` out of PATH, for work in the present folder. It is looked up once: a desk asks for ssh as long as it stands open, and
@@ -37,26 +37,47 @@ pub(crate) fn command(name: &'static str) -> io::Result<Command> {
     let found = &known[name];
     let mut command = Command::new(&found.program);
     command.env("PATH", &found.path);
-    if !found.helpers {
-        command.env_remove("GIT_EXEC_PATH");
+    for name in &found.without {
+        command.env_remove(name);
     }
     Ok(command)
 }
 
-fn look_up(name: &str) -> io::Result<Found> {
-    // Without a PATH the system itself would look there.
-    let path = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-    // A shell can stand in a folder that has gone. It still says which one that was.
-    let here = env::current_dir().or_else(|gone| env::var_os("PWD").map(PathBuf::from).ok_or(gone));
-    let here = here.map_err(|e| io::Error::new(e.kind(), format!("the present folder: {e}")))?;
-    let mut own = Own::around(&here);
-    // git goes by these two as well, when the person has set them.
+/// Whether `file` belongs to the work in the present folder. Asked once for a file, as in [`command`].
+pub(crate) fn of_the_work(file: &Path) -> io::Result<bool> {
+    static KNOWN: Mutex<BTreeMap<PathBuf, bool>> = Mutex::new(BTreeMap::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(answer) = known.get(file) {
+        return Ok(*answer);
+    }
+    let answer = work()?.holds(file);
+    known.insert(file.to_owned(), answer);
+    Ok(answer)
+}
+
+/// The present folder. A shell can stand in one that has gone. It still says which one that was.
+fn here() -> io::Result<PathBuf> {
+    env::current_dir()
+        .or_else(|gone| env::var_os("PWD").map(PathBuf::from).ok_or(gone))
+        .map_err(|e| io::Error::new(e.kind(), format!("the present folder: {e}")))
+}
+
+/// The work at hand: around the present folder, and where git goes when the person has set one of these two.
+fn work() -> io::Result<Own> {
+    let mut own = Own::around(&here()?);
     for place in ["GIT_DIR", "GIT_WORK_TREE"]
         .into_iter()
         .filter_map(env::var_os)
     {
         own.0.extend(Own::around(Path::new(&place)).0);
     }
+    Ok(own)
+}
+
+fn look_up(name: &str) -> io::Result<Found> {
+    // Without a PATH the system itself would look there.
+    let path = env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    let own = work()?;
     let folders: Vec<_> = env::split_paths(&path)
         .filter(|dir| own.lets(dir, name))
         .collect();
@@ -71,10 +92,22 @@ fn look_up(name: &str) -> io::Result<Found> {
             },
         ));
     };
+    let mut without = vec![];
+    if env::var_os("GIT_EXEC_PATH").is_some_and(|dir| !own.lets(Path::new(&dir), name)) {
+        without.push("GIT_EXEC_PATH");
+    }
+    // Programs that ssh starts: for a password, for a security key, for a card. A bare name is looked up in the PATH above.
+    for helper in ["SSH_ASKPASS", "SSH_SK_HELPER", "SSH_PKCS11_HELPER"] {
+        let leads_in =
+            |file: &Path| file.components().count() > 1 && (!file.is_absolute() || own.holds(file));
+        if env::var_os(helper).is_some_and(|file| leads_in(Path::new(&file))) {
+            without.push(helper);
+        }
+    }
     Ok(Found {
         program,
         path: env::join_paths(&folders).map_err(io::Error::other)?,
-        helpers: env::var_os("GIT_EXEC_PATH").is_none_or(|dir| own.lets(Path::new(&dir), name)),
+        without,
     })
 }
 

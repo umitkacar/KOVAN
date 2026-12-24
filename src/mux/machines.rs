@@ -616,6 +616,12 @@ impl Machine {
                 {
                     return Err(io::Error::other("expected an absolute SSH config path"));
                 }
+                // Such a file can start programs: ProxyCommand, Match exec.
+                if crate::tools::of_the_work(path)? {
+                    return Err(io::Error::other(
+                        "KOVAN_SSH_CONFIG names a file of this repository or the folder here; keep it elsewhere",
+                    ));
+                }
                 c.arg("-F").arg(config);
             }
             // Authenticated connections emit SSH's own login diagnostic. A
