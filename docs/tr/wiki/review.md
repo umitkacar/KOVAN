@@ -38,6 +38,7 @@ Yeni bir şey yazılınca ya da istek birleştirilince veya kapatılınca biter.
 - **Birleştirmez, onaylamaz.** Bunlar GitHub'da ve sizde kalır.
 - **Kilit değildir.** `gh` programı olan bir ajan, bu yol olmadan da istek açabilir.
 - **Git'in henüz izlemediği (untracked) dosyaları göstermez.** Onları `git status` listeler.
+- **Alt modülün (submodule) içine bakmaz.** Onun için kayıtlı commit'i gösterir. İçindeki değişiklikler için `kovan review` komutunu alt modülün içinde çalıştırın.
 - **Yorum sizin sözünüz değildir.** Dışarıdan gelen her satır `| ` ile başlar; böylece ajan onu sizin talimatınız sanmaz.
 
 `kovan browse`, terminalin yanında bir sayfa açar; yalnızca Linux'ta. Tuşlar ve işaretler [terminal rehberinde (İngilizce)](../../terminal-guide.md#review-code-and-pull-requests).
