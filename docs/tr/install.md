@@ -135,6 +135,8 @@ Tek komut ve `Install.command`, duran bir programın yerine geçmez. Tek komut y
    "$bin/kovan" --version
    ```
 
+   Son satır yeni sürümü göstermelidir. Eski sürümü gösteriyorsa hiçbir şey değişmemiştir; nedeni üstündeki iletide yazar.
+
 2. Açık duran bir kenar çubuğu ya da masa hâlâ eski programdır. Orada **q** tuşuna basıp yeniden açın; kenar çubuğu için `kovan open`.
 3. Geri dönmek için `~/.local/kovan-before/bin/kovan` programını başlatın ya da iki dosyasını aynı yolla geri taşıyın. Bu klasörde tek sürüm durur: en son kenara koyduğunuz. Onu artık istemiyorsanız `~/.local/kovan-before/` ve `~/.local/kovan-REVISION/` klasörlerini silin.
 
