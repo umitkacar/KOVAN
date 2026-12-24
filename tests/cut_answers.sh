@@ -81,15 +81,20 @@ pane=$("$core" -S "$one" display-message -p -t =busy: '#{pane_id}')
 run 0 snapshot > "$dir/busy"
 pin=$(jq -r --argjson pane "${pane#%}" '.panes[] | select(.pin.pane == $pane).pin | "\(.server).\(.started).\(.session).\(.window).\(.pane).\(.pid)"' "$dir/busy")
 : > "$dir/requests"; : > "$dir/looks"; echo 0 > "$dir/cuts"
-python3 - "$kovan" "$one" "$pin" "$dir/cuts" <<'VIEW' || fail "the view ended by itself"
+python3 - "$kovan" "$one" "$pin" "$dir/cuts" "$dir/looks" <<'VIEW' || fail "the view ended by itself"
 import os, pty, select, subprocess, sys, time
-kovan, socket, pin, cuts = sys.argv[1:]
+kovan, socket, pin, cuts, looks = sys.argv[1:]
 master, slave = pty.openpty()
 view = subprocess.Popen([kovan, "-S", socket, "machine-join", pin, "--interactive", "--own-window"], stdin=slave, stdout=slave,
                         stderr=subprocess.PIPE)
 os.close(slave)
-end, next_cut = time.monotonic() + 4, time.monotonic() + 1
-while time.monotonic() < end and view.poll() is None:
+# Four seconds, and as long as it takes on a busy computer until eight looks were cut.
+start = time.monotonic()
+next_cut = start + 1
+def enough():
+    with open(looks) as file:
+        return time.monotonic() > start + 4 and sum(1 for _ in file) >= 8
+while not enough() and time.monotonic() < start + 40 and view.poll() is None:
     if select.select([master], [], [], 0.05)[0]:
         try:
             if not os.read(master, 65536):
