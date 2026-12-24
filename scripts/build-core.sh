@@ -46,7 +46,9 @@ fi
     # Git does not preserve release archive timestamps. Always use the
     # shipped configure inputs; a C-only build needs no maintainer Automake.
     make -j "${JOBS:-2}" -o "$base/vendor/tmux/aclocal.m4" \
-        -o "$base/vendor/tmux/configure" -o "$base/vendor/tmux/Makefile.in" tmux
+        -o "$base/vendor/tmux/configure" -o "$base/vendor/tmux/Makefile.in" -o "$base/vendor/tmux/cmd-parse.c" tmux
+    # The parser is the shipped one, too. Made anew by the bison of this computer it would be another program.
+    [[ ! -e cmd-parse.c ]] || { echo "The build made a parser of its own" >&2; exit 1; }
 )
 # Intended hard stop: a toolchain that leaves a symlink or a hard-linked file (for example a
 # compiler cache in hard-link mode) fails the build before the core is copied out.
