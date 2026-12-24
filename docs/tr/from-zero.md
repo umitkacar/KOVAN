@@ -101,7 +101,7 @@ kovan --version
 kovan demo
 ```
 
-İlk satır `kovan 0.9.0-alpha.7` yanıtını verir. İkincisi hesap ve internet istemeden üç terminalli bir örnek açar. Çıkmak için <kbd>Ctrl</kbd> + <kbd>b</kbd>, sonra <kbd>d</kbd>.
+İlk satır `kovan 0.9.0-alpha.8` yanıtını verir. İkincisi hesap ve internet istemeden üç terminalli bir örnek açar. Çıkmak için <kbd>Ctrl</kbd> + <kbd>b</kbd>, sonra <kbd>d</kbd>.
 
 ## 5. İlk ajanınız
 

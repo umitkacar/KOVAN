@@ -69,7 +69,7 @@ macOS'ta sekmeler, bölmeler ve Toolbelt görünümleri için isteğe bağlı [i
 curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh | sh
 ```
 
-[Kurulum betiği](install.sh) önce gerekenleri denetler, sonra sabitlenmiş **0.9.0-alpha.7** kaynağını indirir, SHA-256 değerini doğrular, KOVAN ile tmux'u derler ve `doctor --smoke` çalıştırır. Yazdırdığı **Verified installation** yolunu kullanın. Varsayılan yerde eski bir kurulum varsa yenisi onun yanına kurulur, var olan komutunuz değişmez.
+[Kurulum betiği](install.sh) önce gerekenleri denetler, sonra sabitlenmiş **0.9.0-alpha.8** kaynağını indirir, SHA-256 değerini doğrular, KOVAN ile tmux'u derler ve `doctor --smoke` çalıştırır. Yazdırdığı **Verified installation** yolunu kullanın. Varsayılan yerde eski bir kurulum varsa yenisi onun yanına kurulur, var olan komutunuz değişmez.
 
 Kabuk ayarlarınıza dokunmaz. Komutun yerini bir kez söyleyin, yeni bir terminal açın ve başlayın:
 
