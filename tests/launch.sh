@@ -12,7 +12,8 @@ task='Check the draft $HOME with spaces'
 mkdir "$root/project files"
 cleanup() {
     if [[ -S "$display" ]]; then tmux -S "$display" kill-session -t '=view' 2>/dev/null || true; fi
-    if [[ -n ${session:-} && $session == task-* ]]; then tmux -L kovan kill-session -t "=$session" || true; fi
+    # The server is this test's own (TMUX_TMPDIR above). Also after a failure nothing of it stays behind.
+    tmux -L kovan kill-server 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'echo "Launch failed at $LINENO" >&2' ERR
