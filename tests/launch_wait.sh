@@ -90,6 +90,8 @@ out=$("$bin" launch shell "$root/work" 'Look around' --yes --wait --json </dev/n
 is '.outcome=="begun" and .agent=="shell"'
 text=$("$bin" launch shell "$root/work" 'Look around' --yes --wait </dev/null 2>/dev/null)
 [[ $text == *'the shell is there. Open: kovan start task-'* ]] || fail "$text"
+text=$(KOVAN_LANGUAGE=tr "$bin" launch shell "$root/work" 'Look around' --yes --wait </dev/null 2>/dev/null)
+[[ $text == *'kabuk hazır. Açmak için: kovan start task-'* ]] || fail "in Turkish: $text"
 
 # A person who says no at the preview: nothing starts, and it is not the code of a beginning.
 before=$(sessions)

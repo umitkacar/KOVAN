@@ -344,10 +344,7 @@ pub(super) fn run(agent: &str, dir: &str, title: &str, flags: &[&str]) -> io::Re
         // Under the lock, so that two scripts cannot both find the folder free.
         let notice = sharing(&mux, &folder);
         if !notice.is_empty() {
-            eprintln!(
-                "Nothing was started: {}\nAdd --shared to start all the same.",
-                notice.trim()
-            );
+            eprintln!("{}", fill(Msg::LaunchTaken.text(lang), &[notice.trim()]));
             return Ok(NOTHING);
         }
     }
@@ -496,20 +493,24 @@ fn confirm(mux: &Mux, new: &New<'_>, asked: &Asked) -> io::Result<u8> {
         );
         return Ok(how.code());
     }
-    let open = format!("kovan start {name}");
+    let (open, at) = (format!("kovan start {name}"), format!("{name} {pane}"));
+    let lang = Lang::from_env();
+    let say = |text: Msg, values: &[&str]| fill(text.text(lang), values);
     match how {
-        Outcome::Begun if *agent == "shell" => println!("{name} {pane}: the shell is there. Open: {open}"),
-        Outcome::Begun => println!("{name} {pane}: {agent} has begun. Open: {open}"),
+        Outcome::Begun if *agent == "shell" => {
+            println!("{}", say(Msg::LaunchShellBegun, &[&at, &open]));
+        }
+        Outcome::Begun => println!("{}", say(Msg::LaunchBegun, &[&at, agent, &open])),
         Outcome::NeedsYou => {
-            println!("{name} {pane}: {agent} asks something first. Answer there: {open}");
+            println!("{}", say(Msg::LaunchNeedsYou, &[&at, agent, &open]));
             if let Some(question) = question {
-                println!("  She asks: \"{}\"", clean(&question.title));
+                println!("{}", say(Msg::LaunchAsks, &[&clean(&question.title)]));
             }
         }
-        Outcome::Ended => eprintln!("{agent} ended before she began: {last}"),
-        Outcome::NotKnown => eprintln!(
-            "{name} {pane}: not known in time whether {agent} has begun (last seen: {state}). She goes on. Look: {open}"
-        ),
+        Outcome::Ended => eprintln!("{}", say(Msg::LaunchEnded, &[agent, &last])),
+        Outcome::NotKnown => {
+            eprintln!("{}", say(Msg::LaunchNotKnown, &[&at, agent, &state, &open]));
+        }
     }
     Ok(how.code())
 }
