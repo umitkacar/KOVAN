@@ -33,7 +33,8 @@ fi
         ./configure.nolink --srcdir="$base/vendor/tmux" --disable-jemalloc --disable-utf8proc
         notice="$event/LICENSE"
     else
-        libdir=$(pkg-config --variable=libdir libevent_core)
+        libdir=$(pkg-config --variable=libdir libevent_core) ||
+            { echo "Missing libevent_core or pkg-config. On Ubuntu install libevent-dev and pkg-config." >&2; exit 1; }
         export LIBEVENT_CORE_LIBS="$libdir/libevent_core.a"
         ./configure.nolink --srcdir="$base/vendor/tmux"
         notice=/usr/share/doc/libevent-core-2.1-7t64/copyright
