@@ -873,6 +873,13 @@ pub(crate) fn run_with_agents(
             _ => {}
         }
         if dirty {
+            // crossterm drops a change of size that arrives together with a key, and nobody tells it again.
+            let (w, h) = terminal::size()?;
+            if (layout.width, layout.height) != (w.into(), h.into()) {
+                let _ = wake.try_send(());
+                layout = rail.layout(w, h, zoom::available());
+                last.clear();
+            }
             frame.clear();
             rail.draw(&mut frame, layout)?;
             if frame != last {

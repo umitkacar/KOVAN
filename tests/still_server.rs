@@ -149,6 +149,19 @@ impl Desk {
         self.eventually_in("early", what, |_| done());
     }
 
+    /// Waits without a key: a key would make the view draw again.
+    fn until(&self, screen: &str, what: &str, done: impl Fn(&str) -> bool) {
+        let end = Instant::now() + Duration::from_secs(12);
+        loop {
+            let shown = self.shown(screen);
+            if done(&shown) {
+                return;
+            }
+            assert!(Instant::now() < end, "no {what}:\n{shown}");
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn fresh(&self, window: &str) -> bool {
         self.row(window).is_some_and(|row| !row.contains("STALE"))
     }
@@ -328,4 +341,48 @@ fn a_desk_beside_a_server_that_stands_still_keeps_its_rows_and_ends_with_q() {
         assert!(Instant::now() < end, "q does not end the desk");
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// While the rail waits for an answer, somebody presses a key and the window grows: it finds both at once.
+#[test]
+fn a_rail_sees_that_its_window_has_grown_when_a_key_comes_with_it() {
+    let Some(mut desk) = Desk::start() else {
+        return;
+    };
+    for (session, window) in [("quiet", "stands-still"), ("second", "beside-it")] {
+        let new = ["new-session", "-d", "-s", session, "-n", window, "/bin/cat"];
+        desk.tmux("kovan", &new);
+    }
+    desk.tmux("screen", &["new-session", "-d", "-s", "beside", "/bin/cat"]);
+    let args = ["-L", "kovan", "-t", "quiet", "desk", "--interactive"];
+    desk.run("desk", &args);
+    // The last row of the rail holds its keys.
+    let fills = |rows: usize| {
+        move |shown: &str| {
+            let last = shown.lines().nth(rows - 1);
+            last.and_then(|line| line.split_once('│'))
+                .is_some_and(|(rail, _)| !rail.trim().is_empty())
+        }
+    };
+    desk.until("desk", "list", |shown| {
+        shown.contains("beside-it") && fills(24)(shown)
+    });
+    let pid = ["display-message", "-p", "-t", "=quiet:", "#{pid}"];
+    let pid = desk.tmux("kovan", &pid);
+    desk.press("desk", &["F9"]);
+    desk.press("desk", &["/"]);
+    desk.press("desk", &["-l", "beside-it"]);
+    desk.until("desk", "search", |shown| shown.contains("/ beside-it"));
+
+    desk.signal("-STOP", &pid);
+    desk.stopped = Some(pid);
+    // The opening waits three seconds for this server. The key comes first, then the size.
+    desk.press("desk", &["Enter"]);
+    thread::sleep(Duration::from_millis(500));
+    desk.press("desk", &["BSpace"]);
+    thread::sleep(Duration::from_millis(300));
+    let grow = ["resize-window", "-t", "=desk:", "-x", "100", "-y", "34"];
+    desk.tmux("screen", &grow);
+    thread::sleep(Duration::from_secs(3));
+    desk.until("desk", "rail as high as its window", fills(34));
 }
