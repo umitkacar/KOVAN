@@ -196,7 +196,7 @@ kovan -L kovan -t studio save-workspace before-review
 kovan -L kovan recover-workspace before-review recovered
 ```
 
-Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları yeni kabuklara geri yükler. Ajanları siz yeniden açarsınız. Çalışan işlemler, konuşmalar ve kaydedilmemiş değişiklikler kayıt noktasında yer almaz. [Kurtarma rehberi](docs/workspace-recovery.md)
+Kayıt noktası düzeni, klasörleri, etiketleri ve elle seçilmiş sütunları yeni kabuklara geri yükler. Claude Code ya da Codex çalışan panelleri, yeniden açmak için yazacağınız satırla birlikte gösterir; ajanı siz açarsınız. Çalışan işlemler, konuşmalar ve kaydedilmemiş değişiklikler kayıt noktasında yer almaz. [Kurtarma rehberi](docs/workspace-recovery.md)
 
 <details>
 <summary><b>Home, görev panosu ve terminal mimarisi</b></summary>

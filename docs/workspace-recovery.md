@@ -53,7 +53,7 @@ kovan -L kovan start --detach studio
 kovan -L kovan -t studio save-workspace before-review
 ```
 
-KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout.
+KOVAN stores a private JSON file under `$XDG_STATE_HOME/kovan`, falling back to `~/.local/state/kovan`. It stores directory paths, window names and indices, pane layout and selection, sidebar presence, task labels and manual lanes. The file is plaintext. A second small file beside it, `workspace-v1-NAME.agents`, says in which panes Claude Code or Codex ran and whether another one of its kind sat in the same folder. It holds nothing of a command line, a session number or a conversation. A save refuses to overwrite an existing checkpoint. Use a new name after changing the layout.
 
 ## Automatic checkpoint
 
@@ -109,7 +109,7 @@ kovan checkpoints
 kovan checkpoints --clean
 ```
 
-The first command counts automatic files, including partial writes. The
+The first command counts automatic files, including partial writes and the small files beside the checkpoints. The
 second previews the eligible subset. To remove that subset, explicitly run
 `kovan checkpoints --clean --apply`. The command checks eligibility again
 on each invocation, so the count can change between preview and removal.
@@ -134,7 +134,23 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen agents yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
+Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen [agents](#get-an-agent-back) yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
+
+### Get an agent back
+
+Recovery starts no agent and types nothing. It names the panes where one ran, each with a line for you to type in that pane:
+
+```text
+Agents that sat here. None was started. To get one back, type its line in its pane:
+  %3  0:api  /home/you/work/api
+      claude --continue    the last conversation in this folder
+  %6  1:infra  /home/you/work/infra
+      codex resume --last  the last conversation in this folder
+```
+
+Both programs keep their conversations by folder, and both lines take the **last** one of the folder, also one that you had elsewhere after the save. When more than one agent of a kind sat in a folder, in this session or in another one of the server, the line opens the program's own list instead, so that two panes do not go on with the same conversation. A folder that is gone gets no line. An agent goes on with your present settings and permissions, and may use credits.
+
+The names come from the small file beside the checkpoint. Without it, or when it belongs to another save, recovery works as before and names nobody. An older KOVAN ignores the file and leaves it lying when it removes a checkpoint; `kovan checkpoints --clean` of this version finds it.
 
 The checkpoint format targets the bundled tmux 3.8a layout. Use at most 64 windows and 32 work panes per window with one optional leftmost sidebar. The file limit is 4 MiB. The current tests cover tiled panes. Floating panes and linked windows have no fidelity guarantee.
 

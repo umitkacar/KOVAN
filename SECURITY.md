@@ -9,7 +9,7 @@ Coordinate with the maintainer privately before publishing details that could pu
 ## Checkpoint privacy
 
 Layout checkpoints contain plaintext directory paths, window names and task
-labels. Keep the state directory private to your account and local to one
+labels. A small file beside each one says which panes ran Claude Code or Codex. Keep the state directory private to your account and local to one
 machine. A server on another machine or in a different PID namespace can
 appear stopped to the local cleanup command. Do not apply it to shared state.
 Set `KOVAN_CHECKPOINTS=off` before starting a sidebar to disable automatic
