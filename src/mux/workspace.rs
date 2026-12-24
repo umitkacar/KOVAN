@@ -354,6 +354,26 @@ fn validate(windows: &[Window]) -> io::Result<()> {
     Ok(())
 }
 
+const CUT: &str = "tmux did not answer to its end";
+
+/// One row of `format` for each pane of a session. tmux works at a format for 100 ms; after that every part that it has to work
+/// out, `#{?…}` and `#{s/…}`, comes back empty, with success and without a word. That happens on an overloaded computer, when a
+/// checkpoint matters most. So each row ends in such a part itself: without it the answer is asked for again, and then refused.
+fn pane_rows(mux: &Mux, sid: &str, format: &str) -> io::Result<Vec<String>> {
+    const MARK: &str = "~whole~";
+    let format = format!("{format}#{{?pid,{MARK},}}");
+    for _ in 0..3 {
+        let raw = mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", &format])?;
+        let whole = |row: &str| row.strip_suffix(MARK).map(str::to_owned);
+        // A session always has a pane: no row at all is an answer that was cut to nothing.
+        let rows: Option<Vec<_>> = raw.lines().map(whole).collect();
+        if let Some(rows) = rows.filter(|rows| !rows.is_empty()) {
+            return Ok(rows);
+        }
+    }
+    Err(io::Error::other(CUT))
+}
+
 /// The session's windows as a validated checkpoint document.
 fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
     let target = mux
@@ -370,14 +390,15 @@ fn snapshot(mux: &Mux) -> io::Result<(usize, Vec<u8>)> {
         "#{s/[\x01-\x1f]+/\x7f/:pane_start_path}}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-task}\x1f",
         "#{s/[\x01-\x1f\x7f]+/ /:@kovan-lane}\x1f#{s/[\x01-\x1f\x7f]+/ /:@kovan-name}\x1f#{pane_active}"
     );
-    let raw = mux.query(&["-N", "list-panes", "-s", "-t", target, "-F", format])?;
     let mut windows: Vec<Window> = vec![];
-    for row in raw.lines() {
+    for row in pane_rows(mux, target, format)? {
         let cols: Vec<_> = row.split('\x1f').collect();
         let [idx, current, title, layout, side, dir, task, lane, label, active] = cols.as_slice()
         else {
             return Err(io::Error::other("unsupported pane metadata"));
         };
+        // A pane always began somewhere. Never write the root over the folder that is known.
+        require(!dir.is_empty(), CUT)?;
         let index = idx
             .parse::<u32>()
             .map_err(|_| io::Error::other("invalid window index"))?;
@@ -694,8 +715,8 @@ pub(super) fn switched_off(mux: &Mux, pane: &str) {
 /// `None` without a sidebar.
 fn first_sidebar(mux: &Mux, sid: &str) -> io::Result<Option<String>> {
     let format = format!("#{{?@kovan-sidebar,1,0}}#{{{UNSAVED}}}");
-    let panes = mux.query(&["-N", "list-panes", "-s", "-t", sid, "-F", &format])?;
-    let first = panes.lines().find_map(|row| row.strip_prefix('1'));
+    let panes = pane_rows(mux, sid, &format)?;
+    let first = panes.iter().find_map(|row| row.strip_prefix('1'));
     Ok(first.map(str::to_owned))
 }
 
@@ -722,7 +743,7 @@ pub(super) fn saved(mux: &Mux) -> io::Result<()> {
     for (sid, session) in sessions.lines().filter_map(|row| row.split_once(' ')) {
         let instance = Instance::of(mux, sid)
             .ok_or_else(|| io::Error::other("could not identify the server"))?;
-        let writer = first_sidebar(mux, sid)?;
+        let writer = first_sidebar(mux, sid);
         let file = path(&instance.server, &instance.name(session));
         let last = file
             .as_ref()
@@ -730,8 +751,9 @@ pub(super) fn saved(mux: &Mux) -> io::Result<()> {
             .and_then(|file| fs::symlink_metadata(file).ok()?.modified().ok())
             .map(|time| ago(time.elapsed().unwrap_or_default()));
         let now = match (writer, file) {
-            (None, _) => "NOT SAVED: no sidebar is open in it".to_owned(),
-            (Some(reason), _) if !reason.is_empty() => {
+            (Err(fault), _) => format!("unknown: {fault}"),
+            (Ok(None), _) => "NOT SAVED: no sidebar is open in it".to_owned(),
+            (Ok(Some(reason)), _) if !reason.is_empty() => {
                 format!("NOT SAVED: {}", super::clean(&reason))
             }
             (_, Err(fault)) => format!("NOT SAVED: {fault}"),
