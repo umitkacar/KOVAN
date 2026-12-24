@@ -15,6 +15,7 @@
 - **Hooks work on macOS, too.** `kovan hook` finds its agent there and records its events, `kovan timeline` shows them, and `snapshot` counts the programs of an open tool and their processor time. Before, nothing was recorded on a Mac.
 - **An agent behind a shell is seen on macOS, too.** A window opened with `sh -c 'claude; …'` was a plain terminal there. The rules are those of Linux: one agent, in the same foreground job.
 - **One agent in one terminal, on macOS, too.** `machine-join PIN --interactive --own-window` opens there with every flag and ends when its agent ends. `kovan snapshot` names the agent process on macOS, and `snapshot --views` lists the open views. `kovan timeline` still needs Linux and says so.
+- **Home in a narrow window names each pane.** In 40 columns the list showed the workspace and the program, and the name of the pane was cut away. Now the program makes room, and a long workspace is shortened first.
 - **An arrow key stays an arrow key under load.** When the computer came back late, the live view could take an arrow for Escape, which stops an agent, and two letters, although the rest of the key lay there already.
 - **Open another machine after one has gone.** When the server behind the open terminal of `kovan desk --machines` ended, Enter on any other row did nothing until the desk was opened anew.
 - **Several routes to one computer.** The machine guide shows one line of SSH configuration with which SSH refuses an alias that leads to another computer. [Routes](docs/machines.md#prefer-ethernet-then-wi-fi-then-tailscale)
