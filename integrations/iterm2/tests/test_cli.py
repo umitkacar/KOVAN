@@ -249,5 +249,32 @@ class Cli(unittest.TestCase):
         return sorted((p["id"], p["state"]) for p in panes)
 
 
+class ASlowKovan(unittest.TestCase):
+    def test_no_answer_in_time_is_a_sentence_and_not_a_traceback(self):
+        import contextlib
+        import io
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        from kovan_iterm2 import cli
+        real = subprocess.run
+        with tempfile.TemporaryDirectory() as base:
+            slow = Path(base) / "kovan"
+            slow.write_text("#!/bin/sh\nexec sleep 20\n")
+            os.chmod(slow, 0o755)
+            subprocess.run = lambda *a, **k: real(*a, **{**k, "timeout": 0.2})     # the real child, a shorter wait
+            try:
+                for argv, word in ((["roster"], "did not answer"), (["check-up"], "did not answer"),
+                                   (["transfer", "f", "a", "b", "--id", "r1", "--note", "n"], "may have been stored")):
+                    err = io.StringIO()
+                    with self.subTest(verb=argv[0]), contextlib.redirect_stderr(err):
+                        self.assertEqual(cli.main(["--kovan", str(slow), *argv]), 1)
+                        self.assertIn(word, err.getvalue())
+            finally:
+                subprocess.run = real
+
+
 if __name__ == "__main__":
     unittest.main()

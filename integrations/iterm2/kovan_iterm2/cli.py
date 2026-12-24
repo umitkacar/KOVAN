@@ -428,6 +428,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise UsageError("demo always uses server kovan-demo and session demo")
             return start_like(g, [kovan, "demo", "--detach"], DEMO_SERVER, DEMO_SESSION, rest)
         raise UsageError(f"unknown verb {verb}")
+    except subprocess.TimeoutExpired as exc:
+        more = " It may have been stored: look at the destination's inbox before you send it again." if verb == "transfer" else ""
+        print(f"kovan-iterm2: KOVAN did not answer within {exc.timeout:g} seconds.{more}", file=sys.stderr)
+        return 1
     except (UsageError, cl.LinkError) as exc:
         print(f"kovan-iterm2: {exc}", file=sys.stderr)
         return 2
