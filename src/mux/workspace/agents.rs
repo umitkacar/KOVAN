@@ -33,6 +33,9 @@ struct Sheet {
     /// Where an automatic save was made. A KOVAN of before does not write it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     made: Option<Made>,
+    /// The session as it is called. The name of the file holds a long one only cut, with a number behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<String>,
 }
 
 /// Where a recovered pane is now, and the folder that it had when it was saved.
@@ -78,6 +81,7 @@ pub(super) fn write(
     layout: &[u8],
     seats: Vec<Seat>,
     made: Option<Made>,
+    session: Option<&str>,
 ) -> io::Result<()> {
     let place = beside(checkpoint);
     if seats.is_empty() && made.is_none() {
@@ -90,6 +94,7 @@ pub(super) fn write(
         layout: mark(layout),
         agents: seats,
         made,
+        session: session.map(str::to_owned),
     })?;
     if fs::symlink_metadata(&place).is_ok_and(|meta| meta.is_file())
         && fs::read(&place).is_ok_and(|bytes| bytes == data)
@@ -123,6 +128,11 @@ pub(super) fn made(checkpoint: &Path, layout: &[u8]) -> Option<Made> {
     sheet(checkpoint, layout)?.made
 }
 
+/// What the session of exactly this layout is called, when the file says so.
+pub(super) fn session(checkpoint: &Path, layout: &[u8]) -> Option<String> {
+    sheet(checkpoint, layout)?.session
+}
+
 fn sheet(checkpoint: &Path, layout: &[u8]) -> Option<Sheet> {
     let place = beside(checkpoint);
     let private = fs::symlink_metadata(&place).is_ok_and(|meta| {
@@ -140,15 +150,47 @@ fn sheet(checkpoint: &Path, layout: &[u8]) -> Option<Sheet> {
 const LAST: &str = "the last conversation in this folder";
 const MANY: &str = "more than one sat in this folder, choose from its list";
 
-/// One entry for each agent: where it sat, and the fixed line that gets a conversation back in that pane. The line never holds
-/// a folder or a name: it is typed in a pane that is in the folder already.
-pub(super) fn offers(seats: &[Seat], place: impl Fn(u32, usize) -> Option<Place>) -> Vec<String> {
+/// Where an agent sat, and the fixed line that gets a conversation back in that pane. The line never holds a folder or a name:
+/// it is typed in a pane that is in the folder already. It is empty where there is none.
+pub(super) struct Offer {
+    pub at: Place,
+    pub agent: &'static str,
+    pub line: &'static str,
+    pub why: &'static str,
+}
+
+impl std::fmt::Display for Offer {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let Self {
+            at,
+            agent,
+            line,
+            why,
+        } = self;
+        let head = format!("{}  {}  {}", at.id, at.window, at.folder);
+        let head = crate::mux::clean(&head);
+        if line.is_empty() {
+            write!(f, "  {head}\n      {agent} {why}")
+        } else {
+            write!(f, "  {head}\n      {line:<20} {why}")
+        }
+    }
+}
+
+/// The seats that count: one for each pane, and only the agents that KOVAN knows.
+pub(super) fn known_seats(seats: &[Seat]) -> impl Iterator<Item = (&Seat, &'static str)> {
     let mut seen = HashSet::new();
     seats
         .iter()
-        .filter(|seat| seen.insert((seat.window, seat.pane)))
-        .filter_map(|seat| {
-            let (agent, at) = (known(&seat.agent)?, place(seat.window, seat.pane)?);
+        .filter(move |seat| seen.insert((seat.window, seat.pane)))
+        .filter_map(|seat| Some((seat, known(&seat.agent)?)))
+}
+
+/// One entry for each agent that has a place.
+pub(super) fn offers(seats: &[Seat], place: impl Fn(u32, usize) -> Option<Place>) -> Vec<Offer> {
+    known_seats(seats)
+        .filter_map(|(seat, agent)| {
+            let at = place(seat.window, seat.pane)?;
             let (line, why) = if at.gone {
                 (
                     "",
@@ -162,12 +204,11 @@ pub(super) fn offers(seats: &[Seat], place: impl Fn(u32, usize) -> Option<Place>
                     (_, false) => ("codex resume", MANY),
                 }
             };
-            let head = format!("{}  {}  {}", at.id, at.window, at.folder);
-            let head = crate::mux::clean(&head);
-            Some(if line.is_empty() {
-                format!("  {head}\n      {agent} {why}")
-            } else {
-                format!("  {head}\n      {line:<20} {why}")
+            Some(Offer {
+                at,
+                agent,
+                line,
+                why,
             })
         })
         .collect()
@@ -227,7 +268,8 @@ mod tests {
             ),
         ] {
             let rows = offers(&[seat], |_, _| at(folder));
-            let row = rows[0].lines().nth(1).unwrap().trim();
+            let row = rows[0].to_string();
+            let row = row.lines().nth(1).unwrap().trim();
             assert!(row.starts_with(line), "{row:?}");
         }
     }
@@ -273,6 +315,7 @@ mod tests {
         let [row] = &offers(&[seat(0, 0, "claude")], |_, _| at(folder))[..] else {
             panic!()
         };
+        let row = row.to_string();
         assert_eq!(row.lines().count(), 2, "{row:?}");
         assert!(!row.contains(['\u{1b}', '\u{202e}']), "{row:?}");
         assert!(!row.lines().nth(1).unwrap().contains("touch"), "{row:?}");
@@ -285,7 +328,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let checkpoint = dir.join("workspace-v1-a.json");
         fs::write(&checkpoint, b"one").unwrap();
-        write(&checkpoint, b"one", vec![seat(2, 1, "codex")], None).unwrap();
+        write(&checkpoint, b"one", vec![seat(2, 1, "codex")], None, None).unwrap();
         let place = beside(&checkpoint);
         assert_eq!(
             fs::metadata(&place).unwrap().permissions().mode() & 0o777,
@@ -299,17 +342,24 @@ mod tests {
         fs::write(&place, b"{\"layout\":").unwrap();
         assert!(read(&checkpoint, b"one").is_empty());
         // The last agent has left: no file, and that is no error the second time either.
-        write(&checkpoint, b"one", vec![], None).unwrap();
-        write(&checkpoint, b"one", vec![], None).unwrap();
+        write(&checkpoint, b"one", vec![], None, None).unwrap();
+        write(&checkpoint, b"one", vec![], None, None).unwrap();
         assert!(!place.exists());
         // An automatic save says where it was made, also without an agent. One of an older KOVAN does not.
-        write(&checkpoint, b"one", vec![], super::super::made::here()).unwrap();
+        write(
+            &checkpoint,
+            b"one",
+            vec![],
+            super::super::made::here(),
+            Some("one"),
+        )
+        .unwrap();
         assert_eq!(made(&checkpoint, b"one"), super::super::made::here());
         assert!(made(&checkpoint, b"two").is_none() && read(&checkpoint, b"one").is_empty());
         let old = format!("{{\"layout\":\"{}\",\"agents\":[]}}", mark(b"one"));
         fs::write(&place, old).unwrap();
         assert!(made(&checkpoint, b"one").is_none());
-        write(&checkpoint, b"one", vec![seat(0, 0, "claude")], None).unwrap();
+        write(&checkpoint, b"one", vec![seat(0, 0, "claude")], None, None).unwrap();
         forget(&checkpoint).unwrap();
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(&dir).unwrap();

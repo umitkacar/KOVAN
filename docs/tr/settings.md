@@ -35,6 +35,7 @@ KOVAN'ın size ait tek bir küçük dosyası vardır; orada [neler yapabileceği
 | --- | --- | --- |
 | `XDG_STATE_HOME` | `~/.local/state` | `kovan/`: devir defteri, kayıt noktaları, Flow'un adımları ve üstlenmeleri, açık görünümlerin listesi. Tam yol olmalıdır, değilse yok sayılır |
 | `XDG_RUNTIME_DIR` | `~/.cache` | `kovan/`: iki başlatma birbirine girmesin diye kilit yerine geçen boş klasörler. Tam yol olmalıdır, değilse yok sayılır |
+| `TMUX_TMPDIR` | `/tmp` | tmux'un bir ayarı: soketlerinin klasörü, `tmux-UID/AD`. KOVAN onu yalnız `-L AD` ile verilen `kept --json` için okur; orada hiçbir sunucuya sorulmaz |
 
 ## Kurarken ya da derlerken
 

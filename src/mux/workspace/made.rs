@@ -11,6 +11,20 @@ pub(super) struct Made {
     boot: String,
 }
 
+/// Why a kept layout is not offered.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Why {
+    /// The number of its server is in use: it lives, or somebody else has the number now.
+    Running,
+    /// Kept on another computer that has the same home folder.
+    Elsewhere,
+    /// An older KOVAN kept it, or this system does not say which computer it is.
+    Unknown,
+    /// It cannot be read, or a recovery would refuse it.
+    Unreadable,
+}
+
 /// None where the system does not say it. Nothing is proven then.
 pub(super) fn here() -> Option<Made> {
     static HERE: OnceLock<Option<Made>> = OnceLock::new();
@@ -27,8 +41,14 @@ pub(super) fn here() -> Option<Made> {
 impl Made {
     /// Whether a server that was alive when this was written has ended. `running` is asked about its number, and only where
     /// that number means something: on the same computer, in the same run.
-    pub(super) fn ended(&self, here: &Self, running: impl FnOnce() -> bool) -> bool {
-        self.computer == here.computer && (self.boot != here.boot || !running())
+    pub(super) fn ended(&self, here: &Self, running: impl FnOnce() -> bool) -> Result<(), Why> {
+        if self.computer != here.computer {
+            Err(Why::Elsewhere)
+        } else if self.boot == here.boot && running() {
+            Err(Why::Running)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -80,12 +100,13 @@ mod tests {
     #[test]
     fn a_server_has_ended_only_where_it_can_be_known() {
         let here = made("a", "2");
-        assert!(made("a", "2").ended(&here, || false));
-        assert!(!made("a", "2").ended(&here, || true));
+        assert_eq!(made("a", "2").ended(&here, || false), Ok(()));
+        assert_eq!(made("a", "2").ended(&here, || true), Err(Why::Running));
         // The computer has started again. Its small numbers are in use by others soon.
-        assert!(made("a", "1").ended(&here, || true));
+        assert_eq!(made("a", "1").ended(&here, || true), Ok(()));
         // The other computer of the same home: its numbers mean nothing here.
-        assert!(!made("b", "2").ended(&here, || false));
-        assert!(!made("b", "1").ended(&here, || false));
+        for boot in ["2", "1"] {
+            assert_eq!(made("b", boot).ended(&here, || false), Err(Why::Elsewhere));
+        }
     }
 }

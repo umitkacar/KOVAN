@@ -120,6 +120,22 @@ Soru dururken açık oturum yoktur; bu yüzden kimse yanıtınızı beklemez ve 
 
 KOVAN bir çökmeyi, sizin istediğiniz bir kapanıştan ayıramaz: son kabuğu kapatan kişiye de sorar. Yalnızca başlattığınız oturum için, yalnızca bu soketin son sunucusu için ve yalnızca o sunucunun sona erdiği kanıtlanmışsa sorar: süreci yoktur ya da bu bilgisayar o zamandan beri yeniden başlatılmıştır. Öteki bütün durumlarda sormaz, komutu eskisi gibi yazar: sürecin numarası kullanımdaysa, düzen ev klasörünüzü paylaşan başka bir bilgisayarda saklandıysa ya da onu eski bir KOVAN sakladıysa. Tek bir imajdan çoğaltılmış ve makine numarası aynı kalmış bilgisayarlar burada tek bilgisayar gibi görünür; her birine kendi numarasını verin. Çıktı bir boruya gidiyorsa ya da `--detach` kullanılıyorsa soru sorulmaz. Bir adım başarısız olursa ad boş kalır, saklanan düzen olduğu gibi durur ve o ana kadar kurulan kısım `recovered-NUMBER` adlı bir oturumda bulunur.
 
+### Aynı soru, bir program için
+
+`kovan start` yerine bir pencere de sorabilir. Bu komut sunucu başlatmaz, hiçbir şeyi silmez ve klasörlerin hiçbirine bakmaz:
+
+```sh
+kovan -L kovan kept --json
+```
+
+Bu soketin daha önceki sunucularından kalan ve kimsenin geri getirmediği her oturumu söyler; aynı adlı oturumlardan yalnız sonuncusunu. `last`, son sunucudakiler için `true` olur. `why` boşsa (`null`) düzen geri gelebilir. Değilse nedenini söyler: `running` (o sunucunun numarası kullanımda), `elsewhere` (başka bir bilgisayarda saklanmış), `unknown` (daha eski bir KOVAN saklamış) ya da `unreadable` (okunamıyor). Kişi evet derse:
+
+```sh
+kovan -L kovan recover-workspace auto-1a2b3c4d-1766000000-4242-main main --json
+```
+
+Cevapta her panel için `kovan snapshot` çıktısındaki `pin`, düzendeki yeri, klasörünün durup durmadığı ve ajanını geri getiren satır vardır. `"done":false` ise o adda bir oturum zaten açıktır: ona dokunulmaz, hiçbir şey kurulmaz. Alanların tam listesi [İngilizce sayfada](../workspace-recovery.md#the-same-question-for-a-program).
+
 ## Sunucuyu kaybettikten sonra kurtarma
 
 Elle ya da başka bir adla:

@@ -63,6 +63,7 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/unsaved.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/cut_save.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/resume_offer.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/kept.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_shared.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_wait.sh

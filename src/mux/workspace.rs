@@ -1,7 +1,9 @@
 //! Private layout checkpoints. Restore directories and metadata, never commands or transcripts.
 mod agents;
+mod data;
 mod last;
 mod made;
+pub(super) use data::{kept as kept_data, recover as recover_data};
 pub(super) use last::Answer;
 
 use super::{journal, session_name, valid_id, Mux};
@@ -24,6 +26,8 @@ const AUTO_EVERY: Duration = Duration::from_secs(30);
 const AUTO_KEEP: usize = 3;
 const AUTO_KEEP_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const PARTIAL_KEEP_AGE: Duration = Duration::from_secs(3600);
+/// The names of checkpoints, each with its age.
+type Checkpoints = Vec<(String, Duration)>;
 /// How long a recovery waits before it counts what stayed open.
 const SETTLE: Duration = Duration::from_secs(2);
 
@@ -536,7 +540,7 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
     }
     File::open(file.parent().unwrap())?.sync_all()?;
     println!("Saved {} windows to {}", taken.windows, file.display());
-    if let Err(e) = agents::write(&file, &taken.data, taken.seats, None) {
+    if let Err(e) = agents::write(&file, &taken.data, taken.seats, None, None) {
         println!("Which agents sat there could not be noted: {e}");
     }
     Ok(())
@@ -546,6 +550,7 @@ pub(super) fn save(mux: &Mux, name: &str) -> io::Result<()> {
 /// Every name is `auto-HASH-START-PID-SESSION`: HASH is FNV-1a of the full socket path, START
 /// and PID are the server's `start_time` and `pid`. A new server of the same socket therefore
 /// never writes the file of one that stopped; no clock comparison or rename is involved.
+#[derive(Clone)]
 pub(super) struct Instance {
     server: Mux,
     prefix: String,
@@ -572,13 +577,40 @@ impl Instance {
             socket: vec!["-S".into(), socket.into()],
             anchor: Some(sid.to_owned()),
         };
-        let prefix = format!("auto-{:08x}-", fnv1a(socket.as_bytes()));
+        let prefix = Self::prefix(socket);
         let own = format!("{prefix}{start}-{pid}-");
         Some(Self {
             server,
             prefix,
             own,
         })
+    }
+
+    /// How the names of all automatic checkpoints of a socket begin.
+    fn prefix(socket: &str) -> String {
+        format!("auto-{:08x}-", fnv1a(socket.as_bytes()))
+    }
+
+    /// Whether a session of this name is kept in this checkpoint. What the file beside it says is held against its own name.
+    fn name_fits(&self, checkpoint: &str, session: &str) -> bool {
+        self.server_of(checkpoint).is_some_and(|(start, pid)| {
+            let by = Self {
+                server: self.server.clone(),
+                prefix: self.prefix.clone(),
+                own: format!("{}{start}-{pid}-", self.prefix),
+            };
+            by.name(session) == checkpoint
+        })
+    }
+
+    /// Keeps `session` as it stands now, under its own name. The sidebar does the same, but only every 30 seconds.
+    fn keep_now(&self, session: &str) -> io::Result<()> {
+        let taken = snapshot(&self.server)?;
+        let name = self.name(session);
+        let file = path(&self.server, &name)?;
+        let layout = taken.data.clone();
+        store(&mut None, &file, name, taken.data, |_| true)?;
+        agents::write(&file, &layout, taken.seats, made::here(), Some(session))
     }
 
     pub(super) fn socket(&self) -> &str {
@@ -612,7 +644,17 @@ impl Instance {
     /// file time). Checkpoints of servers beyond the AUTO_KEEP newest that are also older than
     /// AUTO_KEEP_AGE, and partial files older than an hour, are removed best-effort: one
     /// regular file at a time, only names this socket's servers write, never a directory.
-    pub(super) fn previous(&self) -> io::Result<Vec<(String, Duration)>> {
+    pub(super) fn previous(&self) -> io::Result<Checkpoints> {
+        let (names, stale) = self.earlier()?;
+        for file in stale {
+            let _ = agents::forget(&file);
+        }
+        Ok(names)
+    }
+
+    /// The checkpoints that earlier servers of this socket left, those of the newest server first, and the files that a start may
+    /// remove. This itself removes nothing.
+    fn earlier(&self) -> io::Result<(Checkpoints, Vec<PathBuf>)> {
         let dir = path(&self.server, "probe")?
             .parent()
             .map(Path::to_path_buf)
@@ -692,10 +734,7 @@ impl Instance {
                 }
             }
         }
-        for file in stale {
-            let _ = agents::forget(&file);
-        }
-        Ok(names)
+        Ok((names, stale))
     }
 
     /// The session name to checkpoint when `window` holds the session's first sidebar (one
@@ -915,7 +954,7 @@ impl AutoCheckpoint {
             instance.claimed(old)
         })?;
         // An agent comes or goes without a change of the layout. The layout is safe here, so a failure is no missed save.
-        let _ = agents::write(&file, &layout, taken.seats, made::here());
+        let _ = agents::write(&file, &layout, taken.seats, made::here(), Some(&session));
         Ok(written)
     }
 }
@@ -997,7 +1036,7 @@ fn open_panes(mux: &Mux, sid: &str) -> usize {
 
 pub(super) fn recover(mux: &Mux, name: &str, session: &str) -> io::Result<()> {
     let _lock = Mux::launch_lock()?;
-    let back = rebuild(mux, name, session, session, true)?;
+    let back = rebuild(mux, name, session, session, true, true)?;
     if back.whole && name.starts_with("auto-") {
         // #12: a recovered automatic checkpoint is retired, so later starts stop naming it.
         if agents::forget(&back.file).is_ok() {
@@ -1014,12 +1053,24 @@ struct Back {
     file: PathBuf,
     /// Each pane is in its own folder.
     whole: bool,
-    /// Something was said that a person needs: a folder that is gone, an agent that sat there.
-    to_read: bool,
+    /// What stands now is kept under its name, or KOVAN does not keep this one by itself.
+    kept: bool,
+    /// The agents that sat there, each with the line that gets it back.
+    offers: Vec<agents::Offer>,
+    /// The panes in the order of the layout: the index of the window, the place in it, the pane of now, whether its folder is gone.
+    panes: Vec<(u32, usize, String, bool)>,
 }
 
-/// Builds the checkpoint `name` as `session`; `shown` is the name that the person knows it by. The caller holds the launch lock.
-fn rebuild(mux: &Mux, name: &str, session: &str, shown: &str, own: bool) -> io::Result<Back> {
+/// Builds the checkpoint `name` as `session`; `shown` is the name that the person knows it by, and `say` whether a person reads
+/// along. The caller holds the launch lock.
+fn rebuild(
+    mux: &Mux,
+    name: &str,
+    session: &str,
+    shown: &str,
+    own: bool,
+    say: bool,
+) -> io::Result<Back> {
     session_name(session)?;
     let file = path(mux, name)?;
     let meta = fs::symlink_metadata(&file)?;
@@ -1083,11 +1134,13 @@ fn rebuild(mux: &Mux, name: &str, session: &str, shown: &str, own: bool) -> io::
             "Partial recovery in {session}. Inspect it before retrying. {e}"
         ))
     })?;
-    println!(
-        "Restored {} windows in {shown}. Shells only. Reopen agents manually.",
-        windows.len()
-    );
-    if !gone.is_empty() {
+    if say {
+        println!(
+            "Restored {} windows in {shown}. Shells only. Reopen agents manually.",
+            windows.len()
+        );
+    }
+    if say && !gone.is_empty() {
         println!("These folders are gone. Each pane opened in the nearest folder above:");
         for line in &gone {
             println!("  {line}");
@@ -1116,7 +1169,7 @@ fn rebuild(mux: &Mux, name: &str, session: &str, shown: &str, own: bool) -> io::
             folder,
         })
     });
-    if !offers.is_empty() {
+    if say && !offers.is_empty() {
         println!(
             "Agents that sat here. None was started. To get one back, type its line in its pane:"
         );
@@ -1124,10 +1177,18 @@ fn rebuild(mux: &Mux, name: &str, session: &str, shown: &str, own: bool) -> io::
             println!("{offer}");
         }
     }
+    let mut panes = vec![];
+    for (at, w) in windows.iter().enumerate() {
+        for (n, pane) in w.panes.iter().enumerate() {
+            panes.push((w.index, n, ids[at][n].clone(), folders[at][n] != pane.dir));
+        }
+    }
     Ok(Back {
         sid: sid.to_owned(),
         whole: gone.is_empty(),
-        to_read: !gone.is_empty() || !offers.is_empty(),
+        kept: true,
+        offers,
+        panes,
         file,
     })
 }

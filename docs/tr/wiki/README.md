@@ -42,4 +42,4 @@
 
 ## Bu harita nasıl doğru kalıyor?
 
-[`concepts.json`](../../wiki/concepts.json) dosyasından ve programın kendisinden üretilir: 39 komut, 15 ayar, 15 panel seçeneği, 72 modül, 66 test. Birinin kavramı yoksa ya da bir sayfa var olmayan bir şeyin adını anarsa `make check` hata verir. Adları ve en önemli sayıları betik denetler; cümleleri, o parçayı yazanlar koda karşı okudu.
+[`concepts.json`](../../wiki/concepts.json) dosyasından ve programın kendisinden üretilir: 40 komut, 16 ayar, 15 panel seçeneği, 73 modül, 67 test. Birinin kavramı yoksa ya da bir sayfa var olmayan bir şeyin adını anarsa `make check` hata verir. Adları ve en önemli sayıları betik denetler; cümleleri, o parçayı yazanlar koda karşı okudu.

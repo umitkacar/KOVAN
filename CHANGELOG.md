@@ -10,6 +10,8 @@
 - **A busy computer gets more time.** `kovan start`, `launch`, `task` and the others that make something gave up after three seconds with "tmux client timed out". They wait ten, and so do `list` and `inbox` for a person at a terminal. Views, and programs that ask, hear after three as before.
 - **A place for your settings.** `kovan settings` shows two switches, `worktrees` and `links`, what counts for each and who decides it. Both start at `forbidden`. You change them at a terminal, the owner of a computer can lock them for everybody, and nothing in a repository can turn them on. This version makes neither worktrees nor links: the switches come first. [Settings](docs/cli.md#settings)
 - **The settings have a screen.** **,** in Home opens it, in English and Turkish. It shows who decides about each switch. To forbid takes one key, to allow takes a yes. [Its keys](docs/keyboard.md#settings)
+- **A program can ask what was kept.** `kovan kept --json` names the sessions of the last server with their agents, and starts no server; `recover-workspace NAME SESSION --json` brings one back and names each pane by its pin. [For a program](docs/workspace-recovery.md#the-same-question-for-a-program)
+- **A second crash right after a recovery loses nothing.** The layout that came back was kept under a passing name for up to 30 seconds, so `kovan start` did not ask about it when the server ended again. It is kept under its own name at once now, and the older checkpoint goes only after that.
 
 ## 0.9.0-alpha.8 · distribution candidate
 

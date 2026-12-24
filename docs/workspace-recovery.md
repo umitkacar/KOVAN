@@ -146,6 +146,28 @@ While the question stands no session is open, so nobody else waits for your answ
 
 It cannot tell a crash from an end that you wanted: whoever closes the last shell is asked, too. It asks only for the session that you start, only for the last server of this socket, and only when that server is proven to have ended: its process is gone, or this computer has started again since. In all other cases it asks nothing and names the command as before: when the number of the process is in use, when the layout was kept on another computer that shares your home folder, or when an older KOVAN kept it. Computers that were copied from one image and still have the same machine number look like one computer here: give each its own. In a pipe and with `--detach` nothing is asked. If a step fails, the name is free, the kept layout is as it was, and what was built until then stands in a session `recovered-NUMBER`.
 
+### The same question for a program
+
+A window of your own can ask instead of `kovan start`. This starts no server, removes nothing and looks at none of the folders:
+
+```sh
+kovan -L kovan kept --json
+```
+
+```json
+{"format":1,"socket":"/tmp/tmux-1000/kovan","running":false,"sessions":[
+  {"checkpoint":"auto-1a2b3c4d-1766000000-4242-main","name":"main","windows":3,"panes":7,"age_s":120,"last":true,
+   "agents":[{"window":"0:api","folder":"/home/you/work/api","agent":"claude"}],"why":null}]}
+```
+
+It names every session that earlier servers of this socket had and that nobody has brought back, a session of the same name once, the latest. `last` is `true` for those of the last server. What a server that runs now (`running`) keeps itself is left out. `why` is `null` when the layout can be brought back; otherwise it is `running` (the number of that server is in use), `elsewhere` (kept on another computer), `unknown` (kept by an older KOVAN) or `unreadable`. `name` is `null` when only the shortened name of the file is left. It is given as it is, with any sign that tmux takes in a name, since the next command needs it so; clean it before you draw it. Windows and folders are cleaned. After a yes of the person:
+
+```sh
+kovan -L kovan recover-workspace auto-1a2b3c4d-1766000000-4242-main main --json
+```
+
+The layout gets its name when it stands, as with **Enter** above. The answer has one entry for each pane, with its `pin` as in `kovan snapshot`, its window and place in the layout, whether its folder is gone, and the line that gets its agent back. With `"done":false` somebody has a session of that name already: it stays theirs, and nothing is built. A failure is a message and an exit code other than 0, without an answer.
+
 ## Recover after losing a server
 
 By hand, or under another name:

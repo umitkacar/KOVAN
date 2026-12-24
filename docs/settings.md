@@ -35,6 +35,7 @@ KOVAN has one small file of yours, for [what it may do](#what-kovan-may-do). For
 | --- | --- | --- |
 | `XDG_STATE_HOME` | `~/.local/state` | `kovan/`: the handoff journal, the checkpoints, the steps and claims of Flow, the list of open views. An absolute path, or it is ignored |
 | `XDG_RUNTIME_DIR` | `~/.cache` | `kovan/`: empty folders that serve as locks, so that two starts do not run into each other. An absolute path, or it is ignored |
+| `TMUX_TMPDIR` | `/tmp` | A setting of tmux: the folder of its sockets, `tmux-UID/NAME`. KOVAN reads it only for `kept --json` with `-L NAME`, where no server is asked |
 
 ## When you install or build
 

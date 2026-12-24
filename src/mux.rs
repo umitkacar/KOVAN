@@ -92,7 +92,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan -L SERVER -t SESSION save-workspace NAME   Save a private layout checkpoint
   kovan checkpoints [--clean [--apply]]   Inspect automatic saves, preview cleanup or apply it
   kovan -L SERVER checkpoints             Which sessions are saved, and why one is not
-  kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
+  kovan -L SERVER recover-workspace NAME SESSION [--json]   Rebuild in a fresh detached session
+  kovan -L SERVER kept --json          What the last server has kept, for a program. Starts none
   kovan settings [--json|--screen]     What KOVAN may do, and who decides it
   kovan settings worktrees|links use|forbidden  Allow it or forbid it for yourself
   kovan doctor [--json] [--smoke]       Check the install. Alias: check-up
@@ -154,7 +155,8 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan -L SERVER -t SESSION save-workspace NAME   Özel bir düzen noktası kaydet
   kovan checkpoints [--clean [--apply]]   Otomatik kayıtları incele, temizliği göster veya uygula
   kovan -L SERVER checkpoints             Hangi oturumlar kaydediliyor, kaydedilmeyen neden kaydedilmiyor
-  kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
+  kovan -L SERVER recover-workspace NAME SESSION [--json]   Yeni, ayrık bir oturumda yeniden kur
+  kovan -L SERVER kept --json          Son sunucunun sakladıkları, bir program için. Sunucu başlatmaz
   kovan settings [--json|--screen]     KOVAN'ın neler yapabileceği ve buna kimin karar verdiği
   kovan settings worktrees|links use|forbidden  Kendiniz için izin verin ya da yasaklayın
   kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
@@ -1611,6 +1613,10 @@ pub fn run() -> io::Result<()> {
         ["checkpoints"] => workspace::saved(&mux)?,
         ["save-workspace", name] => workspace::save(&mux, name)?,
         ["recover-workspace", name, session] => workspace::recover(&mux, name, session)?,
+        ["recover-workspace", name, session, "--json"] => {
+            workspace::recover_data(&mux, name, session)?;
+        }
+        ["kept", "--json"] => workspace::kept_data(&mux)?,
         ["desk", "--machines", file] if mux.socket.is_empty() && mux.anchor.is_none() => {
             machines::run(&mux, "desk", &[file])?
         }
