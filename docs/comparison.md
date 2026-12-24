@@ -147,7 +147,7 @@ The server is killed while 12 windows with 30 panes are open. The clock runs fro
 | Herdr 0.9.5 | 90 of 90 | **1.18 s** | **1.33 s** | **1** |
 | KOVAN, 24 December, before 0.9.0-alpha.6 | 90 of 90 | 2.58 s | 2.71 s | 3 |
 
-Herdr was ahead in time and in commands. Measured in an Ubuntu 24.04 guest. A program sent the commands, so the time that a person needs to type them is not in it. Newer KOVAN versions offer the last layout [with one question](workspace-recovery.md#after-a-crash); that way has not been measured yet.
+Herdr was ahead in time and in commands. Its time may even be too high: the program that watched left three questions of Herdr about the terminal unanswered, which a real terminal answers at once. Measured in an Ubuntu 24.04 guest. A program sent the commands, so the time that a person needs to type them is not in it. Newer KOVAN versions offer the last layout [with one question](workspace-recovery.md#after-a-crash); that way has not been measured yet.
 
 ## Roadmap to lead
 
