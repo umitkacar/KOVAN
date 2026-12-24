@@ -40,8 +40,8 @@ KOVAN is scored only from its own source and the `kovan --help` output of the 0.
 | Automation | AB | A | AB | AB | AB | AB | AB |
 | Remote | AB | A | AB | AB | AB | AB | A |
 | Continuity | AB | A | AB | AB | AB | AB | AB |
-| Interfaces | A | — | B | AB | AB | AB | AB |
-| **Total / 20** | **19** | **9** | **17** | **20** | **19** | **20** | **19** |
+| Interfaces | AB | — | B | AB | AB | AB | AB |
+| **Total / 20** | **20** | **9** | **17** | **20** | **19** | **20** | **19** |
 
 **Desktop totals out of 19** · KOVAN 19, tmux 9, Herdr 16, Orca 19, cmux 18, T3 Code 19 and Ruflo 18.
 
@@ -63,7 +63,7 @@ Totals moved from KOVAN 18 → 19, tmux 6 → 9, cmux 18 → 19 and T3 Code 19 �
 
 ## Sources and scope
 
-### KOVAN 0.9 · 19
+### KOVAN 0.9 · 20
 
 Evidence is the 0.9.0-alpha.2 source and its `kovan --help` output.
 
@@ -72,11 +72,12 @@ Evidence is the 0.9.0-alpha.2 source and its `kovan --help` output.
 - **Attention AB** · `kovan next` focuses the next blocked or done pane; `kovan inbox` lists attention items; the sidebar `a` key filters to attention.
 - **Organization AB** · `kovan task %ID TITLE`, `kovan lane` and `kovan board` attach named work to panes; `--groups FILE` groups workspaces ([tests](../tests/groups.rs)).
 - **Handoff AB** · `kovan handoff %FROM %TO --note`, `accept`, `cancel` and `kovan transfer` pass work explicitly; `kovan history` reads the journal even after shutdown ([journal](../src/mux/journal.rs)).
-- **Review AB** · `kovan review` and `--staged` read local diffs; `--pr N` and `--prs` read GitHub pull requests through `gh` ([review](../src/review.rs)). KOVAN does not create pull requests.
+- **Review AB** · `kovan review` and `--staged` read local diffs; `--pr N` and `--prs` read GitHub pull requests through `gh` ([review](../src/review.rs)). Since 0.9.0-alpha.6 it also [opens one](cli.md#open-a-pull-request) after a typed yes.
 - **Automation AB** · `kovan list` prints JSON; `kovan wait %ID --until STATE --timeout-ms N --json` waits for a named state with a deadline ([wait](../src/mux/wait.rs)).
 - **Remote AB** · `kovan remote HOST` starts or resumes KOVAN over SSH. `kovan machines FILE` gives a live inventory and `kovan desk --machines FILE` puts local and SSH machines on one rail ([machine desk](machines.md), [machines source](../src/mux/machines.rs), [network test](../tests/network.py)).
 - **Continuity AB** · tmux sessions survive client disconnects. After a server restart, `kovan restore ID %TO` copies a recorded task into an empty pane from the journal, which lives outside tmux ([what persists](architecture.md#data-and-journals)). The later [workspace checkpoint](workspace-recovery.md) also restores a saved layout and labels in fresh shells.
-- **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). The iPhone app [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) is younger than this record. It is not scored until a cancellation on a physical phone is recorded, so Interfaces B stays —.
+- **Interfaces A** · `kovan browse [URL]` opens an optional Linux WebKit window ([browser](../src/browser.py)). Linux only.
+- **Interfaces B** · The iPhone app [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) is paired with a code and six digits. On 24 December, an iPhone 12 Pro with app 0.5.2 and KOVAN 0.9.0-alpha.6 on a Mac showed the request of a Claude Code with its command, sent one Allow and one Deny to that question alone, and stopped a running turn; the effect of each was seen at the agent it was meant for. The connection was cut and came back on the same phone, and on an iPhone 14 Pro between Wi-Fi and Tailscale. One run each. The other tools were scored from their documents on 17 December; this point was added when it had been seen.
 
 The two-computer trial in [competition.md](competition.md#two-computer-trial) covered Linux only. The later trials with macOS, a restarted Linux computer and a server that ended during typing stand in the [backlog](BACKLOG.md#evidence-against-the-checks). A network that is lost during typing remains untested.
 
@@ -130,7 +131,7 @@ These are design differences, not measured leads. We have not run matched speed 
 
 **Where KOVAN trails**
 
-- **Mobile client.** The only missing check (Interfaces B). Orca and T3 Code ship store apps, Herdr has a phone app, cmux has an iOS beta. [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) can be built from its source and is in no store yet.
+- **Mobile client.** The check is met, and others are ahead all the same: Orca and T3 Code ship store apps, Herdr has a phone app, cmux has an iOS beta. [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app) can be built from its source and is in no store yet. There is no Android package.
 - **Restart recovery depth.** KOVAN's Continuity B was scored for restoring a recorded task title into an empty pane. Herdr and Orca restore the whole layout and scrollback; Orca keeps agents alive across an app quit. KOVAN rebuilds windows, splits, folders, task labels and lanes from its last [checkpoint](workspace-recovery.md), up to 30 seconds old. The scrollback and the running programs are lost, the shells are new, and no agent is started again: KOVAN names each pane where Claude Code or Codex ran, with the line that gets the last conversation of its folder [back](workspace-recovery.md#get-an-agent-back).
 - **Pull requests.** KOVAN reads them, [opens one](cli.md#open-a-pull-request) from a branch that is on GitHub after a typed yes, and [brings the comments](cli.md#comments-for-the-agent-that-opened-it) to the agent that opened it. It does not write a draft text, push or merge. Orca drafts them and T3 Code opens, reviews and merges them.
 - **Agent launch.** In the [launch check outside the score](competition.md#can-i-start-an-agent-with-a-task), cmux starts an agent with an initial prompt in one TUI command and T3 Code starts a thread with a message. Herdr launches into a prepared shell pane and Orca starts a worker from an existing task. KOVAN's [`launch`](workspace-recovery.md#preview-a-task) starts Claude Code or Codex with the task after one Enter, and with `--wait` it says whether the agent has begun, needs you or has ended.
@@ -139,13 +140,13 @@ These are design differences, not measured leads. We have not run matched speed 
 
 ## Roadmap to lead
 
-A perfect coverage score can only tie Orca and T3 Code. To lead, KOVAN needs the missing check, deeper versions of the thin ones, and a published timing win under the [matched trial protocol](competition.md#how-to-measure-a-lead).
+All twenty checks are met, and that only ties Orca and T3 Code. To lead, KOVAN needs deeper versions of the thin ones, and a published timing win under the [matched trial protocol](competition.md#how-to-measure-a-lead).
 
-1. **Mobile client (Interfaces B).** Built as [Hive-Z / Kovan-Z](https://github.com/umitkacar/kovan-z-app); what is left is the recorded cancellation. The check: pair a phone with a host, show the request and its source, reply once and verify it on the intended pane, with disconnect, reconnect and cancel tested on a physical device. A static HTML report does not qualify.
-2. **Crash restore of layout and task titles.** Built, and tried on 23 December with a killed server: 40 of 40 random workspaces were rebuilt on Linux, 38 of them equal in every saved field, 2 without one of their two sidebars, and one workspace of six panes on macOS. Since then a pane whose folder is gone opens in the nearest folder above it and no longer holds up the others. It also names the agents that sat there and offers the line to go on, and starts none. What is left: restart a whole computer, and see a real agent go on after a recovery.
-3. **One-key agent launch.** Built as [`kovan launch --wait`](workspace-recovery.md#know-whether-the-agent-has-begun): it starts Claude Code or Codex in a new session, registers the kind of agent and the task, waits with a limit and says what became of it. What is left: a real Codex was not tried yet.
-4. **Prebuilt packages.** Signed release binaries for Linux and macOS, plus at least one package manager, with the bundled tmux included and checksums published.
-5. **Multi-machine management.** Move from inventory and switching to running and supervising delegated work on another machine from the same rail, with macOS hosts, host restart and a dropped link tested.
+1. **Mobile client (Interfaces B).** Built and [seen on a phone](#kovan-09--20). What is left: a store, and an Android package.
+2. **Crash restore of layout and task titles.** Built, and tried on 23 December with a killed server: 40 of 40 random workspaces were rebuilt on Linux, 38 of them equal in every saved field, 2 without one of their two sidebars, and one workspace of six panes on macOS. Since then a pane whose folder is gone opens in the nearest folder above it and no longer holds up the others. It also names the agents that sat there and offers the line to go on, and starts none. Since 24 December [one command](workspace-recovery.md#after-a-crash) is enough: `kovan start` offers the kept layout, and Enter brings it back. What is left: restart a whole computer, and see a real agent go on after a recovery.
+3. **One-key agent launch.** Built as [`kovan launch --wait`](workspace-recovery.md#know-whether-the-agent-has-begun): it starts Claude Code or Codex in a new session, registers the kind of agent and the task, waits with a limit and says what became of it. A real Codex 0.179.0 was started once on Linux on 24 December, in a folder that it had never seen: `begun` after 1.4 seconds, and it did its task. What is left: a Codex that asks first, and one that ends at once.
+4. **Prebuilt packages.** Built: since 0.9.0-alpha.6 a release has signed archives for Linux (x86-64) and macOS (Apple Silicon), a disk image and an Ubuntu package, each with the bundled tmux, and a signed list of checksums. What is left: one package manager that fetches KOVAN by its name. The formula for Homebrew is attached to each release; its tap is not there yet.
+5. **Multi-machine management.** Move from inventory and switching to running and supervising delegated work on another machine from the same rail, with macOS hosts, host restart and a dropped link tested. Those three were tried on 23 December: a Mac as the target, a link that is cut, and eight real restarts of a host under one open rail. What somebody types after a cut and before another terminal is chosen is lost. What is left: supervising delegated work from the rail.
 6. **Pull request creation and comments.** Built as [`kovan review --open`](cli.md#open-a-pull-request) and [`--comments`](cli.md#comments-for-the-agent-that-opened-it), and used once on a real repository: the request was opened, and a review woke the agent that waited for it.
 7. **Measured lead.** Run the matched trials for attention latency, machine switching and recovery against at least one full-coverage peer, and publish counts, medians, p95 and failures.
 
