@@ -202,9 +202,12 @@ impl Feed {
             )
         };
         let work_mode = match (effective, detail) {
-            ("working", "background_agents_working" | "pane_report_waiting") => {
-                Some(WorkMode::Waiting)
-            }
+            (
+                "working",
+                "background_agents_working"
+                | "background_agents_footer_working"
+                | "pane_report_waiting",
+            ) => Some(WorkMode::Waiting),
             ("working", "background_footer_working" | "background_mcp_task_working") => {
                 Some(WorkMode::Background)
             }
@@ -496,6 +499,17 @@ mod tests {
         assert_eq!(r.effective(), "working");
         assert_eq!(label(r.effective(), r.work_mode), "background");
         assert!(!r.permits_idle());
+        // Helpers of its own work for it, and that is not a server that runs on.
+        for (footer, expected) in [
+            ("2 background agents · ↓ to view", "waiting"),
+            ("1 background agent (22m)", "waiting"),
+            ("1 background task · ↓ to view", "background"),
+        ] {
+            let screen = format!("──────\n❯\n──────\n  ⏵⏵ accept edits on · {footer}");
+            let (state, reason) = crate::detect::classify("claude", &screen, "✳ waiting");
+            let r = Feed::default().reading("s", "alpha", "T1-agent", &state, &reason);
+            assert_eq!(label(r.effective(), r.work_mode), expected, "{footer}");
+        }
     }
 
     #[test]

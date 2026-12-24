@@ -94,6 +94,16 @@ const fn background(at_ms: u64) -> Option<Verdict> {
     })
 }
 
+/// Helpers do the agent's own work: it waits for them. A task that nobody can name counts as one, since nothing is promised then.
+const fn helpers(at_ms: u64) -> Option<Verdict> {
+    Some(Verdict {
+        state: "working",
+        mode: Some(WorkMode::Waiting),
+        reason: "hook_helpers_work",
+        at_ms,
+    })
+}
+
 /// None: the screen stands as it is. The times of the record count from the start of the computer, and
 /// so do the start times of the processes below the agent. Those are asked for only when they matter.
 pub(super) fn join(
@@ -120,6 +130,10 @@ pub(super) fn join(
         // the turn that has just ended. The start of a session ends no turn, and Codex reports it
         // together with the first prompt.
         "idle" if works => None,
+        // The last line of Claude Code can name the shell alone, while a helper works beside it.
+        "done" if screen.mode == Some(WorkMode::Background) && record.tasks.inner > 0 => {
+            helpers(record.at_ms)
+        }
         _ if works && (screen.mode.is_some() || reading.age(record.at_ms) > DRAWN_MS) => None,
         _ => after_turn(record, below).or(if works {
             verdict("unknown", "hook_turn_over", record.at_ms)
@@ -158,7 +172,7 @@ fn after_turn(record: &Record, below: impl FnOnce() -> Option<Vec<u64>>) -> Opti
     // tasks by itself.
     if record.signal == "done" {
         if record.tasks.inner > 0 {
-            return background(record.at_ms);
+            return helpers(record.at_ms);
         }
         if record.tasks.shells > 0 {
             return below()
@@ -442,9 +456,11 @@ mod tests {
                 assert_eq!(state(screen(s), &r, None), "background");
                 // Nothing runs below the agent any more.
                 assert_eq!(state(screen(s), &r, Some(vec![])), s);
-                // A sub-agent has no process of its own.
-                let inner = record("done", at, "inner=1");
-                assert_eq!(state(screen(s), &inner, Some(vec![])), "background");
+                // A sub-agent has no process of its own. It works for the agent, also beside a shell.
+                for more in ["inner=1", "shells=1 inner=1"] {
+                    let inner = record("done", at, more);
+                    assert_eq!(state(screen(s), &inner, Some(vec![])), "waiting", "{more}");
+                }
                 // After an Esc nobody has counted.
                 let r = record("interrupted", at, "shells=1 inner=1");
                 assert_eq!(state(screen(s), &r, Some(vec![5])), s);
@@ -452,6 +468,15 @@ mod tests {
             for mode in [WorkMode::Background, WorkMode::Waiting] {
                 assert_eq!(shown(with("working", mode), &r, None).1, "screen");
             }
+            // The screen names the shell alone, and the record knows of a helper.
+            let both = record("done", at, "shells=1 inner=1");
+            let shell = with("working", WorkMode::Background);
+            assert_eq!(state(shell, &both, None), "waiting");
+            // Work of a turn on the screen stands.
+            assert_eq!(
+                shown(screen("working"), &both, None).0,
+                if at == NOW { "waiting" } else { "working" }
+            );
         }
         // A watch is a fact of its own. It does not make the agent busy.
         let r = record("done", NOW - 60_000, "watch=1");

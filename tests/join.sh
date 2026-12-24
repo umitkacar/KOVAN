@@ -105,7 +105,7 @@ row claude | jq -e '.synchronized==false and (.signals|length)==3' >/dev/null ||
 hook claude Stop '"background_tasks":[{"type":"subagent"}]'
 expect claude blocked hook hook_question_open
 hook claude SubagentStop '"agent_id":"PLANTED"'
-expect claude working+background hook hook_background_work
+expect claude working+waiting hook hook_helpers_work
 
 # An open tool says since when, and what runs for it. Two readings show whether it works.
 hook claude UserPromptSubmit

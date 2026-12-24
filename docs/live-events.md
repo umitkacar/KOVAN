@@ -62,7 +62,8 @@ Three traps:
 | The turn is open | `working` | `hook_turn_open`, or the screen's |
 | The turn is open, but the prompt is ready, the window has printed nothing for 3 s, and no process of an open tool lives below the agent | `idle` | the screen's |
 | The turn is over for more than 1 s, and the screen shows work | as the screen says: a turn can start by itself | the screen's |
-| Claude counted a sub-agent at its last `Stop`, or counted commands and something still runs below the agent | `working`, `work_mode` `background` | `hook_background_work` |
+| Claude counted a sub-agent at its last `Stop`, or a task without a process. A shell beside it changes nothing | `working`, `work_mode` `waiting` | `hook_helpers_work` |
+| Claude counted commands only, and something still runs below the agent | `working`, `work_mode` `background` | `hook_background_work` |
 | Codex left a command running, and a process from that time lives below it | the same | `hook_background_work` |
 | The same, but the process cannot be told from others | `unknown` | `hook_background_not_certain` |
 | Anything else | as the screen says | the screen's |

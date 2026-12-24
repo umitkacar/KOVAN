@@ -50,6 +50,15 @@ not = [
   { contains = ["ctrl+e to explain"] },
 ]
 
+# Helpers of its own work for the agent: it waits for them. A shell, a watch or a "task" may run on for ever.
+[[rules]]
+id = "background_agents_footer_working"
+state = "working"
+priority = 961
+region = "after_last_horizontal_rule"
+visible_working = true
+regex = ['(?m)(?:^|[·•⏵⏸↓])[ \t]*[1-9]\d*[ \t]+background[ \t]+agents?(?:[ \t]*[·•(].*)?\s*\z']
+
 [[rules]]
 id = "background_footer_working"
 state = "working"
