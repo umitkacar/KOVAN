@@ -1,9 +1,9 @@
 //! Whether tmux has filled in an answer to its end.
 //!
-//! tmux gives a format 100 ms. After that every part of it that has to be worked out, as `#{?name,1,0}` or `#{s/a/b/:name}`,
-//! becomes empty, and the client still ends with success and without a word (format.c, FORMAT_TIME_LIMIT). On a computer under
-//! a heavy load the server can stand still for longer than that, and then a live agent looks like one that has gone. So a
-//! mark of the same kind stands behind the format: when the time was over anywhere before it, it is empty as well.
+//! tmux gives a format 100 ms. After that it leaves the rest of it out at the next `#{`, plain names and the text between them
+//! as well, and the client still ends with success and without a word (format.c, FORMAT_TIME_LIMIT). On a computer under a
+//! heavy load the server can stand still for longer than that, and then a live agent looks like one that has gone. So a mark
+//! stands behind the format: when the time was over anywhere before it, it is not there.
 
 use std::{io, time::Duration};
 
@@ -38,7 +38,7 @@ pub(super) struct Marked {
     one: bool,
 }
 
-/// None: nothing in it can be cut, or something here does more than read.
+/// None: there is nothing to fill in, or something here does more than read.
 pub(super) fn marked(args: &[&str]) -> Option<Marked> {
     let reads = |part: &[&str]| {
         let name = part.iter().find(|word| !word.starts_with('-'));
@@ -58,7 +58,7 @@ pub(super) fn marked(args: &[&str]) -> Option<Marked> {
         args.len() - last.len() + last.iter().position(|word| *word == "-F")? + 1
     };
     let format = args.get(at)?;
-    worked_out(format).then(|| Marked {
+    format.contains("#{").then(|| Marked {
         at,
         format: format!("{format}{MARK}"),
         one,
@@ -68,16 +68,6 @@ pub(super) fn marked(args: &[&str]) -> Option<Marked> {
 fn prints(part: &[&str]) -> bool {
     part.iter()
         .any(|word| matches!(*word, "-p" | "-pt" | "-pF"))
-}
-
-/// Whether anything in it is more than a plain name. Plain names are never left out.
-fn worked_out(format: &str) -> bool {
-    format.split("#{").skip(1).any(|part| {
-        let name = part.split('}').next().unwrap_or_default();
-        !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-@".contains(&b))
-    })
 }
 
 impl Marked {
@@ -126,8 +116,11 @@ mod tests {
                 Some(4),
             ),
             (long, Some(7)),
-            // Plain names are never left out.
-            ("list-sessions -F #{session_id}:#{@kovan-name}", None),
+            // Plain names are left out like all others.
+            ("list-sessions -F #{session_id}:#{@kovan-name}", Some(2)),
+            ("display-message -pt %1 #{pane_dead}", Some(3)),
+            // Nothing to fill in: the last word is the target.
+            ("display-message -p -t %1", None),
             // These would make a second window, or type twice.
             ("new-window -P -F #{?x,1,0}", None),
             ("split-window -P -F #{?x,1,0}", None),

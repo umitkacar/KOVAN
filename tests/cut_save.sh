@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Requires bash, python3, tmux and a built Kovan binary. Run from the project root.
-# tmux gives up on a format after 100 ms and leaves the parts empty that it had to work out, with success and without a word.
+# tmux gives up on a format after 100 ms and leaves the rest of it out, with success and without a word.
 # A core in front of the real one answers like that, as often as a file says. A cut answer never becomes a checkpoint.
 # tests/cut_answers.sh looks at the lists and the views; this one at what is written to the disk.
 set -euo pipefail
@@ -12,7 +12,8 @@ if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; f
 root=$(mktemp -d "$base/kv-cut.XXXXXX")
 export HOME="$root" XDG_STATE_HOME="$root/state" SHELL=/bin/sh TERM=xterm-256color
 sock="$root/s"
-trap 'if [[ -S $sock ]]; then tmux -S "$sock" kill-session -t "=garden" 2>/dev/null || true; fi' EXIT
+trap 'if [[ -S $sock ]]; then tmux -S "$sock" kill-session -t "=garden" 2>/dev/null || true; fi
+if [[ -S $sock.back ]]; then tmux -S "$sock.back" kill-session -t "=back" 2>/dev/null || true; fi' EXIT
 fail() {
     echo "cut save: $*" >&2
     exit 1
@@ -42,6 +43,13 @@ if "list-panes" in args and "-F" in args and left not in ("", "0"):
             out += text[n]
             n += 1
     args[at] = out
+# The count of the panes after a recovery holds plain names alone. tmux leaves those out as well: here it stops at the second one.
+short = os.environ.get("KV_SHORT", "/dev/null")
+left = open(short).read().strip() if os.path.exists(short) else ""
+if left not in ("", "0") and any(arg.startswith("#{pane_dead}#{@kovan-sidebar}") for arg in args):
+    with open(short, "w") as file:
+        file.write(str(int(left) - 1))
+    args = ["#{pane_dead}" if arg.startswith("#{pane_dead}#{@kovan-sidebar}") else arg for arg in args]
 os.execv(os.environ["KV_CORE"], [os.environ["KV_CORE"], *args])
 E
 chmod 0755 "$root/kovan/lib/kovan/tmux"
@@ -73,3 +81,24 @@ echo 1 > "$KV_CUTS"
 [[ $(cat "$KV_CUTS") == 0 ]] || fail 'the first answer was not cut'
 cmp "$state/workspace-v1-good.json" "$state/workspace-v1-again.json" || fail 'the second answer differs'
 echo 'PASS  an answer that tmux cut is asked for again and never saved'
+
+# A shell that ends a moment later leaves the sidebar alone. When tmux leaves out which pane is the sidebar, that one looks like an
+# open work pane, and the only checkpoint would go.
+echo 0 > "$KV_CUTS"
+auto=
+for _ in $(seq 100); do
+    auto=$(find "$state" -name 'workspace-v1-auto-*.json' | head -1)
+    [[ -z $auto ]] || break
+    sleep 0.1
+done
+[[ -n $auto ]] || fail 'the sidebar has saved nothing'
+name=${auto##*/workspace-v1-}
+echo 'sleep 0.7; exit 0' > "$root/.bash_profile"
+export KV_SHORT="$root/short"
+echo 2 > "$KV_SHORT"
+if SHELL=$(command -v bash) "$kovan" -S "$sock.back" recover-workspace "${name%.json}" back > "$root/said" 2>&1; then
+    fail "nothing came back, and it said: $(cat "$root/said")"
+fi
+[[ $(cat "$KV_SHORT") == 0 ]] || fail 'the count was not cut'
+[[ -e $auto ]] || fail "the checkpoint is gone: $(cat "$root/said")"
+echo 'PASS  a cut count of the panes costs no checkpoint'
