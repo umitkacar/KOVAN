@@ -255,7 +255,7 @@ KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LA
 
 ## Kaynaklar
 
-KOVAN, **Ümit Kaçar**'ın bağımsız projesidir. Kenar çubuğu, görev panosu, inceleme araçları ve tarayıcı penceresi özgün çalışmalardır. Depo şu kaynak kodları içerir:
+KOVAN, **Dr. Ümit Kaçar**'ın bağımsız projesidir. Kenar çubuğu, görev panosu, inceleme araçları ve tarayıcı penceresi özgün çalışmalardır. Depo şu kaynak kodları içerir:
 
 | Proje | KOVAN'ın kullandığı | Koşulları |
 | --- | --- | --- |
