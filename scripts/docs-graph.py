@@ -229,16 +229,16 @@ def menu():
     return rows(out) + "\n"
 
 
-def mermaid(lang):
-    out = ["```mermaid", "flowchart LR"]
-    for group, names in SOURCE["groups"].items():
-        out.append(f'  subgraph {group}["{names[lang]}"]')
-        out += [f'    {c["id"]}["{c[lang]}"]' for c in CONCEPTS if c["group"] == group]
-        out.append("  end")
-    for c in CONCEPTS:
-        verbs = {v: v if lang == "en" else SOURCE["relations"][v]["tr"] for v, _ in c["near"]}
-        out += [f'  {c["id"]} -->|{verbs[v]}| {o}' for v, o in c["near"]]
-    return "\n".join(out + ["```"])
+def joined(concept, lang):
+    """What an idea is joined with, in words and links. A drawing of all of it is a knot that nobody can read."""
+    near = {}
+    for verb, other in concept["near"]:
+        near.setdefault(verb, []).append(link(BY_ID[other], lang))
+    say = {v: v if lang == "en" else r["tr_line"][0].lower() for v, r in SOURCE["relations"].items()}
+    if not near:
+        names = [link(c, lang) for c in CONCEPTS for _, other in c["near"] if other == concept["id"]]
+        return f"{'carries:' if lang == 'en' else 'taşıdığı:'} {', '.join(names)}"
+    return "<br>".join(f"{say[verb]}{'' if lang == 'en' else ':'} {', '.join(names)}" for verb, names in near.items())
 
 
 def map_page(lang):
@@ -252,9 +252,10 @@ def map_page(lang):
                f"{len(CONCEPTS)} kavramda KOVAN. Her birinin kısa bir sayfası var: nedir, nasıl görülür, neyi yapmaz ve kodda nerededir.", "",
                "**Yeni misiniz?** [Kurun](../install.md), sonra [Sıfırdan kurulum](../from-zero.md). **Anlamadığınız bir ileti mi var?** [Sorun giderme](../troubleshooting.md). Komutların tam listesi İngilizcedir: [CLI reference](../../cli.md).", ""],
     }[lang]
-    out = [*head, mermaid(lang), ""]
+    out = [*head]
     for group, names in SOURCE["groups"].items():
-        out += [f"## {names[lang]}", "", *[f"- **{link(c, lang)}** {c['short'][lang]}" for c in CONCEPTS if c["group"] == group], ""]
+        out += [f"## {names[lang]}", "", {"en": "| Idea | In one sentence | It |", "tr": "| Kavram | Tek cümleyle | Bağları |"}[lang], "| --- | --- | --- |",
+                *[f"| **{link(c, lang)}** | {c['short'][lang]} | {joined(c, lang)} |" for c in CONCEPTS if c["group"] == group], ""]
     if lang == "en":
         out += [f"## {w['other']}", "", *[f"- [{title(DOCS / p)}](../{p}): {why}" for p, why in SOURCE["other_pages"].items()], "",
                 "## How this map stays true", "",
