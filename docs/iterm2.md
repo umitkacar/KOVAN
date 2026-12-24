@@ -6,7 +6,7 @@ The optional Python front end opens personal workspaces as native tabs and split
 with tmux control mode. It includes Toolbelt views, badges, inbox notifications
 and session font controls. Use the [terminal desk](machines.md#open-the-rail-in-iterm2)
 for the persistent two-pane layout. The native preview does not yet match every
-terminal shortcut, Flow action or focus behavior. See [open questions](#open-questions-in-the-preview).
+terminal shortcut, Flow action or focus behavior. See [what works differently](#keys-that-work-differently-here).
 
 ## Rules the front end keeps
 
@@ -61,10 +61,10 @@ This test does not exercise every Toolbelt view.
 | --- | --- |
 | Sessions, windows, panes | Native tabs and splits through iTerm2's tmux integration (`tmux -CC`) on the KOVAN core socket, only where typing is allowed (see Rules). The tab title is the tmux window name; a pane's label (`@kovan-name`) is shown on its split |
 | States: working, idle, done, blocked, unknown, shell, down | Session badge, tab color and a status bar component |
-| Attention: blocked, done, down | A notification in `inbox` order (mechanism still being checked, see Open questions) |
+| Attention: blocked, done, down | A notification in `inbox` order |
 | Unread rows | An unread mark on the tab until the pane is focused |
 | Task (`@kovan-task`) and lane (`@kovan-lane`) | Badge second line; lane on the Board view |
-| Home, sidebar, desk rail, task board, flow desk, inbox | Toolbelt web views; their keys work once the view has keyboard focus (see Open questions). `kovan-iterm2 start` opens the terminal sidebar as a split of its own, too: it keeps the saved layout up to date. `kovan-iterm2 home` and `kovan-iterm2 sidebar` (no arguments) show the registered Home or Sidebar view of a running Toolbelt of yours, found through its private record (0600, removed on exit, checked against the live process); without a running Toolbelt they say how to start it and exit 2. `kovan-iterm2 home ARGS` is KOVAN's own `home`, unchanged. `kovan-iterm2 open` stays the native-tabs attach and never starts KOVAN's sidebar pane |
+| Home, sidebar, desk rail, task board, flow desk, inbox | Toolbelt web views; their keys work once you have clicked into the view. `kovan-iterm2 start` opens the terminal sidebar as a split of its own, too: it keeps the saved layout up to date. `kovan-iterm2 home` and `kovan-iterm2 sidebar` (no arguments) show the registered Home or Sidebar view of a running Toolbelt of yours, found through its private record (0600, removed on exit, checked against the live process); without a running Toolbelt they say how to start it and exit 2. `kovan-iterm2 home ARGS` is KOVAN's own `home`, unchanged. `kovan-iterm2 open` stays the native-tabs attach and never starts KOVAN's sidebar pane |
 | `kovan next` | Focuses the next blocked, otherwise done, pane. Also offered as a key binding |
 | `kovan browse URL` | `kovan-iterm2 browse URL`: macOS opens it in your default browser (`/usr/bin/open`, never a shell); KOVAN's own browser companion is Linux-only. Same URL rule as KOVAN: HTTPS, or HTTP to a loopback host, without credentials, spaces or control characters; anything else, or no URL, exits 2. Third-party pages never load inside an iTerm2 Toolbelt view |
 | `kovan fleet HOST=FILE... --html` | `kovan-iterm2 toolbelt --fleet HOST=FILE` (repeat per host): the Toolbelt **KOVAN Fleet** view serves KOVAN's own offline page over the saved `inbox --json` files, unchanged, only when it carries KOVAN's strict Content-Security-Policy and no script. Without `--fleet` the view does not exist |
@@ -113,16 +113,11 @@ The Toolbelt views are pages without any script, and the only thing they may ask
 | **1** to **4** and **0** on the task board | `kovan lane` in a terminal. The board shows the new lane after a refresh |
 | **Enter** on a card focuses its pane and closes the board | It focuses the pane; the board stays open beside it |
 | **h** and **l** in the review pan the lines | Scroll sideways |
-| **Enter** and **q** in the demo | They work in the demo's own terminal, not in a view |
+| A notification of the terminal brings its own window to the front | A click on the notification may show the window behind it: the one that attached to tmux. The Inbox page opens the pane that waits |
+| **p** on Home: the preview | It stays on the terminal Home screen |
+| **F9** and **F10** in the desk, and **Ctrl-b ←**: between the rail and the terminal | A click on the page or in the pane. The front end binds no key of its own for it |
+| **Enter**, **Tab** and **q** in the demo | They work in the demo's own terminal, not in a view |
 | `kovan flow PROJECT desk`, `jump` and `watch` | The Flow view shows workers, tasks and one thread. `jump` and `watch` stay in a terminal: `kovan-iterm2 flow PROJECT ...` |
-
-## Open questions in the preview
-
-These depend on iTerm2 capabilities that are still being checked; the rows above that rely on them may change:
-
-- Giving keyboard focus to a Toolbelt view from a key binding (desk rail **F9**/**F10**, demo **Tab**, the views' keys).
-- The notification mechanism, and focusing the pane from a notification click.
-- Home's preview (**p**) needs a JSON source in KOVAN; until then it stays on the terminal Home screen.
 
 ## Related
 
