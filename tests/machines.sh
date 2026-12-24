@@ -302,8 +302,9 @@ choose() {
     input / "$1"
     wait_text "/ $1"
     input Enter
-    for try in {1..100}; do
-        [[ -n $(tmux -S "$2" list-clients -F '#{client_pid}') ]] && return
+    # The search goes when the desk has taken the terminal as opened. Until then the keys still belong to the rail.
+    for try in {1..200}; do
+        if [[ -n $(tmux -S "$2" list-clients -F '#{client_pid}') && $(screen) != *"/ $1"* ]]; then return; fi
         sleep .05
     done
     screen; return 1
@@ -400,24 +401,63 @@ done
 pass_step
 
 step='alternating real clients, rail retained, typing isolated'
+# What the terminal itself got. On the screen the same words could also stand in the search of the rail,
+# or be left from the turn before.
+received() { # SOCKET TEXT
+    for try in {1..140}; do
+        if [[ $(tmux -S "$1" capture-pane -p -t %0) == "$2" ]]; then return; fi
+        sleep .05
+    done
+    screen
+    echo "The terminal has $(tmux -S "$1" capture-pane -p -t %0) and not $2" >&2; return 1
+}
+to_east=''
+to_west=''
 for name in east west east; do
     case "$name" in
-        east) sock=$east ;;
-        west) sock=$west ;;
+        east) sock=$east; to_east+="typed-east"; want=$to_east ;;
+        west) sock=$west; to_west+="typed-west"; want=$to_west ;;
     esac
     choose "$name" "$sock"
     sleep .15
     [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]] || fail
     input -l "typed-$name"
-    # The words of the first turn still stand in that terminal at the third one: wait for all of them.
-    case "$name" in
-        east) typed_east="${typed_east:-}typed-east"; wait_text "$typed_east" ;;
-        west) wait_text "typed-west" ;;
-    esac
+    received "$sock" "$want"
     wait_text KOVAN
 done
-[[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]] || fail
-[[ $(tmux -S "$west" capture-pane -p -t %0) == typed-west ]] || fail
+received "$west" "$to_west"
+pass_step
+
+step='a late answer of the private server is no failure, and the next pane opens'
+# The pane is opened at once, and the answer that says so comes after KOVAN's limit of three seconds, as on a computer
+# that stands still for a moment. The search has to be over then, and the next pane must not be refused.
+core="$root/endpoint/lib/kovan/tmux"
+# A copy, and then one rename: the desk asks every machine with this program all the time.
+cp -p "$core" "$core.real"
+cat > "$core.late" <<CORE
+#!/usr/bin/env bash
+if [[ "\$*" == *respawn-pane* && -e '$root/late' ]]; then mv '$root/late' '$root/armed'; fi
+# Read once, and taken by a rename: the opened terminal asks its own server at the same moment, and must not be held up.
+want=\$(cat '$root/armed' 2>/dev/null) || want=
+if [[ -n \$want && "\$*" == *"\$want"* ]] && mv '$root/armed' '$root/taken' 2>/dev/null; then
+    rc=0; '$core.real' "\$@" || rc=\$?
+    sleep 3.5
+    exit "\$rc"
+fi
+exec '$core.real' "\$@"
+CORE
+chmod 755 "$core.late"
+mv "$core.late" "$core"
+for answer in 'respawn-pane' '#{pane_id} #{pane_dead} #{pane_pid}' 'select-pane'; do
+    printf '%s' "$answer" > "$root/late"
+    choose west "$west" || fail "not taken as opened after a late answer: $answer"
+    [[ ! -e $root/late && ! -e $root/armed ]] || fail "no answer was late: $answer"
+    to_west+='late'
+    input -l 'late'
+    received "$west" "$to_west"
+    choose east "$east"
+done
+mv "$core.real" "$core"
 pass_step
 
 step='folding every machine retains the attached terminal and input route'

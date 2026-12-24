@@ -283,6 +283,13 @@ fn reason_in(kind: io::ErrorKind, lang: crate::i18n::Lang) -> &'static str {
     }
     .text(lang)
 }
+/// A command that ran out of time was still done, or will be as soon as the server goes on: no failure, and no answer.
+fn in_time<T>(answer: io::Result<T>) -> io::Result<Option<T>> {
+    match answer {
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => Ok(None),
+        answer => answer.map(Some),
+    }
+}
 /// UTC wall clock as hh:mmZ. std has no time zone data, so the zone is named
 /// rather than guessed and every terminal shows the same text.
 fn clock(at: SystemTime) -> String {
@@ -526,7 +533,7 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                 }
 
                 let (actual, pid, dead) = get_right()?;
-                if actual != right || (!dead && pid != own_pid) {
+                if actual != right || !(dead || own_pid.is_empty() || pid == own_pid) {
                     return Err(io::Error::other("view changed"));
                 }
                 // A second source client may have changed the active pane.
@@ -551,11 +558,17 @@ pub(super) fn rail(view: &Mux, file: &str, mesh: bool) -> io::Result<()> {
                                 .ok_or_else(|| io::Error::other("invalid machine command"))?,
                         );
                     }
-                    view.query(&args)?;
-                    own_pid = get_right()?.1;
+                    // The process that we put there is ours, also when the answers come too late to
+                    // say which one it is. Else the next one would be refused as "view changed".
+                    own_pid.clear();
+                    if in_time(view.query(&args))?.is_none() && get_right()?.1 == pid {
+                        // Not even begun: the old terminal still stands there.
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    own_pid = in_time(get_right())?.map(|now| now.1).unwrap_or_default();
                     *selected.lock().unwrap() = key.to_owned();
                 }
-                view.query(&["select-pane", "-t", &right])?;
+                in_time(view.query(&["select-pane", "-t", &right]))?;
                 Ok(())
             },
             false,
