@@ -563,7 +563,12 @@ def render_sidebar(
         if row is not None:             # `kovan next`: submits that pane's own row form (native focus POST)
             controls += (f'<button id="next" type="submit" form="pane-{row}">'
                          f'Next needing attention: {_html(target)}</button>')
-    notes = "".join(f'<p class="stale">Layout not saved · {_html(session)} · {_html(why)}</p>' for session, why in unsaved)
+    # One line for one reason: ten plain sessions beside KOVAN's own have no sidebar, and ten lines would push the panes away.
+    reasons: dict[str, list[str]] = {}
+    for session, why in unsaved:
+        reasons.setdefault(why, []).append(session)
+    notes = "".join(f'<p class="stale">Layout not saved · {_html(names[0] if len(names) == 1 else f"{len(names)} sessions")} · {_html(why)}</p>'
+                    for why, names in reasons.items())
     return _document("PANES", controls + notes + "".join(rows) + _native_controls(native_url))
 
 
