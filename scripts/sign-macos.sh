@@ -38,6 +38,7 @@ export MACOSX_DEPLOYMENT_TARGET
 libevent=${LIBEVENT_ARCHIVE:-}
 if [[ -z $libevent ]]; then
     libevent="$out/libevent.tar.gz"
+    echo "Downloading the source of libevent from github.com, about 1 MB. To give the file yourself, stop here and set LIBEVENT_ARCHIVE."
     curl -fsSL --proto '=https' -o "$libevent" "$(sed -n 's/^# \(https:.*libevent.*\.tar\.gz\)$/\1/p' scripts/build-libevent.sh)"
 fi
 bash scripts/build-libevent.sh "$libevent" "$out/libevent"
