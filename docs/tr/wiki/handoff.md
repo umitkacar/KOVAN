@@ -47,7 +47,7 @@ pending ──accept──→ accepted ──restore──→ yeni bir kayıt, r
 | başka bir bilgisayara vermek | `kovan transfer`; bkz. [Makineler](machines.md) |
 | çok ajana çok görev vermek, soruları ve sonuçları geri almak | [Flow](flow.md) |
 
-Kayıtlar bilgisayarınızda tek, özel bir dosyadadır. [Nerede durduğu ve içinde ne olduğu (İngilizce)](../../json-api.md)
+Kayıtlar bilgisayarınızda tek, özel bir dosyadadır. [Nerede durduğu ve içinde ne olduğu](../json-api.md)
 
 <!-- made by scripts/docs-graph.py -->
 

@@ -57,7 +57,7 @@
 
 **Bunlara yabancı mısınız?** [Sıfırdan kurulum](docs/tr/from-zero.md) sizi Mac'te ya da Ubuntu'da satır satır götürür. İçinde Claude Code'a ya da Codex'e verebileceğiniz bir metin de var; kurulumu onlar yapar.
 
-macOS'ta sekmeler, bölmeler ve Toolbelt görünümleri için isteğe bağlı [iTerm2 önizlemesine](docs/iterm2.md#install-with-one-command) bakabilirsiniz.
+macOS'ta sekmeler, bölmeler ve Toolbelt görünümleri için isteğe bağlı [iTerm2 önizlemesine](docs/tr/iterm2.md#tek-komutla-kurun) bakabilirsiniz.
 
 **API anahtarı olmadan deneyin.** Çevrimdışı tanıtım, ayrı bir tmux sunucusunda üç örnek terminal açar. Bilgisayarınızdaki örnek konuşmaları kullanır, hiçbir model sağlayıcısına bağlanmaz.
 
@@ -187,7 +187,7 @@ Gerçek ajanlar kredi harcayabilir ve var olan izinleriyle hareket eder. Görev 
 | Bir projedeki ajanları ve görevleri izleyin | `kovan -L kovan flow studio desk` |
 | Tanıtımda ilgi bekleyen işlere bakın | `kovan -L kovan-demo -t demo inbox` |
 
-[İlk görev](docs/tr/flow.md) · [Devir örnekleri](docs/tr/examples.md) · [CLI ve JSON](docs/json-api.md) (İngilizce)
+[İlk görev](docs/tr/flow.md) · [Devir örnekleri](docs/tr/examples.md) · [CLI ve JSON](docs/tr/json-api.md) (İngilizce)
 
 ## Makineler arasında geçin, yerinizi kaybetmeyin
 
@@ -251,7 +251,7 @@ KOVAN Türkçe ve İngilizce konuşur. `KOVAN_LANGUAGE=tr` Türkçeyi, `KOVAN_LA
 | --- | --- |
 | [Hızlı başlangıç](docs/tr/README.md) · [İlk oturum](docs/tr/getting-started.md) | [Kurulum](docs/tr/install.md) · [Örnekler](docs/tr/examples.md) · [Sorun giderme](docs/tr/troubleshooting.md) |
 | [Klavye](docs/tr/keyboard.md) · [Masa](docs/tr/desk.md) | [Terminal rehberi](docs/tr/terminal-guide.md) · [Flow](docs/tr/flow.md) · [İş akışları](docs/tr/workflows.md) |
-| [Makineler](docs/tr/machines.md) | [CLI](docs/tr/cli.md) · [JSON](docs/json-api.md) · [Mimari](docs/architecture.md) · [Verilerin kullanımı](SECURITY.md) |
+| [Makineler](docs/tr/machines.md) | [CLI](docs/tr/cli.md) · [JSON](docs/tr/json-api.md) · [Mimari](docs/architecture.md) · [Verilerin kullanımı](SECURITY.md) |
 
 ## Kaynaklar
 

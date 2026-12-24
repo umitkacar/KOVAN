@@ -38,7 +38,7 @@ Siz söylemezseniz 40 satır verir, en çok 500.
 - **Yazma hakkı vermez.** Adres kim olduğunu söyler, izniniz olduğunu değil.
 - **tmux'un bitirmediği bir yanıtı vermez.** KOVAN yeniden sorar; yanıtsız kalırsa bunu söyler.
 
-Bütün alanlar [JSON sayfasında (İngilizce)](../../json-api.md#snapshot).
+Bütün alanlar [JSON sayfasında](../json-api.md#snapshot).
 
 <!-- made by scripts/docs-graph.py -->
 
@@ -52,7 +52,7 @@ Bütün alanlar [JSON sayfasında (İngilizce)](../../json-api.md#snapshot).
 | | |
 | --- | --- |
 | **Komutlar** | [`kovan snapshot`](../cli.md#snapshot) · [`kovan preview`](../cli.md#preview) |
-| **Daha derine** | [JSON interfaces for automation](../../json-api.md) (İngilizce) |
+| **Daha derine** | [Otomasyon için JSON arayüzleri](../json-api.md) |
 | **Kodda** | [`src/mux/snapshot.rs`](../../../src/mux/snapshot.rs) · [`src/mux/snapshot/views.rs`](../../../src/mux/snapshot/views.rs) · [`src/mux/screens.rs`](../../../src/mux/screens.rs) · [`src/mux/cache.rs`](../../../src/mux/cache.rs) · [`src/mux/whole.rs`](../../../src/mux/whole.rs) · [`src/mux/preview.rs`](../../../src/mux/preview.rs) |
 | **Kanıtlayan testler** | [`snapshot.sh`](../../../tests/snapshot.sh) · [`snapshot_operator.sh`](../../../tests/snapshot_operator.sh) · [`views.sh`](../../../tests/views.sh) · [`screens.sh`](../../../tests/screens.sh) · [`cut_answers.sh`](../../../tests/cut_answers.sh) · [`printed.sh`](../../../tests/printed.sh) |
 

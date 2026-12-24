@@ -36,7 +36,9 @@ kovan demo
 
 Satır satır anlatım: [Sıfırdan kurulum](from-zero.md).
 
-Türkçe sayfalar: [kurulum](install.md), [ilk oturum](getting-started.md), [KOVAN'ı denemenin üç yolu](examples.md), [terminal rehberi](terminal-guide.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md), [iş tarifleri](workflows.md), [Flow](flow.md), [görev başlatma ve kurtarma](workspace-recovery.md), [canlı olaylar](live-events.md), [ayarlar](settings.md), [sorun giderme](troubleshooting.md), [kavramlar](wiki/README.md).
+Türkçe sayfalar: [kurulum](install.md), [ilk oturum](getting-started.md), [KOVAN'ı denemenin üç yolu](examples.md), [terminal rehberi](terminal-guide.md), [klavye](keyboard.md), [masa](desk.md), [makineler](machines.md), [iş tarifleri](workflows.md), [Flow](flow.md), [görev başlatma ve kurtarma](workspace-recovery.md), [canlı olaylar](live-events.md), [ayarlar](settings.md), [komut başvurusu](cli.md), [JSON arayüzleri](json-api.md), [iTerm2](iterm2.md), [sorun giderme](troubleshooting.md), [kavramlar](wiki/README.md).
+
+KOVAN'ı geliştirenler için yazılmış on iki sayfa yalnızca İngilizcedir, çünkü neredeyse her gün değişirler: [ana rehber](../MASTER-GUIDE.md), [mimari](../architecture.md), [ajan durumu motoru](../agent-state-v2.md), [test](../testing.md), [dağıtım](../distribution.md), [ağ testi](../network-test.md), [karşılaştırma](../comparison.md), [masaüstü karşılaştırması](../competition.md), [eski karşılaştırma](../comparison-archive.md), [kalite incelemesi](../quality-audit.md), [yol haritası](../ROADMAP.md) ve [iş listesi](../BACKLOG.md).
 
 ## Panel önizlemesi
 

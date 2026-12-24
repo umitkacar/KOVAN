@@ -9,7 +9,7 @@ tmux dışında, sıradan bir terminal kullanın. Tanıtımı denemek için bir 
 | Elinizdeki | Nasıl kurulur | Gerekenler |
 | --- | --- | --- |
 | Ubuntu ya da macOS'ta kaynak kopyası | `bash Install.command` | Rust ve derleme araçları |
-| macOS'ta kaynak kopyası, [iTerm2 önizlemesiyle](../iterm2.md#install-with-one-command) | `KOVAN_ITERM2=1 bash Install.command` | Ayrıca bir iTerm2 AutoLaunch kaydı ve Python bağımlılıkları kurar |
+| macOS'ta kaynak kopyası, [iTerm2 önizlemesiyle](iterm2.md#tek-komutla-kurun) | `KOVAN_ITERM2=1 bash Install.command` | Ayrıca bir iTerm2 AutoLaunch kaydı ve Python bağımlılıkları kurar |
 | Uygun bir hazır arşiv | Açın ve `bash Install.command` çalıştırın | Arşivin derlendiği sistemdeki çalışma kitaplıkları |
 | Yerel bir Ubuntu paketi | `.deb` dosyasını APT ile kurun | Hedef bilgisayarda yönetici yetkisi |
 
@@ -207,7 +207,7 @@ KOVAN'ın arka planda çalışan bir servisi yoktur ve kabuk ayarlarınıza doku
    | `~/.local/lib/kovan/` | tmux çekirdeği; oluşturduysanız `machine-operator.toml` ya da `activity.toml` |
    | `~/.local/share/doc/kovan/` | Lisanslar ve notlar |
 
-   Kaynaktan kurulum betiği var olan bir kopyayı korur ve `~/.local/kovan-SÜRÜM/` klasörünü eklemiş olabilir; o klasör eksiksiz bir kurulumdur. Ubuntu paketi için bunun yerine `sudo apt remove kovan` çalıştırın. macOS'ta iTerm2 önizlemesini kurduysanız önce onun [kaldırma komutunu](../iterm2.md) çalıştırın; AutoLaunch kaydını o kaldırır.
+   Kaynaktan kurulum betiği var olan bir kopyayı korur ve `~/.local/kovan-SÜRÜM/` klasörünü eklemiş olabilir; o klasör eksiksiz bir kurulumdur. Ubuntu paketi için bunun yerine `sudo apt remove kovan` çalıştırın. macOS'ta iTerm2 önizlemesini kurduysanız önce onun [kaldırma komutunu](iterm2.md) çalıştırın; AutoLaunch kaydını o kaldırır.
 
 3. **Kayıtlarınıza karar verin.** `~/.local/state/kovan/` (ya da `$XDG_STATE_HOME/kovan/`) devir notlarını, Flow kayıtlarını ve klasör yollarıyla pencere adlarını içeren kayıtlı çalışma alanı düzenlerini tutar. Bir güncelleme bunlara ihtiyaç duyar. Klasörü yalnız artık istemiyorsanız silin.
 
