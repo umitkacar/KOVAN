@@ -88,7 +88,7 @@ The `install.sh` of a release makes the same check before it installs anything. 
 
 ## Install a native archive
 
-Match the OS, processor and runtime libraries. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
+Match the OS, processor and runtime libraries. The Mac package is for Apple Silicon with macOS 26 or newer. Keep the archive and its matching SHA-256 file together. Verify the checksum against a trusted source. The checksum detects corruption and does not authenticate the publisher.
 
 ```sh
 name="kovan-0.9.0-alpha.8-$(uname -s)-$(uname -m)"
@@ -221,4 +221,4 @@ make check-deb
 
 Use `make package` or `make deb` for packaging alone. Each output in `target/dist/` has a separate SHA-256 file. The packages hold the time of the commit and not that of the build, so a second package from the same executables is the same file, byte for byte (set `SOURCE_DATE_EPOCH` for another time). The [package builder](../scripts/package.py) includes the Rust program, tmux core, notices and dependency licenses. [Package tests](../tests/package.sh) exercise a disposable tmux server and install under a temporary home. Debian validation extracts files without changing the host package database.
 
-Ubuntu 24.04 x86-64 and macOS 26.6.2 arm64 were used for native package tests. The Mac test included a read-only DMG installation. A separate Mac without developer tools, Intel Mac, Developer ID signing and notarization remain unverified. See [distribution and health checks](distribution.md).
+Ubuntu 24.04 x86-64 and macOS 26.6.2 arm64 were used for native package tests. The Mac test included a read-only DMG installation. The Mac package of 0.9.0-alpha.8 is signed with a Developer ID and notarized by Apple. A separate Mac without developer tools, a macOS older than 26 and an Intel Mac remain unverified. See [distribution and health checks](distribution.md).
