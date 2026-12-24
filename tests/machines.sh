@@ -409,7 +409,11 @@ for name in east west east; do
     sleep .15
     [[ $(tmux -S "$sock" list-clients -F '#{client_flags}') == *ignore-size* ]] || fail
     input -l "typed-$name"
-    wait_text "typed-$name"
+    # The words of the first turn still stand in that terminal at the third one: wait for all of them.
+    case "$name" in
+        east) typed_east="${typed_east:-}typed-east"; wait_text "$typed_east" ;;
+        west) wait_text "typed-west" ;;
+    esac
     wait_text KOVAN
 done
 [[ $(tmux -S "$east" capture-pane -p -t %0) == typed-easttyped-east ]] || fail
