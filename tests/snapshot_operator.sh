@@ -75,6 +75,29 @@ tmux -S "$socket" rename-session -t '=open' closed2
 "$bin" -S "$socket" snapshot --operator --clients | jq -e '.limited==true and .panes==[] and .clients==[] and .skipped==0' >/dev/null || fail "a renamed session"
 tmux -S "$socket" rename-session -t '=closed2' open
 
+# A reader that stays reads the grant anew for each answer: another session, no keyboard, and then no grant at all.
+mkfifo "$dir/ask"
+allow "$socket" true open
+"$bin" -S "$socket" snapshot --operator --names --follow < "$dir/ask" > "$dir/stays" 2> "$dir/err" 8>&- 9>&- &
+stays=$!
+exec 8> "$dir/ask"
+hears() { # NUMBER: asks, and waits for that answer
+    echo "now $1" >&8
+    for _ in {1..100}; do [[ $(wc -l < "$dir/stays") -ge $1 ]] && return 0; sleep 0.05; done
+    fail "no answer to $1: $(cat "$dir/err")"
+}
+hears 1
+allow "$socket" false closed
+hears 2
+[[ $(jq -cs 'map([.limited, (.panes|map(.session)|unique)])' "$dir/stays") == '[[true,["open"]],[true,["closed"]]]' ]] || fail "$(cat "$dir/stays")"
+mv "$grant" "$grant.taken"
+echo "now 3" >&8
+rc=0; wait "$stays" || rc=$?
+exec 8>&-
+[[ $rc -eq 1 && $(wc -l < "$dir/stays") -eq 2 ]] && grep -qF "no grant file" "$dir/err" || fail "an answer behind the grant: rc $rc, $(cat "$dir/stays" "$dir/err")"
+mv "$grant.taken" "$grant"
+allow "$socket" true open
+
 # It also counts at the end of the pass: here the name changes just before the second look at the panes.
 mv "$dir/end/lib/kovan/tmux" "$dir/end/lib/kovan/real"
 cat > "$dir/end/lib/kovan/tmux" <<EOF

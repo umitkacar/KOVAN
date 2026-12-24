@@ -64,7 +64,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Focus the next blocked or done pane
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
-  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Pane state and optional client bindings as JSON
+  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]  Pane state and optional client bindings as JSON
   kovan [-L NAME | -S SOCKET] timeline PIN    What one agent did since it began, from its own hooks
   kovan [-L NAME | -S SOCKET] question PIN    What one agent asks right now, as it stands on its screen
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Read the last lines (default 40, maximum 500)
@@ -127,7 +127,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Sıradaki bekleyen veya bitmiş panele odaklan
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
-  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
+  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
   kovan [-L NAME | -S SOCKET] timeline PIN    Bir ajanın başladığından beri ne yaptığı, kendi kancalarından
   kovan [-L NAME | -S SOCKET] question PIN    Bir ajanın şu anda ne sorduğu, ekranında yazdığı gibi
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Son satırları oku (varsayılan 40, en çok 500)

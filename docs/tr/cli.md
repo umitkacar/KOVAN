@@ -228,7 +228,7 @@ $ kovan -L kovan -t studio list
 ### `snapshot`
 
 ```text
-kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]
+kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]
 ```
 
 Varsa isteğe bağlı `host` alanı, bağlantılar ve sunucu yeniden başlatmaları arasında bilgisayarları ayırmaya yardım eder. Yönetici görüntüleri de, izin tek oturumla sınırlı olsa bile aynı ipucunu içerir. Alan yoksa bu okuma için bilgisayar bilinmiyordur; bilgisayarın değiştiği anlamına gelmez. Kopyalanmış bilgisayarlar KOVAN'a özgü ipucunu paylaşabilir ve uzak bir uç yalan söyleyebilir. SSH anahtarlarını denetlemeyi sürdürün.

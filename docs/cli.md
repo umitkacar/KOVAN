@@ -239,7 +239,7 @@ $ kovan -L kovan -t studio list
 ### `snapshot`
 
 ```text
-kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]
+kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]
 ```
 
 When available, the optional `host` field helps distinguish machines across connections and server restarts. Operator snapshots include the same hint, even for a grant limited to one session. A missing field means the host is unknown for this reading. It does not indicate a change of machine. Clones can share the KOVAN-specific hint and a remote endpoint can lie. Continue checking SSH host keys.

@@ -85,6 +85,15 @@ With `--clients`, the root also contains `clients`, an array of `{client_pid, cr
 
 Match only the tmux client process on that server. A local SSH process ID cannot identify a remote client. Discard unmatched clients and changed bindings. Recheck after a focus switch and expire old samples. Matching endpoints cannot detect a switch away and back during the interval. This observation never authorizes input.
 
+With `--follow` the program stays and answers, so that a view that asks all day long need not start one for each reading. It never speaks first. Write one line to its standard input for each object:
+
+| Line | Answer |
+|---|---|
+| `now N` | At once: everything is read after the line has arrived |
+| `wait N` | After one second at the latest |
+
+`N` is a whole number that grows from line to line, and the object carries it as `request`. Ask again only when the answer is there. A newer line ends an older one: that one gets no answer. Count the age of a state from the moment at which you wrote the line. The program ends when its input is closed, after 60 seconds without a line, and when KOVAN has been updated. It ends with exit code 3 when another server has taken the place of the first, and with 1 when a line is wrong or a reading fails. Start it again then.
+
 On Linux and macOS, `snapshot --views` also returns `views`, an array of `{word_hash, created_s, pin}`. For each launch generate a new random string of 32 to 64 lowercase hexadecimal characters and append `--view WORD` to `machine-join PIN --interactive` or its operator form, with or without `--own-window`. The word is a promise, too: the view is the first program of a terminal that ends with it, on the whole way to the keyboard. Then an own view leaves at once and does not ask whether a paste is still on its way ([Independent keyboard view](cli.md#independent-keyboard-view)). Compare the lowercase SHA-256 of the **ASCII text**, without a newline. The registration time is in Unix seconds. Discard missing, ambiguous, stale or mismatched bindings. Use the same account and local state root for both commands.
 
 `own_view` names the flags that `machine-join` takes for an own view on this system, for example `["--own-window","--follow-pane","--fit","--sight","--present","--last"]`, and is empty where there is none. An older KOVAN has no such member: it knows `--own-window` alone. With `--last` a program says that nothing reads the terminal after the view, also when it is started over SSH ([Independent keyboard view](cli.md#independent-keyboard-view)).

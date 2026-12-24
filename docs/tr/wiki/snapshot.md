@@ -53,8 +53,8 @@ Bütün alanlar [JSON sayfasında](../json-api.md#snapshot).
 | --- | --- |
 | **Komutlar** | [`kovan snapshot`](../cli.md#snapshot) · [`kovan preview`](../cli.md#preview) |
 | **Daha derine** | [Otomasyon için JSON arayüzleri](../json-api.md) |
-| **Kodda** | [`src/mux/snapshot.rs`](../../../src/mux/snapshot.rs) · [`src/mux/snapshot/views.rs`](../../../src/mux/snapshot/views.rs) · [`src/mux/screens.rs`](../../../src/mux/screens.rs) · [`src/mux/cache.rs`](../../../src/mux/cache.rs) · [`src/mux/whole.rs`](../../../src/mux/whole.rs) · [`src/mux/preview.rs`](../../../src/mux/preview.rs) |
-| **Kanıtlayan testler** | [`snapshot.sh`](../../../tests/snapshot.sh) · [`snapshot_operator.sh`](../../../tests/snapshot_operator.sh) · [`views.sh`](../../../tests/views.sh) · [`screens.sh`](../../../tests/screens.sh) · [`cut_answers.sh`](../../../tests/cut_answers.sh) · [`printed.sh`](../../../tests/printed.sh) |
+| **Kodda** | [`src/mux/snapshot.rs`](../../../src/mux/snapshot.rs) · [`src/mux/snapshot/follow.rs`](../../../src/mux/snapshot/follow.rs) · [`src/mux/snapshot/views.rs`](../../../src/mux/snapshot/views.rs) · [`src/mux/screens.rs`](../../../src/mux/screens.rs) · [`src/mux/cache.rs`](../../../src/mux/cache.rs) · [`src/mux/whole.rs`](../../../src/mux/whole.rs) · [`src/mux/preview.rs`](../../../src/mux/preview.rs) |
+| **Kanıtlayan testler** | [`snapshot.sh`](../../../tests/snapshot.sh) · [`follow.sh`](../../../tests/follow.sh) · [`snapshot_operator.sh`](../../../tests/snapshot_operator.sh) · [`views.sh`](../../../tests/views.sh) · [`screens.sh`](../../../tests/screens.sh) · [`cut_answers.sh`](../../../tests/cut_answers.sh) · [`printed.sh`](../../../tests/printed.sh) |
 
 [KOVAN haritası](README.md)
 

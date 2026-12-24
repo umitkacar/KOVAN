@@ -1,5 +1,9 @@
 # KOVAN changelog
 
+## Unreleased
+
+- **A reader that stays.** `kovan snapshot --follow` answers one line with one object, for a program that shows states all day long. [Snapshot](docs/json-api.md#snapshot)
+
 ## 0.9.0-alpha.9 · distribution candidate
 
 - **The same source gives the same tmux.** Which of two files a checkout had written last decided whether the parser of tmux was made anew. The one that is shipped is taken, always.
