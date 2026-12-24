@@ -10,7 +10,7 @@ use std::{
         ffi::OsStrExt,
         fs::{MetadataExt, PermissionsExt},
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
     sync::{Mutex, PoisonError},
 };
@@ -160,12 +160,41 @@ impl Own {
                 .any(|name| self.holds(&dir.join(name)))
     }
 
+    /// Whether `place` is one of the work, or a name on the way to it: a link in there that leads outside today can be a folder
+    /// of the work after the next pull. What is not there yet, or not any more, counts by the folder in which it would be.
     fn holds(&self, place: &Path) -> bool {
-        nearest(place).is_some_and(|real| {
-            real.ancestors()
-                .filter_map(number)
-                .any(|one| self.0.contains(&one))
-        })
+        let inside = |dir: &Path| number(dir).is_some_and(|one| self.0.contains(&one));
+        let (mut way, mut left, mut links) = (PathBuf::new(), place.to_owned(), 0);
+        loop {
+            let mut parts = left.components();
+            let part = parts.next();
+            let rest = parts.as_path().to_owned();
+            left = match part {
+                Some(Component::Normal(_)) if inside(&way) => return true,
+                Some(Component::Normal(name)) => {
+                    way.push(name);
+                    match fs::read_link(&way) {
+                        // The system itself follows no more than these.
+                        Ok(target) if links < 40 => {
+                            links += 1;
+                            way.pop();
+                            target.join(rest)
+                        }
+                        _ => rest,
+                    }
+                }
+                Some(Component::ParentDir) => {
+                    way.pop();
+                    rest
+                }
+                Some(Component::CurDir) => rest,
+                Some(_) => {
+                    way = "/".into();
+                    rest
+                }
+                None => return inside(&way),
+            };
+        }
     }
 }
 
