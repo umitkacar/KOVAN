@@ -26,7 +26,7 @@ pub(super) struct Seat {
     pub alone: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 struct Sheet {
     layout: String,
     agents: Vec<Seat>,
@@ -36,6 +36,10 @@ struct Sheet {
     /// The session as it is called. The name of the file holds a long one only cut, with a number behind it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<String>,
+    /// What was said of the layout that stands there while a new one is written. An automatic save writes this file first: a
+    /// server that ends between the two leaves the old layout with its own words, and never one that nobody can place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<Box<Sheet>>,
 }
 
 /// Where a recovered pane is now, and the folder that it had when it was saved.
@@ -75,7 +79,8 @@ fn mark(layout: &[u8]) -> String {
     format!("{:x}", Sha256::digest(layout))
 }
 
-/// Keep the file beside `checkpoint` equal to `seats` and `made`. With neither of them there is no file.
+/// Keep the file beside `checkpoint` equal to `seats` and `made`. With neither of them there is no file. `layout` stands at
+/// `checkpoint` already, or comes next.
 pub(super) fn write(
     checkpoint: &Path,
     layout: &[u8],
@@ -90,16 +95,28 @@ pub(super) fn write(
             _ => Ok(()),
         };
     }
-    let data = serde_json::to_vec(&Sheet {
+    let mut sheet = Sheet {
         layout: mark(layout),
         agents: seats,
         made,
         session: session.map(str::to_owned),
-    })?;
-    if fs::symlink_metadata(&place).is_ok_and(|meta| meta.is_file())
-        && fs::read(&place).is_ok_and(|bytes| bytes == data)
-    {
-        return Ok(());
+        before: None,
+    };
+    if let Some(mut now) = open(&place) {
+        let before = now.before.take();
+        if now == sheet {
+            return Ok(());
+        }
+        let there = fs::read(checkpoint).map(|bytes| mark(&bytes)).ok();
+        sheet.before = [Some(Box::new(now)), before]
+            .into_iter()
+            .flatten()
+            .find(|old| Some(&old.layout) == there.as_ref() && old.layout != sheet.layout);
+    }
+    let mut data = serde_json::to_vec(&sheet)?;
+    if data.len() as u64 > LIMIT {
+        sheet.before = None;
+        data = serde_json::to_vec(&sheet)?;
     }
     let tmp = checkpoint.with_extension(format!("agents.{}.tmp", std::process::id()));
     let written = (|| {
@@ -134,17 +151,23 @@ pub(super) fn session(checkpoint: &Path, layout: &[u8]) -> Option<String> {
 }
 
 fn sheet(checkpoint: &Path, layout: &[u8]) -> Option<Sheet> {
-    let place = beside(checkpoint);
-    let private = fs::symlink_metadata(&place).is_ok_and(|meta| {
+    let mut sheet = open(&beside(checkpoint))?;
+    let before = sheet.before.take().map(|before| *before);
+    let mark = mark(layout);
+    [Some(sheet), before]
+        .into_iter()
+        .flatten()
+        .find(|sheet| sheet.layout == mark)
+}
+
+fn open(place: &Path) -> Option<Sheet> {
+    let private = fs::symlink_metadata(place).is_ok_and(|meta| {
         meta.is_file() && meta.len() <= LIMIT && meta.permissions().mode() & 0o077 == 0
     });
     if !private {
         return None;
     }
-    fs::read(&place)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Sheet>(&bytes).ok())
-        .filter(|sheet| sheet.layout == mark(layout))
+    serde_json::from_slice(&fs::read(place).ok()?).ok()
 }
 
 const LAST: &str = "the last conversation in this folder";
@@ -319,6 +342,41 @@ mod tests {
         assert_eq!(row.lines().count(), 2, "{row:?}");
         assert!(!row.contains(['\u{1b}', '\u{202e}']), "{row:?}");
         assert!(!row.lines().nth(1).unwrap().contains("touch"), "{row:?}");
+    }
+
+    #[test]
+    fn a_server_that_ends_between_the_two_files_leaves_a_layout_with_its_own_words() {
+        let dir = std::env::temp_dir().join(format!("kovan-between-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let checkpoint = dir.join("workspace-v1-a.json");
+        let here = super::super::made::here;
+        let keep = |layout: &[u8], agent: &str| {
+            let seats = vec![seat(0, 0, agent)];
+            write(&checkpoint, layout, seats, here(), Some("a")).unwrap();
+        };
+        let says = |layout: &[u8], agent: &str| {
+            assert_eq!(read(&checkpoint, layout), [seat(0, 0, agent)]);
+            assert_eq!(made(&checkpoint, layout), here());
+            assert_eq!(session(&checkpoint, layout).as_deref(), Some("a"));
+        };
+        keep(b"one", "claude");
+        fs::write(&checkpoint, b"one").unwrap();
+        // The second save has begun. Its layout is not there yet, and after that it is.
+        keep(b"two", "codex");
+        says(b"one", "claude");
+        says(b"two", "codex");
+        // That one never came. The next save is of a third layout, and what stands there still keeps its words.
+        keep(b"three", "codex");
+        says(b"one", "claude");
+        says(b"three", "codex");
+        assert!(read(&checkpoint, b"two").is_empty());
+        // It stands. Another agent in the same layout needs no word about an older one.
+        fs::write(&checkpoint, b"three").unwrap();
+        keep(b"three", "claude");
+        says(b"three", "claude");
+        assert!(read(&checkpoint, b"one").is_empty());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
