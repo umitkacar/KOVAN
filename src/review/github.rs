@@ -41,20 +41,20 @@ impl Answer {
     }
 }
 
-fn gh() -> Command {
-    let mut cmd = Command::new("gh");
+fn gh() -> io::Result<Command> {
+    let mut cmd = crate::tools::command("gh")?;
     cmd.env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("GH_PAGER", "cat")
         .env_remove("GH_REPO")
         .env_remove("GH_HOST");
-    cmd
+    Ok(cmd)
 }
 
 /// What `gh repo view` says about a repository: of this folder when none is named.
 pub(super) fn describe(name: Option<&str>) -> io::Result<Value> {
     let failure = "no repository on GitHub found here; check gh, or name it with --repo OWNER/REPO";
-    let mut cmd = gh();
+    let mut cmd = gh()?;
     cmd.args(["repo", "view"]).args(name).args([
         "--json",
         "nameWithOwner,url,visibility,isFork,defaultBranchRef",
@@ -90,7 +90,7 @@ impl Repo {
     }
 
     fn ask(&self, rest: &str, accept: &str, body: Option<Vec<u8>>) -> io::Result<Answer> {
-        let mut cmd = gh();
+        let mut cmd = gh()?;
         cmd.args(["api", "--include", "-H", &format!("Accept: {accept}")]);
         if let Some(host) = &self.host {
             cmd.args(["--hostname", host]);

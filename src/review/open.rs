@@ -250,7 +250,7 @@ impl Plan {
 
 /// The branch and the commit of this folder.
 fn here() -> io::Result<(String, String)> {
-    let ask = |args: &[&str], failure| match output(git().args(args), None, failure)? {
+    let ask = |args: &[&str], failure| match output(git()?.args(args), None, failure)? {
         (true, bytes) => Ok(String::from_utf8_lossy(&bytes).trim_end().to_owned()),
         _ => Err(io::Error::other(failure)),
     };

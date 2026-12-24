@@ -53,8 +53,8 @@ Yeni bir şey yazılınca ya da istek birleştirilince veya kapatılınca biter.
 | --- | --- |
 | **Komutlar** | [`kovan review`](../../cli.md#review) · [`kovan browse`](../../cli.md#browse) |
 | **Daha derine** | [Terminal guide](../../terminal-guide.md) (İngilizce) |
-| **Kodda** | [`src/review.rs`](../../../src/review.rs) · [`src/review/open.rs`](../../../src/review/open.rs) · [`src/review/comments.rs`](../../../src/review/comments.rs) · [`src/review/github.rs`](../../../src/review/github.rs) · [`src/browser.py`](../../../src/browser.py) |
-| **Kanıtlayan testler** | [`review.rs`](../../../tests/review.rs) · [`review_open.py`](../../../tests/review_open.py) |
+| **Kodda** | [`src/review.rs`](../../../src/review.rs) · [`src/review/open.rs`](../../../src/review/open.rs) · [`src/review/comments.rs`](../../../src/review/comments.rs) · [`src/review/github.rs`](../../../src/review/github.rs) · [`src/tools.rs`](../../../src/tools.rs) · [`src/account.rs`](../../../src/account.rs) · [`src/browser.py`](../../../src/browser.py) |
+| **Kanıtlayan testler** | [`review.rs`](../../../tests/review.rs) · [`programs_outside.rs`](../../../tests/programs_outside.rs) · [`review_open.py`](../../../tests/review_open.py) |
 
 [KOVAN haritası](README.md)
 

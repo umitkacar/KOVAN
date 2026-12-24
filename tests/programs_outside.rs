@@ -1,0 +1,291 @@
+//! Whatever stands first in PATH, `kovan review` takes git and gh from outside of the folders at which one looks.
+//! Real git, real folders; worktrees and links only inside the test's own root, counted at the end.
+#![cfg(unix)]
+
+mod common;
+
+use std::{
+    env,
+    ffi::OsStr,
+    fs,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{symlink, DirBuilderExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const SYSTEM: &str = "/usr/bin:/bin";
+
+struct Place {
+    root: PathBuf,
+    mark: PathBuf,
+    _teardown: common::Root,
+}
+
+impl Place {
+    fn new() -> Self {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let name = format!(
+            "kovan-programs-{}-{:x}-{}",
+            std::process::id(),
+            stamp.as_nanos(),
+            common::next_id()
+        );
+        let base = fs::canonicalize(env::temp_dir()).unwrap();
+        let root = base.join(name);
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        Self {
+            mark: root.join("it-ran"),
+            _teardown: common::Root(root.clone()),
+            root,
+        }
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        let dir = self.root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git(&self, at: &Path, args: &[&str]) {
+        self.git_on(at, args, None);
+    }
+
+    fn git_on(&self, at: &Path, args: &[&str], more: Option<&Path>) {
+        assert!(at.starts_with(&self.root));
+        let done = Command::new("/usr/bin/git")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(["-c", "protocol.file.allow=always"])
+            .args(args)
+            .args(more)
+            .current_dir(at)
+            .env_clear()
+            .env("PATH", SYSTEM)
+            .env("HOME", &self.root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "{args:?}: {said}");
+    }
+
+    /// A repository with one commit and one change that is not staged.
+    fn repository(&self, name: &str) -> PathBuf {
+        let repo = self.dir(name);
+        self.git(&repo, &["init", "--quiet", "--template="]);
+        fs::write(repo.join("file"), "before\n").unwrap();
+        self.git(&repo, &["add", "file"]);
+        self.git(&repo, &["commit", "--quiet", "-m", "one"]);
+        fs::write(repo.join("file"), "after\n").unwrap();
+        repo
+    }
+
+    fn program(&self, path: &Path, text: &str) {
+        assert!(path.starts_with(&self.root));
+        fs::write(path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// `DIR/bin` with a git and a gh that leave a mark.
+    fn own_bin(&self, dir: &Path) -> String {
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["git", "gh"] {
+            let mark = self.mark.display();
+            let text = format!("echo {name} >> '{mark}'\nexec /usr/bin/git \"$@\"");
+            self.program(&bin.join(name), &text);
+        }
+        bin.display().to_string()
+    }
+
+    fn command(&self, at: &Path, path: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_kovan"));
+        command
+            .arg("review")
+            .args(args)
+            .current_dir(at)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", &self.root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Whether it went well, and all that it said. No program with a mark may have run.
+    fn result(&self, what: &str, mut command: Command) -> (bool, String) {
+        let done = command.output().unwrap();
+        assert!(!self.mark.exists(), "{what}: a program of the folder ran");
+        let text = String::from_utf8_lossy(&done.stdout) + String::from_utf8_lossy(&done.stderr);
+        (done.status.success(), text.into_owned())
+    }
+
+    fn shows_the_change(&self, what: &str, at: &Path, first: &str) {
+        let command = self.command(at, &format!("{first}:{SYSTEM}"), &[]);
+        let (well, said) = self.result(what, command);
+        assert!(well && said.contains("+after"), "{what}: {said}");
+    }
+}
+
+#[test]
+fn what_a_project_can_set_does_not_change_it() {
+    let place = Place::new();
+    let outer = place.repository("outer");
+    let own = place.own_bin(&outer);
+    let inner = place.repository("outer/clone");
+    // The home comes from the account, not from HOME.
+    for home in [&outer, &inner, &place.root] {
+        let mut command = place.command(&inner, &format!("{own}:{SYSTEM}"), &[]);
+        command.env("HOME", home);
+        let what = format!("HOME {}", home.display());
+        let (well, said) = place.result(&what, command);
+        assert!(well && said.contains("+after"), "{what}: {said}");
+    }
+
+    // A bare store, and its worktrees beside each other, with nothing above them that names it.
+    let store = place.root.join("store.git");
+    let store_name = store.display().to_string();
+    place.git(&outer, &["clone", "--quiet", "--bare", ".", &store_name]);
+    for name in ["one", "two"] {
+        let tree = place.root.join(name).display().to_string();
+        place.git(&store, &["worktree", "add", "--quiet", "--detach", &tree]);
+        fs::write(place.root.join(name).join("file"), "after\n").unwrap();
+    }
+    let two = place.root.join("two");
+    let one = place.root.join("one");
+    let beside = place.own_bin(&two);
+    place.shows_the_change("two worktrees of a bare store", &one, &beside);
+    // In the store itself, or with GIT_DIR on it, git has nothing to show. Nothing else may run all the same.
+    let path = format!("{beside}:{SYSTEM}");
+    let (well, _) = place.result("in a bare store", place.command(&store, &path, &[]));
+    assert!(!well);
+    let elsewhere = place.dir("elsewhere");
+    let mut command = place.command(&elsewhere, &path, &[]);
+    command.env("GIT_DIR", &store);
+    place.result("GIT_DIR on a bare store", command);
+
+    // The name of a folder need not be UTF-8. macOS takes no other.
+    if cfg!(target_os = "linux") {
+        let odd = place.root.join(OsStr::from_bytes(b"odd-\xff"));
+        let odd_bin = odd.join("bin");
+        fs::rename(&two, &odd).unwrap();
+        place.git_on(&store, &["worktree", "repair"], Some(&odd));
+        let mut path = odd_bin.into_os_string();
+        path.push(format!(":{SYSTEM}"));
+        let mut command = place.command(&one, SYSTEM, &[]);
+        command.env("PATH", path);
+        let (well, said) = place.result("a name that is no UTF-8", command);
+        assert!(well && said.contains("+after"), "{said}");
+    }
+}
+
+#[test]
+fn a_folder_that_is_no_repository_and_gh() {
+    let place = Place::new();
+    // Some programs leave an empty .git behind. What lies below it belongs to nothing.
+    place.dir(".git");
+    let folder = place.dir("archive");
+    let own = place.own_bin(&folder);
+    let pull = ["--pr", "1", "--repo", "ada/garden"];
+    let (well, said) = place.result("no repository", place.command(&folder, &own, &pull));
+    assert!(!well && said.contains("gh"), "{said}");
+
+    // gh calls git by PATH: it gets none of the folder, and none that is not there yet.
+    let outside = place.dir("outside");
+    let seen = place.root.join("seen");
+    let text = format!("echo \"$PATH\" > '{}'; exit 1", seen.display());
+    place.program(&outside.join("gh"), &text);
+    let later = folder.join("later");
+    let path = format!("{own}:{}:{}:{SYSTEM}", later.display(), outside.display());
+    let (well, _) = place.result("the PATH of gh", place.command(&folder, &path, &pull));
+    let seen = fs::read_to_string(seen).unwrap();
+    assert!(!well && !seen.contains("archive"), "{seen}");
+    assert!(
+        seen.contains("outside") && seen.contains("/usr/bin"),
+        "{seen}"
+    );
+}
+
+#[test]
+fn other_ways_into_the_repository() {
+    let place = Place::new();
+    let repo = place.repository("repo");
+    let own = place.own_bin(&repo);
+
+    // A folder outside whose git leads inside.
+    let outside = place.dir("outside");
+    symlink(repo.join("bin/git"), outside.join("git")).unwrap();
+    place.shows_the_change(
+        "a link to a git inside",
+        &repo,
+        &outside.display().to_string(),
+    );
+    let linked = place.root.join("linked");
+    symlink(repo.join("bin"), &linked).unwrap();
+    place.shows_the_change(
+        "a link to a folder inside",
+        &repo,
+        &linked.display().to_string(),
+    );
+    for link in [outside.join("git"), linked] {
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        fs::remove_file(link).unwrap();
+    }
+    assert!(repo.join("bin/git").is_file());
+
+    // The helpers of git itself.
+    let mut command = place.command(&repo, SYSTEM, &[]);
+    command.env("GIT_EXEC_PATH", &own);
+    let (well, said) = place.result("GIT_EXEC_PATH", command);
+    assert!(well && said.contains("+after"), "{said}");
+
+    // One folder, two names, as macOS has them.
+    let long = format!("/System/Volumes/Data{own}");
+    if Path::new(&long).is_dir() {
+        place.shows_the_change("a second name of the same folder", &repo, &long);
+    } else {
+        eprintln!("NOT RUN: no second name for a folder here");
+    }
+
+    // None but its own: that is said.
+    let (well, said) = place.result("no other git", place.command(&repo, &own, &[]));
+    assert!(
+        !well && said.contains("git") && said.contains("PATH"),
+        "{said}"
+    );
+    // Without a PATH the system has one of its own.
+    let mut command = place.command(&repo, SYSTEM, &[]);
+    command.env_remove("PATH");
+    let (well, said) = place.result("no PATH", command);
+    assert!(well && said.contains("+after"), "{said}");
+}
+
+/// git says at once that this is no repository. A reader of its name would wait for ever.
+#[test]
+fn a_pipe_with_the_name_of_a_repository_holds_nobody_up() {
+    let place = Place::new();
+    let folder = place.dir("folder");
+    let made = Command::new("mkfifo").arg(folder.join(".git")).status();
+    assert!(made.unwrap().success());
+    let mut child = place
+        .command(&folder, SYSTEM, &[])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > end {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("KOVAN waits for a pipe");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

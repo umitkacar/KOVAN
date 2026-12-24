@@ -1,3 +1,4 @@
+mod account;
 mod board;
 mod detect;
 mod doctor;
@@ -10,6 +11,7 @@ mod rail;
 mod review;
 mod sample;
 mod sidebar;
+mod tools;
 mod watch;
 mod zoom;
 fn main() {

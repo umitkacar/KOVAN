@@ -88,7 +88,7 @@
     {"id": "review", "en": "Review", "tr": "İnceleme", "group": "work",
      "short": {"en": "Read a change in the terminal, open the pull request, bring the comments to the agent.", "tr": "Değişikliği terminalde okuyun, pull request'i açın, yorumları ajana ulaştırın."},
      "commands": ["review", "browse"], "settings": [], "options": [],
-     "sources": ["src/review.rs", "src/review/open.rs", "src/review/comments.rs", "src/review/github.rs", "src/browser.py"], "tests": ["review.rs", "review_open.py"],
+     "sources": ["src/review.rs", "src/review/open.rs", "src/review/comments.rs", "src/review/github.rs", "src/tools.rs", "src/account.rs", "src/browser.py"], "tests": ["review.rs", "programs_outside.rs", "review_open.py"],
      "pages": ["terminal-guide.md"], "near": [["waits for", "attention"]]},
     {"id": "check-up", "en": "Check-up and language", "tr": "Kontrol ve dil", "group": "ground",
      "short": {"en": "Is this installation whole, and in which language does it speak?", "tr": "Bu kurulum eksiksiz mi ve hangi dilde konuşuyor?"},
