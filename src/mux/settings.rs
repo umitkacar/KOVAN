@@ -585,6 +585,13 @@ pub(crate) fn run(args: &[&str]) -> io::Result<()> {
             println!("{}", json(&read()));
             Ok(())
         }
+        // The page that a comma opens in Home, for whoever has a terminal for it alone.
+        ["--screen"] => {
+            if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+                return Err(refused(Msg::SettingsScreenTerminal.text(lang)));
+            }
+            screen::open(lang)
+        }
         [name, word @ ("use" | "forbidden")] if Switch::named(name).is_some() => {
             let switch = Switch::named(name).unwrap_or(Switch::Worktrees);
             let now = change(switch, *word == "use", &read(), lang)?;

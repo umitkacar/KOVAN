@@ -93,7 +93,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan checkpoints [--clean [--apply]]   Inspect automatic saves, preview cleanup or apply it
   kovan -L SERVER checkpoints             Which sessions are saved, and why one is not
   kovan -L SERVER recover-workspace NAME SESSION   Rebuild in a fresh detached session
-  kovan settings [--json]              What KOVAN may do, and who decides it
+  kovan settings [--json|--screen]     What KOVAN may do, and who decides it
   kovan settings worktrees|links use|forbidden  Allow it or forbid it for yourself
   kovan doctor [--json] [--smoke]       Check the install. Alias: check-up
   kovan --version
@@ -155,7 +155,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan checkpoints [--clean [--apply]]   Otomatik kayıtları incele, temizliği göster veya uygula
   kovan -L SERVER checkpoints             Hangi oturumlar kaydediliyor, kaydedilmeyen neden kaydedilmiyor
   kovan -L SERVER recover-workspace NAME SESSION   Yeni, ayrık bir oturumda yeniden kur
-  kovan settings [--json]              KOVAN'ın neler yapabileceği ve buna kimin karar verdiği
+  kovan settings [--json|--screen]     KOVAN'ın neler yapabileceği ve buna kimin karar verdiği
   kovan settings worktrees|links use|forbidden  Kendiniz için izin verin ya da yasaklayın
   kovan doctor [--json] [--smoke]       Kurulumu denetle. Diğer adı: check-up
   kovan --version
