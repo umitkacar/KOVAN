@@ -93,12 +93,18 @@ for _ in $(seq 100); do
 done
 [[ -n $auto ]] || fail 'the sidebar has saved nothing'
 name=${auto##*/workspace-v1-}
-echo 'sleep 0.7; exit 0' > "$root/.bash_profile"
+# The shell ends on a sign and not on a clock: on a busy computer the rebuilding can take longer than any time chosen here.
+echo 'until [ -e "$HOME/end" ]; do sleep 0.05; done; exit 0' > "$root/.bash_profile"
 export KV_SHORT="$root/short"
 echo 2 > "$KV_SHORT"
-if SHELL=$(command -v bash) "$kovan" -S "$sock.back" recover-workspace "${name%.json}" back > "$root/said" 2>&1; then
-    fail "nothing came back, and it said: $(cat "$root/said")"
-fi
+SHELL=$(command -v bash) "$kovan" -S "$sock.back" recover-workspace "${name%.json}" back > "$root/said" 2>&1 &
+recovery=$!
+for _ in $(seq 400); do
+    if grep -q '^Restored' "$root/said" || ! kill -0 "$recovery" 2>/dev/null; then break; fi
+    sleep 0.05
+done
+: > "$root/end"
+if wait "$recovery"; then fail "nothing came back, and it said: $(cat "$root/said")"; fi
 [[ $(cat "$KV_SHORT") == 0 ]] || fail 'the count was not cut'
 [[ -e $auto ]] || fail "the checkpoint is gone: $(cat "$root/said")"
 echo 'PASS  a cut count of the panes costs no checkpoint'
