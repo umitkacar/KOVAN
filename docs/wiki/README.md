@@ -4,89 +4,41 @@ KOVAN in 16 ideas. Each has one short page: what it is, how you see it, what it 
 
 **New here?** [Install](../install.md), then [From zero](../from-zero.md). **You know the command?** [CLI reference](../cli.md). **A message you do not understand?** [Troubleshooting](../troubleshooting.md).
 
-```mermaid
-flowchart LR
-  subgraph ground["What everything stands on"]
-    server["Server and session"]
-    checkpoint["Checkpoint and recovery"]
-    check-up["Check-up and language"]
-  end
-  subgraph see["Seeing"]
-    sidebar["Sidebar"]
-    agent-state["Agent state"]
-    live-events["Live events"]
-    question["The question of an agent"]
-    snapshot["Snapshot"]
-    desk["Desk"]
-  end
-  subgraph act["Reaching"]
-    attention["Attention"]
-    machines["Machines"]
-    launch["Launch"]
-  end
-  subgraph work["Working together"]
-    board["Task board"]
-    handoff["Handoff"]
-    flow["Flow"]
-    review["Review"]
-  end
-  sidebar -->|runs on| server
-  sidebar -->|shows| agent-state
-  sidebar -->|shows| board
-  sidebar -->|leads to| attention
-  agent-state -->|runs on| server
-  live-events -->|makes surer| agent-state
-  question -->|reads| snapshot
-  question -->|leads to| attention
-  snapshot -->|reads| agent-state
-  snapshot -->|reads| server
-  attention -->|waits for| agent-state
-  attention -->|shows| handoff
-  desk -->|shows| agent-state
-  desk -->|opens| server
-  desk -->|reads| snapshot
-  machines -->|is part of| desk
-  machines -->|reads| agent-state
-  launch -->|opens| server
-  launch -->|waits for| agent-state
-  board -->|reads| agent-state
-  handoff -->|moves| board
-  flow -->|gives work to| agent-state
-  flow -->|runs on| machines
-  flow -->|leads to| review
-  checkpoint -->|keeps| server
-  checkpoint -->|keeps| board
-  review -->|waits for| attention
-  check-up -->|reads| server
-```
-
 ## What everything stands on
 
-- **[Server and session](server.md)** The tmux server that owns your terminals. They live on when the window closes.
-- **[Checkpoint and recovery](checkpoint.md)** The layout, saved by itself, and brought back after a server is lost. Shells only.
-- **[Check-up and language](check-up.md)** Is this installation whole, and in which language does it speak?
+| Idea | In one sentence | It |
+| --- | --- | --- |
+| **[Server and session](server.md)** | The tmux server that owns your terminals. They live on when the window closes. | carries: [Sidebar](sidebar.md), [Agent state](agent-state.md), [Snapshot](snapshot.md), [Desk](desk.md), [Launch](launch.md), [Checkpoint and recovery](checkpoint.md), [Check-up and language](check-up.md) |
+| **[Checkpoint and recovery](checkpoint.md)** | The layout, saved by itself, and brought back after a server is lost. Shells only. | keeps [Server and session](server.md), [Task board](board.md) |
+| **[Check-up and language](check-up.md)** | Is this installation whole, and in which language does it speak? | reads [Server and session](server.md) |
 
 ## Seeing
 
-- **[Sidebar](sidebar.md)** The list on the left of a window: every agent, its state, one key to go there.
-- **[Agent state](agent-state.md)** Works, needs you, done, on standby, down or unknown, always with the reason for it.
-- **[Live events](live-events.md)** What Claude Code and Codex say about themselves through their own hooks.
-- **[The question of an agent](question.md)** What an agent that needs you asks, word for word, with its choices. KOVAN never answers it.
-- **[Snapshot](snapshot.md)** All panes of a server in one reading, as JSON: who it is, its state, why, and when it was read.
-- **[Desk](desk.md)** All agents on the left and one live terminal on the right, without moving a pane.
+| Idea | In one sentence | It |
+| --- | --- | --- |
+| **[Sidebar](sidebar.md)** | The list on the left of a window: every agent, its state, one key to go there. | runs on [Server and session](server.md)<br>shows [Agent state](agent-state.md), [Task board](board.md)<br>leads to [Attention](attention.md) |
+| **[Agent state](agent-state.md)** | Works, needs you, done, on standby, down or unknown, always with the reason for it. | runs on [Server and session](server.md) |
+| **[Live events](live-events.md)** | What Claude Code and Codex say about themselves through their own hooks. | makes surer [Agent state](agent-state.md) |
+| **[The question of an agent](question.md)** | What an agent that needs you asks, word for word, with its choices. KOVAN never answers it. | reads [Snapshot](snapshot.md)<br>leads to [Attention](attention.md) |
+| **[Snapshot](snapshot.md)** | All panes of a server in one reading, as JSON: who it is, its state, why, and when it was read. | reads [Agent state](agent-state.md), [Server and session](server.md) |
+| **[Desk](desk.md)** | All agents on the left and one live terminal on the right, without moving a pane. | shows [Agent state](agent-state.md)<br>opens [Server and session](server.md)<br>reads [Snapshot](snapshot.md) |
 
 ## Reaching
 
-- **[Attention](attention.md)** Who needs you now, in one list, and a command that waits until it is so.
-- **[Machines](machines.md)** Agents on other computers over SSH, only on the computers that you have named.
-- **[Launch](launch.md)** A new agent in a folder with a task. You see everything before anything starts.
+| Idea | In one sentence | It |
+| --- | --- | --- |
+| **[Attention](attention.md)** | Who needs you now, in one list, and a command that waits until it is so. | waits for [Agent state](agent-state.md)<br>shows [Handoff](handoff.md) |
+| **[Machines](machines.md)** | Agents on other computers over SSH, only on the computers that you have named. | is part of [Desk](desk.md)<br>reads [Agent state](agent-state.md) |
+| **[Launch](launch.md)** | A new agent in a folder with a task. You see everything before anything starts. | opens [Server and session](server.md)<br>waits for [Agent state](agent-state.md) |
 
 ## Working together
 
-- **[Task board](board.md)** A title and a lane for each pane, apart from what its agent does right now.
-- **[Handoff](handoff.md)** Work goes from one pane to another with a note, and counts only when it is accepted.
-- **[Flow](flow.md)** A queue of tasks for many agents: given, seen, accepted, started, asked, handed in.
-- **[Review](review.md)** Read a change in the terminal, open the pull request, bring the comments to the agent.
+| Idea | In one sentence | It |
+| --- | --- | --- |
+| **[Task board](board.md)** | A title and a lane for each pane, apart from what its agent does right now. | reads [Agent state](agent-state.md) |
+| **[Handoff](handoff.md)** | Work goes from one pane to another with a note, and counts only when it is accepted. | moves [Task board](board.md) |
+| **[Flow](flow.md)** | A queue of tasks for many agents: given, seen, accepted, started, asked, handed in. | gives work to [Agent state](agent-state.md)<br>runs on [Machines](machines.md)<br>leads to [Review](review.md) |
+| **[Review](review.md)** | Read a change in the terminal, open the pull request, bring the comments to the agent. | waits for [Attention](attention.md) |
 
 ## Other pages
 

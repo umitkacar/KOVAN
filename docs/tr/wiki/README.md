@@ -4,89 +4,41 @@
 
 **Yeni misiniz?** [Kurun](../install.md), sonra [Sıfırdan kurulum](../from-zero.md). **Anlamadığınız bir ileti mi var?** [Sorun giderme](../troubleshooting.md). Komutların tam listesi İngilizcedir: [CLI reference](../../cli.md).
 
-```mermaid
-flowchart LR
-  subgraph ground["Her şeyin temeli"]
-    server["Sunucu ve oturum"]
-    checkpoint["Kayıt noktası ve kurtarma"]
-    check-up["Kontrol ve dil"]
-  end
-  subgraph see["Görmek"]
-    sidebar["Kenar çubuğu"]
-    agent-state["Ajan durumu"]
-    live-events["Canlı olaylar"]
-    question["Ajanın sorusu"]
-    snapshot["Anlık görüntü"]
-    desk["Masa"]
-  end
-  subgraph act["Ulaşmak"]
-    attention["Sizi bekleyenler"]
-    machines["Makineler"]
-    launch["Başlatma"]
-  end
-  subgraph work["Birlikte çalışmak"]
-    board["Görev panosu"]
-    handoff["Devir"]
-    flow["Flow (iş akışı)"]
-    review["İnceleme"]
-  end
-  sidebar -->|üzerinde çalışır| server
-  sidebar -->|gösterir| agent-state
-  sidebar -->|gösterir| board
-  sidebar -->|götürür| attention
-  agent-state -->|üzerinde çalışır| server
-  live-events -->|daha kesin yapar| agent-state
-  question -->|okur| snapshot
-  question -->|götürür| attention
-  snapshot -->|okur| agent-state
-  snapshot -->|okur| server
-  attention -->|bekler| agent-state
-  attention -->|gösterir| handoff
-  desk -->|gösterir| agent-state
-  desk -->|açar| server
-  desk -->|okur| snapshot
-  machines -->|parçasıdır| desk
-  machines -->|okur| agent-state
-  launch -->|açar| server
-  launch -->|bekler| agent-state
-  board -->|okur| agent-state
-  handoff -->|taşır| board
-  flow -->|iş verir| agent-state
-  flow -->|üzerinde çalışır| machines
-  flow -->|götürür| review
-  checkpoint -->|saklar| server
-  checkpoint -->|saklar| board
-  review -->|bekler| attention
-  check-up -->|okur| server
-```
-
 ## Her şeyin temeli
 
-- **[Sunucu ve oturum](server.md)** Terminallerinizin sahibi olan tmux sunucusu. Pencere kapansa da onlar yaşar.
-- **[Kayıt noktası ve kurtarma](checkpoint.md)** Kendiliğinden kaydedilen düzen; sunucu kaybolunca geri gelir. Yalnızca kabuklar.
-- **[Kontrol ve dil](check-up.md)** Bu kurulum eksiksiz mi ve hangi dilde konuşuyor?
+| Kavram | Tek cümleyle | Bağları |
+| --- | --- | --- |
+| **[Sunucu ve oturum](server.md)** | Terminallerinizin sahibi olan tmux sunucusu. Pencere kapansa da onlar yaşar. | taşıdığı: [Kenar çubuğu](sidebar.md), [Ajan durumu](agent-state.md), [Anlık görüntü](snapshot.md), [Masa](desk.md), [Başlatma](launch.md), [Kayıt noktası ve kurtarma](checkpoint.md), [Kontrol ve dil](check-up.md) |
+| **[Kayıt noktası ve kurtarma](checkpoint.md)** | Kendiliğinden kaydedilen düzen; sunucu kaybolunca geri gelir. Yalnızca kabuklar. | sakladığı: [Sunucu ve oturum](server.md), [Görev panosu](board.md) |
+| **[Kontrol ve dil](check-up.md)** | Bu kurulum eksiksiz mi ve hangi dilde konuşuyor? | okuduğu: [Sunucu ve oturum](server.md) |
 
 ## Görmek
 
-- **[Kenar çubuğu](sidebar.md)** Pencerenin solundaki liste: her ajan, durumu ve ona götüren tek tuş.
-- **[Ajan durumu](agent-state.md)** Çalışıyor, sizi bekliyor, bitti, beklemede, kapalı ya da belirsiz; her zaman nedeniyle birlikte.
-- **[Canlı olaylar](live-events.md)** Claude Code ve Codex'in kendi kancalarıyla kendileri hakkında söyledikleri.
-- **[Ajanın sorusu](question.md)** Sizi bekleyen ajanın sorusu, kelimesi kelimesine ve seçenekleriyle. KOVAN onu asla yanıtlamaz.
-- **[Anlık görüntü](snapshot.md)** Bir sunucunun bütün panelleri tek okumada, JSON olarak: kim, durumu, nedeni ve okunduğu an.
-- **[Masa](desk.md)** Solda bütün ajanlar, sağda tek canlı terminal; hiçbir panel yerinden oynamaz.
+| Kavram | Tek cümleyle | Bağları |
+| --- | --- | --- |
+| **[Kenar çubuğu](sidebar.md)** | Pencerenin solundaki liste: her ajan, durumu ve ona götüren tek tuş. | üzerinde çalıştığı: [Sunucu ve oturum](server.md)<br>gösterdiği: [Ajan durumu](agent-state.md), [Görev panosu](board.md)<br>götürdüğü: [Sizi bekleyenler](attention.md) |
+| **[Ajan durumu](agent-state.md)** | Çalışıyor, sizi bekliyor, bitti, beklemede, kapalı ya da belirsiz; her zaman nedeniyle birlikte. | üzerinde çalıştığı: [Sunucu ve oturum](server.md) |
+| **[Canlı olaylar](live-events.md)** | Claude Code ve Codex'in kendi kancalarıyla kendileri hakkında söyledikleri. | daha kesin yaptığı: [Ajan durumu](agent-state.md) |
+| **[Ajanın sorusu](question.md)** | Sizi bekleyen ajanın sorusu, kelimesi kelimesine ve seçenekleriyle. KOVAN onu asla yanıtlamaz. | okuduğu: [Anlık görüntü](snapshot.md)<br>götürdüğü: [Sizi bekleyenler](attention.md) |
+| **[Anlık görüntü](snapshot.md)** | Bir sunucunun bütün panelleri tek okumada, JSON olarak: kim, durumu, nedeni ve okunduğu an. | okuduğu: [Ajan durumu](agent-state.md), [Sunucu ve oturum](server.md) |
+| **[Masa](desk.md)** | Solda bütün ajanlar, sağda tek canlı terminal; hiçbir panel yerinden oynamaz. | gösterdiği: [Ajan durumu](agent-state.md)<br>açtığı: [Sunucu ve oturum](server.md)<br>okuduğu: [Anlık görüntü](snapshot.md) |
 
 ## Ulaşmak
 
-- **[Sizi bekleyenler](attention.md)** Şu anda size kimin ihtiyacı var, tek listede; ve bu olana kadar bekleyen bir komut.
-- **[Makineler](machines.md)** SSH ile başka bilgisayarlardaki ajanlar; yalnızca adını verdiğiniz bilgisayarlarda.
-- **[Başlatma](launch.md)** Bir klasörde, bir görevle yeni ajan. Bir şey başlamadan önce hepsini görürsünüz.
+| Kavram | Tek cümleyle | Bağları |
+| --- | --- | --- |
+| **[Sizi bekleyenler](attention.md)** | Şu anda size kimin ihtiyacı var, tek listede; ve bu olana kadar bekleyen bir komut. | beklediği: [Ajan durumu](agent-state.md)<br>gösterdiği: [Devir](handoff.md) |
+| **[Makineler](machines.md)** | SSH ile başka bilgisayarlardaki ajanlar; yalnızca adını verdiğiniz bilgisayarlarda. | parçası olduğu: [Masa](desk.md)<br>okuduğu: [Ajan durumu](agent-state.md) |
+| **[Başlatma](launch.md)** | Bir klasörde, bir görevle yeni ajan. Bir şey başlamadan önce hepsini görürsünüz. | açtığı: [Sunucu ve oturum](server.md)<br>beklediği: [Ajan durumu](agent-state.md) |
 
 ## Birlikte çalışmak
 
-- **[Görev panosu](board.md)** Her panele bir başlık ve bir sütun; ajanın şu anda ne yaptığından ayrı.
-- **[Devir](handoff.md)** İş bir panelden ötekine bir notla geçer ve ancak kabul edilince geçerli olur.
-- **[Flow (iş akışı)](flow.md)** Çok ajan için görev kuyruğu: verildi, görüldü, kabul edildi, başladı, soruldu, teslim edildi.
-- **[İnceleme](review.md)** Değişikliği terminalde okuyun, pull request'i açın, yorumları ajana ulaştırın.
+| Kavram | Tek cümleyle | Bağları |
+| --- | --- | --- |
+| **[Görev panosu](board.md)** | Her panele bir başlık ve bir sütun; ajanın şu anda ne yaptığından ayrı. | okuduğu: [Ajan durumu](agent-state.md) |
+| **[Devir](handoff.md)** | İş bir panelden ötekine bir notla geçer ve ancak kabul edilince geçerli olur. | taşıdığı: [Görev panosu](board.md) |
+| **[Flow (iş akışı)](flow.md)** | Çok ajan için görev kuyruğu: verildi, görüldü, kabul edildi, başladı, soruldu, teslim edildi. | i̇ş verdiği: [Ajan durumu](agent-state.md)<br>üzerinde çalıştığı: [Makineler](machines.md)<br>götürdüğü: [İnceleme](review.md) |
+| **[İnceleme](review.md)** | Değişikliği terminalde okuyun, pull request'i açın, yorumları ajana ulaştırın. | beklediği: [Sizi bekleyenler](attention.md) |
 
 ## Bu harita nasıl doğru kalıyor?
 
