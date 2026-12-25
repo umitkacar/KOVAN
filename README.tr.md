@@ -260,7 +260,7 @@ KOVAN, **Dr. Ümit Kaçar**'ın bağımsız projesidir. Kenar çubuğu, görev p
 | Proje | KOVAN'ın kullandığı | Koşulları |
 | --- | --- | --- |
 | [tmux / tmux](https://github.com/tmux/tmux/tree/f07aba2f99e150d262f28844c2ccd6a8a34fb809) | **Kaynağı içerilir.** [vendor/tmux](vendor/tmux) altındaki 3.8a sürümü terminal çekirdeğidir. | [ISC ve dosyalardaki bildirimler](vendor/tmux/COPYING) |
-| [herdrdev / herdr](https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01) | **Uyarlanmış kaynak.** v0.9.5'ten Rust algılama kodu ve değiştirilmemiş 22 TOML dosyası. Ayrı bir Herdr sunucusu gerekmez. | [Apache 2.0](https://github.com/herdrdev/herdr/blob/v0.9.5/LICENSE) |
+| [herdrdev / herdr](https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01) | **Uyarlanmış kaynak.** v0.9.5'ten Rust algılama kodu ve 22 TOML dosyası; KOVAN bunların üçünü değiştirdi. Ayrı bir Herdr sunucusu gerekmez. | [Apache 2.0](https://github.com/herdrdev/herdr/blob/v0.9.5/LICENSE) |
 
 Kaynak sürümleri ve değişiklikler [NOTICE](NOTICE) dosyasında, derlemeye giren C dosyaları ve koşulları [THIRD_PARTY.md](THIRD_PARTY.md) dosyasındadır. Rust bağımlılıklarının listesi [İngilizce sayfada](README.md#sources-and-credits).
 

@@ -207,7 +207,22 @@ def check_translations():
     print(f"PASS {known} Turkish pages know their English text" + (f"; it has moved on for {', '.join(behind)}" if behind else ""))
 
 
+def check_origin():
+    """Herdr's rule files: NOTICE names those that KOVAN has changed and no other one, and each of them says it in its first line."""
+    folder = ROOT / "src" / "detect" / "manifests"
+    sums = dict(reversed(line.split()) for line in text(folder / "herdr-0.9.5.sha256").splitlines())
+    ours = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.glob("*.toml")}
+    require(sums.keys() == ours.keys(), "A rule file is not in the list of Herdr's sums, or is missing")
+    changed = sorted(name for name in ours if ours[name] != sums[name])
+    require(sorted(set(re.findall(r"[\w-]+\.toml", text(ROOT / "NOTICE")))) == changed, f"NOTICE has to name the changed rule files: {changed}")
+    require(f"manifests {len(ours) - len(changed)} are unchanged" in " ".join(text(ROOT / "NOTICE").split()), "NOTICE: the number of unchanged rule files")
+    for name in changed:
+        require("changed by KOVAN" in text(folder / name).splitlines()[0], f"{name} has to say in its first line that it is changed")
+    print(f"PASS {len(ours)} rule files from Herdr, {len(changed)} of them changed and named")
+
+
 if __name__ == "__main__":
+    check_origin()
     check_links()
     check_paste()
     check_translations()
