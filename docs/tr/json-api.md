@@ -6,7 +6,7 @@
 
 `kovan doctor --json` ve `kovan check-up --json`; `schema` (1), `version`, `os`, `arch`, `ready` ve `checks` bildirir. Öğelerde `id`, `status` (pass, info, optional, fail), `message` ve `fix` bulunur. Başarısızlık 1 kodunu döndürür, JSON belgesi yine yazılır. İsteğe bağlı `--smoke`, ayrı bir tmux oturumuyla yapılan denetimi ekler. [Kurulum denetimi](cli.md#kurulum-denetimi)
 
-Bu sayfa, KOVAN 0.9.0-alpha.9'un programlar tarafından okunan çıktılarını, `src/` içindeki yazıcıların ürettiği biçimde, alan alan sayar. Komutların yazımı ve çıkış kodları [cli.md](cli.md) sayfasındadır.
+Bu sayfa, KOVAN 0.9.0-alpha.10'un programlar tarafından okunan çıktılarını, `src/` içindeki yazıcıların ürettiği biçimde, alan alan sayar. Komutların yazımı ve çıkış kodları [cli.md](cli.md) sayfasındadır.
 
 ## Ortak kurallar
 
@@ -31,7 +31,7 @@ Bu sayfa, KOVAN 0.9.0-alpha.9'un programlar tarafından okunan çıktılarını,
 | `flow --via` alışverişi | `version: 1` | Çağıran denetler. |
 | Flow defteri | dosya adı `flow-v1.json` | İç saklama, API değildir. |
 
-0.9.0-alpha.9 bir ön sürümdür ve aşağıdaki alanlar dondurulmuş değildir. Alpha.2; `list` çıktısına etkinlik alanlarını, gelen kutusundaki devirlere `age_ms` ve `needs_review` alanlarını, kadro satırlarına `registered`, Flow çalışanlarına `server` alanını ekledi. Bilinmeyen üyeleri yok sayan okuyucular yazın. KOVAN'ın bilgisayarlar arası iletileri daha katıdır: makineler dosyası, öneriler, alındılar ve PIN'ler bilinmeyen üyeleri reddeder; bu yüzden her uçta aynı KOVAN sürümünü çalıştırın.
+0.9.0-alpha.10 bir ön sürümdür ve aşağıdaki alanlar dondurulmuş değildir. Alpha.2; `list` çıktısına etkinlik alanlarını, gelen kutusundaki devirlere `age_ms` ve `needs_review` alanlarını, kadro satırlarına `registered`, Flow çalışanlarına `server` alanını ekledi. Bilinmeyen üyeleri yok sayan okuyucular yazın. KOVAN'ın bilgisayarlar arası iletileri daha katıdır: makineler dosyası, öneriler, alındılar ve PIN'ler bilinmeyen üyeleri reddeder; bu yüzden her uçta aynı KOVAN sürümünü çalıştırın.
 
 ## `list`
 

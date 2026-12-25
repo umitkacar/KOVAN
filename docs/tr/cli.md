@@ -2,7 +2,7 @@
 
 # Komut başvurusu
 
-Bu sayfa, 0.9.0-alpha.9 sürümünde `kovan --help` ile listelenen her komutu, alt komutların yardım ekranlarını (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) ve KOVAN'ın kendisi için başlattığı iç komutları anlatır. JSON alanlarının tek tek açıklaması [json-api.md](json-api.md), süreçlerin birbirine nasıl bağlandığı [architecture.md (İngilizce)](../architecture.md) sayfasındadır.
+Bu sayfa, 0.9.0-alpha.10 sürümünde `kovan --help` ile listelenen her komutu, alt komutların yardım ekranlarını (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) ve KOVAN'ın kendisi için başlattığı iç komutları anlatır. JSON alanlarının tek tek açıklaması [json-api.md](json-api.md), süreçlerin birbirine nasıl bağlandığı [architecture.md (İngilizce)](../architecture.md) sayfasındadır.
 
 Yazım: köşeli ayraç isteğe bağlı bölümü, `A | B` ikisinden birini gösterir. Büyük harfli sözcüklerin yerine kendi değerinizi yazarsınız. `%ID`, `%5` gibi bir tmux panel kimliğidir. Kutulardaki yardım metinleri ve hata iletileri, programın İngilizce yazdığı biçimdedir.
 
@@ -707,7 +707,7 @@ Bu anahtarlar KOVAN'ı bağlar. Ajan ise sizin haklarınızla çalışır: dosya
 ## Sürüm ve yardım
 
 ```text
-kovan --version | -V      # "kovan 0.9.0-alpha.9" yazar; KOVAN_BUILD_REVISION ile derlendiyse ardından " (COMMIT)",
+kovan --version | -V      # "kovan 0.9.0-alpha.10" yazar; KOVAN_BUILD_REVISION ile derlendiyse ardından " (COMMIT)",
                           # KOVAN_BUILD_ID de verildiyse " (COMMIT, build ID)", revizyon yoksa " (build ID)";
                           # ID = 1-64 karakter, A-Z a-z 0-9 . _ + -; başka her şey dışarıda bırakılır
 kovan --help | -h | help  # genel yardımı standart çıktıya yazar, kod 0

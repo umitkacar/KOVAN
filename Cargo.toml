@@ -1,6 +1,6 @@
 [package]
 name = "kovan"
-version = "0.9.0-alpha.9"
+version = "0.9.0-alpha.10"
 edition = "2021"
 rust-version = "1.89"
 description = "A local tmux workspace for agent attention, task boards and code review"
