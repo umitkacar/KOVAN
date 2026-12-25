@@ -99,8 +99,10 @@ Yan panel sayfaları betik içermez ve isteyebilecekleri tek şey bir panele ge�
 | Kartta **Enter** paneline geçer ve panoyu kapatır | Panele geçer; pano yanında açık kalır |
 | İncelemede **h** ve **l** satırları kaydırır | Yana kaydırın |
 | Terminalin bildirimi kendi penceresini öne getirir | Bildirime tıklamak, arkasındaki pencereyi, yani tmux'a bağlanan pencereyi gösterebilir. Bekleyen paneli Inbox sayfası açar |
-| Home'da **N**, masada **n**: yeni ajan | Bir terminalde [`kovan launch`](workspace-recovery.md#görevi-önce-görün); başlamadan önce aynı önizleme |
+| Masada **n**: sizi bekleyenler | Kenar çubuğu sayfasındaki **Needs You** bağlantısı ya da onun erişim tuşu **n** |
+| Home'da ve masada **N**: yeni ajan | Bir terminalde [`kovan launch`](workspace-recovery.md#görevi-önce-görün); başlamadan önce aynı önizleme |
 | Home'da **p**: önizleme | Terminaldeki Home ekranında kalır |
+| Home'da **,**: [ayarlar](cli.md#ayarlar) | Bir terminalde `kovan settings`. Ön yüzün hiçbir sayfası bir ayarı değiştirmez |
 | Masada **F9** ve **F10**, ayrıca **Ctrl-b ←**: liste ile terminal arasında | Sayfaya ya da panele tıklayın. Ön yüz bunun için bir tuş atamaz |
 | Örnekte **Enter**, **Tab** ve **q** | Örneğin kendi terminalinde çalışırlar, bir sayfada değil |
 | `kovan flow PROJECT desk`, `jump` ve `watch` | Flow sayfası çalışanları, görevleri ve tek bir konuşmayı gösterir. `jump` ve `watch` terminalde kalır: `kovan-iterm2 flow PROJECT ...` |
@@ -111,4 +113,4 @@ Yan panel sayfaları betik içermez ve isteyebilecekleri tek şey bir panele ge�
 - [Masa](desk.md) ve [Makineler](machines.md)
 - [JSON arayüzleri](json-api.md)
 
-<!-- en: 641629516d2f -->
+<!-- en: 2ef9e719bc29 -->

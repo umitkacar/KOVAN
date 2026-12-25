@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/umitkacar/kovan-z/main/install.sh |
 ```
 
 The [installer](install.sh) checks prerequisites before downloading the pinned
-**0.9.0-alpha.8** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
+**0.9.0-alpha.9** source, verifies SHA-256, builds KOVAN and tmux, and runs `doctor --smoke`.
 Use the **Verified installation** path it prints. If an older installation
 occupies the default location, the new build goes alongside it and your
 existing command stays unchanged.
@@ -123,7 +123,7 @@ kovan demo
 <details>
 <summary><b>Install options, package status and the offline tour</b></summary>
 
-**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon with macOS 26 have passed installation checks. The ready-made Mac package is signed, notarized by Apple and needs macOS 26 or newer. The Mac source build uses Homebrew. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
+**Platform status** · Ubuntu 24.04 x86-64 and Apple Silicon with macOS 26 have passed installation checks. The ready-made Mac package is signed, notarized by Apple and built for macOS 14 or newer; it was tried on 26 only. The Mac source build uses Homebrew. The browser companion requires Linux and WebKitGTK. There is no native Windows package.
 
 <!-- release-key -->
 **Release key** · `SHA256:Dbc3BOto8JBui3lET8jj9AwXvwK+PLCUwjLO1ZLzh+o` · [Check a download](docs/install.md#check-the-signature)
@@ -253,7 +253,7 @@ The browser requires Linux and WebKitGTK. Pull request inspection requires an au
 
 ![Desktop comparison showing the seven workspaces and interactive check filters](docs/desktop-comparison.png)
 
-On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 19, tmux 9, Herdr 17, Orca 20, cmux 19, T3 Code 20 and Ruflo 19 ([20-check comparison](docs/comparison.md)).
+On the 20-check scale, which adds a mobile client, the same evidence gives KOVAN 20, tmux 9, Herdr 17, Orca 20, cmux 19, T3 Code 20 and Ruflo 19 ([20-check comparison](docs/comparison.md)).
 
 ![Scorecard of the ten categories for KOVAN 0.9, tmux, Herdr, Orca, cmux, T3 Code and Ruflo. Full and desktop scores in order: KOVAN 20 and 19, tmux 9 and 9, Herdr 17 and 16, Orca 20 and 19, cmux 19 and 18, T3 Code 20 and 19, Ruflo 19 and 18.](docs/img/comparison-scorecard.png)
 
