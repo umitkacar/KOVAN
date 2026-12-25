@@ -2,7 +2,7 @@
 
 # CLI reference
 
-This page covers every verb that `kovan --help` lists for 0.9.0-alpha.9, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
+This page covers every verb that `kovan --help` lists for 0.9.0-alpha.10, the subcommand help screens (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) and the internal verbs KOVAN starts for itself. Field-by-field JSON schemas are in [json-api.md](json-api.md). How the processes fit together is in [architecture.md](architecture.md).
 
 Notation: brackets mark optional parts and `A | B` means one of the two. Uppercase words are placeholders. `%ID` is a tmux pane ID such as `%5`.
 
@@ -171,7 +171,7 @@ Example: `kovan desk --machines machines.toml --mesh`
 
 ### `start`
 
-For a prepared prompt use `kovan launch AGENT DIR TASK` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. With `--wait` it also says [whether the agent has begun](workspace-recovery.md#know-whether-the-agent-has-begun). To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
+To start an agent use `kovan launch AGENT DIR [TASK] [--session NAME]` outside tmux. Choose `shell`, `codex` or `claude`. Press Enter at the preview to create a new session. With `--wait` it also says [whether the agent has begun](workspace-recovery.md#know-whether-the-agent-has-begun). To save an existing session use `kovan -L SERVER -t SESSION save-workspace NAME`. Rebuild it using `kovan -L SERVER recover-workspace NAME NEW_SESSION`. Both workspace commands also accept `-S SOCKET` instead of `-L SERVER`. See [launch and recovery limits](workspace-recovery.md).
 
 ```text
 kovan [-L NAME | -S SOCKET] start [--detach] [NAME]
@@ -239,7 +239,7 @@ $ kovan -L kovan -t studio list
 ### `snapshot`
 
 ```text
-kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]
+kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]
 ```
 
 When available, the optional `host` field helps distinguish machines across connections and server restarts. Operator snapshots include the same hint, even for a grant limited to one session. A missing field means the host is unknown for this reading. It does not indicate a change of machine. Clones can share the KOVAN-specific hint and a remote endpoint can lie. Continue checking SSH host keys.
@@ -616,7 +616,7 @@ kovan review --help
 `kovan review --help` prints:
 
 ```text
-kovan review                     Unstaged changes to tracked files
+kovan review                     Unstaged changes, and the names of new files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
@@ -627,7 +627,7 @@ Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carri
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-The viewer only reads. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
+The viewer only reads. **New files** that Git does not know yet stand above the changes, by name and never by what is in them: 200 at most, and how many more there are. Files that `.gitignore` leaves out are left out here, too. The GitHub forms call the `gh` CLI. With `--json`, the command prints [one JSON document](json-api.md#review---json) even on a terminal. Otherwise piped output is plain text headed `KOVAN · ...`. <!-- src/review.rs:22-74, 459-474 -->
 
 Example: `kovan review --staged | less`
 
@@ -728,7 +728,7 @@ Example: `kovan settings worktrees forbidden`
 ## Version and help
 
 ```text
-kovan --version | -V      # prints "kovan 0.9.0-alpha.9", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
+kovan --version | -V      # prints "kovan 0.9.0-alpha.10", plus " (COMMIT)" when built with KOVAN_BUILD_REVISION
                           # and " (COMMIT, build ID)" when KOVAN_BUILD_ID is also set, or " (build ID)" without
                           # a revision; ID = 1-64 of A-Z a-z 0-9 . _ + -, anything else is left out
 kovan --help | -h | help  # prints the overview to stdout, exit 0

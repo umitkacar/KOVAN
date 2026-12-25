@@ -25,6 +25,12 @@ Ajan, adını verdiğiniz klasörde başlar ya da hiç başlamaz: klasörün ad�
 
 Oluşturma iletisi yeni bir panelin açıldığını doğrular. Oturum açma, güven ve izin soruları için terminale bakın. Panelin açılması, ajanın işe başladığını tek başına göstermez; bunu `--wait` gösterir. Oturuma bağlanılamazsa yeniden denemeden önce Home'a bakın. Komutu yeniden çalıştırmak ayrı bir oturum açar.
 
+Görevi yazmayabilirsiniz. O zaman ajan açılır ve sizi bekler. `--session`, yeni oturuma harf, rakam, `-` ve `_` işaretlerinden 1 ile 48 karakter arasında bir ad verir; bu seçenek yoksa KOVAN adı sayılardan oluşturur. Bir oturumun taşıdığı ad reddedilir; ancak o oturumda yalnız KOVAN'ın kendi kenar çubuğu kaldıysa ad yeniden kullanılır. Program hemen biterse `--wait` onun panelini kaldırır; bu sırada o oturumda açtığınız bir pencere kalır.
+
+```sh
+kovan launch claude "$PWD" --session magaza
+```
+
 ## Ajanın başlayıp başlamadığını bilin
 
 ```sh
@@ -42,9 +48,9 @@ kovan launch claude "$PWD" "Bu klasördeki değişiklikleri özetle" --yes --wai
 | 124 | `not_known` | Süre içinde bunların hiçbiri görülmedi. Ajan yine de başlayabilir: panele bakın |
 | 4 | hiçbir şey başlatılmadı | Önizlemede vazgeçtiniz ya da `--yes`, aynı klasörde, içinde veya üstünde başka bir ajan buldu |
 
-Boşta duran bir ajan başlamış sayılmaz, çünkü görevi okumadan önce de boşta durur. Bu yüzden çok hızlı bir ajan, kancası kurulu değilse `not_known` ile bitebilir.
+Boşta duran bir ajan başlamış sayılmaz, çünkü görevi okumadan önce de boşta durur. Görevi olmayan bir ajan ise boşta durduğunda başlamıştır. Bu yüzden çok hızlı bir ajan, kancası kurulu değilse `not_known` ile bitebilir.
 
-`--yes`, betikler için önizlemenin sorusunu atlar. O zaman uyarısını kimse okumaz; bu nedenle klasördeki başka bir ajan başlatmayı durdurur. `--shared` buna rağmen başlatır. KOVAN, bir ajanın kendi sorularını atlamasını sağlayan bir seçeneği asla eklemez. `--json` ile standart çıktıda tek bir nesne bulunur: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` ve `elapsed_ms`. Önizleme standart hataya yazılır.
+`--yes`, betikler için önizlemenin sorusunu atlar. O zaman uyarısını kimse okumaz; bu nedenle klasördeki başka bir ajan başlatmayı durdurur. `--shared` buna rağmen başlatır. KOVAN, bir ajanın kendi sorularını atlamasını sağlayan bir seçeneği asla eklemez. `--json --started` ile, panel açılır açılmaz önce bir nesne daha gelir: `session`, `id`, `agent` ve `"outcome":"started"`. Böylece bir program, ajan açılırken terminali gösterebilir. Yalnız `--json` ile standart çıktıda tek bir nesne bulunur: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` ve `elapsed_ms`. Görev yoksa `task` değeri `null` olur. Önizleme standart hataya yazılır.
 
 ## Çalışma alanını kaydedin
 
@@ -142,7 +148,7 @@ Bu soketin daha önceki sunucularından kalan ve kimsenin geri getirmediği her 
 kovan -L kovan recover-workspace auto-1a2b3c4d-1766000000-4242-main main --json
 ```
 
-Düzen, yukarıdaki **Enter** gibi, ancak kurulup ayakta durunca adını alır. Yanıtta her panel için bir öğe vardır: `kovan snapshot` çıktısındaki `pin`, düzendeki penceresi ve yeri, klasörünün gidip gitmediği ve ajanını geri getiren satır. `"done":false` ise o adda bir oturum zaten açıktır: ona dokunulmaz ve hiçbir şey kurulmaz. Bir hata, yanıt yerine bir ileti ve 0 dışında bir çıkış kodu verir.
+Düzen, yukarıdaki **Enter** gibi, ancak kurulup ayakta durunca adını alır. Yanıtta her panel için bir öğe vardır: `kovan snapshot` çıktısındaki `pin`, düzendeki penceresi ve yeri, kendi klasöründe durup durmadığı (`folder_gone`) ve ajanını geri getiren satır. `"done":false` ise o adda bir oturum zaten açıktır: ona dokunulmaz ve hiçbir şey kurulmaz. Bir hata, yanıt yerine bir ileti ve 0 dışında bir çıkış kodu verir.
 
 ## Sunucuyu kaybettikten sonra kurtarma
 
@@ -154,7 +160,7 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Kurtarma önce bağlı olmayan bir oturum oluşturur. Yeni bir oturum adı seçin ve aynı hesabı kullanın. Klasörü gitmiş ya da içine giremediğiniz bir panel, üstünde hâlâ duran en yakın klasörde açılır; kurtarma bunların her birini adıyla söyler ve kaydı korur. Gerekiyorsa klasörleri yerine koyup başka bir adla yeniden kurtarın. Başka haklarla çalışan bir program, örneğin bir root kabuğu, klasörünü göstermez: KOVAN o panelin başladığı klasörü kaydeder. Kurtarma her panelde, `kovan start` gibi, kendi kabuğunuzu yeni olarak açar. Kabuğunuzun başlangıç dosyaları klasörü değiştiriyorsa bu burada da geçerlidir. Kabuğu bitiriyorlarsa paneli kapanır: kurtarma iki saniye sonra panelleri sayar, biri eksikse hatayla biter ve kaydı korur. [Ajanları](#bir-ajanı-geri-getirin) kendiniz yeniden açın. Çalışan süreçler, düzenleyicide kaydedilmemiş yazı, model konuşmaları ve ekran geçmişi bu dosyadan kurtarılamaz. Farklı boyutta bir terminalle bağlanmak düzeni yeniden boyutlandırabilir. Kurtarma yarıda kalırsa başka bir ad denemeden önce adı geçen oturuma bakın.
+Kurtarma önce bağlı olmayan bir oturum oluşturur. Yeni bir oturum adı seçin ve aynı hesabı kullanın. Klasörü gitmiş ya da içine giremediğiniz bir panel, üstünde hâlâ duran en yakın klasörde açılır; klasörünün adı `;` ile biten ya da satır sonu, sekme veya başka bir denetim karakteri taşıyan panel de öyle. Kurtarma bunların her birini adıyla söyler ve kaydı korur. Gerekiyorsa klasörleri yerine koyup başka bir adla yeniden kurtarın. Başka haklarla çalışan bir program, örneğin bir root kabuğu, klasörünü göstermez: KOVAN o panelin başladığı klasörü kaydeder. Kurtarma her panelde, `kovan start` gibi, kendi kabuğunuzu yeni olarak açar. Kabuğunuzun başlangıç dosyaları klasörü değiştiriyorsa bu burada da geçerlidir. Kabuğu bitiriyorlarsa paneli kapanır: kurtarma iki saniye sonra panelleri sayar, biri eksikse hatayla biter ve kaydı korur. [Ajanları](#bir-ajanı-geri-getirin) kendiniz yeniden açın. Çalışan süreçler, düzenleyicide kaydedilmemiş yazı, model konuşmaları ve ekran geçmişi bu dosyadan kurtarılamaz. Farklı boyutta bir terminalle bağlanmak düzeni yeniden boyutlandırabilir. Kurtarma yarıda kalırsa başka bir ad denemeden önce adı geçen oturuma bakın.
 
 ### Bir ajanı geri getirin
 

@@ -1,6 +1,6 @@
 [package]
 name = "kovan"
-version = "0.9.0-alpha.9"
+version = "0.9.0-alpha.10"
 edition = "2021"
 rust-version = "1.89"
 description = "A local tmux workspace for agent attention, task boards and code review"
@@ -16,7 +16,7 @@ serde_json = "1"
 toml = "0.9"
 regex = "1"
 wait-timeout = "0.2"
-rustix = { version = "1", features = ["process", "fs", "time", "termios"] }
+rustix = { version = "1", features = ["process", "fs", "time", "termios", "net"] }
 signal-hook = "0.3.18"
 sha2 = "0.10.9"
 libc = "0.2"

@@ -26,6 +26,8 @@ trap over EXIT
 # would have left empty. A word in "at" keeps the cuts for the requests that hold it.
 mkdir -p "$dir/app/bin" "$dir/app/lib/kovan"
 cp -p "$bin" "$dir/app/bin/kovan"
+# A core that stands in front of the real one is asked only when questions go by a program (src/mux/wire.rs).
+export KOVAN_ASK_BY_PROGRAM=1
 cat > "$dir/app/lib/kovan/tmux" <<CORE
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> '$dir/requests'

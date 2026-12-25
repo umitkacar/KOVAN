@@ -99,6 +99,7 @@ Use your terminal's own zoom first. In GNOME Terminal: **Ctrl + plus**, **Ctrl +
 
 | Message | Cause | Fix |
 | --- | --- | --- |
+| A new window opens in a folder that has been deleted, or in none | tmux finds the folder of a new pane only while the folder exists in which its **server** was begun. KOVAN begins its own server in `/`. A server that you began yourself, or that an older KOVAN began, can stand in a folder that is gone by now | Type `cd` to go where you want to work. For good, end the sessions of that server when you can, and start again. `kovan launch` finds its folder on every server |
 | `target session not found` | No session with that exact name on that server | See the session names with `kovan -L NAME inbox --all --json`, and check the server name |
 | `this command does not take -t SESSION` | `-t` used with a command that does not take it, such as `start`, `flow` or `machines` | Remove `-t`. `start` and `remote` take the session name as an argument |
 | `missing socket` · `missing target session` | `-L`, `-S` or `-t` without a value | Supply the value. Order is `kovan [-L NAME \| -S SOCKET] [-t SESSION] COMMAND` |

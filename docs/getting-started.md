@@ -4,7 +4,7 @@
 
 This guide takes you from a fresh checkout to a working agent desk in about ten minutes. You build KOVAN, try the offline demo, open your first agent pane and pass your first task to another pane.
 
-These instructions build 0.9.0-alpha.9 from the checkout. The [one-command installer](install.md#install-from-source) builds a fixed revision of the same candidate. On Apple Silicon, the alpha.3 disk image passed an isolated installation, terminal smoke check and demo. The optional browser requires Linux. You need no agent account, model API key or hosted service for anything on this page.
+These instructions build 0.9.0-alpha.10 from the checkout. The [one-command installer](install.md#install-from-source) builds a fixed revision of 0.9.0-alpha.9. On Apple Silicon, the alpha.3 disk image passed an isolated installation, terminal smoke check and demo. The optional browser requires Linux. You need no agent account, model API key or hosted service for anything on this page.
 
 | Step | Time | You end with |
 | --- | --- | --- |
@@ -48,7 +48,7 @@ kovan --version
 
 - `cargo fetch --locked`: the only step that uses the network
 - `make`: builds target/core/tmux, then target/release/kovan
-- `kovan --version`: says `kovan 0.9.0-alpha.9`
+- `kovan --version`: says `kovan 0.9.0-alpha.10`
 - `./target/core/tmux -V`: the bundled tmux core
 
 `make` builds offline from cached crates and the bundled tmux source. If you set `CARGO_TARGET_DIR`, replace `target` with that directory. When you copy a build elsewhere, keep this layout:

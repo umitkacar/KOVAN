@@ -2,7 +2,7 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   Detected a custom API key in your environment
 
-  ANTHROPIC_API_KEY: sk-ant-...made-up
+  ANTHROPIC_API_KEY: (made up, not a key)
 
   Do you want to use this API key?
 

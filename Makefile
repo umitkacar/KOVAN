@@ -39,8 +39,10 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/question.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/same_folder.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/snapshot.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/follow.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/behind_shell.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/screens.sh
+	KOVAN_BIN="$(KOVAN_BIN)" python3 tests/wire.py
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/cut_answers.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/slow_server.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/window_sidebar.sh
@@ -64,10 +66,12 @@ integration: core
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/cut_save.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/resume_offer.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/kept.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/own-window.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/folder_names.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_shared.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_wait.sh
+	KOVAN_BIN="$(KOVAN_BIN)" bash tests/launch_name.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/of_a_session.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/settings.sh
 	KOVAN_BIN="$(KOVAN_BIN)" bash tests/settings_screen.sh

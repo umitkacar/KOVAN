@@ -1390,7 +1390,7 @@ fn run(mux: Mux, groups: Groups, file: Option<&str>) -> io::Result<()> {
             Open::Shell => local.start("main", false, false),
             Open::Remote(host) => crate::extras::remote(&host, "main", false),
             Open::Agent(agent, folder, task) => {
-                super::launch::run(&agent, &folder, &task, &[]).map(|_| ())
+                super::launch::run(&agent, &folder, &[&task]).map(|_| ())
             }
             Open::Attach(target, sid, id) => {
                 if target

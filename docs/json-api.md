@@ -6,7 +6,7 @@
 
 `kovan doctor --json` and `kovan check-up --json` report `schema` (1), `version`, `os`, `arch`, `ready` and `checks`. Entries include `id`, `status` (pass, info, optional, fail), `message` and `fix`. A failure returns exit code 1 and still produces a JSON document. The optional `--smoke` flag adds a check for an isolated tmux session. [Doctor reference](cli.md#doctor-and-check-up)
 
-This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.9, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
+This page lists the machine-readable outputs of KOVAN 0.9.0-alpha.10, field by field, as the serializers in `src/` produce them. Command syntax and exit codes are in [cli.md](cli.md).
 
 ## Conventions
 
@@ -35,7 +35,7 @@ unknown fields never imply readiness. See [provider semantics](agent-state-v2.md
 | `flow --via` exchange | `version: 1` | Checked by the caller. <!-- src/mux/machines/flow.rs:781-819 --> |
 | Flow ledger | file name `flow-v1.json` | Internal storage, not an API. |
 
-0.9.0-alpha.9 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
+0.9.0-alpha.10 is a pre-release, and the field sets below are not frozen. Alpha.2 added the activity fields to `list`, `age_ms` and `needs_review` to inbox handoff items, `registered` to roster rows and `server` to Flow workers. Write consumers that ignore unknown members. KOVAN's own cross-machine messages are stricter: the machines file, proposals, receipts and pins reject unknown members, so run the same KOVAN version on every endpoint. <!-- src/mux/machines.rs:22-40, 93-102, 439-451, 548-555 -->
 
 ## `list`
 
@@ -84,6 +84,15 @@ An authorized `--operator` snapshot includes the same machine-wide hint when ava
 With `--clients`, the root also contains `clients`, an array of `{client_pid, created_s, pin}`. Each row describes a tmux client whose PID, creation time (Unix seconds) and active pane pin matched before and after the read. The pin must also occur in `panes`. A detached server returns an empty array. Without the flag the field is absent.
 
 Match only the tmux client process on that server. A local SSH process ID cannot identify a remote client. Discard unmatched clients and changed bindings. Recheck after a focus switch and expire old samples. Matching endpoints cannot detect a switch away and back during the interval. This observation never authorizes input.
+
+With `--follow` the program stays and answers, so that a view that asks all day long need not start one for each reading. It never speaks first. Write one line to its standard input for each object:
+
+| Line | Answer |
+|---|---|
+| `now N` | At once: everything is read after the line has arrived |
+| `wait N` | After one second at the latest |
+
+`N` is a whole number that grows from line to line, and the object carries it as `request`. Ask again only when the answer is there. A newer line ends an older one: that one gets no answer. Count the age of a state from the moment at which you wrote the line. The program ends when its input is closed, after 60 seconds without a line, and when KOVAN has been updated. It ends with exit code 3 when another server has taken the place of the first, and with 1 when a line is wrong or a reading fails. Start it again then.
 
 On Linux and macOS, `snapshot --views` also returns `views`, an array of `{word_hash, created_s, pin}`. For each launch generate a new random string of 32 to 64 lowercase hexadecimal characters and append `--view WORD` to `machine-join PIN --interactive` or its operator form, with or without `--own-window`. The word is a promise, too: the view is the first program of a terminal that ends with it, on the whole way to the keyboard. Then an own view leaves at once and does not ask whether a paste is still on its way ([Independent keyboard view](cli.md#independent-keyboard-view)). Compare the lowercase SHA-256 of the **ASCII text**, without a newline. The registration time is in Unix seconds. Discard missing, ambiguous, stale or mismatched bindings. Use the same account and local state root for both commands.
 
@@ -447,6 +456,7 @@ GitHub command as the text view. An empty diff gives an empty `files` array.
 | --- | --- | --- |
 | `version` | integer | 1 |
 | `source` | object | `kind` is `unstaged`, `staged` or `pr`. `pr` is the PR number or null. `repo` is the explicit owner/repository or null. |
+| `new_files` | object or null | Only for `unstaged`: files that Git does not know yet and does not ignore. `names` holds 200 at most, `more` says how many are left out. `null`: they could not be listed, which is not "none". What stands in them is never given. |
 | `files` | array | Each file has `path`, `old_path` (previous name for a rename, otherwise null), `status` (`modified`, `added`, `deleted` or `renamed`), `binary` (boolean) and `hunks`. |
 | `hunks` | array | Each hunk has its unified diff `header` and ordered `lines`. Binary files and pure renames have no hunks. |
 | `lines` | array | Each line has `kind` (`context`, `add` or `del`) and `text` without the leading marker. Git’s missing-final-newline annotation is omitted. |

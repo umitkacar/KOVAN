@@ -9,7 +9,7 @@ base=${TMPDIR:-/tmp}
 if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
 root=$(mktemp -d "$base/kv-wait.XXXXXX")
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color TMUX_TMPDIR="$root" XDG_STATE_HOME="$root/state"
-mkdir -p "$root/work" "$root/bin"
+mkdir -p "$root/work" "$root/named" "$root/bin"
 fail() {
     printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2
     exit 1
@@ -51,10 +51,57 @@ is '.outcome=="begun" and .state=="working"'
 agent 'state idle'
 launch 124 --timeout-ms 2500
 is '.outcome=="not_known" and .state=="idle" and .elapsed_ms>=2400'
+# A program can show the terminal while the agent comes up: the pane is named at once, and the last line says how it came out.
+started() { # CODE OUTCOME
+    local code=0 job
+    dir=$(mktemp -d "$root/work/XXXXXX")
+    : >"$root/lines"   # nothing of the round before
+    "$bin" launch claude "$dir" 'Check the draft' --yes --wait --json --started >"$root/lines" 2>"$root/err" </dev/null &
+    job=$!
+    for _ in {1..100}; do if [[ -s $root/lines ]]; then break; fi; sleep .02; done
+    out=$(<"$root/lines")
+    is '.outcome=="started" and .agent=="claude" and has("last_line")==false'
+    pane=$(jq -r .id <<<"$out")
+    [[ $(tmux -L kovan display-message -p -t "$pane" '#{pane_dead}') == 0 ]] || fail "no pane $pane while the agent comes up"
+    wait "$job" || code=$?
+    [[ $code == "$1" && $(wc -l <"$root/lines") -eq 2 ]] || fail "exit $code, not $1: $(cat "$root/lines" "$root/err")"
+    out=$(tail -n 1 "$root/lines")
+    is ".outcome==\"$2\" and .id==\"$pane\""
+}
+agent 'sleep 1.5; state working'
+started 0 begun
+agent 'sleep 1.5; echo no login; exit 3'
+started 1 ended
+is '.last_line=="no login"'
 # Its own hook says that it took the task, although it rests again when we look.
 agent 'state idle; tmux -L kovan set-option -p -t "$TMUX_PANE" @kovan-hook 2/5/claude/done/0/0/0/6.7/1/1/0/-/-'
 launch 0 --timeout-ms 8000
 is '.outcome=="begun" and .state=="idle"'
+
+# Without a first task there is nothing to take, so its rest is the sign. The session has the name that was given, and no word
+# reaches the agent. The pane gets the PATH of whoever launches, and not the one of the server.
+agent 'printf "<%s>" "$@" >"$HOME/told"; printf %s "$PATH" >"$HOME/path"; state idle'
+named() { # CODE NAME [words]
+    local want=$1 name=$2 code=0
+    shift 2
+    out=$(PATH="$root/more:$PATH" "$bin" launch claude "$root/named" "$@" --session "$name" --yes --shared --wait --json 2>"$root/err" </dev/null) || code=$?
+    [[ $code == "$want" ]] || fail "exit $code, not $want: $out $(cat "$root/err")"
+}
+named 0 shop
+is '.outcome=="begun" and .state=="idle" and .session=="shop" and .task==null'
+[[ $(<"$root/told") == '<>' && $(<"$root/path") == "$root/more:"* ]] || fail "$(<"$root/told") $(<"$root/path")"
+[[ -z $(tmux -L kovan display-message -p -t '=shop:' '#{@kovan-task}') ]] || fail 'a task that nobody gave'
+# A name that somebody has is left alone. One whose agent has ended has KOVAN's sidebar alone in it, and it is free again.
+before=$(sessions)
+named 1 shop
+grep -qF 'There is a session shop already' "$root/err" || fail "$(cat "$root/err")"
+tmux -L kovan new-session -d -s theirs cat
+named 1 theirs
+[[ $(sessions) == $((before + 1)) && $(tmux -L kovan list-panes -t '=theirs:' | wc -l) -eq 1 ]] || fail 'a session of somebody else'
+tmux -L kovan kill-pane -t "$(tmux -L kovan list-panes -t '=shop:' -F '#{?@kovan-sidebar,,#{pane_id}}' | grep .)"
+named 124 shop 'Look around' --timeout-ms 1500
+is '.session=="shop" and .task=="Look around"'
+[[ $(<"$root/told") == '<--><Look around>' ]] || fail "$(<"$root/told")"
 
 agent 'sleep .3; state blocked'
 launch 3
@@ -121,7 +168,7 @@ done
 
 [[ ! -s $root/typed ]] || fail "something was typed into an agent"
 before=$(sessions)
-for wrong in '--json' '--shared --shared' '--timeout-ms 5' '--wait --timeout-ms x' '--wait --wait' '--wait --timeout-ms 99999999' '--soon'; do
+for wrong in '--session' '--session a.b' '--session x --session y' '--json' '--shared --shared' '--timeout-ms 5' '--wait --timeout-ms x' '--wait --wait' '--wait --timeout-ms 99999999' '--soon'; do
     # shellcheck disable=SC2086
     if "$bin" launch claude "$root/work" 'Check' --yes $wrong </dev/null >/dev/null 2>&1; then fail "$wrong is taken"; fi
 done
@@ -130,4 +177,4 @@ for alone in '--wait' '--yes' ''; do
     if "$bin" launch claude "$root/work" 'Check' $alone </dev/null >/dev/null 2>&1; then fail "without a person: $alone"; fi
 done
 [[ $(sessions) == "$before" ]] || fail "a refused launch has started something"
-echo 'PASS  begun, taken by its own record, needs a person, folder taken, ended with its last line, not known in time, a shell; nothing typed, nothing left'
+echo 'PASS  begun, without a task, by its name, taken by its own record, needs a person, folder taken, ended with its last line, not known in time, a shell; nothing typed, nothing left'

@@ -21,6 +21,7 @@ mod timeline;
 mod typed;
 mod wait;
 mod whole;
+mod wire;
 mod workspace;
 use crate::{
     detect,
@@ -54,8 +55,8 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Local workspaces, previews and SSH
   kovan demo [--detach]                Three offline interactive examples
-  kovan launch AGENT DIR TASK          Preview and press Enter to start Claude, Codex or a shell
-  kovan launch AGENT DIR TASK [--yes [--shared]] --wait [--timeout-ms N] [--json]  The same, and say whether the agent has begun
+  kovan launch AGENT DIR [TASK] [--session NAME]  Preview and press Enter to start Claude, Codex or a shell
+  kovan launch AGENT DIR [TASK] [--session NAME] [--yes [--shared]] --wait [--timeout-ms N] [--json [--started]]  The same, and say whether the agent has begun
   kovan report AGENT STATE             Publish a pane-local status for 30 seconds
   kovan report clear                   Clear the current pane's report
   kovan hook claude|codex              Record what the agent's own hook says (stdin, called by the agent)
@@ -64,7 +65,7 @@ const HELP: &str = "Kovan • a local agent sidebar for tmux
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Focus the next blocked or done pane
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Open once, on the left of this window
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Print this session's non-sidebar panes as JSON
-  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Pane state and optional client bindings as JSON
+  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]  Pane state and optional client bindings as JSON
   kovan [-L NAME | -S SOCKET] timeline PIN    What one agent did since it began, from its own hooks
   kovan [-L NAME | -S SOCKET] question PIN    What one agent asks right now, as it stands on its screen
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Read the last lines (default 40, maximum 500)
@@ -117,8 +118,8 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan transfer FILE FROM TO --id REQUEST --note TEXT [--stage STAGE]
   kovan home [--groups FILE]           Yerel çalışma alanları, önizlemeler ve SSH
   kovan demo [--detach]                Üç çevrimdışı etkileşimli örnek
-  kovan launch AGENT DIR TASK          Önizle; Claude, Codex veya kabuğu Enter ile başlat
-  kovan launch AGENT DIR TASK [--yes [--shared]] --wait [--timeout-ms N] [--json]  Aynısı; ajanın başlayıp başlamadığını da söyler
+  kovan launch AGENT DIR [TASK] [--session NAME]  Önizle; Claude, Codex veya kabuğu Enter ile başlat
+  kovan launch AGENT DIR [TASK] [--session NAME] [--yes [--shared]] --wait [--timeout-ms N] [--json [--started]]  Aynısı; ajanın başlayıp başlamadığını da söyler
   kovan report AGENT STATE             Panele özel bir durumu 30 saniye yayınla
   kovan report clear                   Bu panelin bildirimini temizle
   kovan hook claude|codex              Ajanın kendi kancasının söylediğini kaydet (stdin, ajan çağırır)
@@ -127,7 +128,7 @@ const HELP_TR: &str = "Kovan • tmux için yerel ajan kenar çubuğu
   kovan [-L NAME | -S SOCKET] [-t SESSION] next     Sıradaki bekleyen veya bitmiş panele odaklan
   kovan [-L NAME | -S SOCKET] [-t SESSION] open       Bu pencerenin soluna bir kez aç
   kovan [-L NAME | -S SOCKET] [-t SESSION] list       Bu oturumun kenar çubuğu dışındaki panellerini JSON yaz
-  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
+  kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]  Panel durumlarını ve isteğe bağlı istemci eşleşmelerini JSON yaz
   kovan [-L NAME | -S SOCKET] timeline PIN    Bir ajanın başladığından beri ne yaptığı, kendi kancalarından
   kovan [-L NAME | -S SOCKET] question PIN    Bir ajanın şu anda ne sorduğu, ekranında yazdığı gibi
   kovan [-L NAME | -S SOCKET] [-t SESSION] preview %ID --json [--lines N]  Son satırları oku (varsayılan 40, en çok 500)
@@ -414,6 +415,20 @@ fn literal(word: &str) -> String {
     out + rest
 }
 
+/// The folder in which the person stands, by the name that tmux itself would take: the way of the shell, so that a link stays a link.
+/// None where that name cannot be handed on.
+fn here() -> Option<String> {
+    let real = env::current_dir().ok()?;
+    let same = env::var_os("PWD")
+        .map(std::path::PathBuf::from)
+        .filter(|way| way.is_absolute())
+        .filter(
+            |way| matches!((way.canonicalize(), real.canonicalize()), (Ok(a), Ok(b)) if a == b),
+        );
+    let way = same.unwrap_or(real).into_os_string().into_string().ok()?;
+    workspace::usable(&way).then_some(way)
+}
+
 /// Whether a program can begin there: a folder, and one that this user can go into.
 fn enterable(dir: &std::path::Path) -> bool {
     dir.join(".").is_dir()
@@ -505,6 +520,25 @@ fn failure_message(args: &[&str], stderr: &str) -> String {
     text
 }
 
+/// What tmux has printed, or why there is nothing.
+fn answered(args: &[&str], good: bool, data: &[u8], message: &str) -> io::Result<String> {
+    if good {
+        return Ok(String::from_utf8_lossy(data).into_owned());
+    }
+    let discover = args.starts_with(&["-N", "list-sessions"]) || launch::asks_sharing(args);
+    if discover
+        && (message.starts_with("no server running on ")
+            || (message.starts_with("error connecting to ")
+                && message.trim_end().ends_with("(No such file or directory)")))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "no active server",
+        ));
+    }
+    Err(io::Error::other(failure_message(args, message)))
+}
+
 /// Bidirectional overrides and zero-width characters can hide or reorder text.
 fn invisible_format(c: char) -> bool {
     matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
@@ -525,7 +559,20 @@ impl Mux {
         if !self.socket.is_empty() {
             command.env_remove("TMUX").env_remove("TMUX_PANE");
         }
+        // A server stands in the folder in which it was begun for as long as it runs. When that one has been deleted, tmux finds the
+        // folder of no new pane. So it begins in one that stays, where the folder of its first pane is named.
+        if args.contains(&"new-session") && args.contains(&"-c") && self.known_everywhere() {
+            command.current_dir("/");
+        }
         command
+    }
+    /// Whether the socket is the same one from every folder.
+    fn known_everywhere(&self) -> bool {
+        let root = env::var_os("TMUX_TMPDIR").unwrap_or_default();
+        match &self.socket[..] {
+            [flag, path] if flag == "-S" => path.starts_with('/'),
+            _ => root.is_empty() || std::path::Path::new(&root).is_absolute(),
+        }
     }
     fn query(&self, args: &[&str]) -> io::Result<String> {
         self.query_with_timeout(args, patience())
@@ -549,7 +596,7 @@ impl Mux {
         }
         Err(whole::unanswered())
     }
-    /// The answer as tmux wrote it, with its line ends.
+    /// The answer as tmux wrote it, with its line ends. Without a program for it where that can be done, see `wire`.
     fn query_once(&self, args: &[&str], timeout: Duration) -> io::Result<String> {
         let start = std::time::Instant::now();
         if timeout.is_zero() {
@@ -559,8 +606,11 @@ impl Mux {
         if !crate::core_path().is_file() {
             return Err(io::Error::other("missing KOVAN tmux core; run make core"));
         }
+        if let Some(reply) = wire::ask(&self.socket, args, None, timeout.min(patience()))? {
+            let message = String::from_utf8_lossy(&reply.err);
+            return answered(args, reply.code == 0, &reply.out, &message);
+        }
         let mut command = self.client(args);
-        let discover = args.starts_with(&["-N", "list-sessions"]) || launch::asks_sharing(args);
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -598,20 +648,7 @@ impl Mux {
         let message = diagnostics
             .and_then(|reader| reader.join().ok())
             .unwrap_or_default();
-        if !status.success() {
-            if discover
-                && (message.starts_with("no server running on ")
-                    || (message.starts_with("error connecting to ")
-                        && message.trim_end().ends_with("(No such file or directory)")))
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    "no active server",
-                ));
-            }
-            return Err(io::Error::other(failure_message(args, &message)));
-        }
-        Ok(String::from_utf8_lossy(&data).into_owned())
+        answered(args, status.success(), &data, &message)
     }
 
     fn window(&self) -> io::Result<String> {
@@ -1247,6 +1284,7 @@ impl Mux {
         let executable = path
             .to_str()
             .ok_or_else(|| io::Error::other("invalid path"))?;
+        let folder = here().map(|way| literal(&way));
         let mut create = Vec::new();
         if managed {
             create.extend(["-f", "/dev/null"]);
@@ -1266,6 +1304,9 @@ impl Mux {
             "-F",
             "#{session_id}",
         ]);
+        if let Some(folder) = &folder {
+            create.extend(["-c", folder]);
+        }
         if demo {
             create.extend([executable, "sample", "0"]);
         }
@@ -1626,8 +1667,8 @@ pub fn run() -> io::Result<()> {
         [] if mux.socket.is_empty() => home::open(mux)?,
         ["home"] => home::open(mux)?,
         // Also inside tmux: `launch` starts on KOVAN's own server and says itself when it needs a terminal outside.
-        ["launch", agent, dir, task, flags @ ..] if mux.socket.is_empty() => {
-            let status = launch::run(agent, dir, task, flags)?;
+        ["launch", agent, dir, rest @ ..] if mux.socket.is_empty() => {
+            let status = launch::run(agent, dir, rest)?;
             if status != 0 {
                 std::process::exit(i32::from(status));
             }

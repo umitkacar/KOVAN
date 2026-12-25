@@ -486,9 +486,10 @@ impl Connection {
             "-p",
             "-t",
             &dest,
-            "#{pane_current_path}",
+            // As it is, also with a blank at its end. A line end would get lost on the way, so such a name is refused by its sign.
+            "#{s/[\x01-\x1f]+/\x7f/:pane_current_path}",
         ])?;
-        let created = super::super::launch::pane(&self.inside, &dest, agent, folder.trim())?;
+        let created = super::super::launch::pane(&self.inside, &dest, agent, &folder)?;
         self.activate(&created)
     }
     /// `shown` is the pane that the terminal showed when its server last answered.

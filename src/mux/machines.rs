@@ -886,7 +886,9 @@ fn list(file: &str, json: bool) -> io::Result<()> {
     Ok(())
 }
 /// The own view looks again this soon after a key, and this soon after a change. While nothing changes
-/// each wait is twice the last one, up to the longest.
+/// each wait is twice the last one, up to the longest. Behind a key it waits as long as the last look took, between these two:
+/// a look that starts no program takes less than a millisecond.
+const AT_ONCE: Duration = Duration::from_millis(1);
 const SOON: Duration = Duration::from_millis(5);
 const FLOWING: Duration = Duration::from_millis(40);
 const LONGEST: Duration = Duration::from_millis(400);
@@ -1194,11 +1196,7 @@ impl OwnWindow<'_> {
         );
         for _ in 0..whole::TRIES {
             self.check_subject()?;
-            let reply = exchange_with_timeout(
-                self.mux.client(&["-N", "source-file", "-"]),
-                Some(request.clone().into_bytes()),
-                Duration::from_secs(3),
-            )?;
+            let reply = self.tell(&request)?;
             let reply = String::from_utf8_lossy(&reply);
             match (&*reply, ask) {
                 ("refused\n", _) => return Ok(None),
@@ -1216,6 +1214,17 @@ impl OwnWindow<'_> {
             thread::sleep(whole::PAUSE);
         }
         Err(whole::unanswered())
+    }
+
+    /// Commands as `tmux source-file -` takes them. What somebody types stands in no list of processes. It goes out once.
+    fn tell(&self, request: &str) -> io::Result<Vec<u8>> {
+        const WORDS: [&str; 3] = ["-N", "source-file", "-"];
+        let (text, limit) = (request.as_bytes(), Duration::from_secs(3));
+        match super::wire::ask(&self.mux.socket, &WORDS, Some(text), limit)? {
+            Some(reply) if reply.code == 0 => Ok(reply.out),
+            Some(_) => Err(io::Error::other("tmux refused the request")),
+            None => exchange_with_timeout(self.mux.client(&WORDS), Some(text.to_vec()), limit),
+        }
     }
 
     fn look(&self, lines: Option<(isize, isize)>) -> io::Result<Frame> {
@@ -1402,6 +1411,7 @@ impl OwnWindow<'_> {
         let mut screen = Screen::default();
         let mut wait = FLOWING;
         let mut looked = Instant::now();
+        let mut took = SOON;
         // When somebody typed last.
         let mut hands = looked;
         let mut tries = 0;
@@ -1490,7 +1500,7 @@ impl OwnWindow<'_> {
                     if batch.outdated(frame.bracketed()) {
                         return Err(Self::too_late(batch.kind));
                     }
-                    wait = SOON;
+                    wait = took.clamp(AT_ONCE, SOON);
                     if self
                         .guarded(Ask::Keys(&batch.bytes, frame.bracketed()))?
                         .is_none()
@@ -1525,8 +1535,10 @@ impl OwnWindow<'_> {
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => (),
             }
+            let begun = Instant::now();
             let next = self.look_at(&mut past, rows)?;
             looked = Instant::now();
+            took = looked - begun;
             wait = if unseen {
                 UNSEEN
             } else if next != frame {

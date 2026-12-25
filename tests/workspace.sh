@@ -73,6 +73,19 @@ done
 [[ $shells == ' 3 bash' ]] || fail "not the shell of the person: $shells"
 echo 'PASS  recovery opens the shell of the person'
 
+# These shells edit their line, so KOVAN sees when they are at their prompts. It does not wait two seconds then. One quick time of
+# five is enough: a busy computer makes the rest of it slow.
+quick=
+for n in 1 2 3 4 5; do
+    before=$(python3 -c 'import time; print(time.monotonic())')
+    "$bin" -S "$mine" recover-workspace first "quick$n" >/dev/null
+    quick=$(python3 -c 'import sys, time; print("yes" if time.monotonic() - float(sys.argv[1]) < 1.9 else "")' "$before")
+    tmux -S "$mine" kill-session -t "=quick$n"
+    [[ -z $quick ]] || break
+done
+[[ -n $quick ]] || fail 'the wait goes by the clock'
+echo 'PASS  recovery goes on when the shells are at their prompts'
+
 # A line break or a separator in one pane does not spoil the rows of the others, and a folder that cannot be read is not the root.
 # "two lines" is another folder: the pane must not open there.
 mkdir -p "$root/plain" "$root/hidden" "$root/two"$'\n'"lines" "$root/two lines"
@@ -111,6 +124,10 @@ tmux -S "$ends" -f /dev/null new-session -d -s keeper -x 120 -y 30 -c "$root" /b
 cp -p "$XDG_STATE_HOME/kovan/workspace-v1-one.json" "$XDG_STATE_HOME/kovan/workspace-v1-auto-one.json"
 if "$bin" -S "$ends" recover-workspace auto-one lost > "$root/said" 2>&1; then fail "a recovery without its panes succeeded: $(<"$root/said")"; fi
 grep -qF '0 of 1 panes are still open in lost.' "$root/said" || fail "$(<"$root/said")"
+[[ -e $XDG_STATE_HOME/kovan/workspace-v1-auto-one.json ]] || fail "the checkpoint is gone: $(<"$root/said")"
+# One that asks for a key first waits for it in the same way as a prompt, but it is none.
+echo 'read -rs -t 0.6 -n 1; exit 0' > "$root/.bash_profile"
+if "$bin" -S "$ends" recover-workspace auto-one lost > "$root/said" 2>&1; then fail "a question was taken for a prompt: $(<"$root/said")"; fi
 [[ -e $XDG_STATE_HOME/kovan/workspace-v1-auto-one.json ]] || fail "the checkpoint is gone: $(<"$root/said")"
 mv "$root/.bash_profile" "$root/profile.off"
 "$bin" -S "$ends" recover-workspace auto-one back > "$root/said"

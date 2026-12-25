@@ -2,7 +2,7 @@
 
 # Komut başvurusu
 
-Bu sayfa, 0.9.0-alpha.9 sürümünde `kovan --help` ile listelenen her komutu, alt komutların yardım ekranlarını (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) ve KOVAN'ın kendisi için başlattığı iç komutları anlatır. JSON alanlarının tek tek açıklaması [json-api.md](json-api.md), süreçlerin birbirine nasıl bağlandığı [architecture.md (İngilizce)](../architecture.md) sayfasındadır.
+Bu sayfa, 0.9.0-alpha.10 sürümünde `kovan --help` ile listelenen her komutu, alt komutların yardım ekranlarını (`kovan flow --help`, `kovan inbox --help`, `kovan review --help`) ve KOVAN'ın kendisi için başlattığı iç komutları anlatır. JSON alanlarının tek tek açıklaması [json-api.md](json-api.md), süreçlerin birbirine nasıl bağlandığı [architecture.md (İngilizce)](../architecture.md) sayfasındadır.
 
 Yazım: köşeli ayraç isteğe bağlı bölümü, `A | B` ikisinden birini gösterir. Büyük harfli sözcüklerin yerine kendi değerinizi yazarsınız. `%ID`, `%5` gibi bir tmux panel kimliğidir. Kutulardaki yardım metinleri ve hata iletileri, programın İngilizce yazdığı biçimdedir.
 
@@ -228,7 +228,7 @@ $ kovan -L kovan -t studio list
 ### `snapshot`
 
 ```text
-kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator]
+kovan [-L NAME | -S SOCKET] snapshot [--names] [--clients] [--views] [--operator] [--follow]
 ```
 
 Varsa isteğe bağlı `host` alanı, bağlantılar ve sunucu yeniden başlatmaları arasında bilgisayarları ayırmaya yardım eder. Yönetici görüntüleri de, izin tek oturumla sınırlı olsa bile aynı ipucunu içerir. Alan yoksa bu okuma için bilgisayar bilinmiyordur; bilgisayarın değiştiği anlamına gelmez. Kopyalanmış bilgisayarlar KOVAN'a özgü ipucunu paylaşabilir ve uzak bir uç yalan söyleyebilir. SSH anahtarlarını denetlemeyi sürdürün.
@@ -595,7 +595,7 @@ kovan review --help
 `kovan review --help` şunu yazar:
 
 ```text
-kovan review                     Unstaged changes to tracked files
+kovan review                     Unstaged changes, and the names of new files
 kovan review --staged            Staged changes
 kovan review --pr NUMBER [--repo OWNER/REPO]   GitHub pull request
 kovan review --prs [--repo OWNER/REPO]         Up to 50 open pull requests
@@ -606,7 +606,7 @@ Local reviews cover the entire repository. ␉ marks a tab and ␍ marks a carri
 GitHub views use the configured gh CLI. Pipe output for plain text.
 ```
 
-İnceleme ekranı yalnızca okur. GitHub biçimleri `gh` CLI'yi çağırır. `--json` ile komut, terminalde bile [tek bir JSON belgesi](json-api.md#review---json) yazar. Çıktı bir boruya gidiyorsa `KOVAN · ...` başlıklı düz metin yazılır.
+İnceleme ekranı yalnızca okur. Git'in henüz tanımadığı **yeni dosyalar** değişikliklerin üstünde durur; yalnızca adları yazılır, içlerindekiler hiçbir zaman gösterilmez. En çok 200 ad ve geriye kaç tane kaldığı görünür. `.gitignore` ile dışarıda bırakılan dosyalar burada da yoktur. GitHub biçimleri `gh` CLI'yi çağırır. `--json` ile komut, terminalde bile [tek bir JSON belgesi](json-api.md#review---json) yazar. Çıktı bir boruya gidiyorsa `KOVAN · ...` başlıklı düz metin yazılır.
 
 Örnek: `kovan review --staged | less`
 
@@ -707,7 +707,7 @@ Bu anahtarlar KOVAN'ı bağlar. Ajan ise sizin haklarınızla çalışır: dosya
 ## Sürüm ve yardım
 
 ```text
-kovan --version | -V      # "kovan 0.9.0-alpha.9" yazar; KOVAN_BUILD_REVISION ile derlendiyse ardından " (COMMIT)",
+kovan --version | -V      # "kovan 0.9.0-alpha.10" yazar; KOVAN_BUILD_REVISION ile derlendiyse ardından " (COMMIT)",
                           # KOVAN_BUILD_ID de verildiyse " (COMMIT, build ID)", revizyon yoksa " (build ID)";
                           # ID = 1-64 karakter, A-Z a-z 0-9 . _ + -; başka her şey dışarıda bırakılır
 kovan --help | -h | help  # genel yardımı standart çıktıya yazar, kod 0

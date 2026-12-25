@@ -28,6 +28,7 @@ KOVAN has one small file of yours, for [what it may do](#what-kovan-may-do). For
 | `KOVAN_DESK_TITLE` | text, at most 40 characters | The first part of the window title of a [desk](desk.md), for a launcher that looks for its window by title |
 | `KOVAN_SSH_CONFIG` | absolute path | The SSH configuration that KOVAN gives to `ssh -F` for the computers of a [machines file](machines.md). `kovan remote` does not read it. Never one that somebody else has sent you, and not one inside the repository or the folder in which you stand: KOVAN refuses it. A home that is a repository counts when you stand right in it |
 | `KOVAN_ACTIVITY_FILE` | absolute path | A file in which a program of yours reports [background work](cli.md#the-activity-feed). With it every server counts as managed: `kovan desk --interactive` is refused, and an agent at rest that is not in the file reads UNKNOWN. [More](troubleshooting.md) |
+| `KOVAN_ASK_BY_PROGRAM` | anything | KOVAN asks a tmux server by itself, over its socket. With this it starts a tmux client for each question, as versions before 0.9.0-alpha.10 did. For a comparison, or when something stands between KOVAN and its core |
 
 ## Where files go
 
@@ -35,7 +36,7 @@ KOVAN has one small file of yours, for [what it may do](#what-kovan-may-do). For
 | --- | --- | --- |
 | `XDG_STATE_HOME` | `~/.local/state` | `kovan/`: the handoff journal, the checkpoints, the steps and claims of Flow, the list of open views. An absolute path, or it is ignored |
 | `XDG_RUNTIME_DIR` | `~/.cache` | `kovan/`: empty folders that serve as locks, so that two starts do not run into each other. An absolute path, or it is ignored |
-| `TMUX_TMPDIR` | `/tmp` | A setting of tmux: the folder of its sockets, `tmux-UID/NAME`. KOVAN reads it only for `kept --json` with `-L NAME`, where no server is asked |
+| `TMUX_TMPDIR` | `/tmp` | A setting of tmux: the folder of its sockets, `tmux-UID/NAME`. KOVAN looks there for a [server](wiki/server.md) that is given with `-L NAME` |
 
 ## When you install or build
 

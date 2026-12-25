@@ -53,8 +53,8 @@ All fields are in the [JSON page](../json-api.md#snapshot).
 | --- | --- |
 | **Commands** | [`kovan snapshot`](../cli.md#snapshot) · [`kovan preview`](../cli.md#preview) |
 | **Go deeper** | [JSON interfaces for automation](../json-api.md) |
-| **In the code** | [`src/mux/snapshot.rs`](../../src/mux/snapshot.rs) · [`src/mux/snapshot/views.rs`](../../src/mux/snapshot/views.rs) · [`src/mux/screens.rs`](../../src/mux/screens.rs) · [`src/mux/cache.rs`](../../src/mux/cache.rs) · [`src/mux/whole.rs`](../../src/mux/whole.rs) · [`src/mux/preview.rs`](../../src/mux/preview.rs) |
-| **Proved by** | [`snapshot.sh`](../../tests/snapshot.sh) · [`snapshot_operator.sh`](../../tests/snapshot_operator.sh) · [`views.sh`](../../tests/views.sh) · [`screens.sh`](../../tests/screens.sh) · [`cut_answers.sh`](../../tests/cut_answers.sh) · [`printed.sh`](../../tests/printed.sh) |
+| **In the code** | [`src/mux/snapshot.rs`](../../src/mux/snapshot.rs) · [`src/mux/snapshot/follow.rs`](../../src/mux/snapshot/follow.rs) · [`src/mux/snapshot/views.rs`](../../src/mux/snapshot/views.rs) · [`src/mux/screens.rs`](../../src/mux/screens.rs) · [`src/mux/cache.rs`](../../src/mux/cache.rs) · [`src/mux/whole.rs`](../../src/mux/whole.rs) · [`src/mux/preview.rs`](../../src/mux/preview.rs) |
+| **Proved by** | [`snapshot.sh`](../../tests/snapshot.sh) · [`follow.sh`](../../tests/follow.sh) · [`snapshot_operator.sh`](../../tests/snapshot_operator.sh) · [`views.sh`](../../tests/views.sh) · [`screens.sh`](../../tests/screens.sh) · [`cut_answers.sh`](../../tests/cut_answers.sh) · [`printed.sh`](../../tests/printed.sh) |
 
 [Map of KOVAN](README.md)
 

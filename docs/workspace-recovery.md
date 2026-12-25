@@ -25,6 +25,12 @@ An agent begins in the folder that you name, or not at all: whatever the name of
 
 The creation message confirms a new pane. Check the terminal for login, trust and approval prompts. Creation alone cannot confirm that an agent started work; `--wait` can. If attachment fails, check Home before retrying. Running the command again creates a separate session.
 
+The task can stay away. The agent opens then and waits for you. `--session` gives the new session a name of 1 to 48 letters, digits, `-` and `_`; without it KOVAN makes one from numbers. A name that a session has already is refused, unless only KOVAN's own sidebar is left in that session. When the program ends at once, `--wait` takes its pane away; a window that you have opened in that session meanwhile stays.
+
+```sh
+kovan launch claude "$PWD" --session shop
+```
+
 ## Know whether the agent has begun
 
 ```sh
@@ -42,9 +48,9 @@ kovan launch claude "$PWD" "Summarize the changes in this directory" --yes --wai
 | 124 | `not_known` | None of this was seen in time. The agent may still begin: look at the pane |
 | 4 | nothing was started | You said no at the preview, or `--yes` found another agent in the same folder, inside it or above it |
 
-An agent that rests is not called begun, since it rests before it has read the task, too. An agent that is very quick can therefore end as `not_known` when no hook is set up.
+An agent that rests is not called begun, since it rests before it has read the task, too. One without a task has begun as soon as it rests. An agent that is very quick can therefore end as `not_known` when no hook is set up.
 
-`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json` standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. The preview goes to standard error.
+`--yes` leaves out the question of the preview, for a script. Then nobody reads its warning, so another agent in the folder stops the start; `--shared` starts all the same. KOVAN never adds an option that lets an agent skip its own questions. With `--json --started` one more object comes first, as soon as the pane is there: `session`, `id`, `agent` and `"outcome":"started"`. So a program can show the terminal while the agent comes up. With `--json` alone standard output holds one object: `session`, `id`, `agent`, `task`, `state`, `outcome`, `question`, `last_line` and `elapsed_ms`. `task` is `null` without a task. The preview goes to standard error.
 
 ## Checkpoint a workspace
 
@@ -168,7 +174,7 @@ It names every session that earlier servers of this socket had and that nobody h
 kovan -L kovan recover-workspace auto-1a2b3c4d-1766000000-4242-main main --json
 ```
 
-The layout gets its name when it stands, as with **Enter** above. The answer has one entry for each pane, with its `pin` as in `kovan snapshot`, its window and place in the layout, whether its folder is gone, and the line that gets its agent back. With `"done":false` somebody has a session of that name already: it stays theirs, and nothing is built. A failure is a message and an exit code other than 0, without an answer.
+The layout gets its name when it stands, as with **Enter** above. The answer has one entry for each pane, with its `pin` as in `kovan snapshot`, its window and place in the layout, whether it stands above its own folder (`folder_gone`), and the line that gets its agent back. With `"done":false` somebody has a session of that name already: it stays theirs, and nothing is built. A failure is a message and an exit code other than 0, without an answer.
 
 ## Recover after losing a server
 
@@ -180,7 +186,7 @@ kovan -L kovan -t recovered list
 kovan -L kovan start recovered
 ```
 
-Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone, or one that you cannot enter, opens in the nearest folder above that is still there; recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen [agents](#get-an-agent-back) yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
+Recovery first creates a detached session. Choose a new session name. Use the same account. A pane whose folder is gone, or one that you cannot enter, opens in the nearest folder above that is still there; so does one whose folder has a name that ends in `;` or holds a line break, a tab or another control character. Recovery names each of them and keeps the checkpoint. Put the folders back and recover under another name if you need them. A program that runs with other rights, for example a root shell, does not show its folder: KOVAN saves the one in which that pane began. Recovery opens a fresh shell in each pane, your own one, as `kovan start` does. If your shell's startup files change the folder, that holds here, too. If they end the shell, its pane closes: two seconds later recovery counts the panes, and with one missing it ends with an error and keeps the checkpoint. Reopen [agents](#get-an-agent-back) yourself. Running processes, unsaved editor content, model conversations and scrollback cannot be recovered from this file. Attaching a terminal with a different size can resize the layout. If recovery stops part way through, inspect the named session before trying another name.
 
 ### Get an agent back
 

@@ -27,6 +27,10 @@ for _ in {1..30}; do tmux -S "$socket" capture-pane -p -t work:agent | grep -F '
 jq -e '(.panes|length)==2 and .skipped==0 and (.panes[]|select(.agent=="claude")|.name=="a\\037b c" and .state=="blocked" and .state_reason=="bash_permission_prompt" and .window=="1 agent" and .session=="work")' "$root/snapshot" >/dev/null || fail "$(cat "$root/snapshot")"
 "$bin" -S "$socket" machine-inventory | jq -e '.panes|length==2' >/dev/null || fail "inventory"
 "$bin" -S "$socket" -t work list | jq -e 'length==2 or (.panes|length)==2' >/dev/null || fail "list"
+# KOVAN asks this server by itself (src/mux/wire.rs). A tmux client would have brought the same, but for the clocks.
+steady() { jq -S 'walk(if type=="object" then with_entries(select(.key|endswith("_ms")|not)) else . end)' "$1"; }
+KOVAN_ASK_BY_PROGRAM=1 "$bin" -S "$socket" snapshot --names --clients --views >"$root/by-program"
+diff <(steady "$root/snapshot") <(steady "$root/by-program") >&2 || fail "tmux $version: by itself and by a client the answers differ"
 
 # An agent is not opened before 3.7, a shell not before 3.6. The sentence says what helps, and nothing arrives.
 pin() { jq -r --arg agent "$1" '.panes[]|select((.agent//"")==$agent)|.pin|[.server,.started,.session,.window,.pane,.pid]|map(tostring)|join(".")' "$root/snapshot"; }

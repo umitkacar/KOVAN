@@ -38,7 +38,8 @@ tmux -S "$sock" new-session -d -s "$long" -c "$root/api" /bin/sh
 "$bin" -S "$sock" -t main open
 "$bin" -S "$sock" -t "$long" open
 for _ in $(seq 100); do
-    [[ $(find "$state" -name '*.agents' 2>/dev/null | wc -l) -lt 2 ]] || break
+    # The layout comes behind the file beside it.
+    [[ $(find "$state" -name '*.json' 2>/dev/null | wc -l) -lt 2 ]] || break
     sleep 0.1
 done
 said=$(kept)
@@ -48,6 +49,21 @@ name=$(find "$state" -name 'workspace-v1-auto-*-main.json' | sed 's/.*workspace-
     fail 'a session that runs was not left alone'
 [[ $(tmux -S "$sock" list-sessions -F '#{session_name}' | sort | tr '\n' ' ') == "$long main " ]] || fail 'another session stands there'
 echo 'PASS  what a living server keeps is no question, and its session stays its own'
+
+# Who sat there is written before the layout. A server that ends between the two leaves nothing that nobody can place. Here the layout
+# cannot be written at all, because something else stands in its place.
+early="$state/workspace-v1-${name%-main}-early"
+mkdir -p "$early.json/full"
+tmux -S "$sock" new-session -d -s early -c "$root/api" /bin/sh
+"$bin" -S "$sock" -t early open
+for _ in $(seq 100); do
+    [[ ! -e $early.agents ]] || break
+    sleep 0.1
+done
+[[ $(jq -r .session "$early.agents") == early ]] || fail 'the layout is written before anybody knows whose it is'
+tmux -S "$sock" kill-session -t '=early'
+rmdir "$early.json/full" "$early.json"
+echo 'PASS  who sat there is written first, and the layout behind it'
 
 # An old file of an earlier server, which a start may remove. The question must not.
 hash=$(cut -d- -f2 <<<"$name")
@@ -137,6 +153,8 @@ echo 'PASS  a second crash at once loses nothing, and the later layout of a name
 
 # One comes back and the server ends again: the other one is of a server before the last, and still asked about.
 other=$(jq -r '.sessions[] | select(.name == "main") | .checkpoint' <<<"$said")
+# KOVAN knows the start of a server to the second. A quick computer began two in the same one, and both were the last.
+sleep 1.1
 "$bin" -S "$sock" recover-workspace "$other" main --json > /dev/null
 kill -9 "$(tmux -S "$sock" display-message -p '#{pid}')"
 for _ in $(seq 50); do
@@ -157,7 +175,8 @@ sid=$(tmux -S "$sock" list-sessions -F '#{session_id}')
 tmux -S "$sock" set-option -t "$sid" @kovan-session 1
 TMUX="$sock,1,0" TMUX_PANE=$(tmux -S "$sock" list-panes -s -t "$sid" -F '#{pane_id}') "$bin" open
 for _ in $(seq 100); do
-    ! grep -qsF 'my work' "$state"/workspace-v1-auto-*.agents || break
+    beside=$(grep -lsF 'my work' "$state"/workspace-v1-auto-*.agents) || true
+    [[ -z $beside || ! -e ${beside%.agents}.json ]] || break
     sleep 0.1
 done
 kill -9 "$(tmux -S "$sock" display-message -p '#{pid}')"

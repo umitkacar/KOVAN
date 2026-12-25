@@ -50,11 +50,11 @@ KOVAN, sürümü sabitlenmiş kaynaklardan derlenen kendi tmux'unu getirir. Sist
 | | |
 | --- | --- |
 | **Komutlar** | [`kovan start`](../cli.md#start) |
-| **Ayarlar** | [`XDG_STATE_HOME`](../settings.md) · [`XDG_RUNTIME_DIR`](../settings.md) · [`TMUX_TMPDIR`](../settings.md) · [`KOVAN_BUILD_ID`](../settings.md) · [`KOVAN_BUILD_REVISION`](../settings.md) |
+| **Ayarlar** | [`XDG_STATE_HOME`](../settings.md) · [`XDG_RUNTIME_DIR`](../settings.md) · [`TMUX_TMPDIR`](../settings.md) · [`KOVAN_BUILD_ID`](../settings.md) · [`KOVAN_BUILD_REVISION`](../settings.md) · [`KOVAN_ASK_BY_PROGRAM`](../settings.md) |
 | **Panel seçenekleri** | [`@kovan-session`](../settings.md#panel-seçenekleri) · [`@kovan-ending`](../settings.md#panel-seçenekleri) |
 | **Daha derine** | [İlk oturum](../getting-started.md) · [Architecture](../../architecture.md) (İngilizce) |
-| **Kodda** | [`src/main.rs`](../../../src/main.rs) · [`src/mux.rs`](../../../src/mux.rs) |
-| **Kanıtlayan testler** | [`start.sh`](../../../tests/start.sh) · [`slow_server.sh`](../../../tests/slow_server.sh) · [`plain_tmux.sh`](../../../tests/plain_tmux.sh) · [`core-links.sh`](../../../tests/core-links.sh) · [`targeting.rs`](../../../tests/targeting.rs) · [`target_conflict.rs`](../../../tests/target_conflict.rs) · [`non_utf8_args.rs`](../../../tests/non_utf8_args.rs) |
+| **Kodda** | [`src/main.rs`](../../../src/main.rs) · [`src/mux.rs`](../../../src/mux.rs) · [`src/mux/wire.rs`](../../../src/mux/wire.rs) |
+| **Kanıtlayan testler** | [`start.sh`](../../../tests/start.sh) · [`slow_server.sh`](../../../tests/slow_server.sh) · [`plain_tmux.sh`](../../../tests/plain_tmux.sh) · [`core-links.sh`](../../../tests/core-links.sh) · [`targeting.rs`](../../../tests/targeting.rs) · [`target_conflict.rs`](../../../tests/target_conflict.rs) · [`non_utf8_args.rs`](../../../tests/non_utf8_args.rs) · [`wire.py`](../../../tests/wire.py) |
 
 [KOVAN haritası](README.md)
 

@@ -207,6 +207,10 @@ catalog! {
     ReviewUnstaged => "Unstaged", "Hazırlanmamış değişiklikler";
     ReviewRaw => " · Warning: Git filters disabled, raw content may differ", " · Uyarı: Git süzgeçleri kapalı, ham içerik farklı olabilir";
     ReviewNothing => "No changes.", "Değişiklik yok.";
+    ReviewNothingElse => "No changes in files that Git knows.", "Git'in tanıdığı dosyalarda değişiklik yok.";
+    ReviewNew => "New files, not in Git yet: {}", "Git'e henüz eklenmemiş yeni dosyalar: {}";
+    ReviewNewMore => "and {} more", "ve {} tane daha";
+    ReviewNewUnknown => "New files could not be listed. git status names them.", "Yeni dosyalar listelenemedi. git status onları gösterir.";
     ReviewPulls => "Open pull requests · {} shown · {}", "Açık birleştirme istekleri · {} tanesi listede · {}";
     ReviewNoPulls => "No open pull requests.", "Açık birleştirme isteği yok.";
     ReviewHere => "current repository", "bu depo";
@@ -370,9 +374,12 @@ catalog! {
     // The preview before an agent starts.
     LaunchCard => "\nKOVAN  /  New task\n\n  Program  {}\n  Folder   {}\n  Task     {}\n",
         "\nKOVAN  /  Yeni görev\n\n  Program  {}\n  Klasör   {}\n  Görev    {}\n";
+    LaunchNoTask => "none, the agent waits for you", "yok, ajan sizi bekler";
     LaunchShell => "The shell opens with a task label only.", "Kabuk yalnız görev etiketiyle açılır.";
     LaunchAgent => "The task becomes the initial prompt. The provider may charge for this run.",
         "Görev, ajana ilk ileti olarak gider. Sağlayıcı bu çalışma için ücret alabilir.";
+    LaunchRests => "It starts without a first task. The provider may charge for what you ask it.",
+        "İlk görev olmadan başlar. Sağlayıcı, ona soracaklarınız için ücret alabilir.";
     LaunchAsk => "Press Enter to launch or type q and Enter to cancel. ",
         "Başlatmak için Enter'a basın, vazgeçmek için q yazıp Enter'a basın. ";
     LaunchCancelled => "Cancelled.", "Vazgeçildi.";

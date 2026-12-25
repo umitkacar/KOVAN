@@ -8,14 +8,14 @@ unset TMUX TMUX_PANE KOVAN_ACTIVITY_FILE KOVAN_CHECKPOINTS KOVAN_LANGUAGE
 bin=${KOVAN_BIN:-"$PWD/target/debug/kovan"}
 KV_CORE=$(cd "$(dirname "$bin")/.." && pwd)/core/tmux
 base=${TMPDIR:-/tmp}
-if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 64 ]]; then base=/tmp; fi
+if [[ $base != /* || $(printf '%s' "$base" | wc -c) -gt 40 ]]; then base=/tmp; fi   # the socket of a desk has a long name
 root=$(mktemp -d "$base/kv-fol.XXXXXX")
 root=$(cd "$root" && pwd -P)
 export HOME="$root" SHELL=/bin/sh TERM=xterm-256color TMUX_TMPDIR="$root" XDG_STATE_HOME="$root/state" KV_CORE KV_TAKE="$root/take" KV_BEGAN="$root/began"
 # Each question goes through the core of this test, also where KOVAN could ask by itself.
 export KOVAN_ASK_BY_PROGRAM=1
-sessions="stays plain back shut"
-trap 'for s in $sessions; do "$KV_CORE" -L kovan kill-session -t "=$s" 2>/dev/null || true; done; chmod 0700 "$root/work/"* 2>/dev/null || true' EXIT
+sessions="plain back shut"
+trap '"$KV_CORE" -L screen kill-session -t "=screen" 2>/dev/null || true; for s in $sessions; do "$KV_CORE" -L kovan kill-session -t "=$s" 2>/dev/null || true; done; chmod 0700 "$root/work/"* 2>/dev/null || true' EXIT
 fail() {
     printf 'FAIL %s:%s %s\n' "${0##*/}" "${BASH_LINENO[0]}" "$*" >&2
     exit 1
@@ -41,8 +41,26 @@ launch() { # DIR
     out=$(PATH="$root/bin:$PATH" "$kovan" launch claude "$1" 'Look around' --yes --shared --wait --json 2>"$root/err" </dev/null) || code=$?
 }
 
-# As for a person: the server begins in a folder that stays, and not in one of those that go or are closed here.
-(cd "$root" && "$kovan" start --detach stays >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
+# The server that KOVAN begins stands in a folder that nobody deletes, whichever command begins it, and the first pane where it should.
+stands() {
+    local pid
+    pid=$(core list-sessions -F '#{pid}' | head -n 1)
+    if [[ -e /proc/$pid/cwd ]]; then readlink "/proc/$pid/cwd"; else lsof -a -p "$pid" -d cwd -Fn | sed -n 's/^n//p'; fi
+}
+mkdir "$root/work/first"
+(cd "$root/work/first" && "$kovan" start --detach plain >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
+[[ $(stands) == / && $(folders plain) == "$root/work/first" ]] || fail "start: the server stands in $(stands), the shell in $(folders plain)"
+"$kovan" -L kovan -t plain save-workspace first >/dev/null
+core kill-session -t '=plain'
+(cd "$root/work/first" && "$kovan" -L kovan recover-workspace first back >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
+[[ $(stands) == / && $(folders back) == "$root/work/first" ]] || fail "recover: the server stands in $(stands), the shell in $(folders back)"
+core kill-session -t '=back'
+launch "$root/work/first"
+name=$(jq -r .session <<<"$out")
+sessions+=" $name"
+[[ $(stands) == / && $(folders "$name") == "$root/work/first" ]] || fail "launch: the server stands in $(stands), the agent in $(folders "$name")"
+core kill-session -t "=$name"
+echo 'PASS  the server of KOVAN stands in a folder that stays, and its first pane in the one that was named'
 
 n=0
 for odd in 'a #(touch ran)' 'b #[fg=red] #(touch ran)' 'c ##[x]' 'd #{pane_id}#S#' "e '; touch ran; '" 'f %H $(touch ran)' '#[g'; do
@@ -64,6 +82,28 @@ done
 [[ -z $(find "$root" -name ran) ]] || fail "the name of a folder was run: $(find "$root" -name ran)"
 echo 'PASS  a folder whose name has signs of a format: a shell, an agent and a recovered layout stand in it, and nothing is started'
 
+# The desk begins an agent beside a pane, in the folder of that pane. A blank at the end of a name belongs to it.
+mkdir "$root/work/blank" "$root/work/blank "
+(cd "$root/work/blank " && "$kovan" start --detach plain >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
+screen() { "$KV_CORE" -L screen "$@"; }
+sees() {
+    for _ in {1..200}; do if [[ $(screen capture-pane -p -t '=screen:') == *"$1"* ]]; then return; fi; sleep .05; done
+    fail "the desk shows no $1: $(screen capture-pane -p -t '=screen:')"
+}
+screen -f /dev/null new-session -d -s screen -x 160 -y 40 /usr/bin/env -u TMUX -u TMUX_PANE KOVAN_LANGUAGE=en PATH="$root/bin:$PATH" "$kovan" -L kovan -t plain desk --interactive
+sees SHELL
+screen send-keys -t '=screen:' F9
+sleep .3
+screen send-keys -t '=screen:' N
+sees claude
+began=$(wc -l < "$KV_BEGAN")
+screen send-keys -t '=screen:' Enter
+for _ in {1..100}; do if [[ $(wc -l < "$KV_BEGAN") -gt $began ]]; then break; fi; sleep .05; done
+[[ $(tail -n 1 "$KV_BEGAN") == "$root/work/blank " ]] || fail "the agent beside the pane began in [$(tail -n 1 "$KV_BEGAN")]"
+screen kill-session -t '=screen'
+core kill-session -t '=plain'
+echo 'PASS  the desk begins an agent in the folder of the pane beside it, by its whole name'
+
 began=$(wc -l < "$KV_BEGAN")
 mkdir "$root/work/goes"
 printf '%s' "$root/work/goes" > "$KV_TAKE"
@@ -72,6 +112,23 @@ launch "$root/work/goes"
 [[ $(wc -l < "$KV_BEGAN") -eq $began ]] || fail "an agent began in $(tail -n 1 "$KV_BEGAN")"
 [[ $(jq -r .outcome <<<"$out") == ended ]] || fail "$out"
 echo 'PASS  a folder that goes in the moment of the start: no agent begins, and the answer says so'
+
+# tmux takes a last ';' as the end of a command, and no line end at all. Such a folder has a name that KOVAN cannot give to it.
+n=0
+for odd in 'f;' $'line\nend' $'tab\tend'; do
+    n=$((n + 1))
+    mkdir "$root/work/$odd"
+    (cd "$root/work/$odd" && "$kovan" start --detach plain >/dev/null 2>"$root/err") || fail "$(cat "$root/err")"
+    "$kovan" -L kovan -t plain save-workspace "odd$n" >/dev/null
+    "$kovan" -L kovan recover-workspace "odd$n" back --json >"$root/back" 2>"$root/err" || fail "$(cat "$root/err")"
+    [[ $(folders back) == "$root/work" ]] || fail "the shell stands in $(folders back)"
+    [[ $(jq -c '[.whole, (.panes | map(.folder_gone))]' "$root/back") == '[false,[true]]' ]] || fail "$(cat "$root/back")"
+    core kill-session -t '=back'
+    out=$("$kovan" -L kovan recover-workspace "odd$n" back 2>&1) || fail "$out"
+    [[ $out == *" -> $root/work"* ]] || fail "nothing said: $out"
+    for s in back plain; do core kill-session -t "=$s"; done
+done
+echo 'PASS  a folder whose name cannot be handed on: the recovered shell stands above it, and both answers say so'
 
 if [[ $(id -u) == 0 ]]; then
     echo 'SKIP  a folder that nobody can enter: root can'

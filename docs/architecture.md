@@ -8,7 +8,7 @@ There is no daemon. Every KOVAN process belongs to a visible pane or a foregroun
 
 ## Processes
 
-KOVAN always runs the core next to its own executable and never a `tmux` found on `PATH`. A distribution tmux may speak a different protocol. <!-- src/main.rs:19-38 --> Every query is a short-lived core client started with an argument vector and `-u` (UTF-8 output whatever the locale), with stdin closed and a 3-second deadline. stderr is discarded, except for the session discovery query, which reads it to tell "no server running" apart from a real failure. A client that overruns is killed and reaped. <!-- src/mux.rs:95-175 -->
+KOVAN always runs the core next to its own executable and never a `tmux` found on `PATH`. A distribution tmux may speak a different protocol. <!-- src/main.rs:19-38 --> A question to a named server goes over its socket without a program: KOVAN speaks the few words of tmux's own client, is attached to nothing, and reads the answer within 3 seconds. Only commands that ask go this way, and the requests that KOVAN writes itself: a look, keys, a size. What goes wrong before the question has gone out is left to a client; after that there is no second try, so a key cannot go out twice. The server gets no file and no input of the person. <!-- src/mux/wire.rs --> Everything else, and every question with `KOVAN_ASK_BY_PROGRAM`, is a short-lived core client started with an argument vector and `-u` (UTF-8 output whatever the locale), with stdin closed and a 3-second deadline. Its stderr is read to tell "no server running" apart from a real failure. A client that overruns is killed and reaped. <!-- src/mux.rs -->
 
 | Process | Started by | Lives in | Role |
 | --- | --- | --- | --- |

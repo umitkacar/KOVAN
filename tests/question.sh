@@ -126,6 +126,8 @@ shows codex codex-choice
 # The pane, or only the agent in it, is another one before the screen is read: no word of it comes out.
 mkdir -p "$dir/app/bin" "$dir/app/lib/kovan"
 cp "$bin" "$dir/app/bin/kovan"
+# A core that stands in front of the real one is asked only when questions go by a program (src/mux/wire.rs).
+export KOVAN_ASK_BY_PROGRAM=1
 cat > "$dir/app/lib/kovan/tmux" <<CORE
 #!/bin/sh
 for word do

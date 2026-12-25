@@ -6,7 +6,7 @@
 
 `kovan doctor --json` ve `kovan check-up --json`; `schema` (1), `version`, `os`, `arch`, `ready` ve `checks` bildirir. Öğelerde `id`, `status` (pass, info, optional, fail), `message` ve `fix` bulunur. Başarısızlık 1 kodunu döndürür, JSON belgesi yine yazılır. İsteğe bağlı `--smoke`, ayrı bir tmux oturumuyla yapılan denetimi ekler. [Kurulum denetimi](cli.md#kurulum-denetimi)
 
-Bu sayfa, KOVAN 0.9.0-alpha.9'un programlar tarafından okunan çıktılarını, `src/` içindeki yazıcıların ürettiği biçimde, alan alan sayar. Komutların yazımı ve çıkış kodları [cli.md](cli.md) sayfasındadır.
+Bu sayfa, KOVAN 0.9.0-alpha.10'un programlar tarafından okunan çıktılarını, `src/` içindeki yazıcıların ürettiği biçimde, alan alan sayar. Komutların yazımı ve çıkış kodları [cli.md](cli.md) sayfasındadır.
 
 ## Ortak kurallar
 
@@ -31,7 +31,7 @@ Bu sayfa, KOVAN 0.9.0-alpha.9'un programlar tarafından okunan çıktılarını,
 | `flow --via` alışverişi | `version: 1` | Çağıran denetler. |
 | Flow defteri | dosya adı `flow-v1.json` | İç saklama, API değildir. |
 
-0.9.0-alpha.9 bir ön sürümdür ve aşağıdaki alanlar dondurulmuş değildir. Alpha.2; `list` çıktısına etkinlik alanlarını, gelen kutusundaki devirlere `age_ms` ve `needs_review` alanlarını, kadro satırlarına `registered`, Flow çalışanlarına `server` alanını ekledi. Bilinmeyen üyeleri yok sayan okuyucular yazın. KOVAN'ın bilgisayarlar arası iletileri daha katıdır: makineler dosyası, öneriler, alındılar ve PIN'ler bilinmeyen üyeleri reddeder; bu yüzden her uçta aynı KOVAN sürümünü çalıştırın.
+0.9.0-alpha.10 bir ön sürümdür ve aşağıdaki alanlar dondurulmuş değildir. Alpha.2; `list` çıktısına etkinlik alanlarını, gelen kutusundaki devirlere `age_ms` ve `needs_review` alanlarını, kadro satırlarına `registered`, Flow çalışanlarına `server` alanını ekledi. Bilinmeyen üyeleri yok sayan okuyucular yazın. KOVAN'ın bilgisayarlar arası iletileri daha katıdır: makineler dosyası, öneriler, alındılar ve PIN'ler bilinmeyen üyeleri reddeder; bu yüzden her uçta aynı KOVAN sürümünü çalıştırın.
 
 ## `list`
 
@@ -80,6 +80,15 @@ Yetkili bir `--operator` görüntüsü, izin tek oturumu kapsasa bile varsa ayn�
 `--clients` ile kökte `clients` de bulunur: `{client_pid, created_s, pin}` dizisi. Her satır; PID'si, oluşturulma zamanı (Unix saniyesi) ve etkin panel PIN'i okumadan önce ve sonra eşleşen bir tmux istemcisini anlatır. PIN, `panes` içinde de bulunmalıdır. Bağlı istemcisi olmayan sunucu boş dizi döndürür. Seçenek yoksa alan bulunmaz.
 
 Yalnızca o sunucudaki tmux istemci sürecini eşleştirin. Yerel bir SSH süreç kimliği uzak bir istemciyi tanıtamaz. Eşleşmeyen istemcileri ve değişmiş bağlantıları atın. Odak değişince yeniden bakın ve eski örnekleri geçersiz sayın. Uçların eşleşmesi, aradaki sürede başka yere gidip dönmeyi fark edemez. Bu gözlem hiçbir zaman girdiye izin vermez.
+
+`--follow` ile program açık kalır ve cevap verir; böylece bütün gün soran bir görünüm her okuma için yeni bir program başlatmaz. Kendiliğinden hiçbir şey yazmaz. Her nesne için standart girdisine bir satır yazın:
+
+| Satır | Cevap |
+|---|---|
+| `now N` | Hemen: her şey, satır geldikten sonra okunur |
+| `wait N` | En geç bir saniye sonra |
+
+`N` satırdan satıra büyüyen bir tam sayıdır ve nesnede `request` olarak geri gelir. Yeniden sormadan önce cevabı bekleyin. Yeni bir satır eskisini geçersiz kılar: eskisi cevap almaz. Bir durumun yaşını, satırı yazdığınız andan başlayarak sayın. Program; girdisi kapanınca, 60 saniye boyunca satır gelmeyince ve KOVAN güncellenince biter. İlk sunucunun yerini başka bir sunucu aldıysa çıkış kodu 3, satır yanlışsa ya da bir okuma başarısız olursa 1'dir. O zaman yeniden başlatın.
 
 Linux'ta ve macOS'ta `snapshot --views` ayrıca `views` döndürür: `{word_hash, created_s, pin}` dizisi. Her başlatma için 32–64 küçük harfli onaltılık karakterden yeni, rastgele bir dizi üretin ve `--view WORD` olarak `machine-join PIN --interactive` komutuna ya da onun yönetici biçimine, `--own-window` olsun olmasın, ekleyin. Bu söz aynı zamanda bir taahhüttür: görünüm, klavyeye giden yolun tamamında, onunla birlikte biten bir terminalin ilk programıdır. O zaman kendi görünümü hemen çıkar ve yolda bir yapıştırma olup olmadığını sormaz ([bağımsız klavye görünümü](cli.md#bağımsız-klavye-görünümü)). **ASCII metnin**, satır sonu olmadan, küçük harfli SHA-256 değerini karşılaştırın. Kayıt zamanı Unix saniyesidir. Eksik, belirsiz, eski ya da eşleşmeyen bağlantıları atın. İki komut için de aynı hesabı ve aynı yerel durum klasörünü kullanın.
 
@@ -428,6 +437,7 @@ Red ya da eksik veya uyuşmayan alındı, `transfer` komutunu JSON yazmadan 1 il
 | --- | --- | --- |
 | `version` | tam sayı | 1 |
 | `source` | nesne | `kind`; `unstaged`, `staged` ya da `pr`. `pr`, istek numarası ya da null. `repo`, açıkça verilen sahip/depo ya da null. |
+| `new_files` | nesne ya da null | Yalnız `unstaged` için: Git'in henüz tanımadığı ve yok saymadığı dosyalar. `names` en çok 200 ad taşır, `more` dışarıda kalanların sayısıdır. `null`, listelenemediklerini söyler; "hiç yok" demek değildir. İçlerindekiler hiçbir zaman verilmez. |
 | `files` | dizi | Her dosyada `path`, `old_path` (ad değiştiyse önceki ad, değilse null), `status` (`modified`, `added`, `deleted` ya da `renamed`), `binary` (doğru/yanlış) ve `hunks`. |
 | `hunks` | dizi | Her parçada birleşik fark `header` satırı ve sıralı `lines`. İkili dosyalarda ve yalnızca ad değişikliğinde parça yoktur. |
 | `lines` | dizi | Her satırda `kind` (`context`, `add` ya da `del`) ve baştaki işaret olmadan `text`. Git'in eksik son satır sonu notu çıkarılır. |

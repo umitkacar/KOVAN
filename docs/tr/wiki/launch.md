@@ -13,6 +13,12 @@ kovan launch claude "$PWD" "README dosyasını oku ve neyin eksik olduğunu söy
 
 **Enter** başlatır; **q** ve Enter başlatmaz. Tek başına `kovan`, oturumları tuşlarla seçtiğiniz ana ekranı açar. `kovan demo`, gerçek olmayan üç ajanı ağ olmadan gösterir.
 
+Görevi yazmayabilirsiniz: ajan açılır ve sizi bekler. `--session`, oturuma bir ad verir.
+
+```sh
+kovan launch claude "$PWD" --session magaza
+```
+
 ## Bir betikten
 
 ```sh
@@ -54,7 +60,7 @@ Birbirlerinin dosyalarının üstüne yazabilirler. Klasörde, içinde ya da üs
 | **Komutlar** | [`kovan home`](../cli.md#home) · [`kovan launch`](../cli.md) · [`kovan demo`](../cli.md#demo) |
 | **Daha derine** | [Sıfırdan kurulum](../from-zero.md) · [İlk oturum](../getting-started.md) · [KOVAN'ı denemenin üç yolu](../examples.md) · [Görev başlatma ve çalışma alanını kurtarma](../workspace-recovery.md) |
 | **Kodda** | [`src/mux/home.rs`](../../../src/mux/home.rs) · [`src/mux/home/fresh.rs`](../../../src/mux/home/fresh.rs) · [`src/mux/launch.rs`](../../../src/mux/launch.rs) · [`src/of_a_session.rs`](../../../src/of_a_session.rs) · [`src/sample.rs`](../../../src/sample.rs) |
-| **Kanıtlayan testler** | [`launch.sh`](../../../tests/launch.sh) · [`launch_wait.sh`](../../../tests/launch_wait.sh) · [`launch_shared.sh`](../../../tests/launch_shared.sh) · [`folder_names.sh`](../../../tests/folder_names.sh) · [`of_a_session.sh`](../../../tests/of_a_session.sh) · [`groups.rs`](../../../tests/groups.rs) · [`demo.py`](../../../tests/demo.py) |
+| **Kanıtlayan testler** | [`launch.sh`](../../../tests/launch.sh) · [`launch_wait.sh`](../../../tests/launch_wait.sh) · [`launch_name.sh`](../../../tests/launch_name.sh) · [`launch_shared.sh`](../../../tests/launch_shared.sh) · [`folder_names.sh`](../../../tests/folder_names.sh) · [`of_a_session.sh`](../../../tests/of_a_session.sh) · [`groups.rs`](../../../tests/groups.rs) · [`demo.py`](../../../tests/demo.py) |
 
 [KOVAN haritası](README.md)
 
