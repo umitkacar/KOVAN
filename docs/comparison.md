@@ -140,7 +140,7 @@ These are design differences, not measured leads. Three things have been [timed 
 
 ### Measured side by side
 
-**KOVAN claims no lead in any of the three.** The first trial is whole. Of the other two, two batches of the three that we promised are in. The third cannot change that word, since a lead has to be there in every batch.
+**KOVAN claims no lead in any of the three.** All three trials are whole. The second and the third were run in three batches each and counted twice, by separate programs. A lead has to be there in every batch.
 
 All of it: Herdr 0.9.5 as released, Ubuntu 24.04 in throwaway guests, stand-ins in place of real agents, keys sent by a program. The stand-ins write no title into their terminal, as real agents do. Not measured: Orca and the other products, macOS, a line with a delay, a link that is lost.
 
@@ -157,32 +157,39 @@ Herdr was ahead in time and in commands. Its time may even be too high: the prog
 
 #### Finding the agent that asks
 
-Twenty agents are open and one of them asks for a decision, a hundred times. The clock runs until the screen shows which one it is. The table shows the first batch.
+Twenty agents are open and one of them asks for a decision, a hundred times. The clock runs until the screen shows which one it is. Each field: the time within which 95 of 100 were shown.
 
-| | Median | 95 of 100 within | Not shown within 4 s |
+| | First batch | Second batch | Third batch |
 |---|---:|---:|---:|
-| Herdr 0.9.5, list sorted by attention | 0.16 s | 0.31 s | 0 |
-| KOVAN 0.9.0-alpha.8 | 0.17 s | 0.33 s | 0 |
-| Herdr 0.9.5, as it comes | 0.26 s | over 4 s | 40 |
+| Herdr 0.9.5, list sorted by attention | 0.31 s | 0.31 s | 0.30 s |
+| KOVAN 0.9.0-alpha.8 | 0.33 s | 0.34 s | 0.32 s |
+| Herdr 0.9.5, as it comes | 40 not shown | 55 not shown | 39 not shown |
 
-Too close for a lead either way, when Herdr's list is sorted by attention. As it comes, its list had room for 11 of the 20 agents at this window size; that something asked, it showed within 0.30 s in 95 of 100. KOVAN met the bar that we had [set for it](competition.md#how-to-measure-a-lead), half a second for 95 of 100. The second batch said the same: 0.34 s for KOVAN and 0.31 s for Herdr sorted by attention, for 95 of 100. As it comes, Herdr did not show 55 of 100.
+KOVAN was 0.02 to 0.03 s behind in every batch, when Herdr's list is sorted by attention. As it comes, Herdr's list had room for 11 of the 20 agents at this window size, so in 39 to 55 of 100 it did not show within four seconds which one asked; that something asked, it showed within about 0.30 s in 95 of 100. KOVAN met the bar that we had [set for it](competition.md#how-to-measure-a-lead), half a second for 95 of 100.
 
-Against KOVAN: its list stood still once for 1.8 seconds, in a warm-up question, and showed an agent as asking that had its answer already; the question behind it took 0.64 s, over our bar. A trial with a slowed disk showed the same standstill while the layout was being saved; 0.9.0-alpha.9 no longer waits for that. And KOVAN called the ten quiet Codex stand-ins UNKNOWN where Herdr says idle. The screens of this trial come from KOVAN's own repository, which favours KOVAN.
+Against KOVAN: its list stood still once for 1.8 seconds, in a warm-up question, and showed an agent as asking that had its answer already; the question behind it took 0.64 s, over our bar. That was in the first batch, and in neither of the others. A trial with a slowed disk showed the same standstill while the layout was being saved; 0.9.0-alpha.9 no longer waits for that. And KOVAN called the ten quiet Codex stand-ins UNKNOWN where Herdr says idle. The screens of this trial come from KOVAN's own repository, which favours KOVAN.
 
 #### Going to another computer
 
 From a pane on this computer to one on another and back, a hundred switches in each batch. The clock runs from the first key to an answer from the pane. Each field: the median, and the time within which 95 of 100 were done.
 
-| | There, first batch | There, second batch | Back, first batch | Back, second batch |
-|---|---:|---:|---:|---:|
-| Herdr 0.9.5, click | 0.03 s, 0.05 s | 0.04 s, 1.15 s | 0.03 s, 0.06 s | 0.04 s, 1.19 s |
-| Herdr 0.9.5, keys | 0.18 s, 0.19 s | 0.19 s, 0.94 s | 0.18 s, 0.19 s | 0.19 s, 0.67 s |
-| KOVAN 0.9.0-alpha.8, click | 0.40 s, 0.44 s | 0.44 s, 0.53 s | 0.04 s, 0.04 s | 0.04 s, 0.05 s |
-| KOVAN 0.9.0-alpha.8, keys | 0.52 s, 0.92 s | 0.50 s, 0.57 s | 0.14 s, 0.15 s | 0.13 s, 0.14 s |
+| The way there | First batch | Second batch | Third batch |
+|---|---:|---:|---:|
+| Herdr 0.9.5, click | 0.03 s, 0.05 s | 0.04 s, 1.15 s | 0.03 s, 0.86 s |
+| Herdr 0.9.5, keys | 0.18 s, 0.19 s | 0.19 s, 0.94 s | 0.18 s, 0.19 s |
+| KOVAN 0.9.0-alpha.8, click | 0.40 s, 0.44 s | 0.44 s, 0.53 s | 0.39 s, 0.47 s |
+| KOVAN 0.9.0-alpha.8, keys | 0.52 s, 0.92 s | 0.50 s, 0.57 s | 0.47 s, 0.50 s |
 
-Herdr is quicker as a rule on the way there. In the second batch it had slow spells and at times made one wait for a second or more; we do not know why. KOVAN is steadier, slower on the way there and a little quicker on the way back by keys.
+| The way back | First batch | Second batch | Third batch |
+|---|---:|---:|---:|
+| Herdr 0.9.5, click | 0.03 s, 0.06 s | 0.04 s, 1.19 s | 0.03 s, 0.90 s |
+| Herdr 0.9.5, keys | 0.18 s, 0.19 s | 0.19 s, 0.67 s | 0.18 s, 0.29 s |
+| KOVAN 0.9.0-alpha.8, click | 0.04 s, 0.04 s | 0.04 s, 0.05 s | 0.03 s, 0.04 s |
+| KOVAN 0.9.0-alpha.8, keys | 0.14 s, 0.15 s | 0.13 s, 0.14 s | 0.13 s, 0.14 s |
 
-KOVAN met its own bar, one second for 95 of 100, by keys only just on the way there. It loses its time there, where it opens a new SSH connection for each switch; keeping one open is not built yet. Neither lost anything: in the 832 switches of both batches nothing went to a wrong computer and no half-typed line changed.
+Herdr is quicker as a rule on the way there. In the second and the third batch it had slow spells and at times made one wait for a second or more: 10 of its 200 switches in the second batch, 4 in the third and one in the first, 12 of the 15 by the click. The cause is not known; the third batch ran on another disk and had them too. KOVAN is steadier, slower on the way there and a little quicker on the way back by keys.
+
+KOVAN met its own bar, one second for 95 of 100, by keys only just in the first batch. It loses its time there, where it opens a new SSH connection for each switch; keeping one open is not built yet. Neither lost anything when the typing waited for the pane: in the 1,248 such switches nothing went to a wrong computer and no half-typed line changed. What is typed before the pane is there was not judged.
 
 ## Roadmap to lead
 
