@@ -4,7 +4,9 @@ Copyright 2026 Dr. Ümit Kaçar
 KOVAN adapts the Rust screen detector, manifest evaluator and selected
 region tests from Herdr v0.9.5, by the Herdr contributors.
 https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01
-License: Apache License 2.0 (LICENSE). The 22 TOML manifests are unchanged.
+License: Apache License 2.0 (LICENSE). Of its 22 TOML
+manifests 19 are unchanged. KOVAN has changed antigravity.toml, claude.toml and
+kiro.toml; each says so in its first line.
 The Rust source uses local rules, lazy compilation, additional state checks
 and a conservative fallback. It does not use Herdr's remote update system.
 

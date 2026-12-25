@@ -307,7 +307,7 @@ KOVAN is an independent project by **Dr. Ümit Kaçar**. The repository includes
 | Project | What KOVAN uses | Upstream terms |
 | --- | --- | --- |
 | [tmux / tmux](https://github.com/tmux/tmux/tree/f07aba2f99e150d262f28844c2ccd6a8a34fb809) | **Included source.** The 3.8a release snapshot under [vendor/tmux](vendor/tmux) supplies the terminal core. | [ISC and file-level notices](vendor/tmux/COPYING) |
-| [herdrdev / herdr](https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01) | **Adapted source.** Rust detection and manifest evaluation from v0.9.5, plus 22 unchanged TOML files. No separate Herdr server is required. | [Apache 2.0](https://github.com/herdrdev/herdr/blob/v0.9.5/LICENSE) |
+| [herdrdev / herdr](https://github.com/herdrdev/herdr/tree/2ecf19a92fc3a7fff75b6ce3655ef04f4625ec01) | **Adapted source.** Rust detection and manifest evaluation from v0.9.5, plus 22 TOML files, of which KOVAN has changed three. No separate Herdr server is required. | [Apache 2.0](https://github.com/herdrdev/herdr/blob/v0.9.5/LICENSE) |
 
 [NOTICE](NOTICE) records the source revisions and modifications. [Third-party inventory](THIRD_PARTY.md) covers the bundled C files, build helpers and their terms. The repository contains source snapshots without either upstream project's commit history.
 
