@@ -41,4 +41,32 @@ tmux -L kovan new-window -t '=garden:' -n bare
 sleep 1.5
 [[ $(panes behind) == 'shell front' ]] || fail "the window behind: $(panes behind)"
 [[ $(panes bare) == 'shell front' ]] || fail "switched off: $(panes bare)"
-echo 'PASS  a new window gets its sidebar, also three in a row, the shell keeps the keys, a window behind and a switched off session get none'
+tmux -L kovan set-option -u -t '=garden:' @kovan-window-sidebar
+# `start` gives the hook to a session that an older KOVAN made without it, and to one whose KOVAN is gone.
+hook() { tmux -L kovan show-hooks -t '=garden:' after-new-window; }
+made=$(hook)
+again() {
+    "$bin" start --detach garden >/dev/null
+    [[ $(hook) == "$made" ]] || fail "$1, the hook after start: $(hook)"
+    tmux -L kovan new-window -t '=garden:' -n "$1"
+    for i in {1..200}; do
+        if [[ $(panes "$1") == $'side\nshell front' ]]; then return; fi
+        sleep .05
+    done
+    fail "$1, the new window after start: $(panes "$1")"
+}
+tmux -L kovan set-hook -u -t '=garden:' after-new-window
+again older
+tmux -L kovan set-hook -t '=garden:' after-new-window "if-shell -F '#{!=:#{@kovan-window-sidebar},off}' \"run-shell -b '/gone/kovan open >/dev/null 2>&1 || :'\""
+again moved
+# What the person has put there stays, alone and beside the one of KOVAN.
+tmux -L kovan set-hook -t '=garden:' 'after-new-window[4]' 'display-message mine'
+both=$(hook)
+"$bin" start --detach garden >/dev/null
+[[ $(hook) == "$both" ]] || fail "a hook beside: $(hook)"
+tmux -L kovan set-hook -u -t '=garden:' after-new-window
+tmux -L kovan set-hook -t '=garden:' after-new-window 'display-message mine'
+own=$(hook)
+"$bin" start --detach garden >/dev/null
+[[ $(hook) == "$own" ]] || fail "a hook of the person: $(hook)"
+echo 'PASS  a new window gets its sidebar, also three in a row, the shell keeps the keys, a window behind and a switched off session get none, start renews the hook and leaves the hooks of others'
