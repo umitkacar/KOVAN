@@ -455,10 +455,17 @@ fn window_sidebar() -> io::Result<String> {
     ))
 }
 
-fn sidebar_width(total: u16) -> u16 {
-    ((total as u32 * 2 / 5) as u16)
-        .clamp(12, 26)
-        .min(total.saturating_sub(3).max(1))
+// Keep small manual adjustments in automatic mode. An explicit width should
+// also work when it differs from the current size by only one column.
+fn sidebar_width(total: u16, preference: &str) -> (u16, u16) {
+    let (limit, tolerance) = match preference.parse::<u16>() {
+        Ok(width) if width >= 12 => (width, 0),
+        _ => (26, 3),
+    };
+    let width = ((total as u32 * 2 / 5) as u16)
+        .clamp(12, limit)
+        .min(total.saturating_sub(3).max(1));
+    (width, tolerance)
 }
 
 fn valid_id(value: &str, prefix: char) -> bool {
@@ -771,14 +778,17 @@ impl Mux {
         let Some(anchor) = self.anchor.as_deref() else {
             return Ok(());
         };
-        let data=self.query(&["display-message","-p","-t",anchor,
-          "#{@kovan-session} #{@kovan-sidebar} #{window_width} #{pane_width} #{window_zoomed_flag} #{window_panes}"])?;
+        let data = self.query(&[
+            "display-message", "-p", "-t", anchor,
+            "#{@kovan-session} #{@kovan-sidebar} #{window_width} #{pane_width} #{window_zoomed_flag} #{window_panes}|#{@kovan-sidebar-width}",
+        ])?;
+        let (layout, preference) = data.split_once('|').unwrap_or((&data, ""));
         // Never rebalance a user-provided layout or a zoomed window.
-        let fields: Vec<_> = data.split_whitespace().collect();
+        let fields: Vec<_> = layout.split_whitespace().collect();
         if let ["1" | "demo", "1", total, actual, "0", "2"] = fields.as_slice() {
             if let (Ok(cols), Ok(current)) = (total.parse::<u16>(), actual.parse::<u16>()) {
-                let wanted = sidebar_width(cols);
-                if cols >= 40 && current.abs_diff(wanted) > 3 {
+                let (wanted, tolerance) = sidebar_width(cols, preference);
+                if cols >= 40 && current.abs_diff(wanted) > tolerance {
                     self.query(&["resize-pane", "-t", anchor, "-x", &wanted.to_string()])?;
                 }
             }
@@ -813,11 +823,16 @@ impl Mux {
             .to_str()
             .ok_or_else(|| io::Error::other("executable path is not UTF-8"))?;
         // Multiple command arguments tell tmux to exec directly without a shell.
-        let width = self
-            .query(&["display-message", "-p", "-t", &win, "#{window_width}"])?
-            .parse::<u16>()
-            .unwrap_or(90);
-        let panel_width = sidebar_width(width).to_string();
+        let data = self.query(&[
+            "display-message",
+            "-p",
+            "-t",
+            &win,
+            "#{window_width}|#{@kovan-sidebar-width}",
+        ])?;
+        let (width, preference) = data.split_once('|').unwrap_or((&data, ""));
+        let (width, _) = sidebar_width(width.parse().unwrap_or(90), preference);
+        let panel_width = width.to_string();
         // The split runs only if no pane of the window is a sidebar, by option or by the
         // command it was started with (an opener that has not marked its pane yet). The words
         // are quoted for tmux's own parser; a path it could not quote is refused.

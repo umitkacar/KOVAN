@@ -25,6 +25,27 @@ for i in {1..200}; do
     sleep .05
 done
 [[ $(panes beds) == $'side\nshell front' ]] || fail "the new window: $(panes beds)"
+width() { tmux -L kovan list-panes -t "=garden:$1" -F '#{?@kovan-sidebar,#{pane_width},}' | head -1; }
+expect_width() {
+    for i in {1..100}; do
+        if [[ $(width "$1") == "$2" ]]; then return; fi
+        sleep .05
+    done
+    fail "sidebar in $1: expected $2 columns, got $(width "$1")"
+}
+expect_width beds 26
+tmux -L kovan set-option -t '=garden:' @kovan-sidebar-width 30
+tmux -L kovan new-window -t '=garden:' -n wide
+expect_width wide 30
+# A narrow window leaves room for work. On growing again even a two-column difference matters.
+tmux -L kovan resize-window -t '=garden:wide' -x 70
+expect_width wide 28
+tmux -L kovan resize-window -t '=garden:wide' -x 183
+expect_width wide 30
+tmux -L kovan set-option -t '=garden:' @kovan-sidebar-width 'bad value'
+tmux -L kovan resize-window -t '=garden:wide' -x 184
+expect_width wide 26
+tmux -L kovan set-option -u -t '=garden:' @kovan-sidebar-width
 # Three in a row: each has its own, though only the last one stays in front.
 for name in one two three; do tmux -L kovan new-window -t '=garden:' -n "$name"; done
 for name in one two three; do

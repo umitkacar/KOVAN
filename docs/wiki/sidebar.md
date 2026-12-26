@@ -54,7 +54,7 @@ tmux set-option -p @kovan-name reviewer
 | --- | --- |
 | **Commands** | [`kovan open`](../cli.md#open) · [`kovan next`](../cli.md#next) · [`kovan list`](../cli.md#list) |
 | **Settings** | [`NO_COLOR`](../settings.md) |
-| **Pane options** | [`@kovan-sidebar`](../settings.md#pane-options) · [`@kovan-name`](../settings.md#pane-options) · [`@kovan-window-sidebar`](../settings.md#pane-options) |
+| **Pane options** | [`@kovan-sidebar`](../settings.md#pane-options) · [`@kovan-name`](../settings.md#pane-options) · [`@kovan-window-sidebar`](../settings.md#pane-options) · [`@kovan-sidebar-width`](../settings.md#pane-options) |
 | **Go deeper** | [Terminal guide](../terminal-guide.md) · [Keyboard reference](../keyboard.md) |
 | **In the code** | [`src/sidebar.rs`](../../src/sidebar.rs) · [`src/rail.rs`](../../src/rail.rs) · [`src/watch.rs`](../../src/watch.rs) · [`src/zoom.rs`](../../src/zoom.rs) |
 | **Proved by** | [`experience.py`](../../tests/experience.py) · [`sidebar_hint.rs`](../../tests/sidebar_hint.rs) · [`sidebar_race.sh`](../../tests/sidebar_race.sh) · [`window_sidebar.sh`](../../tests/window_sidebar.sh) |
