@@ -34,6 +34,8 @@ tmux set-option -p @kovan-agent codex
 tmux set-option -p @kovan-name reviewer
 ```
 
+In a session of `kovan start`, `tmux` can answer `server exited unexpectedly`: the tmux of your system is older there, as on Ubuntu 24.04. Write `~/.local/lib/kovan/tmux` in its place. [Session and target errors](../troubleshooting.md#session-and-target-errors)
+
 ## What it does not do
 
 - **It types nothing into a pane.** A click or Enter moves the focus and that is all.

@@ -108,6 +108,7 @@ Use your terminal's own zoom first. In GNOME Terminal: **Ctrl + plus**, **Ctrl +
 | `already inside tmux; use kovan open in this window` | `kovan start` ran inside tmux | Use `kovan open`, or run `start` from a regular terminal |
 | `start requires a terminal; use start --detach for headless use` | `start` ran without a terminal | Add `--detach` in scripts |
 | `name already in use by an unmanaged session` | A session with that name exists but was not created by KOVAN | Choose another name, or attach to that session with tmux |
+| `server exited unexpectedly`, from `tmux` itself inside a session of KOVAN | The `tmux` on PATH is older than the one that KOVAN brings and cannot talk to its server, for example 3.4 of Ubuntu 24.04. Nothing has ended | Use KOVAN's own: `~/.local/lib/kovan/tmux set-option -p @kovan-name reviewer`. With the Ubuntu package it is `/usr/lib/kovan/tmux` |
 | `home requires a terminal; use list for JSON` | Home ran through a pipe | Use `kovan list` or `kovan home --groups FILE --json` in scripts |
 | Home shows *Could not read sessions.* | No session was found and at least one server answered with an error other than "no server running" | Check the socket and the tmux core (`make core`). Press **r** to retry |
 | Home shows *No local sessions yet.* | No server is running on the scanned sockets | Press **w** for a shell, **d** for the demo or **s** for SSH |

@@ -34,6 +34,8 @@ tmux set-option -p @kovan-agent codex
 tmux set-option -p @kovan-name reviewer
 ```
 
+`kovan start` ile açılan bir oturumda `tmux`, `server exited unexpectedly` diyebilir: sisteminizin tmux'u orada daha eskidir, örneğin Ubuntu 24.04'te. Yerine `~/.local/lib/kovan/tmux` yazın. [Oturum ve hedef hataları](../troubleshooting.md#oturum-ve-hedef-hataları)
+
 ## Neyi yapmaz?
 
 - **Hiçbir panele yazmaz.** Tıklama ya da Enter odağı taşır, o kadar.

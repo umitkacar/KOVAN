@@ -108,6 +108,7 @@ Bu çıktıda gerçek proje adları varsa kendinize saklayın.
 | `already inside tmux; use kovan open in this window` | `kovan start` tmux içinde çalıştı | `kovan open` kullanın ya da `start`'ı sıradan bir terminalden çalıştırın |
 | `start requires a terminal; use start --detach for headless use` | `start` terminal olmadan çalıştı | Betiklerde `--detach` ekleyin |
 | `name already in use by an unmanaged session` | Bu adla bir oturum var ama KOVAN açmadı | Başka bir ad seçin ya da o oturuma tmux ile bağlanın |
+| KOVAN oturumunun içinde `tmux`'un kendisinden `server exited unexpectedly` | PATH'teki `tmux`, KOVAN'ın getirdiğinden eski ve onun sunucusuyla konuşamıyor; örneğin Ubuntu 24.04'ün 3.4'ü. Hiçbir şey kapanmadı | KOVAN'ınkini kullanın: `~/.local/lib/kovan/tmux set-option -p @kovan-name reviewer`. Ubuntu paketinde yeri `/usr/lib/kovan/tmux` |
 | `home requires a terminal; use list for JSON` | Ana ekran bir boru üzerinden çalıştı | Betiklerde `kovan list` ya da `kovan home --groups DOSYA --json` kullanın |
 | Ana ekranda *Could not read sessions.* | Hiç oturum bulunamadı ve en az bir sunucu "no server running" dışında bir hatayla yanıt verdi | Soketi ve tmux çekirdeğini (`make core`) denetleyin. Yeniden denemek için **r** |
 | Ana ekranda *No local sessions yet.* | Taranan soketlerde çalışan sunucu yok | Kabuk için **w**, tanıtım için **d**, SSH için **s** |
