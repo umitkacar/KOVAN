@@ -78,6 +78,8 @@ tmux set-option -p @kovan-name reviewer
 tmux set-option -p @kovan-agent codex
 ```
 
+`kovan start` ile açılan bir oturumda `tmux`, `server exited unexpectedly` diyebilir: sisteminizin tmux'u orada daha eskidir, örneğin Ubuntu 24.04'te. Yerine `~/.local/lib/kovan/tmux` yazın. [Oturum ve hedef hataları](troubleshooting.md#oturum-ve-hedef-hataları)
+
 Araç değiştirirken bunları `tmux set-option -pu @kovan-name` ve `tmux set-option -pu @kovan-agent` ile kaldırın.
 
 ### Yazmak için terminal açın
@@ -295,4 +297,4 @@ make check
 
 Testler ayrıca Python 3, jq, Bash, Git, Clippy ve rustfmt ister. `make check`; biçim denetimini, uyarıları hata sayan Clippy'yi, Rust testlerini ve ayrılmış tmux senaryolarını çalıştırır. İsteğe bağlı `tests/compare.py`, örnek ekranlarda yeni başlatılan komutların süresini ölçer ve ayrıca Herdr CLI ister. Bu, canlı gecikme ya da doğruluk ölçümü değildir.
 
-<!-- en: 577bb0442670 -->
+<!-- en: f7ae6d928e1b -->
