@@ -90,8 +90,14 @@ impl Desk {
     }
 
     fn signal(&self, name: &str, pid: &str) {
-        let done = self.command("kill").args([name, pid]).status().unwrap();
-        assert!(done.success(), "kill {name} {pid}");
+        assert!(self.kill(name, pid), "kill {name} {pid}");
+    }
+
+    /// In a Turkish locale the `kill` of procps does not know -CONT. The server would stand still for good, and the test with it.
+    fn kill(&self, name: &str, pid: &str) -> bool {
+        let mut command = self.command("kill");
+        command.env("LC_ALL", "C").args([name, pid]);
+        command.status().is_ok_and(|done| done.success())
     }
 
     /// Opens Home in a terminal of its own.
@@ -170,7 +176,7 @@ impl Desk {
 impl Drop for Desk {
     fn drop(&mut self) {
         if let Some(pid) = self.stopped.take() {
-            let _ = self.command("kill").args(["-CONT", &pid]).status();
+            self.kill("-CONT", &pid);
         }
         for (server, session) in [
             ("screen", "early"),
