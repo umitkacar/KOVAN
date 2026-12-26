@@ -60,7 +60,7 @@ KOVAN'ın tmux'ta tuttuğu işaretlerdir. Birine bakmak için: `tmux -L kovan sh
 | --- | --- |
 | `@kovan-agent` | Burada hangi ajan çalışıyor: `claude`, `codex` ve benzerleri. KOVAN'ın kendi gördüğünün önüne geçer; `kovan launch` da bunu yazar |
 | `@kovan-name` | Listelerin bu panel için gösterdiği ad |
-| `@kovan-window-sidebar` | Bir oturum için: `off` ise yeni pencere kendiliğinden kenar çubuğu almaz. `tmux -L kovan set-option -t SESSION @kovan-window-sidebar off`. Oturum, onu oluşturan KOVAN'ı hatırlar: güncellemeden sonra o klasör gitmişse, oturum yeniden oluşturulana kadar yeni pencereler kenar çubuksuz açılır |
+| `@kovan-window-sidebar` | Bir oturum için: `off` ise yeni pencere kendiliğinden kenar çubuğu almaz. `tmux -L kovan set-option -t SESSION @kovan-window-sidebar off`. Oturum, onu oluşturan KOVAN'ı hatırlar: güncellemeden sonra o klasör gitmişse, bir sonraki `kovan start OTURUM` komutuna kadar yeni pencereler kenar çubuksuz açılır. Aynı komut, daha eski bir KOVAN'ın oluşturduğu oturumda da yeni pencerelere kenar çubuğu kazandırır; kendi kancanıza dokunmaz |
 
 **KOVAN'ın yazdıkları.** İsterseniz okuyun; değiştirmek için elle yazmayın, yanındaki komutu kullanın:
 
@@ -74,4 +74,4 @@ KOVAN'ın tmux'ta tuttuğu işaretlerdir. Birine bakmak için: `tmux -L kovan sh
 | `@kovan-sample`, `@kovan-ending` | Örneğin bir paneli; kapanmakta olan bir örnek | `kovan demo` |
 | `@kovan-title` | Bir masanın pencere başlığı, masanın kendi sunucusunda | `kovan desk` |
 
-<!-- en: 17162465ef01 -->
+<!-- en: a1b170153b57 -->

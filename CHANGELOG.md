@@ -12,6 +12,7 @@
 - **A reader that stays.** `kovan snapshot --follow` answers one line with one object, for a program that shows states all day long. [Snapshot](docs/json-api.md#snapshot)
 - **`kovan review` names new files.** An agent had made ten files, and the page said "No changes.", because Git did not know them yet. Their names stand above the changes now, 200 at most, and never what is in them. [Review](docs/cli.md#review)
 - **A crash in the middle of a save loses no layout.** KOVAN wrote the layout first and then whose it was. When the server or the computer ended between the two, nobody could say any more whether that layout may come back, and `kovan start` did not ask. It is the other way round now, and the layout before it keeps its own words until the new one stands.
+- **After an update, `kovan start NAME` gives new windows their sidebar.** A session that an older KOVAN had made kept opening bare windows, and so did one whose KOVAN had moved, until it was made anew. The next `kovan start NAME` puts that right now, and leaves a hook of your own as it is. [Settings](docs/settings.md#pane-options)
 
 ## 0.9.0-alpha.9 · distribution candidate
 

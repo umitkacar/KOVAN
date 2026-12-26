@@ -455,6 +455,20 @@ fn window_sidebar() -> io::Result<String> {
     ))
 }
 
+/// Where the hook of `window_sidebar` belongs, by what `show-hooks` says: its own place when it stands there already, the first one
+/// when there is none at all, and nowhere when all of them are somebody else's.
+fn window_hook(hooks: &str) -> Option<&str> {
+    let mut set = hooks
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .peekable();
+    if set.peek().is_none() {
+        return Some("after-new-window");
+    }
+    set.find(|(_, command)| command.contains("@kovan-window-sidebar") && command.contains(" open "))
+        .map(|(slot, _)| slot)
+}
+
 fn sidebar_width(total: u16) -> u16 {
     ((total as u32 * 2 / 5) as u16)
         .clamp(12, 26)
@@ -723,6 +737,20 @@ impl Mux {
             command.extend([";", "set-hook", "-t", sid, "after-new-window", &sidebar]);
         }
         self.query(&command).map(|_| ())
+    }
+
+    /// A session that an older KOVAN made has no sidebar for its new windows, and one whose KOVAN has moved asks a program that is
+    /// gone. `kovan start NAME` puts that right. A hook of the person stays as it is, and so does one beside it.
+    fn renew_window_sidebar(&self, sid: &str) -> io::Result<()> {
+        // A path that no hook can name: the session was made without this one, and it opens as before.
+        let Ok(sidebar) = window_sidebar() else {
+            return Ok(());
+        };
+        let hooks = self.query(&["show-hooks", "-t", sid, "after-new-window"])?;
+        if let Some(slot) = window_hook(&hooks) {
+            self.query(&["set-hook", "-t", sid, slot, &sidebar])?;
+        }
+        Ok(())
     }
 
     fn launch_lock() -> io::Result<DirLock> {
@@ -1434,6 +1462,8 @@ impl Mux {
             }
             if demo {
                 self.query(&["set-option", "-u", "-t", &sid, "@kovan-ending"])?;
+            } else {
+                self.renew_window_sidebar(&sid)?;
             }
             let raw = self.session_rows()?;
             let live = parse_inventory(&raw)?;
@@ -1900,6 +1930,20 @@ fn version_line(version: &str, revision: Option<&str>, build: Option<&str>) -> S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_window_hook_takes_its_own_place_and_nobody_elses() {
+        let ours = window_sidebar().unwrap();
+        let first = Some("after-new-window");
+        assert_eq!(window_hook(""), first);
+        assert_eq!(window_hook("after-new-window"), first);
+        assert_eq!(
+            window_hook("after-new-window[0] display-message mine"),
+            None
+        );
+        let both = format!("after-new-window[0] display-message mine\nafter-new-window[4] {ours}");
+        assert_eq!(window_hook(&both), Some("after-new-window[4]"));
+    }
+
     #[test]
     fn tmux_words_keep_spaces_apostrophes_and_backslashes() {
         // #72 review N2: an install path with an apostrophe worked on main and must still work.
