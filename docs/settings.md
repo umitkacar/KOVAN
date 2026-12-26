@@ -61,6 +61,7 @@ Marks that KOVAN keeps in tmux. Look at one with `tmux -L kovan show-options -p 
 | `@kovan-agent` | Which agent runs here: `claude`, `codex` and so on. It wins over what KOVAN sees by itself, and `kovan launch` writes it, too |
 | `@kovan-name` | The name that the lists show for this pane |
 | `@kovan-window-sidebar` | For a session: `off`, and a new window gets no sidebar by itself. `tmux -L kovan set-option -t SESSION @kovan-window-sidebar off`. The session remembers the KOVAN that made it: when that folder is gone after an update, new windows are bare until the session is made anew |
+| `@kovan-sidebar-width` | Set a session’s preferred width in columns with `tmux -L kovan set-option -t SESSION @kovan-sidebar-width 30`. Use a whole number from 12 to 65535. Missing or invalid values use the usual 26-column limit. The sidebar fits within 40% of the window where space permits. KOVAN uses the preference on opening and when resizing a standard two-pane window. Reset with `tmux -L kovan set-option -u -t SESSION @kovan-sidebar-width` |
 
 **Written by KOVAN.** Read them if you like; change them with the command beside them, not by hand:
 

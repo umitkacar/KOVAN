@@ -21,7 +21,7 @@
      "pages": ["getting-started.md", "architecture.md"], "near": []},
     {"id": "sidebar", "en": "Sidebar", "tr": "Kenar çubuğu", "group": "see",
      "short": {"en": "The list on the left of a window: every agent, its state, one key to go there.", "tr": "Pencerenin solundaki liste: her ajan, durumu ve ona götüren tek tuş."},
-     "commands": ["open", "next", "list"], "settings": ["NO_COLOR"], "options": ["@kovan-sidebar", "@kovan-name", "@kovan-window-sidebar"],
+     "commands": ["open", "next", "list"], "settings": ["NO_COLOR"], "options": ["@kovan-sidebar", "@kovan-name", "@kovan-window-sidebar", "@kovan-sidebar-width"],
      "sources": ["src/sidebar.rs", "src/rail.rs", "src/watch.rs", "src/zoom.rs"], "tests": ["experience.py", "sidebar_hint.rs", "sidebar_race.sh", "window_sidebar.sh"],
      "pages": ["terminal-guide.md", "keyboard.md"], "near": [["runs on", "server"], ["shows", "agent-state"], ["shows", "board"], ["leads to", "attention"]]},
     {"id": "agent-state", "en": "Agent state", "tr": "Ajan durumu", "group": "see",
