@@ -340,7 +340,8 @@ fn inventory(socket: &[String]) -> io::Result<(Snapshot, Completeness)> {
 }
 
 pub(super) fn pretty(p: &Pane) -> String {
-    if p.agent.is_none() || p.name.ends_with(&format!(" {}", p.id)) {
+    // A name that ends in the ID is one that KOVAN made up. Every other one is `@kovan-name`, and it counts for a shell, too.
+    if p.name.ends_with(&format!(" {}", p.id)) {
         let raw = p
             .window
             .split_once(' ')
@@ -2290,6 +2291,20 @@ mod tests {
                 assert!(left + zoom::WIDTH <= w - 10);
             }
             assert!(open_start(w) >= Home::rail(w) + 10);
+        }
+    }
+
+    #[test]
+    fn a_name_that_somebody_gave_counts_for_a_shell_too() {
+        let mut data = space("default", "$1", "local");
+        let pane = &mut data.panes[0];
+        pane.window = "0 T3-work".into();
+        for agent in [None, Some("codex".to_owned())] {
+            pane.agent = agent;
+            pane.name = format!("bash {}", pane.id);
+            assert_eq!(pretty(pane), "work");
+            pane.name = "build server".into();
+            assert_eq!(pretty(pane), "build server");
         }
     }
 

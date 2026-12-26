@@ -2,6 +2,7 @@
 
 ## 0.9.0-alpha.10 · distribution candidate
 
+- **The name of a shell stands in the desk, too.** A shell with an `@kovan-name` had it in the sidebar and in `list`, while the desk, Home and the machine desk showed the name of its window. All of them show the name that you gave now. [Label a pane](docs/desk.md#label-a-pane)
 - **NOTICE says which of Herdr's rule files KOVAN has changed.** It said that all 22 are unchanged, and three are not: those for Claude Code, Antigravity and Kiro. The sentence was wrong since 18 December. Each of the three says it in its first line now, and a check compares all 22 with Herdr's own.
 - **After a crash you wait for your shells and not for the clock.** KOVAN waited two seconds to see whether each shell stays open, before it let go of the checkpoint. It sees now when the shells have reached their prompts, and goes on 0.2 seconds later: 12 windows with 30 panes stood after 0.5 seconds instead of 2.3, on one computer with bash; zsh and fish are seen in the same way. A shell that does not edit its line, such as dash, still gets the two seconds, and so does a startup file that asks for a key.
 - **You can delete the folder in which you began KOVAN.** Its server stands in `/` for as long as it runs, so new windows, shells and a recovered layout open where they should. [A window opens in the wrong folder](docs/troubleshooting.md#session-and-target-errors)
